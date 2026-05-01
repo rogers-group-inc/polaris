@@ -1,0 +1,182 @@
+/**
+ * tests/unit/fortinetSerialPattern.test.ts
+ */
+
+import { describe, it, expect } from "vitest";
+import {
+  parseFortinetPeerInterface,
+  serialMatchesPeerInterface,
+  hostnameMatchesPeerInterface,
+} from "../../src/utils/fortinetSerialPattern.js";
+
+describe("parseFortinetPeerInterface — production examples", () => {
+  it("parses a FortiSwitch peer interface with -N aggregate suffix", () => {
+    // S108FFTV20000501 → 8FFTV20000501-0 (drops "S10" prefix to fit 15 chars)
+    expect(parseFortinetPeerInterface("8FFTV20000501-0")).toEqual({
+      interfaceName: "8FFTV20000501-0",
+      peerFragment: "8FFTV20000501",
+      aggregateIndex: 0,
+    });
+  });
+
+  it("parses a FortiGate controller interface (no aggregate suffix)", () => {
+    // FGT61FTK20000501 → GT61FTK20000501 (drops "F" prefix to fit 15 chars)
+    expect(parseFortinetPeerInterface("GT61FTK20000501")).toEqual({
+      interfaceName: "GT61FTK20000501",
+      peerFragment: "GT61FTK20000501",
+      aggregateIndex: null,
+    });
+  });
+
+  it("parses an operator-named hostname aggregate (no numeric suffix)", () => {
+    // Custom MCLAG aggregate: operator typed the peer's hostname.
+    expect(parseFortinetPeerInterface("POPLARR2-T1024E")).toEqual({
+      interfaceName: "POPLARR2-T1024E",
+      peerFragment: "POPLARR2-T1024E",
+      aggregateIndex: null,
+    });
+  });
+
+  it("parses an operator-named hostname aggregate WITH a numeric suffix", () => {
+    // The trailing -0 is treated as a FortiOS aggregate index.
+    expect(parseFortinetPeerInterface("POPLARR2-T1024E-0")).toEqual({
+      interfaceName: "POPLARR2-T1024E-0",
+      peerFragment: "POPLARR2-T1024E",
+      aggregateIndex: 0,
+    });
+  });
+});
+
+describe("parseFortinetPeerInterface — negative cases (real port names)", () => {
+  it.each([
+    "port1", "port15", "port-14", "wan1", "wan2", "internal",
+    "fortilink", "lan", "lan1", "lan2", "mesh1", "mgmt", "x2",
+    "_FlInK1_ICL0_",  // MCLAG ICL — has underscores; rejected
+    "8FFTV20000501",  // 13-char all-caps alnum without suffix — DOES match the loose pattern
+  ])("rejects %s (lowercase / port name)", (name) => {
+    if (name === "8FFTV20000501") {
+      // 13 chars, all alphanumeric uppercase — DOES match the loose pattern.
+      // That's intentional — without suffix, this looks like a serial-named
+      // interface. The downstream serialMatchesPeerInterface() won't find an
+      // asset that ends with this exact string unless one really exists, so
+      // it's safe to be permissive here.
+      expect(parseFortinetPeerInterface(name)).not.toBeNull();
+      return;
+    }
+    expect(parseFortinetPeerInterface(name)).toBeNull();
+  });
+
+  it("rejects empty / null / whitespace", () => {
+    expect(parseFortinetPeerInterface(null)).toBeNull();
+    expect(parseFortinetPeerInterface(undefined)).toBeNull();
+    expect(parseFortinetPeerInterface("")).toBeNull();
+    expect(parseFortinetPeerInterface("   ")).toBeNull();
+  });
+
+  it("rejects names with mixed case", () => {
+    expect(parseFortinetPeerInterface("PortA")).toBeNull();
+    expect(parseFortinetPeerInterface("Internal-1")).toBeNull();
+  });
+
+  it("rejects names with non-alphanumeric / non-dash characters", () => {
+    expect(parseFortinetPeerInterface("8FFTV230_25884")).toBeNull();
+    expect(parseFortinetPeerInterface("8FFTV20000501.0")).toBeNull();
+    expect(parseFortinetPeerInterface("8FFTV2 3025884")).toBeNull();
+  });
+
+  it("rejects names with leading or trailing dashes", () => {
+    expect(parseFortinetPeerInterface("-POPLARR2-T1024E")).toBeNull();
+    expect(parseFortinetPeerInterface("POPLARR2-T1024E-")).toBeNull();
+  });
+
+  it("rejects too-short or too-long names", () => {
+    expect(parseFortinetPeerInterface("ABC123")).toBeNull(); // 6 chars, below threshold
+    expect(parseFortinetPeerInterface("A".repeat(31))).toBeNull(); // 31 chars, above threshold
+  });
+});
+
+describe("serialMatchesPeerInterface — match strategy", () => {
+  it("matches FortiSwitch peer interface to full serial", () => {
+    const parsed = parseFortinetPeerInterface("8FFTV20000501-0")!;
+    expect(serialMatchesPeerInterface(parsed, "S108FFTV20000501")).toBe(true);
+  });
+
+  it("matches FortiGate peer interface to full serial", () => {
+    const parsed = parseFortinetPeerInterface("GT61FTK20000501")!;
+    expect(serialMatchesPeerInterface(parsed, "FGT61FTK20000501")).toBe(true);
+  });
+
+  it("is case-insensitive", () => {
+    const parsed = parseFortinetPeerInterface("8FFTV20000501-0")!;
+    expect(serialMatchesPeerInterface(parsed, "s108ffTV20000501")).toBe(true);
+  });
+
+  it("rejects when serial is shorter than the fragment", () => {
+    // Defends against false positives where the fragment is bigger than the
+    // serial we're checking against.
+    const parsed = parseFortinetPeerInterface("8FFTV20000501-0")!;
+    expect(serialMatchesPeerInterface(parsed, "FFTV20000501")).toBe(false);
+  });
+
+  it("rejects when the serial doesn't end with the fragment", () => {
+    const parsed = parseFortinetPeerInterface("8FFTV20000501-0")!;
+    expect(serialMatchesPeerInterface(parsed, "FGT12345678901234")).toBe(false);
+  });
+
+  it("matches when serial equals the fragment exactly (no truncation needed)", () => {
+    const parsed = parseFortinetPeerInterface("FGT61FTK20000501")!;
+    expect(serialMatchesPeerInterface(parsed, "FGT61FTK20000501")).toBe(true);
+  });
+
+  it("rejects empty / null asset serial", () => {
+    const parsed = parseFortinetPeerInterface("8FFTV20000501-0")!;
+    expect(serialMatchesPeerInterface(parsed, null)).toBe(false);
+    expect(serialMatchesPeerInterface(parsed, undefined)).toBe(false);
+    expect(serialMatchesPeerInterface(parsed, "")).toBe(false);
+  });
+});
+
+describe("hostnameMatchesPeerInterface — operator-named aggregates", () => {
+  it("matches an exact hostname", () => {
+    const parsed = parseFortinetPeerInterface("POPLARR2-T1024E")!;
+    expect(hostnameMatchesPeerInterface(parsed, "POPLARR2-T1024E")).toBe(true);
+  });
+
+  it("matches a hostname that starts with the fragment + dash", () => {
+    const parsed = parseFortinetPeerInterface("POPLARR2-T1024E")!;
+    expect(hostnameMatchesPeerInterface(parsed, "POPLARR2-T1024E-PROD")).toBe(true);
+  });
+
+  it("matches a hostname that starts with the fragment + dot (FQDN)", () => {
+    const parsed = parseFortinetPeerInterface("POPLARR2-T1024E")!;
+    expect(hostnameMatchesPeerInterface(parsed, "POPLARR2-T1024E.example.com")).toBe(true);
+  });
+
+  it("is case-insensitive", () => {
+    const parsed = parseFortinetPeerInterface("POPLARR2-T1024E")!;
+    expect(hostnameMatchesPeerInterface(parsed, "poplarr2-t1024e")).toBe(true);
+    expect(hostnameMatchesPeerInterface(parsed, "Poplarr2-T1024e")).toBe(true);
+  });
+
+  it("rejects substring collisions (no separator after fragment)", () => {
+    // Without the separator rule, `POPLARR2` would match `POPLARR21`.
+    const parsed = parseFortinetPeerInterface("POPLARR21")!;
+    expect(parsed).not.toBeNull();
+    const shorter = parseFortinetPeerInterface("POPLARR21")!;
+    expect(hostnameMatchesPeerInterface(shorter, "POPLARR21")).toBe(true);
+    expect(hostnameMatchesPeerInterface(shorter, "POPLARR21X")).toBe(false);
+    expect(hostnameMatchesPeerInterface(shorter, "POPLARR210")).toBe(false);
+  });
+
+  it("rejects when hostname is shorter than the fragment", () => {
+    const parsed = parseFortinetPeerInterface("POPLARR2-T1024E")!;
+    expect(hostnameMatchesPeerInterface(parsed, "POPLARR2")).toBe(false);
+  });
+
+  it("rejects empty / null asset hostname", () => {
+    const parsed = parseFortinetPeerInterface("POPLARR2-T1024E")!;
+    expect(hostnameMatchesPeerInterface(parsed, null)).toBe(false);
+    expect(hostnameMatchesPeerInterface(parsed, undefined)).toBe(false);
+    expect(hostnameMatchesPeerInterface(parsed, "")).toBe(false);
+  });
+});
