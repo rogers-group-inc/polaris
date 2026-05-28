@@ -334,6 +334,21 @@ sed "s|polaris\\.example\\.com|$HOSTNAME_FROM_URL|g; s|<PROMETHEUS_IP>|$PROMETHE
   "$APP_DIR/deploy/nginx/polaris.conf" > "$NGINX_CONF_DEST"
 nginx -t
 
+# ─── 9b. Install in-app nginx GUI helpers ───────────────────────────────────
+info "Installing in-app nginx GUI helpers (idempotent)..."
+install -o root -g root -m 0755 "$APP_DIR/deploy/scripts/polaris-nginx-apply.sh" /usr/local/sbin/polaris-nginx-apply
+install -o root -g root -m 0440 "$APP_DIR/deploy/sudoers.d/polaris-nginx"        /etc/sudoers.d/polaris-nginx
+install -o root -g root -m 0644 "$APP_DIR/deploy/tmpfiles.d/polaris-nginx.conf"  /etc/tmpfiles.d/polaris-nginx.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/polaris-nginx.conf >/dev/null 2>&1 || true
+# Ubuntu's nginx package uses the `www-data` group (not `nginx`). Detect
+# whichever group owns /etc/polaris-nginx/cert.pem at install time and add
+# polaris to it.
+NGINX_GROUP=$(stat -c '%G' /etc/polaris-nginx/cert.pem 2>/dev/null || true)
+if [[ -n "$NGINX_GROUP" ]] && ! id -nG "$APP_USER" 2>/dev/null | grep -qw "$NGINX_GROUP"; then
+  usermod -aG "$NGINX_GROUP" "$APP_USER"
+  info "Added $APP_USER to the $NGINX_GROUP group (cert file readability)"
+fi
+
 # ─── 10. Firewall ───────────────────────────────────────────────────────────
 if command -v ufw &>/dev/null; then
   info "Opening TCP+UDP/443 in ufw..."
