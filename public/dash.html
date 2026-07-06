@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Polaris — Dash</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="stylesheet" href="/css/styles.css">
+  <!-- Leaflet + markercluster for the siteMap dashboard widget. -->
+  <link rel="stylesheet" href="/css/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/css/vendor/leaflet/MarkerCluster.css">
+  <link rel="stylesheet" href="/css/vendor/leaflet/MarkerCluster.Default.css">
+</head>
+<body>
+  <!-- Dash wallboard — the UNAUTHENTICATED read-only duplicate of index.html's
+       dashboard, served by the Dash listener (src/dash/dashServer.ts) at /dash.
+       No sidebar (there is no session to navigate with); layout customization
+       persists in this browser's localStorage. -->
+  <div class="layout">
+    <main class="main">
+      <div class="page-header page-header-sticky">
+        <h2 id="dash-title">Dashboard</h2>
+        <div class="page-header-actions">
+          <button type="button" id="dashboard-customize" class="btn btn-primary">Customize Page</button>
+          <button type="button" id="dashboard-add-widgets" class="btn btn-primary" hidden>Add Widgets</button>
+          <button type="button" id="dashboard-done" class="btn btn-secondary" hidden>Done Editing</button>
+          <button type="button" id="dashboard-create" class="btn btn-secondary">Create New Dashboard</button>
+        </div>
+      </div>
+
+      <div id="dashboard-tabs" class="dashboard-tabs" hidden></div>
+      <div id="dashboard-empty-state" class="dashboard-empty">
+        Click <strong>Customize Page</strong>, then <strong>Add Widgets</strong>, to build your dashboard.
+        Your layout is saved in this browser.
+      </div>
+      <div id="dashboard-canvas" class="dashboard-canvas" hidden></div>
+    </main>
+  </div>
+
+  <!-- Add-Widgets picker: same markup as index.html. -->
+  <div class="widget-picker-overlay" id="widget-library-overlay" aria-hidden="true">
+    <div class="widget-picker" role="dialog" aria-labelledby="widget-picker-title">
+      <div class="widget-picker-header">
+        <h3 id="widget-picker-title">Add Widgets</h3>
+        <button type="button" class="btn btn-icon" id="widget-library-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="widget-picker-toolbar">
+        <input type="search" id="widget-picker-search" placeholder="Search widgets…" aria-label="Search widgets">
+        <select id="widget-picker-sort" aria-label="Sort widgets">
+          <option value="name-asc">Name (A–Z)</option>
+          <option value="name-desc">Name (Z–A)</option>
+        </select>
+      </div>
+      <div class="widget-picker-body">
+        <ul class="widget-picker-groups" id="widget-picker-groups"></ul>
+        <div class="widget-picker-list" id="widget-library-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- dash-mode.js MUST load first (sets the wallboard flags api.js reads);
+       dash-boot.js replaces app.js. No table-sf/integrations/assets/jspdf/
+       html-to-image here — the asset slide-over chain is deliberately absent
+       (widget click-throughs no-op instead). Keep the widget script list in
+       lockstep with index.html. -->
+  <script src="/js/dash-mode.js"></script>
+  <script src="/js/vendor/leaflet/leaflet.js"></script>
+  <script src="/js/vendor/leaflet/leaflet.markercluster.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/dash-boot.js"></script>
+  <script src="/js/widgets/index.js"></script>
+  <!-- Shared helper before its consumers. -->
+  <script src="/js/widgets/_topnBar.js"></script>
+  <!-- IPAM / system widgets. -->
+  <script src="/js/widgets/recentReservations.js"></script>
+  <script src="/js/widgets/assetTypes.js"></script>
+  <script src="/js/widgets/blockUtilization.js"></script>
+  <script src="/js/widgets/staleReservations.js"></script>
+  <script src="/js/widgets/capacityHealth.js"></script>
+  <script src="/js/widgets/discoveryActivity.js"></script>
+  <script src="/js/widgets/conflictQueue.js"></script>
+  <!-- NOC widgets. -->
+  <script src="/js/widgets/statusSummary.js"></script>
+  <script src="/js/widgets/downNodes.js"></script>
+  <script src="/js/widgets/downInterfaces.js"></script>
+  <script src="/js/widgets/topCpu.js"></script>
+  <script src="/js/widgets/topMemory.js"></script>
+  <script src="/js/widgets/slowestResponse.js"></script>
+  <script src="/js/widgets/packetLoss.js"></script>
+  <script src="/js/widgets/diskUsage.js"></script>
+  <script src="/js/widgets/temperature.js"></script>
+  <script src="/js/widgets/stalePolls.js"></script>
+  <script src="/js/widgets/recentReboots.js"></script>
+  <script src="/js/widgets/activeAlerts.js"></script>
+  <script src="/js/widgets/sitesWithIssues.js"></script>
+  <script src="/js/widgets/siteMap.js"></script>
+  <script src="/js/favorites.js"></script>
+  <script src="/js/widget-library.js"></script>
+  <script src="/js/dashboard.js"></script>
+</body>
+</html>
