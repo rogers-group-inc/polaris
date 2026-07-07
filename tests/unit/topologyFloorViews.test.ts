@@ -1,10 +1,10 @@
 /**
  * tests/unit/topologyFloorViews.test.ts
  *
- * Floor-view partitioning for the Device Map topology modal —
- * computeFloorViews / partitionElementsForFloor / compareFloors in
- * public/js/topology-render.js (browser IIFE loaded in a Node vm context,
- * same harness as topologyColumns.test.ts).
+ * Location-view partitioning for the Device Map topology modal —
+ * computeFloorViews (building + floor views) / partitionElementsForFloor /
+ * compareFloors in public/js/topology-render.js (browser IIFE loaded in a
+ * Node vm context, same harness as topologyColumns.test.ts).
  */
 
 import { describe, it, expect, beforeAll } from "vitest";
@@ -14,9 +14,16 @@ import { dirname, resolve } from "node:path";
 import vm from "node:vm";
 
 type El = { data: Record<string, any> };
-type FloorView = { key: string; buildingName: string; floorName: string; label: string };
+type LocView = {
+  key: string;
+  kind: "building" | "floor";
+  areaName: string;
+  buildingName: string;
+  floorName?: string;
+  label: string;
+};
 
-let computeFloorViews: (els: El[]) => FloorView[];
+let computeFloorViews: (els: El[]) => LocView[];
 let partitionElementsForFloor: (els: El[], viewKey: string) => El[];
 let compareFloors: (a: string, b: string) => number;
 let computeTopologyColumns: (els: El[]) => Record<string, { depth: number; lane: number }> | null;
@@ -35,13 +42,14 @@ beforeAll(() => {
   computeTopologyColumns = api.computeTopologyColumns;
 });
 
-// Element builders. locB/locF are normalized grouping keys; loc*Name the
-// display casing (buildTopologyElements stamps both in production).
-const node = (id: string, role: string, loc?: { b?: string; f?: string }): El => ({
+// Element builders. loc* are normalized grouping keys; loc*Name the display
+// casing (buildTopologyElements stamps both in production).
+const node = (id: string, role: string, loc?: { a?: string; b?: string; f?: string }): El => ({
   data: {
     id,
     role,
     label: id.toUpperCase(),
+    ...(loc?.a ? { locA: loc.a.toLowerCase(), locAName: loc.a } : {}),
     ...(loc?.b ? { locB: loc.b.toLowerCase(), locBName: loc.b } : {}),
     ...(loc?.f ? { locF: loc.f.toLowerCase(), locFName: loc.f } : {}),
   },
@@ -83,15 +91,40 @@ describe("compareFloors", () => {
 });
 
 describe("computeFloorViews", () => {
-  it("returns one view per (building, floor) pair with per-building labels", () => {
+  it("returns a building view for EVERY building plus per-floor views, building chip first", () => {
     const views = computeFloorViews(site());
-    expect(views.map((v) => v.key)).toEqual(["office|1", "shop|1", "shop|2"]);
-    expect(views.map((v) => v.label)).toEqual(["Office — 1", "Shop — 1", "Shop — 2"]);
+    expect(views.map((v) => v.key)).toEqual([
+      "b||office", "f||office|1",
+      "b||shop", "f||shop|1", "f||shop|2",
+    ]);
+    expect(views.map((v) => v.label)).toEqual([
+      "Office", "Office — 1",
+      "Shop", "Shop — 1", "Shop — 2",
+    ]);
+    expect(views.map((v) => v.kind)).toEqual(["building", "floor", "building", "floor", "floor"]);
   });
 
-  it("returns empty when no node carries an f: code (no switcher rendered)", () => {
-    expect(computeFloorViews([node("fg", "fortigate"), node("sw", "fortiswitch", { b: "Shop" })])).toEqual([]);
+  it("includes buildings that have no floors at all", () => {
+    const views = computeFloorViews([
+      node("fg", "fortigate"),
+      node("sw", "fortiswitch", { b: "Shop" }),
+    ]);
+    expect(views).toHaveLength(1);
+    expect(views[0]).toMatchObject({ key: "b||shop", kind: "building", label: "Shop" });
+  });
+
+  it("returns empty when no node carries a b: or f: code (no switcher rendered)", () => {
+    expect(computeFloorViews([node("fg", "fortigate"), node("sw", "fortiswitch")])).toEqual([]);
     expect(computeFloorViews([])).toEqual([]);
+  });
+
+  it("scopes buildings by area and prefixes labels with the area name", () => {
+    const views = computeFloorViews([
+      node("x", "fortiswitch", { a: "Depot", b: "Shop", f: "1" }),
+      node("y", "fortiswitch", { b: "Shop" }), // same building name, no area — distinct
+    ]);
+    expect(views.map((v) => v.key)).toEqual(["b||shop", "b|depot|shop", "f|depot|shop|1"]);
+    expect(views.map((v) => v.label)).toEqual(["Shop", "Depot — Shop", "Depot — Shop — 1"]);
   });
 
   it("buckets f:-without-b: under an unnamed building, listed last", () => {
@@ -100,8 +133,8 @@ describe("computeFloorViews", () => {
       node("x", "fortiswitch", { f: "2" }),
       node("y", "fortiswitch", { b: "Shop", f: "1" }),
     ]);
-    expect(views.map((v) => v.label)).toEqual(["Shop — 1", "Floor 2"]);
-    expect(views[1].key).toBe("|2");
+    expect(views.map((v) => v.label)).toEqual(["Shop", "Shop — 1", "Floor 2"]);
+    expect(views[2].key).toBe("f|||2");
   });
 
   it("orders floors underground-aware within a building", () => {
@@ -111,27 +144,42 @@ describe("computeFloorViews", () => {
       node("c", "fortiswitch", { b: "Shop", f: "-2" }),
       node("d", "fortiswitch", { b: "Shop", f: "Mezzanine" }),
     ]);
-    expect(views.map((v) => v.floorName)).toEqual(["-2", "B1", "2", "Mezzanine"]);
+    expect(views.filter((v) => v.kind === "floor").map((v) => v.floorName)).toEqual(["-2", "B1", "2", "Mezzanine"]);
   });
 });
 
 describe("partitionElementsForFloor", () => {
   const ids = (els: El[]) => els.filter((e) => !e.data.source).map((e) => e.data.id).sort();
 
-  it("keeps only the floor's tagged devices plus the FortiGate root", () => {
-    const parts = partitionElementsForFloor(site(), "shop|1");
+  it("floor view: keeps only that floor's tagged devices plus the FortiGate root", () => {
+    const parts = partitionElementsForFloor(site(), "f||shop|1");
     expect(ids(parts)).toEqual(["ap1", "fg", "portal:s2", "s1"]);
+  });
+
+  it("building view: keeps ALL of the building's devices regardless of floor", () => {
+    const parts = partitionElementsForFloor(site(), "b||shop");
+    expect(ids(parts)).toEqual(["ap1", "fg", "s1", "s2"]);
+  });
+
+  it("building view: a member's edge to another building becomes a portal to that building's view", () => {
+    const els = site();
+    els.push(edge("s2", "o1", { isLldp: 1 }));
+    const parts = partitionElementsForFloor(els, "b||shop");
+    const portal = parts.find((e) => e.data.id === "portal:o1")!;
+    expect(portal.data.isPortal).toBe(1);
+    expect(portal.data.targetView).toBe("b||office");
+    expect(portal.data.label).toBe("→ Office: O1");
   });
 
   it("always includes the FortiGate even when it carries a different floor tag", () => {
     const els = site();
     els[0] = node("fg", "fortigate", { b: "Shop", f: "2" });
-    const parts = partitionElementsForFloor(els, "shop|1");
+    const parts = partitionElementsForFloor(els, "f||shop|1");
     expect(ids(parts)).toContain("fg");
   });
 
   it("excludes untagged devices and drops their edges without a stub", () => {
-    const parts = partitionElementsForFloor(site(), "shop|2");
+    const parts = partitionElementsForFloor(site(), "f||shop|2");
     // s2's edge to the untagged "plain" switch vanishes entirely.
     expect(ids(parts)).toEqual(["fg", "portal:s1", "s2"]);
     const edgeTargets = parts.filter((e) => e.data.source).map((e) => `${e.data.source}>${e.data.target}`);
@@ -139,10 +187,10 @@ describe("partitionElementsForFloor", () => {
   });
 
   it("rewires a cross-floor edge to one portal per remote device with a jump target", () => {
-    const parts = partitionElementsForFloor(site(), "shop|1");
+    const parts = partitionElementsForFloor(site(), "f||shop|1");
     const portal = parts.find((e) => e.data.id === "portal:s2")!;
     expect(portal.data.isPortal).toBe(1);
-    expect(portal.data.targetView).toBe("shop|2");
+    expect(portal.data.targetView).toBe("f||shop|2");
     expect(portal.data.label).toBe("→ Shop — 2: S2");
     // The s1↔s2 edge now terminates at the portal.
     const rewired = parts.find((e) => e.data.source === "s1" && e.data.target === "portal:s2");
@@ -152,7 +200,7 @@ describe("partitionElementsForFloor", () => {
   it("converges parallel links to the same remote device on a single portal", () => {
     const els = site();
     els.push(edge("ap1", "s2", { isLldp: 1 })); // second edge crossing to floor 2
-    const parts = partitionElementsForFloor(els, "shop|1");
+    const parts = partitionElementsForFloor(els, "f||shop|1");
     expect(parts.filter((e) => e.data.id === "portal:s2").length).toBe(1);
     const portalEdges = parts.filter((e) => e.data.source && e.data.target === "portal:s2");
     expect(portalEdges.length).toBe(2);
@@ -162,7 +210,7 @@ describe("partitionElementsForFloor", () => {
     const els = site();
     const s1s2 = els.find((e) => e.data.id === "e-s1-s2")!;
     s1s2.data.inLoop = 1;
-    const parts = partitionElementsForFloor(els, "shop|1");
+    const parts = partitionElementsForFloor(els, "f||shop|1");
     const rewired = parts.find((e) => e.data.source === "s1" && e.data.target === "portal:s2")!;
     expect(rewired.data.inLoop).toBe(1);
     expect(rewired.data.isIface).toBe(1);
@@ -171,12 +219,12 @@ describe("partitionElementsForFloor", () => {
   it("does not mutate the input element set", () => {
     const els = site();
     const snapshot = JSON.parse(JSON.stringify(els));
-    partitionElementsForFloor(els, "shop|1");
+    partitionElementsForFloor(els, "f||shop|1");
     expect(els).toEqual(snapshot);
   });
 
   it("produces a subgraph the column solver can lay out (FG-rooted, portals as leaves)", () => {
-    const cols = computeTopologyColumns(partitionElementsForFloor(site(), "shop|1"))!;
+    const cols = computeTopologyColumns(partitionElementsForFloor(site(), "f||shop|1"))!;
     expect(cols).toBeTruthy();
     expect(cols.fg.depth).toBe(0);
     expect(cols.s1.depth).toBe(2);
