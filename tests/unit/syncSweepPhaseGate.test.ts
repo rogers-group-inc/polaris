@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sweepPhaseEnabled, type SyncMode } from "../../src/api/routes/integrations.js";
+import { sweepPhaseEnabled, cascadeControllerOf, type SyncMode } from "../../src/api/routes/integrations.js";
 
 // The mode→sweep-phase matrix behind syncDhcpSubnets' destructive phases.
 // Getting this wrong on a scoped run mass-deprecates subnets (Phase 2) or
@@ -29,5 +29,35 @@ describe("sweepPhaseEnabled — SyncMode × sweep-phase matrix", () => {
         expect(sweepPhaseEnabled(mode, phase)).toBe(true);
       }
     }
+  });
+});
+
+// Phase 2a controller cascade — a decommissioned FortiGate takes its managed
+// FortiSwitches/FortiAPs with it. The matcher must be case-insensitive on the
+// controller name (FMG device names vs FortiOS hostnames can disagree in case)
+// and must never match a child with no controllerFortigate stamp.
+describe("cascadeControllerOf — Phase 2a switch/AP cascade matcher", () => {
+  const stale = new Set(["alderwood-101f-1", "chestnut-61f-1"]);
+
+  it("matches a child whose controllerFortigate is a decommissioned gate, returning the stamped name", () => {
+    expect(cascadeControllerOf({ controllerFortigate: "ALDERWOOD-101F-1" }, stale)).toBe("ALDERWOOD-101F-1");
+    expect(cascadeControllerOf({ controllerFortigate: "chestnut-61f-1" }, stale)).toBe("chestnut-61f-1");
+  });
+
+  it("does not match a child managed by a surviving gate", () => {
+    expect(cascadeControllerOf({ controllerFortigate: "PECAN-61F-1" }, stale)).toBeNull();
+  });
+
+  it("does not match when the topology stamp is missing, null, or carries no controller", () => {
+    expect(cascadeControllerOf(null, stale)).toBeNull();
+    expect(cascadeControllerOf(undefined, stale)).toBeNull();
+    expect(cascadeControllerOf({}, stale)).toBeNull();
+    expect(cascadeControllerOf({ controllerFortigate: null }, stale)).toBeNull();
+    expect(cascadeControllerOf({ controllerFortigate: "" }, stale)).toBeNull();
+    expect(cascadeControllerOf({ controllerFortigate: 42 }, stale)).toBeNull();
+  });
+
+  it("matches nothing against an empty stale set (no gates decommissioned this run)", () => {
+    expect(cascadeControllerOf({ controllerFortigate: "ALDERWOOD-101F-1" }, new Set())).toBeNull();
   });
 });
