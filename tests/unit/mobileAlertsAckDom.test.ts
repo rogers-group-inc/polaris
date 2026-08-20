@@ -17,7 +17,7 @@ const SRC = readFileSync(join(process.cwd(), "public", "js", "mobile", "more-tab
 const g = globalThis as any;
 
 const ALERTS = [
-  { id: "n1", severity: "critical", message: "packet loss at 93.8%", assetId: "a1", assetHostname: "LAUREL-222E-4", triggeredAt: "2026-08-12T10:00:00Z", acknowledged: false },
+  { id: "n1", severity: "critical", message: "packet loss at 93.8%", assetId: "a1", assetHostname: "OAKRUN-222E-4", triggeredAt: "2026-08-12T10:00:00Z", acknowledged: false },
   { id: "n2", severity: "warning", message: "cpu high", assetId: null, assetHostname: "sw-2", triggeredAt: "2026-08-12T09:00:00Z", acknowledged: true, acknowledgedBy: "jsmith" },
 ];
 

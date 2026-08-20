@@ -20,20 +20,20 @@ describe("parseSearchTerms", () => {
   });
 
   it("keeps a double-quoted phrase as one term", () => {
-    expect(parseSearchTerms('"example co"')).toEqual(["example co"]);
+    expect(parseSearchTerms('"acme plant"')).toEqual(["acme plant"]);
   });
 
   it("mixes quoted phrases and bare words", () => {
-    expect(parseSearchTerms('"example co" metro')).toEqual(["example co", "metro"]);
-    expect(parseSearchTerms('metro "example co" sw01')).toEqual([
+    expect(parseSearchTerms('"acme plant" metro')).toEqual(["acme plant", "metro"]);
+    expect(parseSearchTerms('metro "acme plant" sw01')).toEqual([
       "metro",
-      "example co",
+      "acme plant",
       "sw01",
     ]);
   });
 
   it("tolerates an unterminated opening quote (rest becomes one phrase)", () => {
-    expect(parseSearchTerms('metro "example co')).toEqual(["metro", "example co"]);
+    expect(parseSearchTerms('metro "acme plant')).toEqual(["metro", "acme plant"]);
   });
 
   it("drops empty quoted phrases", () => {

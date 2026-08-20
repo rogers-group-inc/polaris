@@ -25,11 +25,11 @@ function candidate(over: Partial<InfraPushCandidateRow> = {}): InfraPushCandidat
   return {
     sourceType: "fortinap",
     dhcpBinding: "lease",
-    macAddress: "48:3A:02:D0:06:68",
+    macAddress: "48:3A:02:30:39:01",
     pushedToId: null,
     pushStatus: null,
     subnetDiscoveredBy: INT,
-    subnetFortigateDevice: "HAZELTON-101F-1",
+    subnetFortigateDevice: "OLIVEHAVEN-101F-1",
     ...over,
   };
 }

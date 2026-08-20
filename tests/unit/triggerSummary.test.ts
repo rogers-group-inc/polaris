@@ -141,8 +141,8 @@ describe("triggerSummary", () => {
     expect(triggerSummary({
       trigger: { type: "event", actionPattern: "integration.discover.*" },
       eventAction: "integration.discover.error",
-      eventResource: "FMG-Central",
-    })).toBe("integration.discover.error on FMG-Central");
+      eventResource: "FMG-Ashfield",
+    })).toBe("integration.discover.error on FMG-Ashfield");
     // No resource behind it — still the concrete action, not the pattern.
     expect(triggerSummary({
       trigger: { type: "event", actionPattern: "integration.discover.*" },
