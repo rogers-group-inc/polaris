@@ -159,15 +159,28 @@ describe("buildDigestAuthorization — shape and refusals", () => {
     });
     expect(header).toContain('username="ad\\"min"');
   });
+
+  it("escapes a backslash so a server-supplied value cannot swallow the delimiter", () => {
+    // realm / nonce / opaque are echoed back from the SERVER's challenge, so a
+    // value ending in a backslash is not necessarily ours. Escaping only the
+    // quote left that backslash escaping our own closing delimiter, merging
+    // realm into the following field and corrupting the rest of the header.
+    const header = buildDigestAuthorization({
+      ...base,
+      challenge: { realm: "evil\\", nonce: "n", qop: ["auth"], stale: false },
+    });
+    expect(header).toContain('realm="evil\\\\"');
+    expect(header).toContain('nonce="n"');
+  });
 });
 
 describe("parseDigestChallenge", () => {
   it("parses a typical Axis-style challenge", () => {
     const c = parseDigestChallenge(
-      'Digest realm="AXIS_ACCC8E316556", nonce="0004cf1eY123456", stale=FALSE, qop="auth"',
+      'Digest realm="AXIS_ACCC8E123456", nonce="0004cf1eY123456", stale=FALSE, qop="auth"',
     );
     expect(c).not.toBeNull();
-    expect(c!.realm).toBe("AXIS_ACCC8E316556");
+    expect(c!.realm).toBe("AXIS_ACCC8E123456");
     expect(c!.nonce).toBe("0004cf1eY123456");
     expect(c!.qop).toEqual(["auth"]);
     expect(c!.stale).toBe(false);
