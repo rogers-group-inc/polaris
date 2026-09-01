@@ -1,0 +1,259 @@
+/**
+ * tests/unit/widgetDownNodesAckMenu.test.ts
+ *
+ * The Down Assets widget's click-through (public/js/widgets/downNodes.js +
+ * PolarisWidgets.openAssetRow in public/js/widgets/index.js).
+ *
+ * A row on this widget is a prompt to do one of two things — put your name on
+ * the alert, or go look at the device — so a plain left-click ASKS which,
+ * rather than assuming the second. The property under test is when it asks and
+ * when it doesn't, because every "doesn't" is a case where a menu would be a
+ * dead end:
+ *
+ *   • nothing to acknowledge  — a down device no automation covers (business
+ *                               rule 36's `passive`) carries no alert at all
+ *   • already acknowledged    — someone owns it; re-acknowledging is a no-op
+ *                               the server skips
+ *   • no dialogs on the page  — the /dash wallboard loads neither app.js nor
+ *                               the acknowledge modules
+ *   • the role may not ack    — offering a verb that 403s is worse than not
+ *                               offering it (the row-menu canon)
+ *
+ * Harness matches widgetActiveAlerts.test.ts: index.js is eval'd first so the
+ * widget finds its PolarisWidgets helpers, then downNodes.js registers itself.
+ */
+
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { Window } from "happy-dom";
+
+interface Node {
+  id: string;
+  hostname?: string | null;
+  ipAddress?: string | null;
+  assetType?: string;
+  site?: string;
+  division?: string | null;
+  monitorStatus?: string;
+  monitorStatusChangedAt?: string | null;
+  dependencySuppressed?: boolean;
+  alertSeverity?: string;
+  alertId?: string;
+  alertAcknowledged?: boolean;
+}
+interface Cfg { groupBy?: string; rowLimit?: number | null }
+interface WidgetModule {
+  type: string;
+  renderInstance: (el: unknown, config: Cfg, data: unknown, ctx: { onUnmount: (fn: () => void) => void }) => void;
+}
+
+let mod: WidgetModule;
+let win: Window;
+let doc: Window["document"];
+const g = globalThis as Record<string, unknown>;
+
+/** What the click ended up doing, per test. */
+let menuItems: Array<{ label: string; onSelect: () => void }> | null;
+let menuAnchor: unknown;
+let openedAsset: string | null;
+let ackOpened: { alertId: string; opts: Record<string, unknown> } | null;
+
+beforeAll(() => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  win = new Window();
+  doc = win.document;
+  g.window = win;
+  g.document = doc;
+  g.escapeHtml = (s: unknown) =>
+    String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  g.timeAgo = () => "5m ago";
+  (0, eval)(readFileSync(resolve(here, "../../public/js/widgets/index.js"), "utf8"));
+  g.PolarisWidgets = (win as unknown as { PolarisWidgets: unknown }).PolarisWidgets;
+  (0, eval)(readFileSync(resolve(here, "../../public/js/widgets/downNodes.js"), "utf8"));
+  const W = win as unknown as { PolarisWidgets: { getByType: (t: string) => WidgetModule } };
+  mod = W.PolarisWidgets.getByType("downNodes");
+});
+
+/** The full in-app surface: a page with app.js, the ack modules, and a role
+ *  that may acknowledge. Each test narrows from here. */
+beforeEach(() => {
+  menuItems = null;
+  menuAnchor = null;
+  openedAsset = null;
+  ackOpened = null;
+  const w = win as unknown as Record<string, unknown>;
+  w.showRowMenu = (anchor: unknown, items: Array<{ label: string; onSelect: () => void }>) => {
+    menuAnchor = anchor;
+    menuItems = items.filter((i) => i && i.label);
+  };
+  w.openModal = () => {};
+  w.openViewModal = (id: string) => { openedAsset = id; };
+  w.permAtLeast = () => true;
+  w.PolarisAlertAckModal = {
+    open: (alertId: string, opts: Record<string, unknown>) => { ackOpened = { alertId, opts }; },
+  };
+  w.POLARIS_DASH_LOCAL = undefined;
+  doc.body.innerHTML = "";
+});
+
+function mountWidget() {
+  const article = doc.createElement("article");
+  article.className = "dashboard-widget";
+  article.setAttribute("data-type", "downNodes");
+  article.innerHTML =
+    '<div class="dashboard-widget-header"><h3 class="dashboard-widget-title">Down Assets</h3></div>' +
+    '<div class="body"></div>';
+  doc.body.appendChild(article);
+  return article.querySelector(".body") as unknown as HTMLElement;
+}
+
+const node = (o: Partial<Node> & { id: string }): Node => ({
+  hostname: "sw-" + o.id, ipAddress: "10.0.0.1", assetType: "switch", site: "Bay A",
+  division: "Ops", monitorStatus: "down", monitorStatusChangedAt: "2026-08-30T00:00:00Z",
+  dependencySuppressed: false, ...o,
+});
+
+/** Render, click the first row, hand back what happened. */
+function clickFirstRow(nodes: Node[], config: Cfg = { groupBy: "none", rowLimit: 10 }) {
+  const el = mountWidget();
+  const cleanups: Array<() => void> = [];
+  mod.renderInstance(el, config, { nodes, total: nodes.length }, { onUnmount: (fn) => cleanups.push(fn) });
+  const row = el.querySelector(".dash-alert-item") as unknown as HTMLElement;
+  expect(row, "the widget rendered no rows").toBeTruthy();
+  const ev = new (win as unknown as { MouseEvent: typeof MouseEvent }).MouseEvent("click", { bubbles: true, cancelable: true });
+  row.dispatchEvent(ev);
+  cleanups.forEach((fn) => fn()); // stop the 30s refresh + drop the listener
+  return { el, row, ev };
+}
+
+describe("the row carries the alert its severity pill is showing", () => {
+  it("stamps the alert id and its handled state on the row", () => {
+    const { row } = clickFirstRow([node({ id: "a", alertId: "n-1", alertAcknowledged: false, alertSeverity: "critical" })]);
+    expect(row.getAttribute("data-alert-id")).toBe("n-1");
+    expect(row.getAttribute("data-alert-ack")).toBe("0");
+  });
+
+  it("stamps no alert attributes at all when the feed named no alert", () => {
+    // A device that is down with no automation covering it. There is nothing to
+    // acknowledge, and an empty data-alert-id would read as one.
+    const { row } = clickFirstRow([node({ id: "a" })]);
+    expect(row.hasAttribute("data-alert-id")).toBe(false);
+  });
+
+  it("keeps the href so ctrl/middle-click can still open the Assets page", () => {
+    const { row } = clickFirstRow([node({ id: "a", alertId: "n-1" })]);
+    expect(row.getAttribute("href")).toBe("/assets.html#view=asset:a");
+  });
+});
+
+describe("an unacknowledged alert asks first", () => {
+  it("opens a row menu instead of the slide-in", () => {
+    const { row, ev } = clickFirstRow([node({ id: "a", alertId: "n-1", alertAcknowledged: false })]);
+    expect(menuItems?.map((i) => i.label)).toEqual(["Acknowledge alert…", "Open device"]);
+    expect(menuAnchor).toBe(row);
+    expect(openedAsset).toBeNull();
+    // The navigation the href would otherwise do is suppressed — the menu is
+    // the whole point of intercepting the click.
+    expect(ev.defaultPrevented).toBe(true);
+  });
+
+  it("Acknowledge opens the modal for THAT alert, with a way back to the device", () => {
+    clickFirstRow([node({ id: "a", alertId: "n-1", alertAcknowledged: false })]);
+    menuItems!.find((i) => i.label.startsWith("Acknowledge"))!.onSelect();
+    expect(ackOpened?.alertId).toBe("n-1");
+    // The modal gets the widget's own in-place opener rather than navigating:
+    // on the dashboard the device opens over the widgets.
+    expect(typeof ackOpened?.opts.onOpenDevice).toBe("function");
+    (ackOpened!.opts.onOpenDevice as () => void)();
+    expect(openedAsset).toBe("a");
+    // …and a refresh hook, since the row would otherwise keep offering
+    // Acknowledge until the next 30s poll.
+    expect(typeof ackOpened?.opts.onAcknowledged).toBe("function");
+  });
+
+  it("Open device goes straight to the slide-in", () => {
+    clickFirstRow([node({ id: "a", alertId: "n-1", alertAcknowledged: false })]);
+    menuItems!.find((i) => i.label === "Open device")!.onSelect();
+    expect(openedAsset).toBe("a");
+    expect(ackOpened).toBeNull();
+  });
+});
+
+describe("nothing to acknowledge → the click behaves as it always did", () => {
+  it("opens the slide-in when the alert is already acknowledged", () => {
+    clickFirstRow([node({ id: "a", alertId: "n-1", alertAcknowledged: true })]);
+    expect(menuItems).toBeNull();
+    expect(openedAsset).toBe("a");
+  });
+
+  it("opens the slide-in when the row carries no alert", () => {
+    clickFirstRow([node({ id: "a" })]);
+    expect(menuItems).toBeNull();
+    expect(openedAsset).toBe("a");
+  });
+
+  it("opens the slide-in when the role cannot acknowledge", () => {
+    // Withholding the verb beats a menu item that 403s. The route stays the
+    // control — this is only the courtesy.
+    (win as unknown as Record<string, unknown>).permAtLeast = (key: string, level: string) =>
+      !(key === "alerts" && level === "write");
+    clickFirstRow([node({ id: "a", alertId: "n-1", alertAcknowledged: false })]);
+    expect(menuItems).toBeNull();
+    expect(openedAsset).toBe("a");
+  });
+
+  it("opens the slide-in on a surface with no dialogs (the /dash wallboard)", () => {
+    // dash.html loads neither app.js (showRowMenu, openModal) nor the ack
+    // modules, and has no session behind it.
+    const w = win as unknown as Record<string, unknown>;
+    delete w.showRowMenu;
+    delete w.PolarisAlertAckModal;
+    delete w.openModal;
+    clickFirstRow([node({ id: "a", alertId: "n-1", alertAcknowledged: false })]);
+    expect(menuItems).toBeNull();
+    expect(openedAsset).toBe("a");
+  });
+});
+
+describe("modified clicks are left alone", () => {
+  it("ctrl-click neither menus nor opens in place", () => {
+    const el = mountWidget();
+    const cleanups: Array<() => void> = [];
+    mod.renderInstance(el, { groupBy: "none" }, { nodes: [node({ id: "a", alertId: "n-1" })], total: 1 },
+      { onUnmount: (fn) => cleanups.push(fn) });
+    const row = el.querySelector(".dash-alert-item") as unknown as HTMLElement;
+    row.dispatchEvent(new (win as unknown as { MouseEvent: typeof MouseEvent }).MouseEvent("click", {
+      bubbles: true, cancelable: true, ctrlKey: true,
+    }));
+    cleanups.forEach((fn) => fn());
+    expect(menuItems).toBeNull();
+    expect(openedAsset).toBeNull();
+  });
+});
+
+describe("openAssetRow is the one decider", () => {
+  it("is exported off PolarisWidgets so a second outage widget cannot re-derive it", () => {
+    const W = win as unknown as { PolarisWidgets: Record<string, unknown> };
+    expect(typeof W.PolarisWidgets.openAssetRow).toBe("function");
+  });
+
+  it("falls back to opening the device when handed no alert id at all", () => {
+    const W = win as unknown as { PolarisWidgets: { openAssetRow: (a: unknown, o: unknown) => boolean } };
+    const asked = W.PolarisWidgets.openAssetRow(doc.createElement("a"), { assetId: "z" });
+    expect(asked).toBe(false);
+    expect(openedAsset).toBe("z");
+  });
+});
+
+// Sanity: the harness is not silently rendering nothing.
+it("renders one row per down node", () => {
+  const el = mountWidget();
+  const cleanups: Array<() => void> = [];
+  mod.renderInstance(el, { groupBy: "none" }, { nodes: [node({ id: "a" }), node({ id: "b" })], total: 2 },
+    { onUnmount: (fn) => cleanups.push(fn) });
+  cleanups.forEach((fn) => fn());
+  expect(el.querySelectorAll(".dash-alert-item")).toHaveLength(2);
+  vi.restoreAllMocks();
+});
