@@ -16,7 +16,7 @@ import { computeConflictFields } from "../../src/services/discovery/discoveryEng
 
 const VIP_ROW = {
   hostname: "HW030CPKGN33",
-  owner: "fortimanager-vip",
+  owner: "OAKRUN-WEB-VIP",
   projectRef: "VIP: OAKRUN-101F-1",
 };
 const DHCP_PROPOSAL = {
