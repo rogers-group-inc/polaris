@@ -49,6 +49,7 @@ import os from "node:os";
 import { prisma } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { AppError } from "../utils/errors.js";
+import { logger } from "../utils/logger.js";
 import { dimensionTargetReferrers, summarizeReferrers } from "./actionReferenceService.js";
 import { isBlockedOutboundHost } from "../utils/netGuard.js";
 import { isValidIpAddress } from "../utils/cidr.js";
@@ -919,7 +920,9 @@ interface ActiveAgent {
 
 async function activeAgents(): Promise<Map<string, ActiveAgent>> {
   const rows = await prisma.managedAgent.findMany({
-    where: { installStatus: "active" },
+    // Business rule 85(g): a decommissioned host is no check's source, whatever
+    // its scope matches or however long its agent keeps checking in.
+    where: { installStatus: "active", asset: { status: { not: "decommissioned" } } },
     select: { id: true, assetId: true, agentVersion: true },
   });
   return new Map(rows.map((r) => [r.assetId, r]));
@@ -979,6 +982,16 @@ export async function reconcilePathCheckSources(
   checkId?: string,
   opts: { refreshAllMembers?: boolean } = {},
 ): Promise<ReconcileResult> {
+  // The full pass is rule 85(g)'s catch-all: a decommission written by a job or
+  // a discovery sweep (not the asset PUT route) loses its pins here. Best-effort
+  // — membership below already ignores a decommissioned host either way.
+  if (checkId === undefined) {
+    try {
+      await dropDecommissionedPathCheckSources();
+    } catch (err) {
+      logger.warn({ err }, "dropping decommissioned path-check sources failed; the next pass retries");
+    }
+  }
   const checks = await prisma.pathCheck.findMany({
     where: checkId ? { id: checkId } : {},
     select: { id: true, name: true, scope: true, assetIds: true, runOnServer: true, credentialId: true },
@@ -1045,6 +1058,100 @@ export async function reconcilePathCheckSources(
   if (refresh.size) await publishConfigRefresh([...refresh]);
   await reportOverCap(checkId === undefined);
   return result;
+}
+
+/**
+ * Business rule 85(g): a decommissioned asset is no path check's source. Every
+ * check that PINS it loses the pin (`PathCheck.assetIds`), every source row it
+ * holds is deleted with its last result, its agent is told to refetch config so
+ * it stops running them, and one `path_check.source_removed` Event per asset
+ * names the checks it left. Reactivating the asset brings back only what its
+ * scope matches — a pin the operator wants back is re-ticked in the editor.
+ *
+ * `assetIds` given: only those, and only if they ARE decommissioned (the asset
+ * PUT route, right after the status write). Omitted: every decommissioned asset
+ * still pinned or holding a row (the reconcile job's catch-all). An emptied pin
+ * list is safe — no pins and no filter targets nothing (`membersFor`).
+ */
+export async function dropDecommissionedPathCheckSources(
+  assetIds?: readonly string[],
+  actor = "system",
+): Promise<{ assets: number; checks: number; sources: number }> {
+  const none = { assets: 0, checks: 0, sources: 0 };
+  if (assetIds && assetIds.length === 0) return none;
+  const pinnedChecks = await prisma.pathCheck.findMany({
+    where: assetIds ? { assetIds: { hasSome: [...assetIds] } } : { NOT: { assetIds: { isEmpty: true } } },
+    select: { id: true, name: true, assetIds: true },
+  });
+  const pinIds = new Set(pinnedChecks.flatMap((c) => c.assetIds));
+  const [pinnedGone, rows] = await Promise.all([
+    pinIds.size === 0
+      ? Promise.resolve([] as { id: string }[])
+      : prisma.asset.findMany({
+          where: { id: { in: [...pinIds].filter((id) => !assetIds || assetIds.includes(id)) }, status: "decommissioned" },
+          select: { id: true },
+        }),
+    prisma.pathCheckSource.findMany({
+      where: {
+        assetId: assetIds ? { in: [...assetIds] } : { not: null },
+        asset: { status: "decommissioned" },
+      },
+      select: { id: true, checkId: true, assetId: true },
+    }),
+  ]);
+  const gone = new Set<string>([...pinnedGone.map((a) => a.id), ...rows.map((r) => r.assetId as string)]);
+  if (gone.size === 0) return none;
+
+  const checksTouched = pinnedChecks.filter((c) => c.assetIds.some((id) => gone.has(id)));
+  // "<assetId>|<checkId>" for every pin being dropped — taken before the write.
+  const droppedPins = new Set(checksTouched.flatMap((c) => c.assetIds.filter((id) => gone.has(id)).map((id) => `${id}|${c.id}`)));
+  const ops: Prisma.PrismaPromise<unknown>[] = checksTouched.map((c) =>
+    prisma.pathCheck.update({ where: { id: c.id }, data: { assetIds: c.assetIds.filter((id) => !gone.has(id)) } }));
+  if (rows.length) ops.push(prisma.pathCheckSource.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } }));
+  await prisma.$transaction(ops);
+
+  // Which checks each asset left — pinned, scope-matched, or both.
+  const checkIdsByAsset = new Map<string, Set<string>>();
+  const add = (assetId: string, checkId: string) => {
+    const set = checkIdsByAsset.get(assetId) ?? new Set<string>();
+    set.add(checkId);
+    checkIdsByAsset.set(assetId, set);
+  };
+  for (const key of droppedPins) {
+    const [assetId, checkId] = key.split("|");
+    add(assetId, checkId);
+  }
+  for (const r of rows) add(r.assetId as string, r.checkId);
+  const allCheckIds = [...new Set([...checkIdsByAsset.values()].flatMap((s) => [...s]))];
+  const [names, assets] = await Promise.all([
+    prisma.pathCheck.findMany({ where: { id: { in: allCheckIds } }, select: { id: true, name: true } }),
+    prisma.asset.findMany({
+      where: { id: { in: [...gone] } },
+      select: { id: true, hostname: true, ipAddress: true, managedAgent: { select: { id: true } } },
+    }),
+  ]);
+  const nameOf = new Map(names.map((c) => [c.id, c.name]));
+  await Promise.all(assets.map((a) => {
+    const ids = [...(checkIdsByAsset.get(a.id) ?? [])];
+    const checkNames = ids.map((id) => nameOf.get(id) ?? id).sort();
+    const label = a.hostname || a.ipAddress || a.id;
+    return logEvent({
+      action: "path_check.source_removed",
+      resourceType: "asset",
+      resourceId: a.id,
+      resourceName: label,
+      actor,
+      level: "info",
+      message: `${label} was decommissioned, so it no longer runs ${checkNames.length === 1 ? "path check" : `${checkNames.length} path checks`}: ${checkNames.join(", ")}`,
+      details: {
+        reason: "decommissioned",
+        checks: ids.map((id) => ({ id, name: nameOf.get(id) ?? null, pinned: droppedPins.has(`${a.id}|${id}`) })),
+      },
+    });
+  }));
+  const agentIds = assets.map((a) => a.managedAgent?.id).filter((id): id is string => !!id);
+  if (agentIds.length) await publishConfigRefresh(agentIds);
+  return { assets: gone.size, checks: allCheckIds.length, sources: rows.length };
 }
 
 /**

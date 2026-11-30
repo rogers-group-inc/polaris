@@ -463,3 +463,35 @@ Devices / Path Monitors selections was discussed and deferred. `scopeMatchesAsse
 condition beside `allAssets`. That is behaviour-neutral for every scope the wizard writes (it
 writes one or the other) and brings the in-memory callers (the Alerts tab, the event tail, down
 detection coverage) into agreement with the engine for an API-written scope that carries both.
+
+<a id="rule-85g"></a>
+
+### (g) A decommissioned asset is no path check's source (2026-11-30)
+
+**What was asked for.** "If I decomm an asset that is also being used for path monitor, then
+it needs to be removed as a source for path monitors." A decommissioned host kept its place
+in every check: membership was (scope ∪ pins) ∩ agents with `installStatus: "active"`, and
+nothing read the asset's own status. An agent that was never uninstalled went on running the
+checks and pushing results, the fleet view counted it as a source, and its Path Monitor
+alerts could still be raised against a device the operator had retired.
+
+**The decision.** Two halves. Membership ignores a decommissioned host outright
+(`activeAgents` filters on the asset's status), so a scope match can never bring one back.
+And the operator's explicit pin is removed, not just ignored: a pin names a host the operator
+chose, and leaving a dead id in `assetIds` would show a ticked host in the editor that runs
+nothing, the same trap rule 157(c) closed for deleted assets. One
+`path_check.source_removed` Event per asset says which checks it left and which of them had
+it pinned, so the pin can be put back by hand.
+
+**Why reactivation restores the scope and not the pin.** The scope is a standing rule the
+operator wrote, and it re-applies on the next reconcile by itself. The pin was removed with a
+record of it; quietly restoring it would need a tombstone of pins per asset for an event the
+operator can already read and undo in the editor. Rejected as more machinery than the case
+earns.
+
+**Why both an inline call and the job.** The asset PUT route drops the sources at the moment
+of the change, so the agent stops within seconds (its config is refreshed). Discovery sweeps,
+the stale-asset job and bulk writes also decommission; the 5-minute full reconcile is their
+catch-all, the same shape rule 123 uses for pinned host keys. A single-check reconcile (a
+check save) deliberately does not strip pins: the editor's save is not the place to rewrite
+other hosts' history, and membership already excludes the host.

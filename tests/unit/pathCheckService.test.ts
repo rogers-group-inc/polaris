@@ -12,6 +12,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const db = {
   /** Asset ids that no longer exist (rule 157(c)); every other id asked for does. */
   deadAssets: [] as string[],
+  /** Asset ids whose status is decommissioned (rule 85(g)). */
+  decommissioned: new Set<string>(),
   checks: [] as any[],
   sources: [] as any[],
   agents: [] as any[],
@@ -48,7 +50,16 @@ vi.mock("../../src/services/pathCheckServerRunner.js", () => ({ runServerCheck }
 function matchWhere(row: any, where: any): boolean {
   if (!where) return true;
   for (const [k, v] of Object.entries(where)) {
-    if (k === "OR") {
+    if (k === "NOT") {
+      if (matchWhere(row, v)) return false;
+    } else if (k === "asset" && v && typeof v === "object" && "status" in (v as any)) {
+      // `{ asset: { status: "decommissioned" } }` on a source row.
+      if (row.assetId == null || !db.decommissioned.has(row.assetId)) return false;
+    } else if (k === "assetIds" && v && typeof v === "object") {
+      const list: string[] = row.assetIds ?? [];
+      if ("hasSome" in (v as any) && !(v as any).hasSome.some((id: string) => list.includes(id))) return false;
+      if ("isEmpty" in (v as any) && (list.length === 0) !== (v as any).isEmpty) return false;
+    } else if (k === "OR") {
       if (!(v as any[]).some((w) => matchWhere(row, w))) return false;
     } else if (v && typeof v === "object" && "lt" in (v as any)) {
       if (!(row[k] instanceof Date) || !(row[k] < (v as any).lt)) return false;
@@ -135,12 +146,18 @@ vi.mock("../../src/db.js", () => ({
       }),
     },
     managedAgent: {
-      findMany: vi.fn(async ({ where }: any = {}) => db.agents.filter((a) => !where || a.installStatus === where.installStatus)),
+      findMany: vi.fn(async ({ where }: any = {}) => db.agents.filter((a) =>
+        !where || (a.installStatus === where.installStatus && !(where.asset && db.decommissioned.has(a.assetId))))),
     },
     credential: { findUnique: vi.fn(async ({ where }: any) => db.credentials.find((c) => c.id === where.id) ?? null) },
     asset: {
-      findMany: vi.fn(async ({ where }: any = {}) =>
-        ((where?.id?.in ?? []) as string[]).filter((id) => !db.deadAssets.includes(id)).map((id) => ({ id }))),
+      findMany: vi.fn(async ({ where, select }: any = {}) =>
+        ((where?.id?.in ?? []) as string[])
+          .filter((id) => !db.deadAssets.includes(id))
+          .filter((id) => where?.status !== "decommissioned" || db.decommissioned.has(id))
+          .map((id) => select?.managedAgent
+            ? { id, hostname: `host-${id}`, ipAddress: null, managedAgent: db.agents.find((a) => a.assetId === id) ?? null }
+            : { id })),
     },
     $transaction: vi.fn(async (ops: any[]) => Promise.all(ops)),
   },
@@ -155,6 +172,7 @@ import {
   agentConfigChecks,
   pathCheckEtagFold,
   reconcilePathCheckSources,
+  dropDecommissionedPathCheckSources,
   agentOnline,
   normalizeTraceroute,
   MIN_AGENT_PATH_CHECK_VERSION,
@@ -178,6 +196,7 @@ const base = { name: "Intranet", kind: "https" as const, target: "https://intran
 
 beforeEach(() => {
   db.deadAssets = [];
+  db.decommissioned.clear();
   db.checks = [];
   db.sources = [];
   db.agents = [];
@@ -383,6 +402,82 @@ describe("reconcilePathCheckSources", () => {
     await reconcilePathCheckSources("c1");
     expect(loadScopeAssetIds).not.toHaveBeenCalled();
     expect(db.sources.map((s) => s.assetId)).toEqual(["a1"]);
+  });
+});
+
+describe("a decommissioned asset is no path check's source (business rule 85(g))", () => {
+  const agents = () => [
+    { id: "ma1", assetId: "a1", installStatus: "active" },
+    { id: "ma2", assetId: "a2", installStatus: "active" },
+  ];
+
+  it("membership skips a decommissioned host whether its scope matches it or a pin names it", async () => {
+    db.agents = agents();
+    db.decommissioned.add("a2");
+    db.checks.push({ id: "c1", name: "c1", scope: { allAssets: true }, assetIds: ["a2"] });
+    db.sources.push({ id: "s2", checkId: "c1", assetId: "a2", explicit: true });
+    await reconcilePathCheckSources("c1");
+    expect(db.sources.map((s) => s.assetId)).toEqual(["a1"]);
+  });
+
+  it("decommissioning strips the pin, deletes the source rows, nudges the agent and names the checks", async () => {
+    db.agents = agents();
+    db.checks.push(
+      { id: "c1", name: "Intranet", scope: {}, assetIds: ["a1", "a2"] },
+      { id: "c2", name: "SaaS", scope: { allAssets: true }, assetIds: [] },
+    );
+    db.sources.push(
+      { id: "s1", checkId: "c1", assetId: "a1", explicit: true },
+      { id: "s2", checkId: "c1", assetId: "a2", explicit: true },
+      { id: "s3", checkId: "c2", assetId: "a2", explicit: false },
+      { id: "srv", checkId: "c2", assetId: null, explicit: true },
+    );
+    db.decommissioned.add("a2");
+
+    const r = await dropDecommissionedPathCheckSources(["a2"], "alice");
+
+    expect(r).toEqual({ assets: 1, checks: 2, sources: 2 });
+    expect(db.checks.find((c) => c.id === "c1").assetIds).toEqual(["a1"]);
+    expect(db.sources.map((s) => s.id).sort()).toEqual(["s1", "srv"]);
+    expect(publishConfigRefresh).toHaveBeenCalledWith(["ma2"]);
+    expect(logEvent).toHaveBeenCalledTimes(1);
+    const ev = (logEvent.mock.calls[0] as any)[0];
+    expect(ev).toMatchObject({ action: "path_check.source_removed", resourceType: "asset", resourceId: "a2", actor: "alice" });
+    expect(ev.message).toContain("Intranet, SaaS");
+    expect(ev.details.checks).toEqual(expect.arrayContaining([
+      { id: "c1", name: "Intranet", pinned: true },
+      { id: "c2", name: "SaaS", pinned: false },
+    ]));
+  });
+
+  it("does nothing for an asset that is not decommissioned", async () => {
+    db.agents = agents();
+    db.checks.push({ id: "c1", name: "c1", scope: {}, assetIds: ["a2"] });
+    db.sources.push({ id: "s2", checkId: "c1", assetId: "a2", explicit: true });
+    const r = await dropDecommissionedPathCheckSources(["a2"]);
+    expect(r).toEqual({ assets: 0, checks: 0, sources: 0 });
+    expect(db.checks[0].assetIds).toEqual(["a2"]);
+    expect(db.sources).toHaveLength(1);
+    expect(logEvent).not.toHaveBeenCalled();
+  });
+
+  it("the full reconcile pass is the catch-all for decommissions no route saw", async () => {
+    db.agents = agents();
+    db.checks.push({ id: "c1", name: "c1", scope: {}, assetIds: ["a1", "a2"] });
+    db.decommissioned.add("a2");
+    await reconcilePathCheckSources();
+    expect(db.checks[0].assetIds).toEqual(["a1"]);
+    expect(db.sources.map((s) => s.assetId)).toEqual(["a1"]);
+    expect(logEvent).toHaveBeenCalledWith(expect.objectContaining({ action: "path_check.source_removed", actor: "system" }));
+  });
+
+  it("a single-check reconcile (a save) leaves the pin for the operator to see", async () => {
+    db.agents = agents();
+    db.checks.push({ id: "c1", name: "c1", scope: {}, assetIds: ["a2"] });
+    db.decommissioned.add("a2");
+    await reconcilePathCheckSources("c1");
+    expect(db.checks[0].assetIds).toEqual(["a2"]);
+    expect(db.sources).toHaveLength(0);
   });
 });
 
