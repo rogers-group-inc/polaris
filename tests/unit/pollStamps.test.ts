@@ -26,6 +26,10 @@ import {
   recordStreamFailure,
   recordTelemetryResult,
   recordHardwareSensorResult,
+  recordTelemetryPass,
+  sensorAttemptStamps,
+  storageSuccessStamps,
+  recordStorageFailure,
 } from "../../src/services/monitoring/pollStamps.js";
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
@@ -60,8 +64,9 @@ describe("pollFailureText", () => {
 
 describe("success stamps", () => {
   it("stamp success and attempt together and close the failure run", () => {
-    expect(telemetrySuccessStamps(NOW)).toEqual({ lastTelemetryAt: NOW, lastTelemetryAttemptAt: NOW, telemetryFailingSince: null, telemetryLastError: null });
-    expect(systemInfoSuccessStamps(NOW)).toEqual({ lastSystemInfoAt: NOW, lastSystemInfoAttemptAt: NOW, systemInfoFailingSince: null, systemInfoLastError: null });
+    expect(telemetrySuccessStamps(NOW)).toEqual({ lastTelemetryAt: NOW, lastTelemetryAttemptAt: NOW, telemetryFailingSince: null, telemetryLastError: null, telemetryFailedPolls: 0 });
+    expect(systemInfoSuccessStamps(NOW)).toEqual({ lastSystemInfoAt: NOW, lastSystemInfoAttemptAt: NOW, systemInfoFailingSince: null, systemInfoLastError: null, systemInfoFailedPolls: 0 });
+    expect(storageSuccessStamps()).toEqual({ storageFailedPolls: 0, storageLastError: null });
   });
 });
 
@@ -74,6 +79,7 @@ describe("recordStreamFailure", () => {
     expect(sql()).toContain('"lastTelemetryAttemptAt" = ?');
     expect(sql()).toContain('"telemetryFailingSince" = COALESCE("telemetryFailingSince", ?)');
     expect(sql()).toContain('"telemetryLastError" = ?');
+    expect(sql()).toContain('"telemetryFailedPolls" = "telemetryFailedPolls" + 1');
     expect(sql()).not.toContain('"lastTelemetryAt"');
     expect(vals()).toEqual([NOW, NOW, "timeout", "a1"]);
   });
@@ -82,6 +88,7 @@ describe("recordStreamFailure", () => {
     await recordStreamFailure("systemInfo", "a1", NOW, "walk failed");
     expect(sql()).toContain('"lastSystemInfoAttemptAt" = ?');
     expect(sql()).toContain('"systemInfoFailingSince" = COALESCE("systemInfoFailingSince", ?)');
+    expect(sql()).toContain('"systemInfoFailedPolls" = "systemInfoFailedPolls" + 1');
     expect(sql()).not.toContain('"lastSystemInfoAt"');
     expect(vals()).toEqual([NOW, NOW, "walk failed", "a1"]);
   });
@@ -147,6 +154,65 @@ describe("recordTelemetryResult", () => {
   it("stores a non-finite cpuPct / memPct as null", async () => {
     await recordTelemetryResult("a1", { supported: true, data: { cpuPct: Number.NaN, memPct: Number.POSITIVE_INFINITY } });
     expect(buf.telemetry.mock.calls[0][0]).toMatchObject({ cpuPct: null, memPct: null });
+  });
+});
+
+describe("sensorAttemptStamps (rule 118(b))", () => {
+  it("is null for a stream this transport does not collect", () => {
+    expect(sensorAttemptStamps({ supported: false }, NOW)).toBeNull();
+  });
+
+  it("a list, even an empty one, is a success that resets the count", () => {
+    const ok = { lastSensorAttemptAt: NOW, sensorFailedPolls: 0, sensorLastError: null };
+    expect(sensorAttemptStamps({ supported: true, data: [] }, NOW)).toEqual(ok);
+    expect(sensorAttemptStamps({ supported: true, data: [{ sensorName: "s", sensorClass: "fan", value: 1, unit: "rpm", alarmStatus: null }] }, NOW)).toEqual(ok);
+  });
+
+  it("no data is a failed poll: counted, with the collector's message or the fallback", () => {
+    expect(sensorAttemptStamps({ supported: true, error: "timeout" }, NOW)).toEqual({
+      lastSensorAttemptAt: NOW, sensorFailedPolls: { increment: 1 }, sensorLastError: "timeout",
+    });
+    expect(sensorAttemptStamps({ supported: true }, NOW)?.sensorLastError).toBe("The device returned no hardware sensor data");
+  });
+});
+
+describe("recordTelemetryPass (rule 118(b))", () => {
+  const tel = { supported: true, data: { cpuPct: 1, memPct: 2 } };
+
+  it("folds the sensor stamps into the ONE telemetry success update", async () => {
+    await recordTelemetryPass("a1", tel, { supported: true, error: "walk failed" });
+    expect(assetUpdate()).toHaveBeenCalledOnce();
+    expect(assetUpdate().mock.calls[0][0]).toEqual({
+      where: { id: "a1" },
+      data: { ...telemetrySuccessStamps(NOW), lastSensorAttemptAt: NOW, sensorFailedPolls: { increment: 1 }, sensorLastError: "walk failed" },
+    });
+  });
+
+  it("writes the sensor stamps alone when telemetry failed or is not collected", async () => {
+    await recordTelemetryPass("a1", { supported: true, error: "refused" }, { supported: true, data: [] });
+    expect(executeRaw()).toHaveBeenCalledOnce();
+    expect(assetUpdate().mock.calls[0][0]).toEqual({ where: { id: "a1" }, data: { lastSensorAttemptAt: NOW, sensorFailedPolls: 0, sensorLastError: null } });
+    assetUpdate().mockClear();
+    await recordTelemetryPass("a1", { supported: false }, { supported: true, data: [] });
+    expect(assetUpdate()).toHaveBeenCalledOnce();
+  });
+
+  it("writes nothing when neither stream is collected", async () => {
+    await recordTelemetryPass("a1", { supported: false }, { supported: false });
+    expect(assetUpdate()).not.toHaveBeenCalled();
+    expect(executeRaw()).not.toHaveBeenCalled();
+  });
+});
+
+describe("recordStorageFailure (rule 118(b))", () => {
+  it("counts the failed poll and keeps the message, falling back when there is none", async () => {
+    await recordStorageFailure("a1", "No SNMP credential resolves for this asset");
+    expect(assetUpdate().mock.calls[0][0]).toEqual({
+      where: { id: "a1" },
+      data: { storageFailedPolls: { increment: 1 }, storageLastError: "No SNMP credential resolves for this asset" },
+    });
+    await recordStorageFailure("a1", "");
+    expect(assetUpdate().mock.calls[1][0].data.storageLastError).toBe("The device returned no storage data");
   });
 });
 

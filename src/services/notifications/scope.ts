@@ -49,10 +49,13 @@ const SCOPE_SELECT = {
   // readings anchor on the rule rows' own updatedAt instead (see the
   // sdwanRuleStatus case), which is written only by a successful SD-WAN read.
   lastMonitorAt: true, lastSystemInfoAt: true,
-  // Business rule 118 — four timestamp columns, read off the scope row like
-  // fortilinkStatus so the stream-failing fields cost no query of their own.
-  lastTelemetryAttemptAt: true, telemetryFailingSince: true,
-  lastSystemInfoAttemptAt: true, systemInfoFailingSince: true,
+  // Business rule 118(b) — each stream's attempt stamp and failed-poll count,
+  // read off the scope row like fortilinkStatus so the stream-failing fields
+  // cost no query of their own (eight narrow columns).
+  lastTelemetryAttemptAt: true, telemetryFailedPolls: true,
+  lastSystemInfoAttemptAt: true, systemInfoFailedPolls: true,
+  lastSensorAttemptAt: true, sensorFailedPolls: true,
+  lastStorageAttemptAt: true, storageFailedPolls: true,
   // The gate every trigger path applies (assetCanTrigger): an automation only
   // ever fires about a device Polaris is actually polling. Kept in the select
   // as well as the WHERE because the event tail and the builder's device
@@ -369,8 +372,8 @@ export function triggerNeedsAnsweringDevice(trigger: Trigger): boolean {
  * (rule 67) — so while the device is dark they would only restate the
  * asset-down alert. A device that is `down` hands every such alert to
  * asset-down: cleared as superseded, no reset actions, no new fire while dark.
- * The two stream-failing fields (rule 118) count failed polls the same way, so
- * they would fire partway through every outage; they hand off too.
+ * The four stream-failing fields (rule 118(b)) count failed polls the same way,
+ * so they would fire partway through every outage; they hand off too.
  *
  * Everything else FREEZES. A CPU, memory, interface, SD-WAN or forecast
  * reading is a fact the device reported before it went dark, and the outage
@@ -385,7 +388,7 @@ export function triggerNeedsAnsweringDevice(trigger: Trigger): boolean {
  */
 const DEVICE_DOWN_HANDOFF_METRICS = new Set<string>(["probeLossPct", "responseTimeMs"]);
 
-const DEVICE_DOWN_HANDOFF_STATE_FIELDS = new Set<string>(["telemetryFailingMinutes", "systemInfoFailingMinutes"]);
+const DEVICE_DOWN_HANDOFF_STATE_FIELDS = new Set<string>(["telemetryFailedPolls", "systemInfoFailedPolls", "sensorFailedPolls", "storageFailedPolls"]);
 
 function leafHandsOffWhenDeviceDown(leaf: { type: string; metric?: string; field?: string }): boolean {
   if (leaf.type === "asset_metric") return !!leaf.metric && DEVICE_DOWN_HANDOFF_METRICS.has(leaf.metric);

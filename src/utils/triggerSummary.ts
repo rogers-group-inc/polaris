@@ -48,10 +48,12 @@ const CMP_PHRASE: Record<string, string> = {
   "!=": "is not",
 };
 
-/** The stream each failing-minutes state field names (business rule 118). */
+/** The stream each failed-polls state field names (business rule 118(b)). */
 const STREAM_FAILING_SUBJECT: Record<string, string> = {
-  telemetryFailingMinutes: "CPU & memory",
-  systemInfoFailingMinutes: "Interface",
+  telemetryFailedPolls: "CPU & memory",
+  systemInfoFailedPolls: "Interface",
+  sensorFailedPolls: "Hardware sensor",
+  storageFailedPolls: "Storage",
 };
 
 const AGG_PHRASE: Record<string, string> = {
@@ -216,10 +218,9 @@ export function triggerSummary(parts: TriggerSummaryParts): string {
     // carries in brackets. The reading is whole minutes of failed polls.
     const failingStream = STREAM_FAILING_SUBJECT[trigger.field ?? ""];
     if (failingStream) {
-      const mins = formatValue(parts.value) ?? formatValue(trigger.value ?? null);
-      return mins === null || mins === "0"
-        ? `${failingStream} polls are succeeding`
-        : `${failingStream} polls have been failing for ${mins} min`;
+      const polls = formatValue(parts.value) ?? formatValue(trigger.value ?? null);
+      if (polls === null || polls === "0") return `${failingStream} polls are succeeding`;
+      return `${failingStream} polls have failed ${polls === "1" ? "once" : `${polls} times`} in a row`;
     }
     // The READING when we have one; the configured value otherwise (a test on
     // a device with nothing reported still reads as a sentence).

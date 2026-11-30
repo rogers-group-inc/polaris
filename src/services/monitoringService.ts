@@ -118,7 +118,7 @@ import { buildFortinetConfig, collectLldpOnlyFortinet, collectSdwanFortinet } fr
 import { persistProcessConnections, persistLldpNeighbors } from "./monitoring/neighborPersistence.js";
 
 // CQ-B061 — poll attempt / success stamps (business rule 118) (monitoring/pollStamps.ts).
-import { recordTelemetryResult, recordHardwareSensorResult } from "./monitoring/pollStamps.js";
+import { recordTelemetryPass, recordStorageFailure, storageSuccessStamps } from "./monitoring/pollStamps.js";
 
 // CQ-B061 — recordSystemInfoResult + its stream persisters (monitoring/systemInfoPersist.ts).
 import { persistPerfSlaSampleStream, recordSystemInfoResult, persistSdwanRules, persistAssetProcesses } from "./monitoring/systemInfoPersist.js";
@@ -134,7 +134,7 @@ export { probeAsset, probeCredentialAgainstHost } from "./monitoring/probes.js";
 
 export { persistAgentAddressRows, recordSystemInfoResult, type AssetProcessInput, persistAssetProcesses } from "./monitoring/systemInfoPersist.js";
 
-export { telemetrySuccessStamps, systemInfoSuccessStamps, recordTelemetryResult, recordHardwareSensorResult } from "./monitoring/pollStamps.js";
+export { telemetrySuccessStamps, systemInfoSuccessStamps, recordTelemetryResult, recordHardwareSensorResult, recordTelemetryPass } from "./monitoring/pollStamps.js";
 
 export { type ProcessConnectionInput, persistProcessConnections, persistManagedApLldpNeighbors } from "./monitoring/neighborPersistence.js";
 
@@ -874,10 +874,8 @@ export async function runTelemetryFor(assetId: string, labels: WorkItemLabels): 
         return { supported: true, error: (err as Error)?.message || "Hardware sensor collection failed" } as CollectionResult<HardwareSensorSample[]>;
       }),
     ]);
-    await Promise.all([
-      recordTelemetryResult(assetId, tr),
-      recordHardwareSensorResult(assetId, temp),
-    ]);
+    // One Asset update for both halves of the pass (rule 118(b)).
+    await recordTelemetryPass(assetId, tr, temp);
     // Generic API widgets ride the telemetry cadence. Fire-and-forget so a
     // slow feed can't drag the telemetry tick — failures log inside the helper
     // without escalating to a cadence crash. Manufacturer widgets have their
@@ -1501,7 +1499,7 @@ async function persistStorageOnly(
       })),
     );
   }
-  await prisma.asset.update({ where: { id: assetId }, data: { lastStorageAt: now } });
+  await prisma.asset.update({ where: { id: assetId }, data: { lastStorageAt: now, ...storageSuccessStamps() } });
 }
 
 export async function runStorageFor(assetId: string, labels: WorkItemLabels): Promise<CadenceOutcome> {
@@ -1536,6 +1534,7 @@ export async function runStorageFor(assetId: string, labels: WorkItemLabels): Pr
     const targetIp = dial(asset)
       || ((storagePolling === "ssh" || storagePolling === "winrm") ? (asset.dnsName || asset.hostname) : null);
     if (!targetIp) {
+      await recordStorageFailure(assetId, "The asset has no address or name to poll storage on");
       recordWorkOutcome("storage", "failure", labels);
       return "failure";
     }
@@ -1548,17 +1547,20 @@ export async function runStorageFor(assetId: string, labels: WorkItemLabels): Pr
         adBindFallbackIntegration(asset, asset.discoveredByIntegration ?? null),
       );
       if (!cred) {
+        await recordStorageFailure(assetId, `No ${storagePolling === "ssh" ? "SSH" : "WinRM"} credential resolves for this asset`);
         recordWorkOutcome("storage", "failure", labels);
         return "failure";
       }
       const opts = { telemetry: false, interfaces: false, storage: true, timeoutMs: effective.storageTimeoutMs };
+      let storageError = "";
       const res = await (storagePolling === "ssh"
         ? collectHostSsh(targetIp, cred, opts)
         : collectHostWinrm(winrmConnFrom(targetIp, cred, effective.storageTimeoutMs), opts)
-      ).catch(() => undefined);
+      ).catch((err: unknown) => { storageError = (err as Error)?.message ?? ""; return undefined; });
       // undefined = the command failed; leave stored rows alone rather than
       // wiping a host's mounts because one scrape timed out.
       if (!res?.storage) {
+        await recordStorageFailure(assetId, storageError);
         recordWorkOutcome("storage", "failure", labels);
         return "failure";
       }
@@ -1581,11 +1583,15 @@ export async function runStorageFor(assetId: string, labels: WorkItemLabels): Pr
       snmpCfg = resolved.error !== undefined ? null : resolved.cfg;
     } catch { snmpCfg = null; }
     if (!snmpCfg) {
+      await recordStorageFailure(assetId, "No SNMP credential resolves for this asset");
       recordWorkOutcome("storage", "failure", labels);
       return "failure";
     }
-    const storage = await collectStorageOnlySnmp(targetIp, snmpCfg, asset.manufacturer, asset.model, effective.storageTimeoutMs, asset.assetType).catch(() => undefined);
+    let snmpError = "";
+    const storage = await collectStorageOnlySnmp(targetIp, snmpCfg, asset.manufacturer, asset.model, effective.storageTimeoutMs, asset.assetType)
+      .catch((err: unknown) => { snmpError = (err as Error)?.message ?? ""; return undefined; });
     if (storage === undefined) {
+      await recordStorageFailure(assetId, snmpError);
       recordWorkOutcome("storage", "failure", labels);
       return "failure";
     }
