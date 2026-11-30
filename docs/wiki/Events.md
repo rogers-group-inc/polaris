@@ -283,8 +283,9 @@ it moved earlier. Written against the host like a path change, with the same
 10-minute floor; the details carry `direction` (`later` / `earlier`),
 `shiftDays`, both expiry dates and both issuers. `path_check.created` / `.updated` /
 `.enabled` / `.disabled` / `.deleted` audit edits to a check (a target change is
-written at warning level), and `path_check.agent_over_cap` names a host
-that matches more than 20 enabled checks.
+written at warning level), `path_check.agent_over_cap` names a host
+that matches more than 20 enabled checks, and `path_check.source_removed`
+(info, on the asset) lists the checks a decommissioned host was taken off.
 
 > These are diffed against a **run baseline**, not emitted at each write. Two
 > sequences legitimately ping-pong *within* one discovery run — a coarse cached
