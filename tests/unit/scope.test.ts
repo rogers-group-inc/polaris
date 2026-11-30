@@ -124,11 +124,15 @@ describe("loadScopeAssets", () => {
     ]);
   });
 
-  it("selects the monitored flag and the rule-118 stream timestamps", async () => {
+  it("selects the monitored flag and the rule-118(b) stream attempt stamps + counters", async () => {
     vi.mocked(prisma.asset.findMany).mockResolvedValue([] as never);
     await loadScopeAssets({ allAssets: true });
     const select = vi.mocked(prisma.asset.findMany).mock.calls[0][0]!.select as Record<string, boolean>;
-    for (const k of ["monitored", "telemetryFailingSince", "systemInfoFailingSince", "monitoredStorage", "fortilinkStatus"]) {
+    for (const k of [
+      "monitored", "monitoredStorage", "fortilinkStatus",
+      "lastTelemetryAttemptAt", "telemetryFailedPolls", "lastSystemInfoAttemptAt", "systemInfoFailedPolls",
+      "lastSensorAttemptAt", "sensorFailedPolls", "lastStorageAttemptAt", "storageFailedPolls",
+    ]) {
       expect(select[k]).toBe(true);
     }
   });
@@ -277,8 +281,9 @@ describe("triggerHandsOffWhenDeviceDown (rule 29(i))", () => {
   it("probe-derived metrics and the stream-failing fields hand off", () => {
     expect(triggerHandsOffWhenDeviceDown(T({ type: "asset_metric", metric: "probeLossPct" }))).toBe(true);
     expect(triggerHandsOffWhenDeviceDown(T({ type: "asset_metric", metric: "responseTimeMs" }))).toBe(true);
-    expect(triggerHandsOffWhenDeviceDown(T({ type: "asset_state", field: "telemetryFailingMinutes" }))).toBe(true);
-    expect(triggerHandsOffWhenDeviceDown(T({ type: "asset_state", field: "systemInfoFailingMinutes" }))).toBe(true);
+    for (const field of ["telemetryFailedPolls", "systemInfoFailedPolls", "sensorFailedPolls", "storageFailedPolls"]) {
+      expect(triggerHandsOffWhenDeviceDown(T({ type: "asset_state", field }))).toBe(true);
+    }
   });
   it("everything else freezes", () => {
     expect(triggerHandsOffWhenDeviceDown(T({ type: "asset_metric", metric: "cpuPct" }))).toBe(false);

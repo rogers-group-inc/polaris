@@ -279,9 +279,9 @@ outage ([rule 29](Business-Rules#rule-29)). Those readings are:
 
 - **Response time** and **Packet loss**, which are measured from the same
   probes that declared the device down;
-- **CPU & memory polls failing** and **Interface polls failing**
-  (`telemetryFailingMinutes`, `systemInfoFailingMinutes`), which count failed
-  polls and would otherwise fire partway through every outage.
+- the four **failed polls in a row** fields (`telemetryFailedPolls`,
+  `systemInfoFailedPolls`, `sensorFailedPolls`, `storageFailedPolls`), which
+  count failed polls and would otherwise fire partway through every outage.
 
 A cleared alert sends no "resolved" message and runs no reset actions, because
 the condition has not recovered. Nothing new fires on those readings while the
@@ -317,7 +317,8 @@ A field rather than a number.
 
 **Device-wide fields:** `monitorStatus` · `status` · `consecutiveFailures` ·
 `dependencySuppressed` · `quarantined` · `fortilinkStatus` · `firmwareVsPrimary` ·
-`telemetryFailingMinutes` · `systemInfoFailingMinutes` · `tag`.
+`telemetryFailedPolls` · `systemInfoFailedPolls` · `sensorFailedPolls` ·
+`storageFailedPolls` · `tag`.
 
 `tag` is **Asset tag**: pick a tag from the list (every tag on a device plus every
 tag in the registry, so you can build a rule for a tag no device carries yet) and
@@ -430,18 +431,29 @@ The reading is refreshed by the system-info pass and by discovery, which are
 what update a device's firmware version — a `Sustained for (polls)` hold counts
 those, not the 60-second probe.
 
-### `telemetryFailingMinutes` / `systemInfoFailingMinutes` — a stream that stopped answering
+### `telemetryFailedPolls` / `systemInfoFailedPolls` / `sensorFailedPolls` / `storageFailedPolls` — a stream that stopped answering
 
-**CPU & memory polls failing (minutes)** and **Interface polls failing
-(minutes)** read how long that stream's polls have been failing, in whole
-minutes, counted from the first failed poll to the latest one
-([rule 118](Business-Rules#rule-118)). A stream that is working reads `0`.
+Four fields, one per collected stream: **CPU & memory: failed polls in a row**,
+**Interfaces: failed polls in a row**, **Hardware sensors: failed polls in a
+row** and **Storage: failed polls in a row**. Each reads how many of that
+stream's polls in a row have failed ([rule 118](Business-Rules#rule-118)). A
+stream that is working reads `0`; one successful poll sets it back to `0`.
 
-The usual rule is **CPU & memory polls failing (minutes) ≥ 60**: tell me when a
-device's CPU and memory have not been collected for an hour. These fields are
-separate from response time, and that is their point. A FortiGate that answers
-ping or SNMP while its REST pull is refused reads `monitorStatus = up`, so the
-down-detection automation never sees it. This one does.
+The count is in polls, not minutes, so a threshold means the same thing after
+you change the stream's poll interval. **3 failed polls** is three polls
+whether the interval is 1 minute or 10.
+
+These fields are separate from response time, and that is their point. A
+FortiGate that answers ping or SNMP while its REST pull is refused reads
+`monitorStatus = up`, so the down-detection automation never sees it. These do.
+To cover every stream with one automation, join the four conditions with
+**Any of** (OR), each `≥ 3`.
+
+- **Hardware sensors** are collected in the same pass as CPU & memory, on its
+  interval. A device that answers with no sensors at all is not failing.
+- **Storage** is counted only where Polaris runs a storage poll of its own: SNMP,
+  SSH and WinRM. REST (FortiOS) has no storage to read. vCenter storage arrives
+  with the interface poll and is covered by the Interfaces field.
 
 - **No double alert for an outage.** If the device goes **down**, an open alert
   on either field is handed to the asset-down alert, like response time and
@@ -449,16 +461,21 @@ down-detection automation never sees it. This one does.
   loss alerts](#a-device-that-goes-down-hands-off-its-response-time-and-loss-alerts)). Adding
   `monitorStatus == up` to the same automation is still allowed if you want it
   written down.
-- **The reading stops advancing when polling stops.** It measures to the latest
-  poll, not to the current time, so a device whose heavy streams are paused
-  (missed probes, a down parent) does not climb toward the threshold.
+- **The count stops when polling stops.** It counts polls, so a device whose heavy
+  streams are paused (missed probes, a down parent) does not climb toward the
+  threshold.
 - **No reading for a stream that is never polled** — no collector for its
   method, or the stream switched off — so a fleet-wide condition does not fire
-  on devices that have no CPU or interface stream at all.
-- **A `Sustained for (polls)` hold counts that stream's polls** (its own
-  cadence), not the 60-second probe.
+  on devices that do not have that stream at all.
+- You do not need a `Sustained for (polls)` hold: the value is already a count
+  of polls in a row.
 - The alert email for the CPU & memory field draws the CPU chart, where the
   samples stop.
+- **Automations saved on the old minutes fields** (`telemetryFailingMinutes`,
+  `systemInfoFailingMinutes`) were converted when Polaris was updated, at the
+  default interval: CPU & memory minutes became the same number of polls
+  (1 minute each), interface minutes were divided by 10 (10 minutes each),
+  rounded up. Check those automations if you had changed the interval.
 
 ### `ifIpAddress` — a gate, not an alarm
 

@@ -131,7 +131,7 @@ describe("triggerHandsOffWhenDeviceDown", () => {
 
   it("hands off the stream-failing fields, keeps every other state field", () => {
     const st = (field: string) => ({ type: "asset_state", field, operator: "==", value: "down" }) as any;
-    for (const f of ["telemetryFailingMinutes", "systemInfoFailingMinutes"]) {
+    for (const f of ["telemetryFailedPolls", "systemInfoFailedPolls", "sensorFailedPolls", "storageFailedPolls"]) {
       expect(triggerHandsOffWhenDeviceDown(st(f)), f).toBe(true);
     }
     for (const f of [

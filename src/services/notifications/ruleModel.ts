@@ -253,12 +253,16 @@ export interface ScopeAssetRow extends ScopeAsset {
   // Poll anchors for the current-state readings (see SCOPE_SELECT).
   lastMonitorAt?: Date | null;
   lastSystemInfoAt?: Date | null;
-  // The two stream-failing fields (business rule 118): each stream's last
-  // attempt (the reading anchor) and the start of its open failure run.
+  // The four stream-failing fields (business rule 118(b)): each stream's last
+  // attempt (the reading anchor) and its count of failed polls in a row.
   lastTelemetryAttemptAt?: Date | null;
-  telemetryFailingSince?: Date | null;
+  telemetryFailedPolls?: number;
   lastSystemInfoAttemptAt?: Date | null;
-  systemInfoFailingSince?: Date | null;
+  systemInfoFailedPolls?: number;
+  lastSensorAttemptAt?: Date | null;
+  sensorFailedPolls?: number;
+  lastStorageAttemptAt?: Date | null;
+  storageFailedPolls?: number;
   // Read ONLY by the builder's device-list preview (optional so the pseudo-host
   // row can omit it). The engine never filters on it — see SCOPE_SELECT.
   monitored?: boolean;

@@ -114,3 +114,54 @@ clearing it would need the engine to resolve every asset's polling method per ti
 **What it does.** Two columns, `lastLldpAttemptAt` and `lastStorageAttemptAt` (migration `20261113120000_lldp_storage_attempt_stamps`), stamped by each runner before it dials, so every failure path waits a cadence. The last-data stamps are unchanged, because the System tab's "updated X ago" reads them and must not call a failing stream fresh. The due check reads the later of the two, and queues LLDP only for snmp and rest_api — the methods `runLldpFor` collects; ssh, winrm and icmp delivered no LLDP and returned at once.
 
 Pinned by the existing runner tests and the due-check path in `monitoringService`.
+
+### Rule 118(b) — failing is counted in polls, and sensors and storage are counted too
+
+**How it was found.** 2026-11-30. The operator asked for an automation for "REST API polling
+for CPU & memory, hardware sensors, interfaces or storage stops responding — like up/down,
+but while response time (on SNMP, say) keeps working". Rule 118 answered half of it: CPU &
+memory and interfaces had a failing reading; hardware sensors and storage had nothing an
+automation could read. A sensor pull rides the telemetry pass but recorded nothing on
+failure; storage stamped only its attempt. And the operator's second request reshaped the
+reading itself: *"I don't think we need the minutes, just sustained for number of polls —
+that way if the poll interval is changed, the number of polls before failing stays the
+same."*
+
+**The decision.** One counter column per stream — `<stream>FailedPolls`, +1 on every failed
+attempt, 0 on every success — and one asset-state field per stream reading it directly.
+The minutes fields are gone, not kept beside the counts: two vocabularies for one question
+was the thing to avoid. Their saved conditions were rewritten in the migration at the
+stream's DEFAULT cadence (CPU & memory 60 s, system info 600 s), rounded up, with 0 kept 0
+so `> 0` ("failing at all") keeps its meaning. A run already open at migration time counts
+as one failed poll — the number of attempts it held was never recorded, and one cannot fire
+early.
+
+**Why a counter column rather than a boolean field plus a `Sustained for (polls)` hold.** The
+hold machinery (`advanceRun`) counts readings the ENGINE observed, so it starts from zero
+whenever the rule is created, edited or its state row is pruned, and an engine restart or a
+missed tick between two attempts makes it lag. The counter is a fact about the device,
+written where the poll happened, and it reads the same on the System tab, in the builder's
+preview and in the alert.
+
+**Why sensors share the telemetry update.** Sensors are collected in the CPU / memory pass on
+its 60-second default cadence. A write of their own would be ~33 extra Asset updates a
+second at 2000 assets; `recordTelemetryPass` spreads the sensor stamps into the telemetry
+success update instead, and writes them alone only when telemetry failed (already a second
+statement, on the failure path) or is not collected on the transport. An empty sensor list
+is a success: a device that publishes no sensors is not failing. Sensors keep no
+`FailingSince` / success stamp of their own — the counter carries the run, and the System
+tab's sensor freshness still comes from the newest sample row.
+
+**Storage over REST.** The dedicated storage pass runs only for snmp / ssh / winrm; FortiOS
+REST has no mountable storage, so a REST-polled storage stream has no attempts and no
+reading. vCenter storage rides the system-info pass and is covered by
+`systemInfoFailedPolls`.
+
+**Rejected.**
+- **Keep the minutes fields and add polls beside them.** Two fields asking the same
+  question, and the operator's stated reason (a cadence change silently moves a minutes
+  threshold) applies to every rule still on minutes.
+- **Leave saved minutes conditions alone.** The engine reads stored triggers as stored; a
+  field with no reading arm validates nowhere and silently never fires (rule 177's failure
+  shape).
+- **A per-stream dimension on one field.** Rejected in 118 for the same reason.

@@ -861,8 +861,8 @@ poll and the error the device returned. Once the data is older than three
 polling intervals, an amber banner above the chart or table says *Last
 successful update X ago* and adds that error; a stream that has never
 succeeded shows *No successful poll yet* with the error straight away. To be
-told about it, alert on *CPU & memory polls failing (minutes)* or *Interface
-polls failing (minutes)* ([Automation triggers](Automation-Triggers#telemetryfailingminutes--systeminfofailingminutes--a-stream-that-stopped-answering)).
+told about it, alert on the *failed polls in a row* fields for CPU & memory,
+interfaces, hardware sensors or storage ([Automation triggers](Automation-Triggers#telemetryfailedpolls--systeminfofailedpolls--sensorfailedpolls--storagefailedpolls--a-stream-that-stopped-answering)).
 
 **The Response time chart also draws packet loss.** A dashed line reads
 against a second axis on the right. It takes the same colours as the response
