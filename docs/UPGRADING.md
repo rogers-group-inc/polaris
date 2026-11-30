@@ -273,12 +273,12 @@ alone.
 
 1. **As the service account**, since that is the process that execs it:
    `sudo -u polaris java -version`.
-2. Integrations → **Polaris Agents** → **Code signing (internal CA)** → **Test**.
+2. Integrations → **Agents** → **Code signing (internal CA)** → **Test**.
    It checks Java, the jsign jar and the keystore password (no TSA call) and reports
    `Ready: openjdk version "25.0.x" … + /opt/polaris/tools/jsign.jar, keystore
    readable`. Read the version it prints rather than the word *Ready* — Ready is
    what it said on Java 17 too.
-3. Build the agents — Integrations → **Polaris Agents** tab → **Polaris Agent** card
+3. Build the agents — Integrations → **Agents** tab → **Polaris Agent** card
    → **Build agent binaries** — and confirm no `agent.build.sign_failed` Event and no
    signing warning in the sidebar. Signing is fail-open: a build that ships unsigned
    still reports success.

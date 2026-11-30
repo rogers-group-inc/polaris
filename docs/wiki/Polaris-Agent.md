@@ -4,7 +4,7 @@ A small Go binary installed on Windows, Linux and macOS hosts. It pushes
 monitoring samples back to Polaris over HTTPS and holds a long-lived outbound
 WebSocket for on-demand probes.
 
-Managed from the **Integrations → Polaris Agents** tab, and per-device from the
+Managed from the **Integrations → Agents** tab, and per-device from the
 asset slide-over.
 
 ---
@@ -153,7 +153,7 @@ token goes into it ([rule 117](Business-Rules#rule-117)).
 
 ## SSH Deployment
 
-**Integrations → Polaris Agents → SSH Deployment.** Polaris generates the
+**Integrations → Agents → SSH Deployment.** Polaris generates the
 ed25519 keypair used to install the agent over OpenSSH, owns the credential
 holding it, and emits the scripts that authorise the public half fleet-wide.
 
@@ -745,7 +745,7 @@ the detail.
 
 ## Building agent binaries in-app
 
-The **Polaris Agent** card on **Integrations → Polaris Agents** carries the build: cross-compile the agent
+The **Polaris Agent** card on **Integrations → Agents** carries the build: cross-compile the agent
 for the platform matrix from the Go toolchain on the Polaris host, with an
 optional **code-signing** step for Windows binaries against your internal CA.
 

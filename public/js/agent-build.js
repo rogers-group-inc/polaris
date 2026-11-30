@@ -4,7 +4,7 @@
 // inventory + Build button + progress strip + auto-build toggle + server-URL
 // stamp + installed-agents summary + bulk Upgrade-all into a container with
 // id="agent-build-body". The container is created and mounted by
-// integrations.js when the "Polaris Agents" sub-tab is activated.
+// integrations.js when the "Agents" sub-tab is activated.
 //
 // Three states for the card body:
 //   1. No manifest on disk           → "No binaries built yet" + Build button.
@@ -1119,7 +1119,7 @@
   // ─── Installed agents slide-in ────────────────────────────────────────────
   //
   // Fleet view of every host with the agent installed, opened from the
-  // "Installed agents" button on the Polaris Agents tab. One row per
+  // "Installed agents" button on the Agents tab. One row per
   // ManagedAgent (architecture, version, status, last-seen) with per-host
   // Reinstall / Upgrade / Remove actions. Modeled on the asset-details
   // slide-over (slideover-* classes + initSlideoverResize from app.js).
@@ -1457,7 +1457,7 @@
   }
 
   // Public surface — integrations.js calls initAgentBuildCard() when the
-  // Polaris Agents sub-tab is activated. The card body lives at
+  // Agents sub-tab is activated. The card body lives at
   // #agent-build-body which the tab markup creates.
   window.PolarisAgentBuild = {
     init: initAgentBuildCard,

@@ -1,7 +1,7 @@
 // ─── SSH deployment card (Windows + Linux) ─────────────────────────────────
 //
 // Standalone module loaded by integrations.html, rendering into
-// #agent-ssh-onboarding-body on the "Polaris Agents" sub-tab. Mounted lazily
+// #agent-ssh-onboarding-body on the "Agents" sub-tab. Mounted lazily
 // by integrations.js alongside the discovery-rules and agent-build cards.
 //
 // What the card does, in the operator's order of operations:

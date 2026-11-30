@@ -750,7 +750,7 @@ disk — neither of which this check relies on. When both are fine nothing is
 shown; when either is not, a **"Backups cannot run on this host"** banner
 above the backup history names the versions, the path and the fix.
 
-> The agent binary build lives on **Integrations → Polaris Agents**, and
+> The agent binary build lives on **Integrations → Agents**, and
 > certificate pin rotation on the **Web Server** tab's
 > [HTTPS Certificate](#https-certificate) card.
 

@@ -806,7 +806,7 @@ function renderSigningFailureAlert() {
     });
   }
 
-  // Click-through to the Polaris Agents card (Integrations → Polaris Agents),
+  // Click-through to the Polaris Agents card (Integrations → Agents),
   // where the Code signing pane names the specific problem.
   container.style.cursor = "pointer";
   container.onclick = function (e) {

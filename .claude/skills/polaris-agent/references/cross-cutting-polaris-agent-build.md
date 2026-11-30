@@ -30,7 +30,7 @@ build auto-prune + boot-time auto-build are layered on top.
   + live `upgrading` and `upgradeFailed` counts so the UI can poll for
   in-flight upgrade-all status), installed (full per-host list — one row
   per ManagedAgent joined with a thin Asset slice for the "Installed
-  agents" slide-in on the Polaris Agents tab; drives per-host
+  agents" slide-in on the Agents tab; drives per-host
   reinstall/upgrade/remove via the `/assets/:id/agent/*` routes),
   upgrade-all (delegates to `upgradeAllOutdated` in agentInstallService),
   auto-build-setting GET+PUT, auto-upgrade-setting GET+PUT.
@@ -84,7 +84,7 @@ build auto-prune + boot-time auto-build are layered on top.
   `"0.0.0-no-version-file"`.
 - `src/services/agentSigningService.ts` — internal-CA code signing of the
   two Windows binaries as a post-build step (opt-in via the
-  `agent.codeSigning` Setting; Integrations → Polaris Agents → Code
+  `agent.codeSigning` Setting; Integrations → Agents → Code
   signing). Owns the masked-secret config (keystorePassword follows the
   notificationChannelService MASK/merge discipline, and is registered in
   `utils/configSecretFields.ts` so it is SEALED at rest — renaming it
