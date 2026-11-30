@@ -103,10 +103,10 @@ validate a backup or restore change — use the podman stack for that
   `.claude/worktrees/<slug>` with a `WORKLOCK` file at its root (a `DEVLOCK` while a
   per-worktree podman dev stack is up); the end-of-work commit deletes the lock. Merging
   to `main` and pushing are separate, explicit steps — see the
-  `polaris-worktree-workflow` skill — unless you finish with `/polaris-deploy`, which chains
+  `polaris-worktree-workflow` skill — unless you finish with `/deploy`, which chains
   docs-sync, the deploy audit, the commit, the merge and the push.
 - **One logical change per commit.** Don't batch unrelated work.
-- **Before every commit, run the docs-sync review** (`/polaris-docs-sync`; `/polaris-deploy`
+- **Before every commit, run the docs-sync review** (`/polaris-docs-sync`; `/deploy`
   runs it for you): re-read the
   skill reference entries your change touched and update anything it moved, broke, or
   invalidated — in the same commit. The pre-commit hook + `npm run check:docs` enforce

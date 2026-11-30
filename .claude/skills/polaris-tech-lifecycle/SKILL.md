@@ -32,7 +32,7 @@ in-app Platform Lifecycle card reads it and never writes it; refreshing it is a 
 | the quarterly dependency pass — `npm outdated`, `npm audit` and its known false signals here, the `overrides` block, the Go modules, how Dependabot is grouped | [references/dependency-audit.md](references/dependency-audit.md) |
 | triaging a scanner finding — the four feeds (Dependabot, CodeQL, `npm audit`, Aikido), why none is a superset, and the two traps: `auto_dismissed` alerts, and a false positive that hides a true one | [references/dependency-audit.md](references/dependency-audit.md) |
 | the pin-consistency guard — every rule, the warn-only checks, how to add a family or a new deploy script | [references/pin-consistency-check.md](references/pin-consistency-check.md) |
-| the deploy surfaces a bump lands on, and the pre-push audit | `/polaris-deploy` → cross-cutting-deployment.md |
+| the deploy surfaces a bump lands on, and the pre-push audit | `/deploy` → cross-cutting-deployment.md |
 
 ## Runbooks (symptom → file)
 
@@ -109,7 +109,7 @@ in-app Platform Lifecycle card reads it and never writes it; refreshing it is a 
   a risk that accrues for months and clears only in a maintenance window — it is capped at
   warning on purpose, so the non-dismissible alert keeps meaning "act now".
 
-Related: `polaris-deploy` (the deploy surfaces a bump lands on, and the pre-push audit),
+Related: `deploy` (the deploy surfaces a bump lands on, and the pre-push audit),
 `polaris-agent` (the Go pin ↔ VERSION ↔ resource-file lockstep, and the jsign pin),
 `polaris-monitoring-discovery` (the chunk-bloat runbook, before any TimescaleDB move),
 `polaris-change-impact` (the Prisma client lifecycle, before a Prisma major),
