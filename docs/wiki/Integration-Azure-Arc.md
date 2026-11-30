@@ -191,6 +191,13 @@ Linux, or Windows Server** — Intune manages neither.
 > - a **200-target cap**;
 > - a machine whose OS cannot be determined is **skipped, never guessed**.
 
+The machine picker has an **Agent** column showing whether each machine already
+runs the [Polaris Agent](Polaris-Agent) — its install status and version, or
+*Not installed*. It is read from the asset discovery linked to that Arc machine,
+so a machine Polaris has not discovered yet reads *Not installed*. The header
+tick box skips machines whose agent is already **active**; you can still tick
+one of those by hand to re-run onboarding on it.
+
 Its grant is an **Azure RBAC role assignment** carrying
 `Microsoft.HybridCompute/machines/runCommands/write`, assigned at a subscription
 or resource-group scope — **not** a Graph API permission like the Intune side.
