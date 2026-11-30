@@ -1461,5 +1461,8 @@
   // #agent-build-body which the tab markup creates.
   window.PolarisAgentBuild = {
     init: initAgentBuildCard,
+    // Shared with the Arc machine picker (agent-ssh-onboarding.js) so an
+    // agent status reads the same colour there as in this card.
+    statusBadge: _agentStatusBadge,
   };
 })();
