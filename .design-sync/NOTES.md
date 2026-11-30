@@ -45,7 +45,7 @@ Re-sync after a commit that changes any of:
 | `src/utils/alertEmailTemplate.ts`, `src/services/alertBrandService.ts` | Polaris UI (the email page) |
 | `.design-sync/**` | both |
 
-`/polaris-deploy` runs the sync after its push when one of these moved; a commit made
+`/deploy` runs the sync after its push when one of these moved; a commit made
 outside it syncs by hand with the procedure below.
 
 ## The publish procedure

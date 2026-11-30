@@ -49,7 +49,7 @@ const rel = (abs) => relative(ROOT, abs).split(sep).join("/");
 const SKILLS_DIR = ".claude/skills";
 const SKILLS = [
   "polaris-domain-model", "polaris-business-rules", "polaris-api-rbac", "polaris-change-impact",
-  "polaris-ui-canon", "polaris-monitoring-discovery", "polaris-deploy", "polaris-agent",
+  "polaris-ui-canon", "polaris-monitoring-discovery", "deploy", "polaris-agent",
   "polaris-docs-sync", "polaris-worktree-workflow", "polaris-tech-lifecycle", "design-sync",
 ];
 const KNOWN_FRONTMATTER_KEYS = new Set(["name", "description", "user-invocable", "disable-model-invocation", "allowed-tools", "argument-hint"]);
@@ -200,7 +200,7 @@ for (const d of DOCS) {
 const TOUCHES_DOCS = DOCS.filter((d) =>
   d.startsWith(`${SKILLS_DIR}/polaris-change-impact/references/`) ||
   /\/polaris-agent\/references\/cross-cutting-polaris-agent(-build)?\.md$/.test(d) ||
-  d === `${SKILLS_DIR}/polaris-deploy/references/cross-cutting-deployment.md`);
+  d === `${SKILLS_DIR}/deploy/references/cross-cutting-deployment.md`);
 const TOUCHES_TEXT = TOUCHES_DOCS.map((d) => docText[d]).join("\n");
 const TOUCHES_EXEMPT = new Set([
   // (none today — every service carries an entry)

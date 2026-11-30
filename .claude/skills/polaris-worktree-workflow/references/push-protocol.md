@@ -1,13 +1,13 @@
 # Push protocol
 
-Triggered by the user saying "push", or as the last stage of `/polaris-deploy`. Those two are
+Triggered by the user saying "push", or as the last stage of `/deploy`. Those two are
 the go-ahead; nothing else is.
 
 ## 1. Pre-push audit
 
-Run the deployment-surface audit in `/polaris-deploy` (README, `docs/INSTALL.md`, `deploy/`
+Run the deployment-surface audit in `/deploy` (README, `docs/INSTALL.md`, `deploy/`
 scripts, Dockerfile / compose, Grafana JSON if a metric moved). Stage any fixes as their own
-commit on `main` before pushing. Inside `/polaris-deploy` the audit already ran in the worktree
+commit on `main` before pushing. Inside `/deploy` the audit already ran in the worktree
 (its step 2) — skip to the push. If `main` is behind `origin/main`, stop and report — the user
 decides whether to merge or rebase.
 
@@ -23,7 +23,7 @@ Report the pushed range (`old..new`).
 
 Candidates: every worktree merged in this session, plus any other `worktree-*` branch already
 fully merged into `main` (`git branch --merged main | grep '^  worktree-'`). **Inside
-`/polaris-deploy` the only candidate is the invoking chat's own worktree** — other merged
+`/deploy` the only candidate is the invoking chat's own worktree** — other merged
 branches are left for a bare "push". For each:
 
 1. **Refuse** unless `node .claude/skills/polaris-worktree-workflow/scripts/worktree-keep.mjs

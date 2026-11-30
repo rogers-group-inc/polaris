@@ -1,10 +1,10 @@
 # Merge protocol
 
 Triggered by the user saying "merge" (in any chat, about any worktree), or as stage 5 of
-`/polaris-deploy`. Merging on its own never pushes; inside `/polaris-deploy` it continues into
+`/deploy`. Merging on its own never pushes; inside `/deploy` it continues into
 `push-protocol.md`.
 
-**Inside `/polaris-deploy`, skip §§ 1–3**: no inventory and no menu. That pipeline merges the
+**Inside `/deploy`, skip §§ 1–3**: no inventory and no menu. That pipeline merges the
 invoking chat's own worktree and nothing else (`git merge --no-ff worktree-<slug>`), after
 checking `origin/main..main` is empty; § 4's review already ran in the worktree, and § 5 still
 applies. The menu below is only for a bare "merge".
@@ -132,7 +132,7 @@ verbatim), pass `npm run check:docs`, and merge separately.
 
 After the last merge and the skill review: `npm run check:docs`, `npm run typecheck`, and the unit suite
 (`npx vitest run tests/unit --no-file-parallelism`) on `main`. Report the results. Do not push
-unless this merge is stage 5 of `/polaris-deploy`, which continues into `push-protocol.md`;
+unless this merge is stage 5 of `/deploy`, which continues into `push-protocol.md`;
 otherwise the user says "push" separately.
 
 **A clean merge is not a working browser.** `public/` has no build step and no typecheck, and the

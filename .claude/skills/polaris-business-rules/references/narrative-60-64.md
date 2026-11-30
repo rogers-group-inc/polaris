@@ -287,7 +287,7 @@ copied to the standby — and then both nodes would present the same identity, a
 stop being able to tell them apart at all. The failure would never be visible: a guard that
 correctly never fires and a guard that *cannot* fire produce byte-identical behaviour right up
 until the day two instances really do run at once. Hence the exclude entry, the lockstep row in
-`polaris-deploy` → high-availability.md, and the general form of the rule — anything that
+`deploy` → high-availability.md, and the general form of the rule — anything that
 identifies a node belongs on that deny-list the moment it is created.
 
 <a id="rule-63"></a>

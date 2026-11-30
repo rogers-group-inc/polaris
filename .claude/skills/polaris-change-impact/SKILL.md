@@ -64,7 +64,7 @@ do this — which one is the reference?"). The UI counterpart is `polaris-ui-can
 | [sso-login-and-group-mapping](references/cross-cutting/sso-login-and-group-mapping.md) | OIDC / LDAP / SAML / App Proxy login, group → role |
 | [alert-acknowledgement](references/cross-cutting/alert-acknowledgement.md) | acknowledge from email / push / in-app (rule 25) |
 | [automation-action-types](references/cross-cutting/automation-action-types.md) | the four action types and the eight action locations |
-| polaris-agent, polaris-agent-build, deployment | moved: `polaris-agent/references/cross-cutting-polaris-agent*.md`, `polaris-deploy/references/cross-cutting-deployment.md` |
+| polaris-agent, polaris-agent-build, deployment | moved: `polaris-agent/references/cross-cutting-polaris-agent*.md`, `.claude/skills/deploy/references/cross-cutting-deployment.md` |
 
 ## Per-service entries (grouped, under `references/services/`)
 
