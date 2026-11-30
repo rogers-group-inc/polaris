@@ -91,7 +91,7 @@ Postgres server logs per platform:
 
 ## Related
 
-- `polaris-deploy` → `env-vars.md` (`POLARIS_SNMP_GATE_WAIT_TIMEOUT_MS`, `POLARIS_MONITOR_HEAVY_WORKERS`, `POLARIS_HEAVY_CONCURRENCY`).
+- `deploy` → `env-vars.md` (`POLARIS_SNMP_GATE_WAIT_TIMEOUT_MS`, `POLARIS_MONITOR_HEAVY_WORKERS`, `POLARIS_HEAVY_CONCURRENCY`).
 - `observability.md` (per-process `/metrics`, monitor pass / heavy work duration metrics) and `polaris-business-rules` rule 10 (decommissioned/disabled not monitored).
 - `polaris-change-impact` → `services/monitoring-collection.md` (`monitoringService.ts` entry).
 - Code: `src/services/monitoring/snmpCore.ts` (`withSnmpGate()`, `snmpGateWaitTimeoutMs()`, `processNextSnmpSlot()`; moved out of monitoringService.ts by CQ-B061), `src/jobs/monitorAssets.ts` (light/heavy two-loop architecture).

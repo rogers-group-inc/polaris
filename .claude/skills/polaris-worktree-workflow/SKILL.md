@@ -14,7 +14,7 @@ description: "Polaris session workflow: start every task in its own git worktree
 2. **Finishing = delete `WORKLOCK`, then commit everything in the worktree.** That
    end-of-work commit does not wait for approval (run `/polaris-docs-sync` first). Merging to
    main and pushing happen only when the user says "merge" / "push" — or invokes
-   `/polaris-deploy`, which is docs-sync → deploy audit → commit → merge → push as one pipeline
+   `/deploy`, which is docs-sync → deploy audit → commit → merge → push as one pipeline
    and is itself the go-ahead for the last two. It merges and cleans up only the chat's own
    worktree — never a menu of the others.
 3. **A dev environment = `DEVLOCK` at the worktree root + one podman stack per worktree.**
@@ -37,7 +37,7 @@ description: "Polaris session workflow: start every task in its own git worktree
 | the push and clean-up steps | [references/push-protocol.md](references/push-protocol.md) |
 | creating a worktree in one call (worktree + branch + WORKLOCK + Prisma client [+ .env, npm ci]) | [scripts/worktree-start.mjs](scripts/worktree-start.mjs) |
 | the enforcement hook and how it is registered | [scripts/require-worklock.mjs](scripts/require-worklock.mjs) |
-| may this worktree be removed? (lock / `PARENT` / a chat filed under its folder → keep) — merge, push and `/polaris-deploy` ask it | [scripts/worktree-keep.mjs](scripts/worktree-keep.mjs) |
+| may this worktree be removed? (lock / `PARENT` / a chat filed under its folder → keep) — merge, push and `/deploy` ask it | [scripts/worktree-keep.mjs](scripts/worktree-keep.mjs) |
 | the Bash hook that refuses heredoc programs / risky file writes / repo appends (→ Shell notes) | [scripts/refuse-risky-heredoc.mjs](scripts/refuse-risky-heredoc.mjs) |
 
 ## Start of a task (short form)
@@ -64,12 +64,12 @@ long-running chat in that folder, so Claude Code files the chat there. Each batc
 `main`; it merges straight to `main` and is removed like any other worktree. Each `--under`
 first fast-forwards the parent to `main`, so a chat opened there reads current CLAUDE.md and
 skills (the parent never has commits of its own; edit only in batches). The parent is
-never offered by the merge menu nor removed by a push or `/polaris-deploy` — `worktree-keep.mjs`
+never offered by the merge menu nor removed by a push or `/deploy` — `worktree-keep.mjs`
 says `keep` for it — until the user retires it by deleting `PARENT`. The plan and its progress
 live in a committed doc on `main` (the code-quality review's is `docs/CODE-QUALITY-LEDGER.md`),
 not on the parent's branch, which stays empty. **Why:** Claude Code lists a chat under the
 folder it is filed in; the code-quality review's chat was filed under its first batch worktree
-(`cq-guards`, by the retired EnterWorktree tool), and its own `/polaris-deploy` removed that
+(`cq-guards`, by the retired EnterWorktree tool), and its own `/deploy` removed that
 worktree on 2026-11-05, so the chat vanished from VS Code. A chat launched from the main
 checkout and moving between worktrees with `cd` stays filed under the main checkout, which is
 never removed — the parent is for a chat you want opened beside its project.
@@ -109,7 +109,7 @@ TOOL's — a quoted `<<'EOF'` loses backslashes too — so no quoting gets past 
 
 ## End of a task (short form)
 
-One-command form: `/polaris-deploy` does everything below and carries on through merge and
+One-command form: `/deploy` does everything below and carries on through merge and
 push. The steps stay here for a commit made outside that pipeline.
 
 ```
@@ -144,11 +144,11 @@ Report the branch name and say the worktree is ready to merge. Do not merge or p
 
 ## "push" (short form; full steps in push-protocol.md)
 
-1. Run `/polaris-deploy`'s deployment-surface audit; stage fixes as their own commit (skipped
-   when this push is the last stage of `/polaris-deploy` — its audit already ran in the worktree).
+1. Run `/deploy`'s deployment-surface audit; stage fixes as their own commit (skipped
+   when this push is the last stage of `/deploy` — its audit already ran in the worktree).
 2. `git push origin main`.
 3. For each worktree merged in this session (plus any `worktree-*` branch already fully merged,
-   `git branch --merged main` — but under `/polaris-deploy` only the chat's own): refuse unless
+   `git branch --merged main` — but under `/deploy` only the chat's own): refuse unless
    `scripts/worktree-keep.mjs <path>` prints `remove` (a lock, a `PARENT`, or a chat filed
    under the folder all mean keep); check for directory junctions;
    `podman compose -p polaris-<slug> down -v` if a stack lingers; `git worktree unlock <path>`

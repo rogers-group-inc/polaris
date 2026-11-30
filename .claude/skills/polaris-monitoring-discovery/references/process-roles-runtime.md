@@ -1,6 +1,6 @@
 # Process roles — runtime behavior
 
-Verbatim from ARCHITECTURE.md → Multi-process architecture (the deployment half is in `polaris-deploy/references/multi-process-deployment.md`).
+Verbatim from ARCHITECTURE.md → Multi-process architecture (the deployment half is in `.claude/skills/deploy/references/multi-process-deployment.md`).
 
 Polaris can run as one process (default) or split across specialized processes
 that coordinate through the shared PostgreSQL + pg-boss queue (the SolarWinds

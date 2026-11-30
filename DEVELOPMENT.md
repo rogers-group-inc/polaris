@@ -120,8 +120,8 @@ Everything else (`POLARIS_PUBLIC_URL`, `POLARIS_PROXY_CERT_PATH`,
 `HEALTH_TOKEN`, `METRICS_TOKEN`, pool/worker sizing, …) is unset in dev; the
 nginx-related fail-fast checks only apply to production deployments. The full
 variable catalog with per-variable commentary lives in
-[.env.example](.env.example) and in the `polaris-deploy` skill
-([.claude/skills/polaris-deploy/references/env-vars.md](.claude/skills/polaris-deploy/references/env-vars.md)).
+[.env.example](.env.example) and in the `deploy` skill
+([.claude/skills/deploy/references/env-vars.md](.claude/skills/deploy/references/env-vars.md)).
 
 ---
 
@@ -414,4 +414,4 @@ that path — the suite logs which branch it took.
   `podman compose -f compose.dev.yml down -v` — then also delete
   `.setup-complete` and `.env` from the project root if you want the setup
   wizard to run again (see "First-run setup lock" in
-  [.claude/skills/polaris-deploy/references/deployment-updates.md](.claude/skills/polaris-deploy/references/deployment-updates.md)).
+  [.claude/skills/deploy/references/deployment-updates.md](.claude/skills/deploy/references/deployment-updates.md)).

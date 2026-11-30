@@ -41,5 +41,5 @@ was retired with it; Linux runs `unprivileged` or `ptrace` (that unit plus `CAP_
 - Agent-bearer routes are rate-limited (1200 / 5 min per IP) and gated by `requireAgentBearer`; the WS upgrade is attached at the HTTP-server level in `src/app.ts`, not via the REST router.
 
 Related: `polaris-monitoring-discovery` (the `agent` polling method inside the resolver),
-`polaris-deploy` (the cert the pins are computed from lives at `POLARIS_PROXY_CERT_PATH`),
+`deploy` (the cert the pins are computed from lives at `POLARIS_PROXY_CERT_PATH`),
 `polaris-business-rules` rules 21 (SSH host keys) and 43.
