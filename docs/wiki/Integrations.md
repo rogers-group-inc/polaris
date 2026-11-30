@@ -39,7 +39,7 @@ Plus two integrations that discover nothing:
   Enterprise portal, read only: satellite imagery and the feature layers drawn
   on the Device Map ([ArcGIS](Integration-ArcGIS)).
 
-The page has a second tab, **Polaris Agents** — the
+The page has a second tab, **Agents** — the
 [Polaris Agent](Polaris-Agent) build, SSH deployment, and service/process
 discovery rules — which is not an integration row.
 
