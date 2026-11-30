@@ -443,6 +443,12 @@ The count is in polls, not minutes, so a threshold means the same thing after
 you change the stream's poll interval. **3 failed polls** is three polls
 whether the interval is 1 minute or 10.
 
+**The number is the Sustained for (polls) box.** A failed-polls condition has
+no comparison or value box of its own: pick the field, then type how many polls
+in a row must fail in **Sustained for (polls)** below the conditions. The editor
+reads it back as *CPU & memory polls fail 5 times in a row*. With several
+failed-polls conditions in one automation, they all use that one count.
+
 These fields are separate from response time, and that is their point. A
 FortiGate that answers ping or SNMP while its REST pull is refused reads
 `monitorStatus = up`, so the down-detection automation never sees it. These do.
@@ -467,15 +473,18 @@ To cover every stream with one automation, join the four conditions with
 - **No reading for a stream that is never polled** — no collector for its
   method, or the stream switched off — so a fleet-wide condition does not fire
   on devices that do not have that stream at all.
-- You do not need a `Sustained for (polls)` hold: the value is already a count
-  of polls in a row.
-- The alert email for the CPU & memory field draws the CPU chart, where the
-  samples stop.
+- **The alert email shows response time** (proof the device still answers)
+  **and the chart of the stream that stopped**, where its samples end: CPU and
+  memory for CPU & memory; the hottest temperature sensor for hardware sensors;
+  the fullest storage mount; the busiest port's traffic for interfaces (pinned
+  mounts and ports first). Other charts are left out.
 - **Automations saved on the old minutes fields** (`telemetryFailingMinutes`,
   `systemInfoFailingMinutes`) were converted when Polaris was updated, at the
   default interval: CPU & memory minutes became the same number of polls
   (1 minute each), interface minutes were divided by 10 (10 minutes each),
-  rounded up. Check those automations if you had changed the interval.
+  rounded up. If such an automation also had a **Sustained for (polls)** value,
+  that value became its count. Check those automations if you had changed the
+  interval.
 
 ### `ifIpAddress` — a gate, not an alarm
 

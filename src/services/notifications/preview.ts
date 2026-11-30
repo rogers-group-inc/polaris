@@ -518,7 +518,11 @@ export function applicableTemplateTokens(trigger: Trigger | null | undefined): s
   // trigger has one that names a real sensor.
   const charts: Set<ChartToken> = !t || isHost
     ? new Set()
-    : chartTokensForAlert(CHART_TOKENS, metricKey, { port: true, sensor: chartTokenForMetric(metricKey) === "chart.sensor", mount: true });
+    : chartTokensForAlert(CHART_TOKENS, metricKey, {
+        port: true, sensor: chartTokenForMetric(metricKey) === "chart.sensor", mount: true,
+        // A failed-interface-polls alert (rule 118(b)) draws its busiest port's traffic.
+        ratePort: metricKey === "systemInfoFailedPolls",
+      });
   if (charts.size && !isComposite && chartTokenForMetric(metricKey)) charts.add("chart.trigger");
   const has: Record<TemplateVariableScope, boolean> = {
     device: !!t && !isHost,

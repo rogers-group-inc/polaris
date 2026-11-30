@@ -114,6 +114,30 @@ function makeAutomationSentences(s) {
   function leafDeclaresDownCount(leaf) {
     return isDownDetectionLeaf(leaf) && leaf.missedPolls != null;
   }
+  // ── Failed polls in a row (business rule 118(b)) ────────────────────────
+  // The same one-knob shape as down detection: a `holdCounted` field's row has
+  // no operator or value, the "Sustained for (polls)" box is the count, and it
+  // is stored on the condition itself as `>= N` with no hold stacked on top —
+  // the device's own counter IS the run, so a second count would wait twice.
+  function isFailedPollsLeaf(leaf) {
+    var m = leaf && leaf.type === "asset_state" && s.fieldMeta && s.fieldMeta[leaf.field];
+    return !!(m && m.holdCounted);
+  }
+  function failedPollsOf(leaf) {
+    var n = Number(leaf && leaf.value);
+    return n > 0 ? Math.round(n) : 1;
+  }
+  /** The count a trigger states through its failed-polls conditions (the
+   *  largest, should several disagree), or null when it has none. */
+  function triggerFailedPolls(tr) {
+    var best = null;
+    (function walk(n) {
+      if (!n) return;
+      if (Array.isArray(n.children)) { n.children.forEach(walk); return; }
+      if (isFailedPollsLeaf(n)) best = Math.max(best || 0, failedPollsOf(n));
+    })(tr);
+    return best;
+  }
   // ── Dependency-down alerting (business rule 78) ─────────────────────────
   // A down automation may opt to still alert about a device that is
   // dependency-suppressed (Dep. Down), naming the upstream device. The key
@@ -329,6 +353,13 @@ function makeAutomationSentences(s) {
       if (leaf.field === "monitorStatus" && leaf.operator === "==" && String(leaf.value).toLowerCase() === "passive") {
         return "no down-detection automation covers the device";
       }
+      if (isFailedPollsLeaf(leaf)) {
+        var fpMeta = s.fieldMeta[leaf.field];
+        var fpN = failedPollsOf(leaf);
+        // An inverted leaf (the auto reset) reads as the stream answering again.
+        if (leaf.operator === "<" || leaf.operator === "<=") return (fpMeta.subject || fieldLabel(leaf.field)) + " polls succeed again";
+        return (fpMeta.subject || fieldLabel(leaf.field)) + " polls fail " + (fpN === 1 ? "once" : fpN + " times in a row");
+      }
       var sVal = leaf.value == null || leaf.value === "" ? "…"
         : (leaf.field === "monitorStatus" ? monStatusWord(leaf.value) : String(leaf.value));
       var sOut = fieldLabel(leaf.field) + " " + (CMP_PHRASE[leaf.operator] || leaf.operator) + " " + sVal;
@@ -462,7 +493,11 @@ function makeAutomationSentences(s) {
     } else if (tr.type === "asset_state") {
       var trVal = tr.value == null || tr.value === "" ? "…"
         : (tr.field === "monitorStatus" ? monStatusWord(tr.value) : String(tr.value));
-      out = "When <strong>" + escapeHtml(fieldLabel(tr.field)) + " " + escapeHtml(CMP_PHRASE[tr.operator] || tr.operator) + " " + escapeHtml(trVal) + "</strong>";
+      // A failed-polls condition (rule 118(b)) reads as the stream failing, the
+      // count stated once — no comparison, and no hold (the count IS the hold).
+      out = isFailedPollsLeaf(tr)
+        ? "When <strong>" + escapeHtml(tgLeafPhrase(tr)) + "</strong>"
+        : "When <strong>" + escapeHtml(fieldLabel(tr.field)) + " " + escapeHtml(CMP_PHRASE[tr.operator] || tr.operator) + " " + escapeHtml(trVal) + "</strong>";
       // Same dimension clauses a metric trigger renders — a state trigger can
       // filter by interface / tunnel / hostname and the sentence must say so.
       var sdf = tr.dimensionFilter || {};
@@ -838,6 +873,7 @@ function makeAutomationSentences(s) {
     monStatusWord: monStatusWord,
     fieldLabel: fieldLabel, changeLabel: changeLabel, humanDuration: humanDuration,
     isDownDetectionLeaf: isDownDetectionLeaf, isDownDetectionTrigger: isDownDetectionTrigger,
+    isFailedPollsLeaf: isFailedPollsLeaf, triggerFailedPolls: triggerFailedPolls,
     missedPollsOf: missedPollsOf, downDetectionMeta: downDetectionMeta,
     leafDeclaresDownCount: leafDeclaresDownCount,
     dependencyDownMeta: dependencyDownMeta, leafAlertsWhenDependencyDown: leafAlertsWhenDependencyDown,

@@ -204,13 +204,19 @@ export function chartTokenForMetric(metric: string | null | undefined): ChartTok
     case "monitorStatus":
     case "consecutiveFailures":
       return "chart.responseTime";
-    // Business rule 118(b), by the same reasoning: a CPU / memory pull that has
-    // been failing is explained by the CPU chart going quiet where the samples
-    // stop. The interface, sensor and storage twins keep the default — each of
-    // those charts is per port / sensor / mount, and which one matters is not
-    // the alert's to guess.
+    // Business rule 118(b), by the same reasoning: a stream whose polls have
+    // been failing is explained by ITS OWN chart going quiet where the samples
+    // stop — CPU for CPU & memory, and for the other three the chart of the
+    // representative sensor / mount / port buildAlertCharts picks
+    // (representativeStreamDimension), since the alert itself names none.
     case "telemetryFailedPolls":
       return "chart.cpu";
+    case "sensorFailedPolls":
+      return "chart.sensor";
+    case "storageFailedPolls":
+      return "chart.storage";
+    case "systemInfoFailedPolls":
+      return "chart.interfaceIn";
     case "sdwanLatencyMs":
       return "chart.sdwanLatency";
     case "sdwanJitterMs":
@@ -445,6 +451,25 @@ const DEVICE_CHART_TOKENS: readonly ChartToken[] = ["chart.cpu", "chart.memory",
 const INTERFACE_PORT_CHART_TOKENS: readonly ChartToken[] = ["chart.interface", "chart.interfaceIn", "chart.interfaceOut"];
 
 /**
+ * Business rule 118(b) — what a "failed polls in a row" alert draws: the chart
+ * of the stream that stopped answering, beside response time, which is the
+ * proof the device itself still answers (the point of these alerts — SNMP or
+ * ping up, the REST pull refused). Nothing else: packet loss repeats response
+ * time, and the other streams' charts are not what failed.
+ */
+const STREAM_FAILED_POLLS_CHARTS: Readonly<Record<string, readonly ChartToken[]>> = {
+  telemetryFailedPolls: ["chart.cpu", "chart.memory"],
+  sensorFailedPolls: ["chart.sensor"],
+  storageFailedPolls: ["chart.storage"],
+  systemInfoFailedPolls: ["chart.interfaceIn", "chart.interfaceOut"],
+};
+
+/** A rule-118(b) stream-failing alert (one of the four `*FailedPolls` fields). */
+function isStreamFailedPollsAlert(metric: string | null | undefined): boolean {
+  return !!metric && Object.prototype.hasOwnProperty.call(STREAM_FAILED_POLLS_CHARTS, metric);
+}
+
+/**
  * Which of `tokens` an alert on `metric` can draw — the scope swaps
  * buildAlertCharts applies before it reads any samples, as a pure function so
  * the automation wizard's variable list can say which charts a trigger will
@@ -461,6 +486,19 @@ export function chartTokensForAlert(
   const wanted = new Set(tokens);
   const primary = chartTokenForMetric(metric);
   if (wanted.delete("chart.trigger") && primary) wanted.add(primary);
+  // A stream that stopped answering (rule 118(b)): its own chart + response
+  // time, and only what the body asked for. The sensor / mount / port chart
+  // needs the representative buildAlertCharts resolved; with none (nothing
+  // sampled in the last day) it renders away and response time stands alone.
+  const failedStream = metric ? STREAM_FAILED_POLLS_CHARTS[metric] : undefined;
+  if (failedStream) {
+    const allowed = new Set<ChartToken>(["chart.responseTime", ...failedStream]);
+    if (!has.sensor) allowed.delete("chart.sensor");
+    if (!has.mount) allowed.delete("chart.storage");
+    if (!has.ratePort) { allowed.delete("chart.interfaceIn"); allowed.delete("chart.interfaceOut"); }
+    for (const t of Array.from(wanted)) if (!allowed.has(t)) wanted.delete(t);
+    return wanted;
+  }
   // The port's own charts (rule 159a): its error rate and its traffic in and
   // out, only on an interface rate alert that names its port, where they
   // replace the device charts and the sensor chart (see INTERFACE_RATE_CHART).
@@ -2201,6 +2239,121 @@ export function sampleChartSeries(
  * `assetId` is null only for a TEST alert, which is attached to no asset; that
  * call must pass `sampleData` and gets generated series instead of a query.
  */
+/** The invented sensor / mount / port a wizard test of a failed-polls alert draws. */
+const SAMPLE_FAILED_STREAM_DIMENSION: Readonly<Record<string, string>> = {
+  sensorFailedPolls: "CPU temp",
+  storageFailedPolls: "/",
+  systemInfoFailedPolls: "port1",
+};
+
+const REPRESENTATIVE_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
+/** Newest row per key, from rows already ordered newest-first. */
+function newestPer<T>(rows: readonly T[], key: (r: T) => string): Map<string, T> {
+  const out = new Map<string, T>();
+  for (const r of rows) if (!out.has(key(r))) out.set(key(r), r);
+  return out;
+}
+
+/**
+ * Business rule 118(b) — which sensor, mount or port a stream-failing alert's
+ * chart draws, since the alert is about the whole stream and names none:
+ *  - sensors: the temperature sensor reading highest at its last sample (any
+ *    class when the device reports no temperatures);
+ *  - storage: the fullest mount by used %, pinned mounts first;
+ *  - interfaces: the busiest port by in + out rate across its last two
+ *    samples, pinned ports first.
+ * Read over the last day (indexed on assetId + timestamp), so a stream dark for
+ * longer than that falls back to the first pinned mount / port, or to nothing
+ * for sensors — the chart then renders away and response time stands alone.
+ */
+export async function representativeStreamDimension(assetId: string, metric: string): Promise<string | null> {
+  const since = new Date(Date.now() - REPRESENTATIVE_LOOKBACK_MS);
+  if (metric === "sensorFailedPolls") {
+    const rows = await prisma.assetHardwareSensorSample.findMany({
+      where: { assetId, timestamp: { gte: since } },
+      orderBy: { timestamp: "desc" },
+      take: 500,
+      select: { sensorName: true, sensorClass: true, value: true },
+    });
+    return pickRepresentativeSensor(rows);
+  }
+  const asset = await prisma.asset.findUnique({
+    where: { id: assetId },
+    select: { monitoredStorage: true, monitoredInterfaces: true },
+  });
+  if (metric === "storageFailedPolls") {
+    const pinned = asset?.monitoredStorage ?? [];
+    const rows = await prisma.assetStorageSample.findMany({
+      where: { assetId, timestamp: { gte: since } },
+      orderBy: { timestamp: "desc" },
+      take: 500,
+      select: { mountPath: true, usedBytes: true, totalBytes: true },
+    });
+    return pickRepresentativeMount(rows, pinned);
+  }
+  if (metric === "systemInfoFailedPolls") {
+    const pinned = asset?.monitoredInterfaces ?? [];
+    const rows = await prisma.assetInterfaceSample.findMany({
+      where: { assetId, timestamp: { gte: since }, ...(pinned.length ? { ifName: { in: pinned } } : {}) },
+      orderBy: { timestamp: "desc" },
+      take: 2000,
+      select: { ifName: true, timestamp: true, inOctets: true, outOctets: true },
+    });
+    return pickRepresentativePort(rows, pinned);
+  }
+  return null;
+}
+
+/** Pure half of representativeStreamDimension for sensors. */
+export function pickRepresentativeSensor(
+  rows: ReadonlyArray<{ sensorName: string; sensorClass: string; value: number | null }>,
+): string | null {
+  const latest = [...newestPer(rows, (r) => r.sensorName).values()];
+  const temps = latest.filter((r) => r.sensorClass === "temperature" && r.value != null && Number.isFinite(r.value));
+  if (temps.length) return temps.reduce((a, b) => (b.value! > a.value! ? b : a)).sensorName;
+  return latest[0]?.sensorName ?? null;
+}
+
+/** Pure half of representativeStreamDimension for storage. */
+export function pickRepresentativeMount(
+  rows: ReadonlyArray<{ mountPath: string; usedBytes: bigint | null; totalBytes: bigint | null }>,
+  pinned: readonly string[],
+): string | null {
+  const latest = [...newestPer(rows, (r) => r.mountPath).values()];
+  const pct = (r: (typeof latest)[number]) =>
+    r.usedBytes != null && r.totalBytes != null && Number(r.totalBytes) > 0 ? Number(r.usedBytes) / Number(r.totalBytes) : -1;
+  const pool = pinned.length ? latest.filter((r) => pinned.includes(r.mountPath)) : latest;
+  const candidates = pool.length ? pool : latest;
+  if (candidates.length) return candidates.reduce((a, b) => (pct(b) > pct(a) ? b : a)).mountPath;
+  return pinned[0] ?? null;
+}
+
+/** Pure half of representativeStreamDimension for interfaces. */
+export function pickRepresentativePort(
+  rows: ReadonlyArray<{ ifName: string; timestamp: Date; inOctets: bigint | null; outOctets: bigint | null }>,
+  pinned: readonly string[],
+): string | null {
+  const byPort = new Map<string, Array<(typeof rows)[number]>>();
+  for (const r of rows) {
+    const list = byPort.get(r.ifName) ?? [];
+    if (list.length < 2) list.push(r);
+    byPort.set(r.ifName, list);
+  }
+  let best: string | null = null;
+  let bestRate = -1;
+  for (const [ifName, [a, b]] of byPort) {
+    let rate = 0;
+    if (a && b) {
+      const dt = (a.timestamp.getTime() - b.timestamp.getTime()) / 1000;
+      const d = (Number(a.inOctets ?? 0) - Number(b.inOctets ?? 0)) + (Number(a.outOctets ?? 0) - Number(b.outOctets ?? 0));
+      if (dt > 0 && d >= 0) rate = d / dt;
+    }
+    if (rate > bestRate) { bestRate = rate; best = ifName; }
+  }
+  return best ?? pinned[0] ?? null;
+}
+
 export async function buildAlertCharts(
   assetId: string | null,
   tokens: Iterable<ChartToken>,
@@ -2276,14 +2429,31 @@ export async function buildAlertCharts(
   const out = new Map<ChartToken, RenderedChart>();
   const interfaceScoped = isPortScopedAlert(opts?.metric);
   const wanPort = interfaceScoped ? (opts?.dimension ?? opts?.sensorName ?? null) : null;
-  const mountPath = isStorageScopedAlert(opts?.metric) ? (opts?.dimension ?? opts?.sensorName ?? null) : null;
+  // A stream-failing alert (rule 118(b)) names no sensor, mount or port: the
+  // one its chart draws is picked here — the hottest temperature sensor, the
+  // fullest mount, the busiest port (representativeStreamDimension). One small
+  // read per email, only on these alerts.
+  const failedStreamDim = isStreamFailedPollsAlert(opts?.metric) && opts?.metric !== "telemetryFailedPolls"
+    ? opts?.sampleData
+      ? SAMPLE_FAILED_STREAM_DIMENSION[opts!.metric!] ?? null
+      : assetId
+        ? await representativeStreamDimension(assetId, opts!.metric!).catch((err) => {
+            logger.warn({ err: (err as Error)?.message, assetId }, "alert failed-stream chart pick failed — sending without it");
+            return null;
+          })
+        : null
+    : null;
+  const sensorName = opts?.sensorName ?? (opts?.metric === "sensorFailedPolls" ? failedStreamDim : null);
+  const mountPath = isStorageScopedAlert(opts?.metric) ? (opts?.dimension ?? opts?.sensorName ?? null)
+    : opts?.metric === "storageFailedPolls" ? failedStreamDim : null;
   // The port an interface RATE alert fired on (rule 159a) — its dimension.
-  const ratePort = isInterfaceRateAlert(opts?.metric) ? (opts?.dimension ?? opts?.sensorName ?? null) : null;
+  const ratePort = isInterfaceRateAlert(opts?.metric) ? (opts?.dimension ?? opts?.sensorName ?? null)
+    : opts?.metric === "systemInfoFailedPolls" ? failedStreamDim : null;
   const wanted = chartTokensForAlert(tokens, opts?.metric, {
     // A test alert (sampleData) has an invented device, so whether its port is
     // a WAN member is not a question with an answer.
     port: !!assetId && !opts?.sampleData && !!wanPort,
-    sensor: !!opts?.sensorName,
+    sensor: !!sensorName,
     mount: !!mountPath,
     ratePort: !!ratePort,
     widget: isWidgetScopedAlert(opts?.metric) && !!(opts?.dimension ?? opts?.sensorName),
@@ -2350,8 +2520,10 @@ export async function buildAlertCharts(
   // alert it is the ONLY chart, so there is nothing to run it alongside.
   let storage: StorageChartSpec | null = null;
   if (wanted.has("chart.storage") && mountPath) {
-    const metric = opts!.metric!;
-    const threshold = opts?.ruleThreshold ?? null;
+    // A failed-polls alert (rule 118(b)) charts the mount's usage as a percentage.
+    const metric = opts!.metric === "storageFailedPolls" ? "storageUsedPct" : opts!.metric!;
+    // A failed-poll count is not a storage threshold: no dashed line.
+    const threshold = opts!.metric === "storageFailedPolls" ? null : opts?.ruleThreshold ?? null;
     if (opts?.sampleData) {
       storage = sampleStorageSpec(metric, mountPath, threshold, now.getTime());
     } else if (assetId) {
@@ -2429,7 +2601,7 @@ export async function buildAlertCharts(
         needTelemetry ? loadTelemetry(assetId, since, perCore) : Promise.resolve({ cpu: [], mem: EMPTY_MEMORY, cores: null }),
         wanted.has("chart.responseTime") ? loadResponseTimes(assetId, since) : Promise.resolve([]),
         wanted.has("chart.sensor")
-          ? loadSensorSeries(assetId, opts!.sensorName!, since, displayUnit)
+          ? loadSensorSeries(assetId, sensorName!, since, displayUnit)
           : Promise.resolve(sensor),
         wanted.has("chart.probeLoss") ? loadProbeLoss(assetId, lossSince, lossBucketMs(lossWindowMs)) : Promise.resolve(loss),
         needFailSpans ? loadFailSpans(assetId, since, now) : Promise.resolve(fail),
@@ -2551,7 +2723,7 @@ export async function buildAlertCharts(
     // that core — not the all-cores average — is what crossed the line.
     const coreLines = token === "chart.cpu" && cores ? cores : null;
     const hotCore = coreLines ? busiestCore(coreLines) : null;
-    const label = isSensor ? opts!.sensorName!
+    const label = isSensor ? sensorName!
       : isSdwan ? sdwanChartLabel(meta.label, sdwan!.healthCheck, sdwan!.link)
       : coreLines ? "CPU per core"
       : meta.label;
