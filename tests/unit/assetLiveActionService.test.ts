@@ -18,8 +18,8 @@ import { eventLog, resetEventLogStub } from "./_eventLogStub.js";
 beforeEach(() => resetEventLogStub());
 vi.mock("../../src/utils/integrationFilter.js", () => ({ assetMatchesIntegrationFilter: m.filter }));
 vi.mock("../../src/services/monitoringService.js", () => ({
-  probeAsset: m.probeAsset, recordProbeResult: vi.fn(), collectTelemetry: vi.fn(), recordTelemetryResult: vi.fn(),
-  collectHardwareSensors: vi.fn(), recordHardwareSensorResult: vi.fn(), collectSystemInfo: m.collectSystemInfo,
+  probeAsset: m.probeAsset, recordProbeResult: vi.fn(), collectTelemetry: vi.fn(), recordTelemetryPass: vi.fn(),
+  collectHardwareSensors: vi.fn(), collectSystemInfo: m.collectSystemInfo,
   recordSystemInfoResult: vi.fn(), runSdwanFor: vi.fn(), snmpWalkRaw: m.snmpWalkRaw,
 }));
 vi.mock("../../src/services/discovery/assetDiscoveryScope.js", () => ({ resolveDiscoveryScopeForAsset: m.scope }));

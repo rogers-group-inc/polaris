@@ -204,11 +204,12 @@ export function chartTokenForMetric(metric: string | null | undefined): ChartTok
     case "monitorStatus":
     case "consecutiveFailures":
       return "chart.responseTime";
-    // Business rule 118, by the same reasoning: a CPU / memory pull that has
+    // Business rule 118(b), by the same reasoning: a CPU / memory pull that has
     // been failing is explained by the CPU chart going quiet where the samples
-    // stop. Its interface twin keeps the default — there is no one device-level
-    // interface graph, and which port matters is not the alert's to guess.
-    case "telemetryFailingMinutes":
+    // stop. The interface, sensor and storage twins keep the default — each of
+    // those charts is per port / sensor / mount, and which one matters is not
+    // the alert's to guess.
+    case "telemetryFailedPolls":
       return "chart.cpu";
     case "sdwanLatencyMs":
       return "chart.sdwanLatency";
