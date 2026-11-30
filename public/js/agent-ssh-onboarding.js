@@ -140,13 +140,17 @@
       return '<p class="empty-state">This integration\'s Arc roster is empty, or its filters exclude everything.</p>';
     }
     var selectable = 0;
+    var withAgent = 0;
     var rows = machines.map(function (m, i) {
       var connected = String(m.status || "").toLowerCase() === "connected";
       var os = (m.osType || "").toLowerCase();
       var unsupported = os !== "windows" && os !== "linux";
       if (!unsupported) selectable++;
+      var agentActive = !!(m.agent && m.agent.installStatus === "active");
+      if (m.agent) withAgent++;
       return '<tr>' +
         '<td><input type="checkbox" class="wssh-arc-pick" data-armid="' + escapeHtml(m.armId) + '"' +
+          (agentActive ? ' data-agent-active="1"' : "") +
           (unsupported ? ' disabled title="Azure reports no OS type for this machine, so Polaris will not guess which script to send"' : "") + '></td>' +
         '<td>' + escapeHtml(m.name) + '</td>' +
         '<td>' + escapeHtml(m.osType || "—") + '</td>' +
@@ -154,6 +158,7 @@
         '<td>' + (connected
           ? '<span class="badge badge-active">Connected</span>'
           : '<span class="hint" style="margin:0">' + escapeHtml(m.status || "unknown") + '</span>') + '</td>' +
+        '<td>' + arcAgentCellHtml(m.agent) + '</td>' +
       '</tr>';
     }).join("");
     // Every row disabled looks identical to a broken picker, so say plainly
@@ -173,15 +178,32 @@
         'Every machine you tick will run the onboarding script as root/SYSTEM as soon as you confirm. ' +
         'Machines whose OS Arc does not report are disabled &mdash; Polaris will not guess which script to send. ' +
         '<strong>' + selectable + ' of ' + machines.length + '</strong> selectable.' +
+        (withAgent
+          ? ' <strong>' + withAgent + '</strong> already ha' + (withAgent === 1 ? 's' : 've') + ' the Polaris Agent ' +
+            '(Agent column) &mdash; the header tick box skips those whose agent is active.'
+          : '') +
       '</p>' +
       '<div class="form-group"><input type="text" id="wssh-arc-filter" placeholder="Filter by name or resource group…"></div>' +
       '<div style="max-height:22rem;overflow:auto">' +
         '<table class="data-table"><thead><tr>' +
           '<th style="width:2rem"><input type="checkbox" id="wssh-arc-all"></th>' +
-          '<th>Machine</th><th>OS</th><th>Resource group</th><th>Status</th>' +
+          '<th>Machine</th><th>OS</th><th>Resource group</th><th>Status</th><th>Agent</th>' +
         '</tr></thead><tbody id="wssh-arc-rows">' + rows + '</tbody></table>' +
       '</div>'
     );
+  }
+
+  // Agent column: the Polaris Agent already on the machine's linked asset.
+  // Status colours come from the Agents card (agent-build.js) so a status reads
+  // the same here as there.
+  function arcAgentCellHtml(agent) {
+    if (!agent) return '<span class="hint" style="margin:0">Not installed</span>';
+    var badge = (window.PolarisAgentBuild && window.PolarisAgentBuild.statusBadge)
+      ? window.PolarisAgentBuild.statusBadge(agent.installStatus)
+      : escapeHtml(agent.installStatus || "unknown");
+    return badge + (agent.agentVersion
+      ? ' <span class="hint" style="margin:0">' + escapeHtml(agent.agentVersion) + '</span>'
+      : "");
   }
 
   function wireArcPicker(integrationId, machines) {
@@ -208,9 +230,13 @@
     if (all) {
       all.addEventListener("change", function () {
         Array.prototype.forEach.call(document.querySelectorAll(".wssh-arc-pick"), function (c) {
-          // Only rows currently visible under the filter, and never the
-          // disabled unknown-OS ones.
-          if (!c.disabled && c.closest("tr").style.display !== "none") c.checked = all.checked;
+          // Only rows currently visible under the filter, never the
+          // disabled unknown-OS ones, and never a machine whose agent is
+          // already active — it needs no onboarding. Those can still be
+          // ticked one by one.
+          if (c.disabled || c.closest("tr").style.display === "none") return;
+          if (all.checked && c.getAttribute("data-agent-active") === "1") return;
+          c.checked = all.checked;
         });
         sync();
       });

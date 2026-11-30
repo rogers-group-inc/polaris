@@ -88,8 +88,45 @@ describe("opt-in gate", () => {
 describe("listMachines", () => {
   it("returns the live roster for an enabled integration, executing nothing", async () => {
     enabled();
-    expect(await listMachines("i1")).toEqual([machine("m1"), machine("m2", "windows")]);
+    stubbed(prisma.assetSource.findMany).mockResolvedValue([]);
+    expect(await listMachines("i1")).toEqual([
+      { ...machine("m1"), agent: null },
+      { ...machine("m2", "windows"), agent: null },
+    ]);
     expect(h.dispatchRunCommand).not.toHaveBeenCalled();
+  });
+
+  it("marks each machine with the agent on its linked asset, matched case-blind in one query", async () => {
+    enabled();
+    // The roster can carry mixed-case ARM ids; the arc AssetSource stores them lowercased.
+    h.listRunCommandTargets.mockResolvedValue([
+      { ...machine("M1"), armId: arm("M1") },
+      machine("m2", "windows"),
+      machine("m3"),
+    ]);
+    const seen = new Date("2026-11-30T12:00:00Z");
+    stubbed(prisma.assetSource.findMany).mockResolvedValue([
+      { externalId: arm("M1").toLowerCase(), asset: { id: "a1", managedAgent: { installStatus: "active", agentVersion: "0.31.0", lastSeenAt: seen } } },
+      // Linked asset with no agent row — reads as not installed.
+      { externalId: arm("m2").toLowerCase(), asset: { id: "a2", managedAgent: null } },
+    ]);
+    const out = await listMachines("i1");
+    expect(out.map((m) => m.agent)).toEqual([
+      { assetId: "a1", installStatus: "active", agentVersion: "0.31.0", lastSeenAt: seen.toISOString() },
+      null,
+      null,
+    ]);
+    expect(prisma.assetSource.findMany).toHaveBeenCalledTimes(1);
+    const where = stubbed(prisma.assetSource.findMany).mock.calls[0][0].where;
+    expect(where.sourceKind).toBe("arc");
+    expect(where.externalId.in).toEqual([arm("M1"), arm("m2"), arm("m3")].map((s) => s.toLowerCase()));
+  });
+
+  it("skips the asset lookup for an empty roster", async () => {
+    enabled();
+    h.listRunCommandTargets.mockResolvedValue([]);
+    expect(await listMachines("i1")).toEqual([]);
+    expect(prisma.assetSource.findMany).not.toHaveBeenCalled();
   });
 });
 
