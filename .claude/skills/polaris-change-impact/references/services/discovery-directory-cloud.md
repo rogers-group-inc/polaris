@@ -317,7 +317,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **What it owns:** Running the SSH onboarding script on Azure Arc machines — target listing, roster re-resolution, dispatch orchestration and the batch audit. The ARM write itself lives in `azureArcService.dispatchRunCommand`.
 
-**Public API:** `ARC_RUN_COMMAND_NAME`, `ArcPublishTarget`, `ArcPublishResult`, `listPublishTargets`, `listMachines`, `runOnboardingOnMachines`, `getMachineResult`.
+**Public API:** `ARC_RUN_COMMAND_NAME`, `ArcPublishTarget`, `ArcPublishResult`, `ArcPickerMachine`, `listPublishTargets`, `listMachines`, `runOnboardingOnMachines`, `getMachineResult`.
 
 **Cross-service deps:** `azureArcService` (`dispatchRunCommand` / `listRunCommandTargets` / `readRunCommandResult`), `windowsSshOnboardingService.getOnboardingScript`, `eventLogService`, `db` (prisma).
 
@@ -333,6 +333,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - Per-item tolerant: one machine's failure never aborts the batch, and the result reports dispatched / skipped / failed separately (a successes-only view cannot distinguish "42 onboarded" from "42 attempted, 30 skipped").
 - **One warning-level Event per batch**, not per machine — 200 targets would bury the Events page.
 - Opt-in per integration (`allowRunCommand`), enforced in BOTH this service and `dispatchRunCommand` itself, so the low-level write is safe even if a future caller forgets.
+- `listMachines` marks each roster machine with the Polaris Agent already on it (`agent`: install status, version, last seen — or null). The join is the machine's `arc` AssetSource (externalId = the LOWERCASED ARM id, as discovery's `arcSourceUpsert` writes it) → Asset → `ManagedAgent`, in ONE `assetSource.findMany` with an IN over the roster, never a per-machine query. A machine discovery has not linked to an asset yet reads null. Display only: dispatch never consults it — the picker's header tick box skips active-agent rows, but an operator may still tick one by hand.
 
 **When changing this:**
 - Tests: `tests/unit/arcPublish.test.ts` (13, orchestration) + `tests/unit/arcRunCommand.test.ts` (13, the ARM write — OS routing, skips, partial failure — plus `listRunCommandTargets` over raw ARG and fallback rows). The second exists because the first mocks `dispatchRunCommand` AND `listRunCommandTargets`, which is where the safety-critical logic lives — the roster read going unnormalized is exactly what the mock hid.

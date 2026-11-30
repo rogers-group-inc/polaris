@@ -88,10 +88,52 @@ async function loadEnabledIntegration(
   return { name: row.name, config: config as unknown as AzureArcConfig };
 }
 
-/** Machines the operator can pick from. Read-only; nothing executes here. */
-export async function listMachines(integrationId: string): Promise<ArcRunCommandTarget[]> {
+/**
+ * The Polaris Agent already on an Arc machine, as the picker shows it. Found
+ * through the asset discovery linked to the machine (its `arc` AssetSource,
+ * externalId = the lowercased ARM id) and that asset's ManagedAgent row.
+ */
+interface ArcMachineAgent {
+  assetId: string;
+  installStatus: string;
+  agentVersion: string | null;
+  lastSeenAt: string | null;
+}
+
+export interface ArcPickerMachine extends ArcRunCommandTarget {
+  /** null = no agent row on the linked asset, or the machine has no asset yet. */
+  agent: ArcMachineAgent | null;
+}
+
+/**
+ * Machines the operator can pick from, each with the agent it already carries.
+ * Read-only; nothing executes here. One query for the whole roster (an IN on
+ * the unique (sourceKind, externalId) index), so 2000 machines cost the same
+ * round trip as 2.
+ */
+export async function listMachines(integrationId: string): Promise<ArcPickerMachine[]> {
   const { config } = await loadEnabledIntegration(integrationId);
-  return listRunCommandTargets(config);
+  const roster = await listRunCommandTargets(config);
+  if (roster.length === 0) return [];
+  const sources = (await prisma.assetSource.findMany({
+    where: { sourceKind: "arc", externalId: { in: roster.map((m) => m.armId.toLowerCase()) } },
+    select: {
+      externalId: true,
+      asset: { select: { id: true, managedAgent: { select: { installStatus: true, agentVersion: true, lastSeenAt: true } } } },
+    },
+  })) ?? [];
+  const byArmId = new Map<string, ArcMachineAgent>();
+  for (const s of sources) {
+    const a = s.asset?.managedAgent;
+    if (!a) continue;
+    byArmId.set(s.externalId.toLowerCase(), {
+      assetId: s.asset.id,
+      installStatus: a.installStatus,
+      agentVersion: a.agentVersion ?? null,
+      lastSeenAt: a.lastSeenAt ? a.lastSeenAt.toISOString() : null,
+    });
+  }
+  return roster.map((m) => ({ ...m, agent: byArmId.get(m.armId.toLowerCase()) ?? null }));
 }
 
 export interface ArcPublishResult {
