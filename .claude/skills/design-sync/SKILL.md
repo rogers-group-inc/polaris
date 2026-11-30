@@ -30,7 +30,7 @@ The urls also live in `.design-sync/config.json` (`systems.<id>.artifact`), whic
   whose sources moved; say so when nothing did.
 - **Publish committed code.** The index's `lastChange.via` is `Polaris repo @<short sha>`,
   so build from a checkout whose state that sha describes — normally `main` after a push
-  (`/polaris-deploy` step 8 runs exactly this). When the user asks to preview an unmerged
+  (`/deploy` step 8 runs exactly this). When the user asks to preview an unmerged
   branch, build from its worktree and say so in `lastChange.note`
   (`"worktree-<slug>, uncommitted"`), and tell them the artifact now shows work that may
   never merge.
@@ -48,4 +48,4 @@ Report per system: the artifact url, the files published and removed, and the
 `lastChange` written — or "current, nothing to publish".
 
 Related: `polaris-ui-canon` (design-first rule, the canon each page demonstrates),
-`polaris-deploy` (pipeline step 8 runs this after a push).
+`deploy` (pipeline step 8 runs this after a push).

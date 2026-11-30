@@ -40,7 +40,7 @@ catches the first two.
 5. **Rule headings**: every rule listed in `polaris-business-rules` SKILL.md that has operator-visible
    behaviour has a `### Rule N` heading in `Business-Rules.md`. Retired rules keep their
    heading with a retirement note, because old inbound links still point at it.
-6. Run `npm run check:wiki`, commit, and ship through `/polaris-deploy`. Its last step offers
+6. Run `npm run check:wiki`, commit, and ship through `/deploy`. Its last step offers
    the wiki publish.
 
 ## Recording it

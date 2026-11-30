@@ -26,7 +26,7 @@
 //   --wiki-dir <dir>   reuse an existing clone (must be clean); default: a fresh temp clone
 //   --wiki-url <url>   default: this repo's origin with .git → .wiki.git (a fork publishes its own)
 //
-// The push is outward-facing: the release pipeline (/polaris-deploy) asks the user before
+// The push is outward-facing: the release pipeline (/deploy) asks the user before
 // running --push. The commit carries the `polaris@<sha>` marker the next run reports from.
 
 import { execFileSync } from "node:child_process";

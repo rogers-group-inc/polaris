@@ -16,7 +16,7 @@
 //     Claude Code lists chats by the folder they were launched in, so removing that folder makes
 //     the chat unreachable from VS Code and `claude --resume`. The code-quality review's chat
 //     vanished this way on 2026-11-05: the retired EnterWorktree tool re-filed it under its first
-//     batch worktree (cq-guards), and the chat's own /polaris-deploy removed that worktree.
+//     batch worktree (cq-guards), and the chat's own /deploy removed that worktree.
 //
 // The merge menu leaves kept worktrees out (a PARENT's sub-worktrees are listed under it), and
 // the push clean-up never removes one. Exit code is 0 unless the arguments are unusable.

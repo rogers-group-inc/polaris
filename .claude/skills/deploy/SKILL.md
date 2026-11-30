@@ -1,6 +1,6 @@
 ---
-name: polaris-deploy
-description: "Polaris deployment, runtime configuration and operations: the environment-variable catalogue, split-role systemd layout (polaris.target, web/monitor@N/discovery/dash/migrate), the in-app updater and update trains, nginx front-end + managed config + cert rotation, Docker/compose, first-run setup lock, disk-space monitoring, backup/restore, install and update scripts, docs/INSTALL.md. /polaris-deploy is also the release pipeline for a finished worktree: it runs the docs-sync review itself, audits the deployment surfaces, makes the end-of-work commit, merges THIS worktree's branch to main and pushes — no other worktree is listed or merged — and invoking it is the go-ahead for that merge and push. It ends by publishing docs/wiki/ to the GitHub wiki (npm run wiki:publish -- --apply --push) only when the live wiki differs from origin/main's docs/wiki/, then re-publishes the Polaris UI / Polaris Mobile design-system artifacts when the push changed the app CSS, design/ or the alert email template, and commits + pushes whatever the docs-sync routing put in the polaris-toolbox and fortinet-api-conventions plugin repos — invoking it is the go-ahead for both publishes and those pushes too. Run it when a task is done, when adding or changing an env var, or when a change touches deploy/, Dockerfile, nginx, systemd units or the updater."
+name: deploy
+description: "Polaris deployment, runtime configuration and operations: the environment-variable catalogue, split-role systemd layout (polaris.target, web/monitor@N/discovery/dash/migrate), the in-app updater and update trains, nginx front-end + managed config + cert rotation, Docker/compose, first-run setup lock, disk-space monitoring, backup/restore, install and update scripts, docs/INSTALL.md. /deploy is also the release pipeline for a finished worktree: it runs the docs-sync review itself, audits the deployment surfaces, makes the end-of-work commit, merges THIS worktree's branch to main and pushes — no other worktree is listed or merged — and invoking it is the go-ahead for that merge and push. It ends by publishing docs/wiki/ to the GitHub wiki (npm run wiki:publish -- --apply --push) only when the live wiki differs from origin/main's docs/wiki/, then re-publishes the Polaris UI / Polaris Mobile design-system artifacts when the push changed the app CSS, design/ or the alert email template, and commits + pushes whatever the docs-sync routing put in the polaris-toolbox and fortinet-api-conventions plugin repos — invoking it is the go-ahead for both publishes and those pushes too. Run it when a task is done, when adding or changing an env var, or when a change touches deploy/, Dockerfile, nginx, systemd units or the updater."
 disable-model-invocation: true
 ---
 
@@ -30,7 +30,7 @@ manual restart unless asked.
 | the production image and the multi-container stack | `Dockerfile`, `docker-compose.yml` (state under `./state`) |
 | the merge, push and clean-up steps this pipeline ends with (it skips the merge menu) | `polaris-worktree-workflow` → merge-protocol.md, push-protocol.md |
 
-## The release pipeline — what `/polaris-deploy` does, in order
+## The release pipeline — what `/deploy` does, in order
 
 Invoking this skill on a finished worktree is the user's go-ahead for everything below,
 **including the merge, the push, the plugin-repo pushes and — when the live wiki or a design
@@ -103,7 +103,7 @@ only things that stop the pipeline are a failing check, a merge conflict, or `ma
    there is nothing to publish — say so in the report and move on; never run `--apply` against a
    current wiki. When the plan lists pages to add, update or delete, run
    `npm run wiki:publish -- --apply --push` straight away — the user decided (2026-10-21) that
-   invoking `/polaris-deploy` approves that write to the separate, public `<repo>.wiki.git`
+   invoking `/deploy` approves that write to the separate, public `<repo>.wiki.git`
    along with the merge and the push. Carry the plan's page list, **DELETE** lines included,
    into the report. If the harness or the auto-mode
    classifier still refuses the push, that refusal is the only reason to ask: show the plan and
@@ -116,13 +116,13 @@ only things that stop the pipeline are a failing check, a merge conflict, or `ma
    from the main checkout and publish the affected system(s) — Polaris UI and/or Polaris
    Mobile — by NOTES.md's procedure, index last with `"via": "Polaris repo @<sha>"`. The user
    decided (2026-10-26) that design changes sync to the artifacts automatically, so invoking
-   `/polaris-deploy` approves this publish too. Nothing in the trigger table moved → nothing to
+   `/deploy` approves this publish too. Nothing in the trigger table moved → nothing to
    publish; say so. A build failure here means the merged UI broke a design page: report it,
    do not publish a partial system.
 9. **Commit and push the plugin repos — do not ask.** When step 1's docs-sync routing sent an
    edit to `../polaris-toolbox` or `../fortinet-api-conventions`, that edit is committed and
    pushed here, after the Polaris push — the user decided (2026-10-29) that invoking
-   `/polaris-deploy` approves those pushes too. (A legacy `EnterWorktree` session cannot commit
+   `/deploy` approves those pushes too. (A legacy `EnterWorktree` session cannot commit
    to a sibling repo until step 5's `ExitWorktree`; a `worktree-start.mjs` session can.) Per repo: `git -C <repo> status
    --short`, commit what the routing put there (bump `plugin.json` first), then check
    `git -C <repo> log --oneline origin/main..main` and push with `git -C <repo> push origin main`
