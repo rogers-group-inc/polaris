@@ -1322,18 +1322,26 @@ async function unpinnedPoeFaultReadings(
 }
 
 /**
- * Business rule 118 — the reading of a stream-failing field: whole minutes from
- * the first failed attempt of the open run to the LATEST attempt. Measured to
- * the attempt, not to now, so a stream that stops being attempted (the device
- * went down and the heavy cadences paused, the method was switched off) freezes
- * where it was instead of climbing into an alert about polls nobody sent.
- * 0 when the stream is healthy; null — no reading — when it was never attempted.
+ * Business rule 118(b) — the reading of a stream-failing field: how many polls
+ * of the stream have failed IN A ROW. The counter moves only on an attempt, so
+ * a stream that stops being attempted (the device went down and the heavy
+ * cadences paused, the method was switched off) freezes where it was instead of
+ * climbing into an alert about polls nobody sent. 0 when the stream is healthy;
+ * null — no reading — when it was never attempted.
  */
-export function streamFailingMinutes(lastAttemptAt: Date | null, failingSince: Date | null): number | null {
+export function streamFailedPolls(lastAttemptAt: Date | null | undefined, failedPolls: number | null | undefined): number | null {
   if (!lastAttemptAt) return null;
-  if (!failingSince) return 0;
-  return Math.max(0, Math.floor((lastAttemptAt.getTime() - failingSince.getTime()) / 60_000));
+  return Math.max(0, failedPolls ?? 0);
 }
+
+/** Each stream-failing field's columns on the scope row: its attempt stamp
+ *  (the reading's time) and its counter. */
+const STREAM_FAILED_POLLS: Record<string, (a: ScopeAssetRow) => [Date | null | undefined, number | null | undefined]> = {
+  telemetryFailedPolls:  (a) => [a.lastTelemetryAttemptAt, a.telemetryFailedPolls],
+  systemInfoFailedPolls: (a) => [a.lastSystemInfoAttemptAt, a.systemInfoFailedPolls],
+  sensorFailedPolls:     (a) => [a.lastSensorAttemptAt, a.sensorFailedPolls],
+  storageFailedPolls:    (a) => [a.lastStorageAttemptAt, a.storageFailedPolls],
+};
 
 export async function resolveAssetStateReadings(
   trigger: Extract<Trigger, { type: "asset_state" }>,
@@ -1435,16 +1443,17 @@ export async function resolveAssetStateReadings(
       }
       return out;
     }
-    case "telemetryFailingMinutes":
+    case "telemetryFailedPolls":
+    case "systemInfoFailedPolls":
+    case "sensorFailedPolls":
+    case "storageFailedPolls": {
+      const cols = STREAM_FAILED_POLLS[trigger.field]!;
       return assets.flatMap((a) => {
-        const v = streamFailingMinutes(a.lastTelemetryAttemptAt ?? null, a.telemetryFailingSince ?? null);
-        return v === null ? [] : [{ ...mk(a, "", "", v), readingAt: a.lastTelemetryAttemptAt ?? null }];
+        const [attemptAt, count] = cols(a);
+        const v = streamFailedPolls(attemptAt, count);
+        return v === null ? [] : [{ ...mk(a, "", "", v), readingAt: attemptAt ?? null }];
       });
-    case "systemInfoFailingMinutes":
-      return assets.flatMap((a) => {
-        const v = streamFailingMinutes(a.lastSystemInfoAttemptAt ?? null, a.systemInfoFailingSince ?? null);
-        return v === null ? [] : [{ ...mk(a, "", "", v), readingAt: a.lastSystemInfoAttemptAt ?? null }];
-      });
+    }
     case "ifOperStatus": case "ifAdminStatus": case "ifIpAddress": case "poeStatus": {
       const col = INTERFACE_STATE_COLUMN[trigger.field];
       const since = new Date(Date.now() - lookbackMsFor(trigger));

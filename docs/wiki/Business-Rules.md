@@ -2823,17 +2823,21 @@ long a stream has been failing is something an automation can alert on.**
   the LLDP and storage polls too: a device whose storage login fails is tried
   again at its storage interval, not every 30 seconds, so a wrong password does
   not lock the account.
-- **Two automation conditions measure it**: *CPU & memory polls failing
-  (minutes)* and *Interface polls failing (minutes)*. Each reads how many
-  minutes the stream's polls have been failing, counted from the first failed
-  poll to the latest one; 0 means the stream is healthy. A device whose stream
-  was never polled (no collector for its method, or the stream switched off)
-  has no reading, so a fleet-wide condition never fires on it.
+- **Four automation conditions count it, in polls**: *CPU & memory*,
+  *Interfaces*, *Hardware sensors* and *Storage: failed polls in a row*. Each
+  reads how many of that stream's polls in a row have failed; 0 means the
+  stream is healthy, and one successful poll resets it. Counting polls rather
+  than minutes means a threshold keeps its meaning when you change the poll
+  interval. A device whose stream was never polled (no collector for its
+  method, or the stream switched off) has no reading, so a fleet-wide condition
+  never fires on it. Hardware sensors are polled with CPU & memory; storage is
+  counted where Polaris runs its own storage poll (SNMP, SSH, WinRM). The
+  earlier minutes conditions were converted to polls at the default interval
+  when Polaris was updated.
 - **They are independent of response time.** A device that answers ping or
   SNMP but whose REST pull is refused reads **Up** and is still caught. If the
   device goes **Down**, the alert is handed to the device-down alert — one
-  outage, one alert — and the reading stops advancing while the heavy streams
-  are paused.
+  outage, one alert — and the count stops while the heavy streams are paused.
 
 ### Rule 119
 

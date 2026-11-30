@@ -1141,6 +1141,19 @@ model Asset {
   lastSystemInfoAttemptAt DateTime?
   systemInfoFailingSince  DateTime?
   systemInfoLastError     String?
+  // Business rule 118(b) — how many polls IN A ROW have failed: +1 on every
+  // failed attempt, 0 on every success. The automation fields
+  // telemetryFailedPolls / systemInfoFailedPolls / sensorFailedPolls /
+  // storageFailedPolls read these, so a threshold survives a cadence change.
+  // A stream never attempted (its attempt stamp null) has no reading at all.
+  telemetryFailedPolls    Int       @default(0)
+  systemInfoFailedPolls   Int       @default(0)
+  // Hardware sensors ride the telemetry pass (and its due anchor), so they
+  // have no success stamp of their own; these say whether the sensor half of
+  // the pass worked. Written in the same Asset update as the telemetry stamps.
+  lastSensorAttemptAt     DateTime?
+  sensorFailedPolls       Int       @default(0)
+  sensorLastError         String?
   // Cadence anchor for the sysDescr identity read (the `snmp-sysdescr`
   // AssetSource). Stamped by BOTH readers — the SNMP response-time probe,
   // which carries sysDescr as one extra varbind when this says the reading is
@@ -1164,6 +1177,10 @@ model Asset {
   lastStorageAt           DateTime?
   lastLldpAttemptAt       DateTime?
   lastStorageAttemptAt    DateTime?
+  // Rule 118(b): the storage pass's failure run, stamped by runStorageFor
+  // (lastStorageAttemptAt above is the attempt it counts against).
+  storageFailedPolls      Int       @default(0)
+  storageLastError        String?
   // Agentless (ssh/winrm) processes-stream cadence anchors, same model as
   // lastLldpAt/lastStorageAt: lastProcessesAt gates the full inventory pass
   // (processesIntervalSec, default 600s); lastProcessPinsAt gates the 60s

@@ -66,7 +66,7 @@ const none = { port: false, sensor: false, mount: false };
 describe("chartTokenForMetric — the full metric → chart table", () => {
   it.each([
     ["hwSensorValue", "chart.sensor"], ["hwSensorAlarm", "chart.sensor"],
-    ["cpuPct", "chart.cpu"], ["cpuCorePct", "chart.cpu"], ["telemetryFailingMinutes", "chart.cpu"],
+    ["cpuPct", "chart.cpu"], ["cpuCorePct", "chart.cpu"], ["telemetryFailedPolls", "chart.cpu"],
     ["memPct", "chart.memory"], ["memUsedBytes", "chart.memory"], ["memDaysUntilFull", "chart.memory"], ["memForecastPct", "chart.memory"],
     ["responseTimeMs", "chart.responseTime"], ["monitorStatus", "chart.responseTime"], ["consecutiveFailures", "chart.responseTime"],
     ["probeLossPct", "chart.probeLoss"],

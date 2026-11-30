@@ -46,30 +46,75 @@ export function pollFailureText(error: string | null | undefined, fallback: stri
  *  the agent push routes included — because a success that left the attempt
  *  stamp behind would leave the stream due on every tick. */
 export function telemetrySuccessStamps(at: Date) {
-  return { lastTelemetryAt: at, lastTelemetryAttemptAt: at, telemetryFailingSince: null, telemetryLastError: null };
+  return { lastTelemetryAt: at, lastTelemetryAttemptAt: at, telemetryFailingSince: null, telemetryLastError: null, telemetryFailedPolls: 0 };
 }
 
 export function systemInfoSuccessStamps(at: Date) {
-  return { lastSystemInfoAt: at, lastSystemInfoAttemptAt: at, systemInfoFailingSince: null, systemInfoLastError: null };
+  return { lastSystemInfoAt: at, lastSystemInfoAttemptAt: at, systemInfoFailingSince: null, systemInfoLastError: null, systemInfoFailedPolls: 0 };
 }
 
 /** A FAILED poll: stamp the attempt, open the failure run if none is open
  *  (COALESCE — the run starts at its FIRST failure, which a read-then-write
- *  would race), record the message. The success stamp is untouched. One
+ *  would race), count the failed poll (rule 118(b), incremented in SQL for the
+ *  same reason), record the message. The success stamp is untouched. One
  *  statement, and only on the failure path. */
 export async function recordStreamFailure(stream: "telemetry" | "systemInfo", assetId: string, at: Date, message: string): Promise<void> {
   if (stream === "telemetry") {
-    await prisma.$executeRaw`UPDATE assets SET "lastTelemetryAttemptAt" = ${at}, "telemetryFailingSince" = COALESCE("telemetryFailingSince", ${at}), "telemetryLastError" = ${message} WHERE id = ${assetId}`;
+    await prisma.$executeRaw`UPDATE assets SET "lastTelemetryAttemptAt" = ${at}, "telemetryFailingSince" = COALESCE("telemetryFailingSince", ${at}), "telemetryFailedPolls" = "telemetryFailedPolls" + 1, "telemetryLastError" = ${message} WHERE id = ${assetId}`;
   } else {
-    await prisma.$executeRaw`UPDATE assets SET "lastSystemInfoAttemptAt" = ${at}, "systemInfoFailingSince" = COALESCE("systemInfoFailingSince", ${at}), "systemInfoLastError" = ${message} WHERE id = ${assetId}`;
+    await prisma.$executeRaw`UPDATE assets SET "lastSystemInfoAttemptAt" = ${at}, "systemInfoFailingSince" = COALESCE("systemInfoFailingSince", ${at}), "systemInfoFailedPolls" = "systemInfoFailedPolls" + 1, "systemInfoLastError" = ${message} WHERE id = ${assetId}`;
   }
 }
 
-export async function recordTelemetryResult(assetId: string, result: CollectionResult<TelemetrySample>): Promise<void> {
-  if (!result.supported) return;
+/** Business rule 118(b) — the columns one hardware-sensor attempt writes, or
+ *  null when the stream is not collected on this transport (nothing is
+ *  stamped, so it has no reading). An answer with an EMPTY sensor list is a
+ *  success: a device that publishes no sensors is not failing. */
+export function sensorAttemptStamps(result: CollectionResult<HardwareSensorSample[]>, at: Date) {
+  if (!result.supported) return null;
+  if (Array.isArray(result.data)) {
+    return { lastSensorAttemptAt: at, sensorFailedPolls: 0, sensorLastError: null as string | null };
+  }
+  return {
+    lastSensorAttemptAt: at,
+    sensorFailedPolls: { increment: 1 },
+    sensorLastError: pollFailureText(result.error, "The device returned no hardware sensor data") as string | null,
+  };
+}
+
+type SensorStamps = NonNullable<ReturnType<typeof sensorAttemptStamps>>;
+
+/**
+ * One telemetry pass — CPU / memory and hardware sensors collected together —
+ * recorded with ONE Asset update on the common path. The sensor half's stamps
+ * (rule 118(b)) ride the telemetry success update instead of costing a write
+ * of their own: at 2000 assets on the 60 s default that second write would be
+ * ~33 updates a second for nothing.
+ */
+export async function recordTelemetryPass(
+  assetId: string,
+  telemetry: CollectionResult<TelemetrySample>,
+  sensors: CollectionResult<HardwareSensorSample[]>,
+): Promise<void> {
+  const sensorStamps = sensorAttemptStamps(sensors, new Date());
+  await Promise.all([
+    recordTelemetryResult(assetId, telemetry, sensorStamps),
+    recordHardwareSensorResult(assetId, sensors),
+  ]);
+}
+
+export async function recordTelemetryResult(
+  assetId: string,
+  result: CollectionResult<TelemetrySample>,
+  sensorStamps: SensorStamps | null = null,
+): Promise<void> {
   const now = new Date();
-  if (!result.data) {
-    await recordStreamFailure("telemetry", assetId, now, pollFailureText(result.error, "The device returned no CPU / memory data"));
+  if (!result.supported || !result.data) {
+    if (result.supported) {
+      await recordStreamFailure("telemetry", assetId, now, pollFailureText(result.error, "The device returned no CPU / memory data"));
+    }
+    // Telemetry wrote no Prisma update for the sensor stamps to ride.
+    if (sensorStamps) await prisma.asset.update({ where: { id: assetId }, data: sensorStamps });
     return;
   }
   const d = result.data;
@@ -107,7 +152,20 @@ export async function recordTelemetryResult(assetId: string, result: CollectionR
     memConsumedBytes:   bytesOrNull(d.memConsumedBytes),
     sessionCount:  d.sessionCount ?? null,
   });
-  await prisma.asset.update({ where: { id: assetId }, data: telemetrySuccessStamps(now) });
+  await prisma.asset.update({ where: { id: assetId }, data: { ...telemetrySuccessStamps(now), ...(sensorStamps ?? {}) } });
+}
+
+/** Rule 118(b) — the storage pass's outcome. runStorageFor stamps the attempt
+ *  before it dials (118(a)); this closes or extends the failure run. */
+export function storageSuccessStamps() {
+  return { storageFailedPolls: 0, storageLastError: null };
+}
+
+export async function recordStorageFailure(assetId: string, message: string): Promise<void> {
+  await prisma.asset.update({
+    where: { id: assetId },
+    data: { storageFailedPolls: { increment: 1 }, storageLastError: pollFailureText(message, "The device returned no storage data") },
+  });
 }
 
 /**

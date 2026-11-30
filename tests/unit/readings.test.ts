@@ -31,7 +31,7 @@ import {
   rulePrioritySubject,
   applyPrioritySeverity,
   tagGateGone,
-  streamFailingMinutes,
+  streamFailedPolls,
   readingMeets,
   engineSustainSec,
   recoveredMeets,
@@ -161,18 +161,19 @@ describe("tagGateGone (rules 133(g), 136(e))", () => {
   });
 });
 
-describe("streamFailingMinutes (rule 118)", () => {
-  const t = (m: number) => new Date(Date.UTC(2026, 0, 1, 0, m));
-  it("never attempted → null; healthy → 0", () => {
-    expect(streamFailingMinutes(null, t(0))).toBeNull();
-    expect(streamFailingMinutes(t(5), null)).toBe(0);
+describe("streamFailedPolls (rule 118(b))", () => {
+  const t = new Date(Date.UTC(2026, 0, 1));
+  it("never attempted → null, whatever the counter says", () => {
+    expect(streamFailedPolls(null, 4)).toBeNull();
+    expect(streamFailedPolls(undefined, 0)).toBeNull();
   });
-  it("whole minutes from first failure to the LATEST attempt, floored", () => {
-    expect(streamFailingMinutes(t(17), t(5))).toBe(12);
-    expect(streamFailingMinutes(new Date(t(5).getTime() + 59_999), t(5))).toBe(0);
+  it("attempted → the count of failed polls in a row; healthy → 0", () => {
+    expect(streamFailedPolls(t, 0)).toBe(0);
+    expect(streamFailedPolls(t, 3)).toBe(3);
+    expect(streamFailedPolls(t, undefined)).toBe(0);
   });
-  it("never negative when the stamps are out of order", () => {
-    expect(streamFailingMinutes(t(1), t(5))).toBe(0);
+  it("never negative", () => {
+    expect(streamFailedPolls(t, -2)).toBe(0);
   });
 });
 

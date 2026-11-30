@@ -50,8 +50,8 @@ const m = vi.hoisted(() => ({
   collectFastFiltered: vi.fn(),
   recordFastFilteredResult: vi.fn(),
   collectSystemInfo: vi.fn(),
-  recordTelemetryResult: vi.fn(),
-  recordHardwareSensorResult: vi.fn(),
+  recordTelemetryPass: vi.fn(),
+  recordStorageFailure: vi.fn(),
   recordSystemInfoResult: vi.fn(),
   persistPerfSlaSampleStream: vi.fn(),
   persistSdwanRules: vi.fn(),
@@ -116,8 +116,9 @@ vi.mock("../../src/services/monitoring/streamCollection.js", async (orig) => ({
 }));
 vi.mock("../../src/services/monitoring/pollStamps.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  recordTelemetryResult: m.recordTelemetryResult,
-  recordHardwareSensorResult: m.recordHardwareSensorResult,
+  recordTelemetryPass: m.recordTelemetryPass,
+  recordStorageFailure: m.recordStorageFailure,
+  storageSuccessStamps: () => ({ storageFailedPolls: 0, storageLastError: null }),
 }));
 vi.mock("../../src/services/monitoring/systemInfoPersist.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
@@ -530,8 +531,7 @@ describe("runTelemetryFor", () => {
     m.collectTelemetry.mockRejectedValue(new Error("snmp timeout"));
     m.collectHardwareSensors.mockResolvedValue({ supported: true, data: [{ name: "cpu", value: 40 }] });
     expect(await runTelemetryFor("a1", labels)).toBe("failure");
-    expect(m.recordTelemetryResult).toHaveBeenCalledWith("a1", { supported: true, error: "snmp timeout" });
-    expect(m.recordHardwareSensorResult).toHaveBeenCalledWith("a1", { supported: true, data: [{ name: "cpu", value: 40 }] });
+    expect(m.recordTelemetryPass).toHaveBeenCalledWith("a1", { supported: true, error: "snmp timeout" }, { supported: true, data: [{ name: "cpu", value: 40 }] });
   });
 
   it("a failed asset read is a crash", async () => {
@@ -734,7 +734,7 @@ describe("runStorageFor", () => {
       { assetId: "a1", timestamp: NOW, cadence: "fast", mountPath: "/", totalBytes: 1000n, usedBytes: 501n },
       { assetId: "a1", timestamp: NOW, cadence: "slow", mountPath: "/var", totalBytes: null, usedBytes: null },
     ]);
-    expect(updates()).toEqual([{ lastStorageAttemptAt: NOW }, { lastStorageAt: NOW }]);
+    expect(updates()).toEqual([{ lastStorageAttemptAt: NOW }, { lastStorageAt: NOW, storageFailedPolls: 0, storageLastError: null }]);
   });
 
   it("the AD bind fallback is withheld from an asset with an operator IP override", async () => {
@@ -745,6 +745,7 @@ describe("runStorageFor", () => {
     expect(await runStorageFor("a1", labels)).toBe("failure");
     expect(m.resolveAgentlessCredConfig.mock.calls[0][3]).toBeNull();
     expect(m.collectHostWinrm).not.toHaveBeenCalled();
+    expect(m.recordStorageFailure).toHaveBeenCalledWith("a1", "No WinRM credential resolves for this asset");
   });
 
   it("a failed agentless scrape keeps the stored mounts and leaves lastStorageAt alone", async () => {
@@ -756,12 +757,15 @@ describe("runStorageFor", () => {
     expect(m.collectHostWinrm.mock.calls[0][0]).toMatchObject({ host: "10.0.0.5" });
     expect(m.enqueueStorageSamples).not.toHaveBeenCalled();
     expect(updates()).toEqual([{ lastStorageAttemptAt: NOW }]);
+    // Rule 118(b): the failed poll is counted with the transport's own message.
+    expect(m.recordStorageFailure).toHaveBeenCalledWith("a1", "401");
   });
 
   it("SNMP storage never falls back to a name: no address is a failure", async () => {
     vi.mocked(prisma.asset.findUnique).mockResolvedValue(asset({ ipAddress: null, dnsName: "h.corp" }) as never);
     expect(await runStorageFor("a1", labels)).toBe("failure");
     expect(m.resolveSnmpConfigForStream).not.toHaveBeenCalled();
+    expect(m.recordStorageFailure).toHaveBeenCalledWith("a1", "The asset has no address or name to poll storage on");
   });
 
   it("SNMP storage keeps fixed / removable disk rows only and multiplies by the allocation unit", async () => {
@@ -809,7 +813,7 @@ describe("runStorageFor", () => {
     m.collectVendorDiskFallback.mockResolvedValue(null);
     expect(await runStorageFor("a1", labels)).toBe("success");
     expect(m.enqueueStorageSamples).not.toHaveBeenCalled();
-    expect(updates()).toEqual([{ lastStorageAttemptAt: NOW }, { lastStorageAt: NOW }]);
+    expect(updates()).toEqual([{ lastStorageAttemptAt: NOW }, { lastStorageAt: NOW, storageFailedPolls: 0, storageLastError: null }]);
   });
 
   it("an SNMP session failure is a failure, not a crash", async () => {
@@ -817,6 +821,7 @@ describe("runStorageFor", () => {
     m.resolveSnmpConfigForStream.mockResolvedValue({ cfg: {} });
     m.withSnmpSession.mockRejectedValue(new Error("gate wait timeout"));
     expect(await runStorageFor("a1", labels)).toBe("failure");
+    expect(m.recordStorageFailure).toHaveBeenCalledWith("a1", "gate wait timeout");
   });
 });
 

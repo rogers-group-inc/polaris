@@ -374,10 +374,12 @@ export const FIELD_META: Record<string, { label: string; kind: "enum" | "bool" |
   // The operator's usual rule is `!= current`; `== newer` names the fleet
   // that is AHEAD of the image someone selected as primary.
   firmwareVsPrimary: { label: "Firmware vs Repository primary", kind: "enum", values: ["current", "older", "newer"] },
-  // Business rule 118. Whole minutes the stream's polls have been failing; the
-  // label carries the unit because FIELD_META has no unit slot.
-  telemetryFailingMinutes:  { label: "CPU & memory polls failing (minutes)", kind: "number", placeholder: "e.g. 60" },
-  systemInfoFailingMinutes: { label: "Interface polls failing (minutes)", kind: "number", placeholder: "e.g. 60" },
+  // Business rule 118(b). Consecutive failed polls of one stream; the label
+  // carries the unit because FIELD_META has no unit slot.
+  telemetryFailedPolls:  { label: "CPU & memory: failed polls in a row", kind: "number", placeholder: "e.g. 3" },
+  systemInfoFailedPolls: { label: "Interfaces: failed polls in a row", kind: "number", placeholder: "e.g. 3" },
+  sensorFailedPolls:     { label: "Hardware sensors: failed polls in a row", kind: "number", placeholder: "e.g. 3" },
+  storageFailedPolls:    { label: "Storage: failed polls in a row", kind: "number", placeholder: "e.g. 3" },
   // Free text (tags are operator-typed), matched whole and case-insensitively
   // like the scope condition's `tag` field. Equality only: "is tagged" / "is
   // not tagged" are the only questions a tag can answer.

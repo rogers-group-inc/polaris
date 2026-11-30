@@ -675,15 +675,16 @@ export const ASSET_STATE_FIELDS = [
   // version, no primary for its platform. Resolved from one findMany over the
   // image table per evaluation, never one query per asset.
   "firmwareVsPrimary",
-  // How long a heavy stream's polls have been FAILING, in whole minutes —
-  // business rule 118. Measured from the first failed attempt of the current
-  // run to the latest attempt, so the reading freezes if attempts stop rather
-  // than climbing on a device nobody is asking. 0 while the stream is healthy;
-  // NO READING for a stream never attempted (unsupported, disabled, or a
-  // method with no collector). Not the response-time probe's business: a
-  // device that answers ping/SNMP but whose REST pull fails reads up on
-  // monitorStatus and >0 here, which is exactly the case these exist for.
-  "telemetryFailingMinutes", "systemInfoFailingMinutes",
+  // How many polls IN A ROW a stream has failed — business rule 118(b), which
+  // replaced 118's minutes fields. A count, not a duration, so "3 failed polls"
+  // means the same thing after an operator changes the cadence. Moves only on
+  // an attempt, so it freezes if attempts stop rather than climbing on a device
+  // nobody is asking. 0 while the stream is healthy; NO READING for a stream
+  // never attempted (unsupported, disabled, or a method with no collector).
+  // Not the response-time probe's business: a device that answers ping/SNMP
+  // but whose REST pull fails reads up on monitorStatus and >0 here, which is
+  // exactly the case these exist for.
+  "telemetryFailedPolls", "systemInfoFailedPolls", "sensorFailedPolls", "storageFailedPolls",
   // Whether the asset carries ONE named tag. The tag is the rule's `value`; the
   // operator says which way: `== prod` is "is tagged prod", `!= prod` is "is
   // not tagged prod". A fact Polaris holds about the device (Asset.tags), so it

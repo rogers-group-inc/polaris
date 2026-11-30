@@ -16,7 +16,7 @@ import { ipv6Dialable } from "./ipv6GateService.js";
 import { recordCredentialUse, type CredentialUseActor } from "./credentialUseAuditService.js";
 import { logEvent } from "./eventLogService.js";
 import { assetMatchesIntegrationFilter } from "../utils/integrationFilter.js";
-import { probeAsset, recordProbeResult, collectTelemetry, recordTelemetryResult, collectHardwareSensors, recordHardwareSensorResult, collectSystemInfo, recordSystemInfoResult, runSdwanFor, snmpWalkRaw } from "./monitoringService.js";
+import { probeAsset, recordProbeResult, collectTelemetry, collectHardwareSensors, recordTelemetryPass, collectSystemInfo, recordSystemInfoResult, runSdwanFor, snmpWalkRaw } from "./monitoringService.js";
 import { getCredential } from "./credentialService.js";
 import { isWorkloadPlatform, workloadSourceKindsFor } from "../utils/workloadSources.js";
 import { triggerDiscovery } from "./discovery/discoveryEngine.js";
@@ -171,8 +171,7 @@ export async function pollAssetNow(id: string, actor: string | undefined): Promi
   const [tr, hwR, sr] = [await tr_p, await hwR_p, await sr_p];
   await sdwan_p;
   await Promise.all([
-    recordTelemetryResult(id, tr),
-    recordHardwareSensorResult(id, hwR),
+    recordTelemetryPass(id, tr, hwR),
     recordSystemInfoResult(id, sr),
   ]);
   const telemetry   = { supported: tr.supported,    collected: !!tr.data,                                       error: tr.error };

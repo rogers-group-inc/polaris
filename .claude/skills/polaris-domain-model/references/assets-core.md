@@ -214,6 +214,13 @@ Asset
   lastSystemInfoAttemptAt  DateTime?     -- the system-info due anchor (an empty interface list counts as a failed attempt).
   systemInfoFailingSince   DateTime?
   systemInfoLastError      String?
+  -- Business rule 118(b): failed polls IN A ROW per stream (+1 per failed attempt, 0 per success);
+  -- the four *FailedPolls automation fields read them. No reading while the attempt stamp is null.
+  telemetryFailedPolls     Int @default(0)  -- incremented inside recordStreamFailure's raw UPDATE
+  systemInfoFailedPolls    Int @default(0)
+  lastSensorAttemptAt      DateTime?     -- hardware sensors ride the telemetry pass; stamped in the SAME Asset update (recordTelemetryPass)
+  sensorFailedPolls        Int @default(0)  -- an EMPTY sensor list is a success (sensorAttemptStamps)
+  sensorLastError          String?
   -- Success writers spread monitoringService.telemetrySuccessStamps / systemInfoSuccessStamps
   -- (the agent /samples routes too), which stamp the attempt as well — a success that skipped
   -- it would leave the stream due on every tick.
@@ -221,6 +228,8 @@ Asset
   lastStorageAt         DateTime?        -- last storage pass that RETURNED DATA
   lastLldpAttemptAt     DateTime?        -- business rule 118(a): every LLDP attempt, stamped before dialling; the due check reads the later of this and lastLldpAt (migration 20261113120000_lldp_storage_attempt_stamps)
   lastStorageAttemptAt  DateTime?        -- business rule 118(a): the same for storage — a bad SSH/WinRM credential waits a cadence instead of failing a login every heavy tick
+  storageFailedPolls    Int @default(0)  -- business rule 118(b): runStorageFor → recordStorageFailure (+1) / persistStorageOnly → storageSuccessStamps (0); migration 20261130120000_stream_failed_polls
+  storageLastError      String?
   lastSdwanAt           DateTime?        -- SD-WAN cadence anchor (2026-09-23, migration 20260923120000_sdwan_cadence_anchor): monitoringService.runSdwanFor stamps it BEFORE collecting, even on failure (the lastEventLogAt pattern), so an unreachable gate is asked once per Integration.config.sdwanIntervalSeconds (default 60s) rather than every 5s light tick. No per-asset interval column — the interval is per integration. Never dates the SD-WAN rows themselves (the tab reads the samples' own timestamps).
   lastCustomWidgetAt    DateTime?        -- Bumped after each successful collectAndRecordCustomWidgets pass.
   -- ifNames pinned for fast-cadence polling on the System tab. Each entry

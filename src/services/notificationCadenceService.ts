@@ -140,10 +140,13 @@ export const METRIC_STREAM: Record<string, CadenceStream> = {
   // Firmware vs the Repository primary (business rule 87): osVersion is refreshed by
   // discovery and the system-info pass, never by the probe tick.
   firmwareVsPrimary: "systemInfo",
-  // Business rule 118 — each reads its own stream's attempt stamp, so a hold
-  // counted in polls counts that stream's attempts.
-  telemetryFailingMinutes: "cpuMemory",
-  systemInfoFailingMinutes: "systemInfo",
+  // Business rule 118(b) — each reads its own stream's attempt stamp, so a hold
+  // counted in polls counts that stream's attempts. Hardware sensors are
+  // collected in the CPU / memory pass, on its cadence.
+  telemetryFailedPolls: "cpuMemory",
+  systemInfoFailedPolls: "systemInfo",
+  sensorFailedPolls: "cpuMemory",
+  storageFailedPolls: "storage",
 };
 
 export function streamForMetric(metric: string | null | undefined): CadenceStream {
