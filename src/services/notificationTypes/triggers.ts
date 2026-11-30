@@ -1130,6 +1130,38 @@ export function collapseCompositeTrigger(trigger: Trigger): Trigger {
   return { ...trigger, op, children };
 }
 
+/** The four rule-118(b) fields whose count IS the hold. */
+const FAILED_POLLS_FIELDS: ReadonlySet<string> = new Set([
+  "telemetryFailedPolls", "systemInfoFailedPolls", "sensorFailedPolls", "storageFailedPolls",
+]);
+
+/**
+ * Business rule 118(b) — a "failed polls in a row" condition states its own
+ * count, and a poll-counted hold on top would wait that many polls AGAIN (the
+ * engine's hold counts observations the device's counter already counted). So a
+ * trigger carrying any such condition and a `forPolls` hold is folded: each
+ * failed-polls condition becomes `>= forPolls` and the hold (count and its
+ * seconds mirror) is cleared. The builder already saves this shape; the fold
+ * makes a raw API author land on it too. Anything else passes through untouched.
+ */
+export function foldFailedPollsHold(trigger: Trigger): Trigger {
+  const hold = (trigger as { forPolls?: number | null }).forPolls;
+  if (!(typeof hold === "number" && hold >= 1)) return trigger;
+  let found = false;
+  const walk = (node: unknown): unknown => {
+    const n = node as { type?: string; field?: string; children?: unknown[] };
+    if (Array.isArray(n.children)) return { ...n, children: n.children.map(walk) };
+    if (n.type === "asset_state" && n.field && FAILED_POLLS_FIELDS.has(n.field)) {
+      found = true;
+      return { ...n, operator: ">=", value: Math.round(hold) };
+    }
+    return n;
+  };
+  const out = walk(trigger) as Trigger & { forPolls?: number | null; forDurationSec?: number };
+  if (!found) return trigger;
+  return { ...out, forPolls: undefined, forDurationSec: 0 } as Trigger;
+}
+
 const COMPOSITE_MAX_DEPTH = 3;
 
 const COMPOSITE_MAX_LEAVES = 10;

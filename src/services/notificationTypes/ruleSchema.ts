@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { quietTimeConfigSchema, quietTimeIgnoreGlobalSchema, type QuietTimeConfig, type RuleQuietTime, MAX_QUIET_WINDOWS } from "../../utils/quietTime.js";
 import { SEVERITIES, CLEAR_BEHAVIORS, type Severity, severityRank, scopeSchema } from "./scopeConditions.js";
-import { isBooleanMetric, isPathTrigger, triggerSchema, triggerConditionStats, collapseCompositeTrigger, validateCompositeTrigger, collectTriggerLeaves, type Trigger, type RuleScope } from "./triggers.js";
+import { isBooleanMetric, isPathTrigger, triggerSchema, triggerConditionStats, collapseCompositeTrigger, foldFailedPollsHold, validateCompositeTrigger, collectTriggerLeaves, type Trigger, type RuleScope } from "./triggers.js";
 import { deliveryTargetSchema, emailCompositionSchema, escalationSchema, type ResetMode, triggerTypeAllowsResetCondition, triggerTypeAllowsResetEvent, resetSchema, notifyChannelIds, actionSchema, escalationV2Schema, repeatConfigSchema, type RepeatConfig, escalatableActionSchema, type EscalatableAction, severityBandSchema, type SeverityBand, bandNotifySchema, type BandNotify, type DeliveryTarget, type EmailComposition, type EscalationConfig, type ResetConfig, type NotifyAction, type AutomationAction, type EscalationV2Config } from "./actions.js";
 import { isDownDetectionTrigger } from "./specificity.js";
 import { SDWAN_MEMBER_IP_TARGETS, INTERFACE_TAG_TARGETS, triggerIsPerDimension } from "./dimensions.js";
@@ -793,7 +793,7 @@ function withoutEventActions<T extends {
 
 export const ruleInputSchema = ruleInputBaseSchema
   .transform((raw): RuleInput => ({
-    trigger: collapseCompositeTrigger(raw.trigger),
+    trigger: foldFailedPollsHold(collapseCompositeTrigger(raw.trigger)),
     ...withoutEventActions(normalizeRuleInputCore(raw)),
   }))
   .superRefine(validateRuleV2);
@@ -810,7 +810,7 @@ export const previewInputSchema = ruleInputBaseSchema
     carveOutTrigger: triggerSchema.optional(),
   })
   .transform((raw): PreviewRuleInput => ({
-    trigger: raw.trigger ? collapseCompositeTrigger(raw.trigger) : undefined,
+    trigger: raw.trigger ? foldFailedPollsHold(collapseCompositeTrigger(raw.trigger)) : undefined,
     id: raw.id,
     ...(raw.carveOutTrigger ? { carveOutTrigger: raw.carveOutTrigger } : {}),
     ...withoutEventActions(normalizeRuleInputCore(raw)),

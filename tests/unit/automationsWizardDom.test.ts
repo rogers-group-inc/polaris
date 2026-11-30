@@ -5502,4 +5502,66 @@ describe("Devices step precedence carve-out", () => {
     expect(doc.querySelector("#aw-scope-preview .aw-carve-note")!.textContent)
       .toContain("shown once this automation's trigger is set");
   });
+  describe("failed polls in a row (rule 118(b)): the Sustained box is the count", () => {
+    const FP_BASE = {
+      description: null, enabled: true, severity: "warning",
+      scope: { allAssets: true }, reset: { mode: "auto" }, cooldownSec: null, messageTemplate: null,
+      actions: [{ type: "notify", channelId: "c1", addresses: ["noc@example.com"] }], escalation: null,
+    };
+    const openStep3 = async (trigger: Record<string, unknown>) => {
+      doc.body.innerHTML = "";
+      savedPayloads.length = 0;
+      toastErrors.length = 0;
+      await (g.openAutomationWizard as (r: unknown) => Promise<void>)({ ...FP_BASE, id: "r-fp", name: "REST stopped", trigger });
+      (doc.querySelectorAll("#aw-stepper .stepper-step")[2] as unknown as { click: () => void }).click();
+      await new Promise((r) => setTimeout(r, 20));
+    };
+    const save = async () => {
+      (doc.querySelector("#aw-save") as unknown as { click: () => void }).click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(toastErrors).toEqual([]);
+      return savedPayloads[0]! as Record<string, any>;
+    };
+
+    it("the row has no operator or value box, the box shows the stored count, and a new count saves onto the condition with no hold", async () => {
+      await openStep3({ type: "asset_state", field: "telemetryFailedPolls", operator: ">=", value: 5, forDurationSec: 0 });
+      const row = doc.querySelector("#aw-trig-root .scr-row")!;
+      expect(row.querySelector("select.tgl-op")).toBeNull();
+      expect(row.querySelector("input.tgl-op[type=hidden]")).toBeTruthy();
+      expect(row.querySelector("input.tgl-value[type=hidden]")).toBeTruthy();
+      expect(row.querySelector("input.tgl-value[type=number]")).toBeNull();
+      expect(row.textContent).toContain("set by Sustained for (polls)");
+      const dur = doc.querySelector("#tf-duration-min") as unknown as { value: string; dispatchEvent: (e: unknown) => void };
+      expect(dur.value).toBe("5");
+      dur.value = "7";
+      dur.dispatchEvent(new (g.window as InstanceType<typeof Window>).Event("input", { bubbles: true }));
+      const saved = await save();
+      expect(saved.trigger).toMatchObject({ type: "asset_state", field: "telemetryFailedPolls", operator: ">=", value: 7 });
+      expect(saved.trigger.forPolls || 0).toBe(0);
+      expect(saved.trigger.forDurationSec || 0).toBe(0);
+      expect(() => ruleInputSchema.parse(saved)).not.toThrow();
+    });
+
+    it("a legacy rule with a hold stacked on the count opens with the HOLD in the box and saves it as the count", async () => {
+      await openStep3({ type: "asset_state", field: "telemetryFailedPolls", operator: ">=", value: 50, forDurationSec: 600, forPolls: 5 });
+      expect((doc.querySelector("#tf-duration-min") as unknown as { value: string }).value).toBe("5");
+      const saved = await save();
+      expect(saved.trigger).toMatchObject({ field: "telemetryFailedPolls", operator: ">=", value: 5 });
+      expect(saved.trigger.forPolls || 0).toBe(0);
+    });
+
+    it("an OR of several streams stamps the one count onto every failed-polls condition", async () => {
+      await openStep3({
+        type: "composite", kind: "asset", op: "or", forDurationSec: 0,
+        children: [
+          { type: "asset_state", field: "telemetryFailedPolls", operator: ">=", value: 3 },
+          { type: "asset_state", field: "sensorFailedPolls", operator: ">=", value: 3 },
+        ],
+      });
+      expect((doc.querySelector("#tf-duration-min") as unknown as { value: string }).value).toBe("3");
+      const saved = await save();
+      expect(saved.trigger.children.map((c: Record<string, unknown>) => c.value)).toEqual([3, 3]);
+      expect(saved.trigger.forPolls || 0).toBe(0);
+    });
+  });
 });

@@ -165,3 +165,31 @@ reading. vCenter storage rides the system-info pass and is covered by
   field with no reading arm validates nowhere and silently never fires (rule 177's failure
   shape).
 - **A per-stream dimension on one field.** Rejected in 118 for the same reason.
+
+#### 118(b), the same day — the count IS the hold, and the email shows what stopped
+
+The first build kept the builder's usual shape: an operator, a value box AND the "Sustained
+for (polls)" hold below the tree. Read back on a migrated rule it said *"CPU & memory: failed
+polls in a row is at or above 50, sustained for 5 polls"* — two counts of the same thing, the
+first converted from minutes, the second typed by the operator. The engine would have waited
+for 50 failed polls and then counted 5 more of its own observations. The operator: *"we don't
+need the >= box or the minutes box anymore since it's just going to be based on sustained for
+polls."*
+
+**Decision.** The down-detection one-knob shape (rule 36), for the same reason: a failed-polls
+condition has one number. The row shows no operator or value (`FIELD_META.holdCounted`); the
+"Sustained for (polls)" box is the count and is stored ON the condition as `>= N`, with
+`forPolls` / `forDurationSec` zeroed. Stored on the condition rather than as the engine's hold
+because the device's counter is exact and persistent, where the hold counts the engine's own
+observations — restarted when the rule is edited, lagging when a tick is missed. A composite's
+failed-polls conditions all take the one count. The server folds a stacked hold the same way on
+save (`foldFailedPollsHold`), so an API author cannot reintroduce the double count, and the
+migration folded saved rules: where a hold was set, it became the count (the operator's typed
+number wins over a count converted from minutes).
+
+**The email.** *"I would like to see the response time graph as well as the graph that the REST
+API is polling that I created the automation for."* Response time is the proof the device still
+answers — the point of these alerts — and the stream's own chart shows where its samples stop.
+A sensor, storage or interface alert names no sensor, mount or port, so one is picked from the
+last day's samples: the hottest temperature sensor, the fullest mount, the busiest port, pinned
+ones first. Packet loss and the other streams' charts are dropped; they are not what failed.
