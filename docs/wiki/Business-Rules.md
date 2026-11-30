@@ -1413,6 +1413,14 @@ describes whether that source can reach the target, so:
   (85(f)).** A Path Monitor automation can only fire for a host with an active
   Polaris Agent, so it appears in the automation list on those hosts' Alerts
   tab and on no other asset's, even when it is set to All assets.
+- **A decommissioned asset stops being a source (85(g)).** When you set an
+  asset to *Decommissioned*, it is taken off every path check at once: a check
+  that had it ticked loses the tick, its results are removed from the check, and
+  its agent is told to stop running them. A `path_check.source_removed` event on
+  the asset lists the checks it left. Decommissions made by discovery or the
+  stale-asset job are picked up within 5 minutes. If you bring the asset back,
+  checks that matched it by filter pick it up again; ticked checks must be
+  ticked again.
 - **The Polaris server is a source, not an asset.** Its results are charted
   and listed under the check's Results. They alert only through a Path Monitor
   automation with *Include the Polaris server's own runs* ticked. That works
