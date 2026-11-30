@@ -342,7 +342,7 @@ export const METRIC_META: Record<string, { label: string; unit: string }> = {
 // asks which interface ON THAT ROW, and the answer being two menu levels away
 // under "+ Condition → Component name" is the gap, not the typing. Blank still
 // means every monitored component on every scoped device, for all of them.
-export const FIELD_META: Record<string, { label: string; kind: "enum" | "bool" | "number" | "text" | "dynamic"; values?: string[]; placeholder?: string; equalityOnly?: boolean; integralDimension?: string }> = {
+export const FIELD_META: Record<string, { label: string; kind: "enum" | "bool" | "number" | "text" | "dynamic"; values?: string[]; placeholder?: string; equalityOnly?: boolean; integralDimension?: string; holdCounted?: boolean; subject?: string }> = {
   // "passive" = no down-detection automation covers the device, so Polaris
   // renders no verdict for it. It is still polled and still charted — the
   // counters keep advancing, they are simply never compared to a threshold.
@@ -375,11 +375,15 @@ export const FIELD_META: Record<string, { label: string; kind: "enum" | "bool" |
   // that is AHEAD of the image someone selected as primary.
   firmwareVsPrimary: { label: "Firmware vs Repository primary", kind: "enum", values: ["current", "older", "newer"] },
   // Business rule 118(b). Consecutive failed polls of one stream; the label
-  // carries the unit because FIELD_META has no unit slot.
-  telemetryFailedPolls:  { label: "CPU & memory: failed polls in a row", kind: "number", placeholder: "e.g. 3" },
-  systemInfoFailedPolls: { label: "Interfaces: failed polls in a row", kind: "number", placeholder: "e.g. 3" },
-  sensorFailedPolls:     { label: "Hardware sensors: failed polls in a row", kind: "number", placeholder: "e.g. 3" },
-  storageFailedPolls:    { label: "Storage: failed polls in a row", kind: "number", placeholder: "e.g. 3" },
+  // carries the unit because FIELD_META has no unit slot. `holdCounted`: the
+  // builder shows no operator or value on the row — the "Sustained for
+  // (polls)" box IS the count, stored on the condition as `>= N` with no hold
+  // on top (the down-detection one-knob shape). `subject` is the sentence's
+  // name for the stream.
+  telemetryFailedPolls:  { label: "CPU & memory: failed polls in a row", kind: "number", placeholder: "e.g. 3", holdCounted: true, subject: "CPU & memory" },
+  systemInfoFailedPolls: { label: "Interfaces: failed polls in a row", kind: "number", placeholder: "e.g. 3", holdCounted: true, subject: "Interface" },
+  sensorFailedPolls:     { label: "Hardware sensors: failed polls in a row", kind: "number", placeholder: "e.g. 3", holdCounted: true, subject: "Hardware sensor" },
+  storageFailedPolls:    { label: "Storage: failed polls in a row", kind: "number", placeholder: "e.g. 3", holdCounted: true, subject: "Storage" },
   // Free text (tags are operator-typed), matched whole and case-insensitively
   // like the scope condition's `tag` field. Equality only: "is tagged" / "is
   // not tagged" are the only questions a tag can answer.

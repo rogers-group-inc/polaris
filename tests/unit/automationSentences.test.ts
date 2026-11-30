@@ -844,4 +844,23 @@ describe("state-leaf dimensions + hostnamePattern", () => {
     const f = s.triggerFormula({ type: "asset_state", field: "ipsecStatus", operator: "!=", value: "up" });
     expect(f.lines[0]).toBe('IPsec tunnel status != "up"');
   });
+  it("reads a failed-polls condition as the stream failing N polls in a row, with no comparison and no hold (rule 118(b))", () => {
+    const s = make({
+      ...SCHEMA,
+      fieldMeta: {
+        ...SCHEMA.fieldMeta,
+        telemetryFailedPolls: { label: "CPU & memory: failed polls in a row", kind: "number", holdCounted: true, subject: "CPU & memory" },
+        sensorFailedPolls: { label: "Hardware sensors: failed polls in a row", kind: "number", holdCounted: true, subject: "Hardware sensor" },
+      },
+    } as never);
+    const out = s.triggerSentence({ type: "asset_state", field: "telemetryFailedPolls", operator: ">=", value: 5, forDurationSec: 0 });
+    expect(out).toContain("CPU &amp; memory polls fail 5 times in a row");
+    expect(out).not.toContain("is at or above");
+    expect(out).not.toContain("sustained for");
+    expect(s.triggerSentence({ type: "asset_state", field: "sensorFailedPolls", operator: ">=", value: 1 }))
+      .toContain("Hardware sensor polls fail once");
+    // The auto reset reads the inverted leaf as the stream answering again.
+    expect(s.resetSentence({ mode: "auto" }, { type: "asset_state", field: "telemetryFailedPolls", operator: ">=", value: 5 }))
+      .toContain("polls succeed again");
+  });
 });

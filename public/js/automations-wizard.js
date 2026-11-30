@@ -256,6 +256,7 @@ async function openAutomationWizard(existing, opts) {
       resetSentence = _sent.resetSentence, invertedTree = _sent.invertedTree,
       isBooleanMetric = _sent.isBooleanMetric, stateMapOf = _sent.stateMapOf,
       isDownDetectionLeaf = _sent.isDownDetectionLeaf, missedPollsOf = _sent.missedPollsOf,
+      isFailedPollsLeaf = _sent.isFailedPollsLeaf, triggerFailedPolls = _sent.triggerFailedPolls,
       isDownDetectionTrigger = _sent.isDownDetectionTrigger,
       downDetectionMeta = _sent.downDetectionMeta,
       dependencyDownMeta = _sent.dependencyDownMeta, leafAlertsWhenDependencyDown = _sent.leafAlertsWhenDependencyDown,
@@ -2218,13 +2219,25 @@ async function openAutomationWizard(existing, opts) {
     // reads false forever.
     var stateMeta = isState && s.fieldMeta ? s.fieldMeta[leaf.field] : null;
     var enumState = !!stateMeta && (stateMeta.kind === "enum" || stateMeta.equalityOnly === true);
+    // A failed-polls field (rule 118(b)) has ONE number, and it is the
+    // "Sustained for (polls)" box below the tree — the row carries no operator
+    // or value of its own. Hidden inputs keep tgCollectLeaf's shape; collect
+    // writes the box's count onto the condition (see collectStep3).
+    var holdCounted = !!stateMeta && stateMeta.holdCounted === true;
+    var opControl = holdCounted
+      ? '<input type="hidden" class="tgl-op" value=">=">'
+      : '<select class="tgl-op" style="width:64px">' + opt(isFlag || enumState ? ["==", "!="] : s.comparators, leaf.operator || (isState || isFlag ? "==" : ">=")) + '</select>';
+    if (holdCounted) {
+      valueControl = '<input type="hidden" class="tgl-value" value="' + escapeHtml(String(leaf.value != null && leaf.value !== "" ? leaf.value : 1)) + '">' +
+        '<span class="tgl-unit" style="font-size:0.8rem;color:var(--color-text-tertiary);white-space:nowrap">set by Sustained for (polls)</span>';
+    }
     var line1 =
       '<div style="display:flex;gap:6px;align-items:center">' +
         '<span class="aw-grip" draggable="true" title="Drag to move">&#x2842;</span>' +
         '<select class="tgl-what" style="flex:1;min-width:0">' + tgWhatOptions(kind, what) + '</select>' +
         // Ordered comparators can't apply to a flag, so the operator select
         // offers only is / is-not rather than letting an operator write ">= 1".
-        '<select class="tgl-op" style="width:64px">' + opt(isFlag || enumState ? ["==", "!="] : s.comparators, leaf.operator || (isState || isFlag ? "==" : ">=")) + '</select>' +
+        opControl +
         valueControl +
         '<button type="button" class="btn btn-sm btn-danger scr-remove" title="Remove condition">&times;</button>' +
       '</div>';
@@ -3634,6 +3647,10 @@ async function openAutomationWizard(existing, opts) {
           // authored before the count existed seeds at that default, which is
           // the number already governing its devices.
           isDownDetectionLeaf(tr) ? missedPollsOf(tr)
+            // A failed-polls trigger (rule 118(b)) states its count on the
+            // condition; the box shows it, and a legacy hold stacked on top
+            // (before 118(b) folded it) still wins so nothing reads shorter.
+            : triggerFailedPolls(tr) != null ? (storedHoldPolls(tr) || triggerFailedPolls(tr))
             : triggerWindowPollsOf(tr) || (triggerIsWindowedRatio(tr) ? null : storedHoldPolls(tr)),
           // A ratio's History is a measurement window in seconds; every other
           // use of this field is a hold, and a hold is a count.
@@ -3933,6 +3950,16 @@ async function openAutomationWizard(existing, opts) {
           draft.trigger.forDurationSec = 0;
           // Still a bare down trigger: the Actions-step answer stands.
           if (prevDepDown && ddMeta) draft.trigger[ddMeta.dependencyDownKey] = true;
+        }
+        // THE SAME ONE KNOB for "failed polls in a row" (business rule 118(b)):
+        // the device's own counter is the run, so the box's count becomes the
+        // condition (`>= N`) and the hold is zeroed — a hold on top would wait
+        // out N more polls the counter has already counted.
+        if (draft.trigger && triggerFailedPolls(draft.trigger) != null) {
+          var fpCount = Math.max(1, pollFieldCount(dEl) || 1);
+          stampFailedPolls(draft.trigger, fpCount);
+          draft.trigger.forPolls = 0;
+          draft.trigger.forDurationSec = 0;
         }
       }
     } else if (cat === "event") {
@@ -4242,6 +4269,12 @@ async function openAutomationWizard(existing, opts) {
    * what the engine actually counts — `forDurationSec` is its wall-clock mirror
    * — so it is also what the field shows, unconverted.
    */
+  /** Write the failed-polls count onto every failed-polls condition (rule 118(b)). */
+  function stampFailedPolls(node, n) {
+    if (!node) return;
+    if (Array.isArray(node.children)) { node.children.forEach(function (c) { stampFailedPolls(c, n); }); return; }
+    if (isFailedPollsLeaf(node)) { node.operator = ">="; node.value = n; }
+  }
   function storedHoldPolls(tr) {
     var n = tr && tr.forPolls;
     return typeof n === "number" && n > 0 ? Math.round(n) : null;
