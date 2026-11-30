@@ -32,6 +32,7 @@ import { withArcOwnedTags } from "../utils/tagNormalize.js";
 import { projectAssetFromSources } from "../utils/assetProjection.js";
 import { resolvePendingIpOverrideConflicts } from "./ipOverrideService.js";
 import { archiveAgentHostPins, reinstateAgentHostPins, resolvePendingCheckinConflicts } from "./agentHostPinService.js";
+import { dropDecommissionedPathCheckSources } from "./pathCheckService.js";
 import { isAllZeroMac } from "../utils/mac.js";
 import { operatorReleaseAsset } from "./maintenanceScheduleService.js";
 import { releaseInfraReservationsForAssets } from "./reservationService.js";
@@ -723,6 +724,16 @@ async function applyAssetUpdateSideEffects(
       }
     } catch (err) {
       logger.warn({ err, assetId: id }, "agent host-pin archive/reinstate failed; the reconcile job will retry");
+    }
+  }
+  // Business rule 85(g): a decommissioned asset stops being a path-check source
+  // now — its pins and source rows go. The reconcilePathCheckSources job does the
+  // same for every other status writer, so a failure here is logged, not thrown.
+  if (input.status === "decommissioned" && existing.status !== "decommissioned") {
+    try {
+      await dropDecommissionedPathCheckSources([id], actor ?? "manual");
+    } catch (err) {
+      logger.warn({ err, assetId: id }, "dropping the asset's path-check sources failed; the reconcile job will retry");
     }
   }
   // Unmapping a process removes its accumulated connection rows immediately —

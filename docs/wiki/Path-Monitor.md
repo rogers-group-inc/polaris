@@ -155,6 +155,11 @@ a host that matches it later does **not** join the check by itself: open the
 check and tick it. A ticked host keeps running the check even if it stops
 matching the filter (it is marked *outside filter*).
 
+Decommissioning a host takes it off every check: its tick is removed, its
+results leave the check and a `path_check.source_removed` event on the host
+lists the checks it left ([rule 85](Business-Rules#rule-85)). Reactivating it
+does not tick it again.
+
 A host runs at most 20 checks. If it matches more, it runs the oldest 20, and
 Polaris writes a `path_check.agent_over_cap` event naming it.
 
