@@ -127,7 +127,7 @@ document.addEventListener("DOMContentLoaded", function () {
   loadIntegrations();
   document.getElementById("btn-add-integration").addEventListener("click", showTypePicker);
 
-  // Tab switching: Integrations (default) ↔ Polaris Agents. Agents tab lazy-
+  // Tab switching: Integrations (default) ↔ Agents. Agents tab lazy-
   // mounts the agent-build card on first activation; the + Add Integration
   // button in the page header is hidden while the Agents tab is active so
   // it doesn't suggest the button applies to agents (the agent install flow

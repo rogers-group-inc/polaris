@@ -2098,7 +2098,7 @@ router.get("/agents/installed-summary", async (_req, res, next) => {
 });
 
 /**
- * Full per-host list of installed agents for the Polaris Agents tab's
+ * Full per-host list of installed agents for the Agents tab's
  * "Installed agents" slide-in. Unlike /installed-summary (which returns
  * aggregate counts), this returns one row per ManagedAgent joined with a
  * thin slice of its Asset (hostname / IP) so the operator can see, and

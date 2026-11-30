@@ -92,7 +92,7 @@ COPY --from=gotoolchain /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH
 
 # Java 25 (headless) + the jsign jar for the optional agent code-signing
-# feature (Integrations → Polaris Agents → Code signing — internal-CA
+# feature (Integrations → Agents → Code signing — internal-CA
 # signing of the two Windows agent binaries during the in-app build). The
 # jar lands at /opt/polaris/tools/jsign.jar, one of agentSigningService's
 # default probe locations. Adds ~250 MB (JRE) — signing stays opt-in at
