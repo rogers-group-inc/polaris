@@ -208,7 +208,7 @@ Pairs that are two halves of one concern are marked; each keeps its own number b
 | 64 | A passkey is bound to the origin that issued its challenge, the install decides what a passkey is for, and it never names an account that does not already exist | invariants-30-43 | narrative-60-64 |
 | 65 | A delivery test is a specimen of the alert, not a rehearsal against live inventory | invariants-30-43 | narrative-60-64 |
 | 66 | A measurement window may be counted in readings, and then the hold counts poll GROUPS | invariants-30-43 | narrative-60-64 |
-| 67 | A missed response-time poll is the timeout it cost, and an outage resets the window | invariants-30-43 | narrative-60-64 |
+| 67 | A missed response-time poll is the timeout it cost, and an outage resets the window; (a) an SD-WAN member's averaged latency / jitter / loss window resets at the member's own outage (`sdwanOutageKeys`, `prepareSdwanWindow`) | invariants-30-43 | narrative-60-64 |
 | 68 | What Polaris ships and what the operator owns are two different kinds of MIB, and a profile is only ever an override | invariants-30-43 | narrative-60-64 |
 | 69 | A reservation count is of addresses HELD; a release is history, and only a cascade counts it | invariants-30-43 | narrative-60-64 |
 | 70 | Absence from a directory decommissions what the directory MANAGES, and only when the read was whole | invariants-30-43 | narrative-60-64 |
