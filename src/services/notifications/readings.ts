@@ -21,7 +21,7 @@ import { logger } from "../../utils/logger.js";
 import { alarmStatusToFlag } from "../../utils/hardwareSensors.js";
 import { median } from "../../utils/stats.js";
 import { coreVector, coreConditionIsBelow, coreSeries, coresToName, formatCoreList } from "../../utils/cpuCores.js";
-import { sdwanDimensionMatch, sdwanChildrenYielding } from "../../utils/sdwanDimensions.js";
+import { sdwanDimensionMatch, sdwanChildrenYielding, sdwanOutageKeys, sdwanOutageKey, prepareSdwanWindow } from "../../utils/sdwanDimensions.js";
 import { SERIES_CAP, lookbackMsFor, aggregateSinceMs, aggregateFallbackSinceMs, type DbRule, type ScopeAssetRow, type Reading, compareNum, compareValue } from "./ruleModel.js";
 import { assetIsAnsweringProbes, interfaceIsPinned, poeFaultCoversUnpinned, interfaceDimLabel, tunnelIsPinned, storageIsPinned } from "./scope.js";
 import { widgetLevel } from "../../utils/widgetLevel.js";
@@ -875,14 +875,23 @@ export async function resolveAssetMetricReadings(
     }
     case "sdwanLatencyMs": case "sdwanJitterMs": case "sdwanPacketLoss": {
       const col = trigger.metric === "sdwanLatencyMs" ? "latencyMs" : trigger.metric === "sdwanJitterMs" ? "jitterMs" : "packetLoss";
-      const rows = await prisma.assetPerfSlaSample.findMany({ where: { assetId: { in: ids }, timestamp: { gte: since } }, select: { assetId: true, timestamp: true, healthCheck: true, link: true, latencyMs: true, jitterMs: true, packetLoss: true } });
+      const rows = await prisma.assetPerfSlaSample.findMany({ where: { assetId: { in: ids }, timestamp: { gte: since } }, select: { assetId: true, timestamp: true, healthCheck: true, link: true, state: true, latencyMs: true, jitterMs: true, packetLoss: true } });
       // Any-of over "|"-joined terms (utils/sdwanDimensions) — a single
       // pattern is one term and reads exactly as it always did.
-      const filtered = rows.filter((r) => sdwanDimensionMatch(r.healthCheck, df.healthCheck) && sdwanDimensionMatch(r.link, df.link));
+      let filtered = rows.filter((r) => sdwanDimensionMatch(r.healthCheck, df.healthCheck) && sdwanDimensionMatch(r.link, df.link));
+      // Business rule 67(a): an outage resets an averaged member window. A
+      // time window that holds a `down` sample gives no reading (the outage's
+      // 100 % loss must not become a loss alert once the WAN is back); a count
+      // window is cut at the newest `down` sample. `latest` is untouched.
+      if (agg.kind !== "latest" && winPolls === 0) {
+        const outage = sdwanOutageKeys(filtered, agg.sinceMs);
+        if (outage.size) filtered = filtered.filter((r) => !outage.has(sdwanOutageKey(r)));
+      }
       // Business rule 98: narrowed by the member's current address.
       const kept = await filterByMemberIp(
         df,
-        reduceReadings(filtered, index, (r) => `${r.healthCheck}|${r.link}`, (r) => `${r.healthCheck} / ${r.link}`, (r) => r[col] ?? null, agg, winPolls),
+        reduceReadings(filtered, index, (r) => `${r.healthCheck}|${r.link}`, (r) => `${r.healthCheck} / ${r.link}`, (r) => r[col] ?? null, agg, winPolls,
+          winPolls > 0 ? prepareSdwanWindow : undefined),
       );
       return yieldToSdwanParents(trigger, trigger.metric, kept, sdwanYielded);
     }

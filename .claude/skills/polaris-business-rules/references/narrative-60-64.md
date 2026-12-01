@@ -789,6 +789,24 @@ fixes what the existing knob MEASURES, and an edited rule is no less wrong than 
 It names every rule it changed and its old window in a warning Event, because it alters when
 existing alerts fire and an operator must be able to see it happened and put a rule back.
 
+### Rule 67(a) — an SD-WAN member's averaged window resets at its outage (2026-12-01)
+
+A WAN port on a FortiGate went down and came back. While it was down its overlay members
+reported `state: down` with 100 % packet loss, and rule 90 rightly kept the overlays'
+"packet loss avg over 15 minutes" automation quiet — the parent port was down. The moment the
+port came back, rule 90 stopped yielding, but the 15-minute average still held the outage's
+100 % samples: four overlays fired a loss alert (33–84 %) on a link that was by then clean,
+and the alert could not clear until the outage aged out of the window. FortiOS makes it worse:
+its `packet_loss` is itself a rolling share of the health check's recent probes, so the first
+"up" samples after a recovery still carry the outage.
+
+The fix is rule 67's own principle — an outage resets the window — applied to the member's
+`state`. Rejected: dropping only the `down` samples and averaging the rest (the first up
+samples still carry FortiOS's rolling loss, so the false alert survives); refusing readings
+for a fixed settling time after recovery (a second knob for what the window already states).
+The cost: an averaged loss condition no longer fires on a member that is simply DEAD; that is
+the member-state condition's subject, as `down` is the down automation's in rule 67.
+
 ### Rule 67 — the invariant as stated in full until 2026-09-22
 > Moved here verbatim from the invariants file on 2026-09-22, when the invariant layer was cut back to the contract alone; the short invariant now points here for the reasoning and the dated history. Nothing below was rewritten.
 
