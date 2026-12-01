@@ -47,13 +47,18 @@
       if (sortBy === "name") return (a.site || "").localeCompare(b.site || "");
       return ((b.alertRank || 0) - (a.alertRank || 0)) || ((b.alertedCount || 0) - (a.alertedCount || 0)) || (a.site || "").localeCompare(b.site || "");
     });
-    sorted = PolarisWidgets.clip(sorted, config && config.rowLimit);
+    // Header-pill click-to-hide (a site's worst severity): out before the clip.
+    var split = PolarisWidgets.splitHiddenSeverities(el, sorted, { repaint: function () { render(el, sites, config); } });
+    sorted = PolarisWidgets.clip(split.shown, config && config.rowLimit);
     // Header severity breakdown of the SITES on screen: each site carries the
     // worst active alert among its own nodes (server-side), so a pill counts
     // sites at that severity — not nodes. Stamped before the empty return so
     // the pills clear with it.
-    PolarisWidgets.setHeaderSeverityCounts(el, sorted, { unalerted: "omit" });
-    if (!sorted.length) { el.innerHTML = '<p class="empty-state">No sites with issues</p>'; return; }
+    PolarisWidgets.setHeaderSeverityCounts(el, sorted, { unalerted: "omit", hide: split });
+    if (!sorted.length) {
+      el.innerHTML = '<p class="empty-state">' + escapeHtml(PolarisWidgets.hiddenSeveritiesEmptyText(split, "sites") || "No sites with issues") + '</p>';
+      return;
+    }
     if (st.expanded && !sorted.some(function (s) { return s.site === st.expanded; })) st.expanded = null;
 
     el.innerHTML = sorted.map(function (s) {

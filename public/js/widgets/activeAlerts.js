@@ -194,7 +194,10 @@
   //
   // `kind` is the widget: KINDS.active (every alert but event-triggered ones)
   // or the Event Alerts widget's (only those).
-  function render(el, data, config, kind) {
+  //
+  // `repaint` (optional) re-runs this render; it is what the header pills'
+  // click-to-hide calls. Without it (the library preview) they are plain counts.
+  function render(el, data, config, kind, repaint) {
     kind = kind || KINDS.active;
     var rows = ((data && data.rows) || []).filter(kind.owns);
     var total = data && data.total != null ? data.total : null;
@@ -220,6 +223,13 @@
     // the clip so all three agree on which alerts lead and which get cut.
     filtered = PolarisWidgets.applySort(filtered, SORTS, config);
     PolarisWidgets.setHeaderSort(el, { options: SORTS, config: config });
+    // Header-pill click-to-hide: a severity the operator clicked off leaves
+    // the list (and the export) BEFORE the row limit, so the rows it frees
+    // go to the next severity down. Its pill stays, dimmed, counting what it
+    // hides out of the filtered set — the click is a view choice for this
+    // screen, not a filter saved in the layout.
+    var split = PolarisWidgets.splitHiddenSeverities(el, filtered, { severityOf: severityOf, repaint: repaint });
+    var shown = split.shown;
     // Header export: the configured-severity listing pre the row-limit clip.
     // Severity is the raising automation's own tier, so "Critical only"
     // = critical automations rather than the old error-level Events.
@@ -239,16 +249,25 @@
         { header: "Escalation Tier", get: function (r) { return r.escalationTier ? String(r.escalationTier) : ""; } },
         { header: "Raised At", get: function (r) { return r.raisedAt ? new Date(r.raisedAt).toISOString() : ""; } },
       ],
-      rows: filtered,
+      rows: shown,
     });
     // Row limit (gear). A stored widget carries no rowLimit key — it predates
     // the control — and falls back to DEFAULT_ROWS.
-    var displayed = PolarisWidgets.clip(filtered, config && config.rowLimit != null ? config.rowLimit : DEFAULT_ROWS);
+    var displayed = PolarisWidgets.clip(shown, config && config.rowLimit != null ? config.rowLimit : DEFAULT_ROWS);
     // Header severity breakdown of the alerts ON SCREEN — the row-limit slice,
     // not the whole configured-severity listing. Every alert HAS a severity, so
     // nothing lands in a grey bucket and "omit" only guards a row with an
     // unknown one.
-    PolarisWidgets.setHeaderSeverityCounts(el, displayed, { unalerted: "omit", severityOf: severityOf });
+    PolarisWidgets.setHeaderSeverityCounts(el, displayed, {
+      unalerted: "omit",
+      severityOf: severityOf,
+      hide: split,
+    });
+    var allHidden = PolarisWidgets.hiddenSeveritiesEmptyText(split, "alerts");
+    if (allHidden) {
+      el.innerHTML = '<p class="empty-state">' + escapeHtml(allHidden) + '</p>';
+      return;
+    }
     if (!filtered.length) {
       // Name the filter that emptied the widget — "No alerts at or above
       // warning" over a feed the tag pick emptied sends the operator to the
@@ -266,7 +285,7 @@
       el.innerHTML = '<p class="empty-state">' + escapeHtml(empty || kind.none) + '</p>';
       return;
     }
-    el.innerHTML = displayed.map(rowHTML).join("") + overflowHTML(displayed, filtered, fetched, total);
+    el.innerHTML = displayed.map(rowHTML).join("") + overflowHTML(displayed, shown, fetched, total);
   }
 
   function rowHTML(r) {
@@ -470,7 +489,7 @@
         // never invent one, and they cost nothing once the feed stops sending it.
         var local = { acked: {}, cleared: {} };
         var latest = data;
-        var paint = function () { render(el, applyLocal(latest, local), config, kind); };
+        var paint = function () { render(el, applyLocal(latest, local), config, kind, paint); };
         var refresh = function () {
           return fetchAlerts(config).then(function (d) { latest = d; paint(); }).catch(function () {});
         };
