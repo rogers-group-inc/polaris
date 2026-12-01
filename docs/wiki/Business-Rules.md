@@ -645,6 +645,13 @@ not a second threshold. A recovered device has **no reading until its window
 refills**. Response time defaults to a poll group of 10 in the builder. See
 [Triggers → Response time measures misses too](Automation-Triggers#response-time-measures-misses-too-and-forgets-an-outage).
 
+**(a)** The same reset applies to an SD-WAN member's **averaged** latency, jitter
+or packet loss. A dead member reports 100 % loss; averaging that into a 15-minute
+window would raise a false loss alert the moment a WAN comes back up. So a member
+that was down at any point in the window has **no reading** until the outage has
+aged out of it (a window counted in polls restarts after the outage). A dead
+member is reported by an SD-WAN member state automation, not by its loss.
+
 ### Rule 68
 **Polaris ships two kinds of MIB, and only one of them is yours to remove.**
 The generic IETF/IEEE modules are **built in**: every install has them, nobody
