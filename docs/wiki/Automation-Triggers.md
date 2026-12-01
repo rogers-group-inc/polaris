@@ -1071,6 +1071,21 @@ The **Health Check Status** strip on the device's SD-WAN tab also uses these
 automations: a poll that would cross one of their severity levels is coloured by
 that severity. See [Assets](Assets#sd-wan-fortigate-firewalls).
 
+### Averages forget an outage
+
+A member the FortiGate marks dead reports 100 % packet loss. An **average**
+(or minimum, maximum or median) of SD-WAN latency, jitter or packet loss
+therefore ignores a member's outage ([rule 67](Business-Rules#rule-67)):
+
+- **Measured over minutes:** a member that was down at any point in the window
+  has no reading until the outage has left the window. No alert is raised, and
+  an open one clears. Without this, a WAN that comes back up would raise a
+  packet loss alert for the outage it just recovered from.
+- **Measured over polls:** the window starts again after the outage.
+- **Latest value** conditions are not affected.
+
+Use an **SD-WAN member state** automation to alert on a member that is down.
+
 ---
 
 ## Testing the trigger
