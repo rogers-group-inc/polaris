@@ -227,3 +227,38 @@ describe("setHeaderTierCounts", () => {
     expect(host()).toBeNull();
   });
 });
+
+describe("setHeaderSeverityCounts click-to-toggle", () => {
+  type Opts = { unalerted?: string; hidden?: Record<string, number> | null; onToggle?: (s: string) => void };
+  const call = (el: unknown, r: Row[], o: Opts) => (W.setHeaderSeverityCounts as unknown as (e: unknown, r: Row[], o: Opts) => void)(el, r, o);
+
+  it("stays plain spans without onToggle", () => {
+    const { el, title } = mountWidget();
+    call(el, rows(), { unalerted: "omit" });
+    expect(title.querySelectorAll("button").length).toBe(0);
+  });
+
+  it("merges hidden severities in rank order, dimmed, and routes a click to onToggle", () => {
+    const { el, title } = mountWidget();
+    const clicks: string[] = [];
+    call(el, rows().filter((r) => r.alertSeverity !== "serious"), {
+      unalerted: "omit",
+      hidden: { serious: 2 },
+      onToggle: (s) => clicks.push(s),
+    });
+    const btns = Array.from(title.querySelectorAll(".widget-header-count button")) as any[];
+    expect(btns.map((b) => [b.textContent, b.getAttribute("data-pill-toggle"), b.getAttribute("aria-pressed")])).toEqual([
+      ["1", "critical", "true"],
+      ["2", "serious", "false"],
+      ["1", "warning", "true"],
+    ]);
+    expect(btns[1].classList.contains("widget-pill-off")).toBe(true);
+    btns[1].click();
+    // A re-render swaps the handler; the one listener reaches the newest.
+    const later: string[] = [];
+    call(el, rows(), { unalerted: "omit", hidden: {}, onToggle: (s) => later.push(s) });
+    (title.querySelector('[data-pill-toggle="warning"]') as any).click();
+    expect(clicks).toEqual(["serious"]);
+    expect(later).toEqual(["warning"]);
+  });
+});

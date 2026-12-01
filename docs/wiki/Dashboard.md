@@ -294,6 +294,15 @@ alerts** (Down Assets: **Hide acknowledged outages**) in the widget's gear. The
 setting is per widget. A down asset with no alert at all is always listed. When
 the setting is what empties a widget, the widget says so.
 
+**Hiding a severity for a moment.** The coloured counts at the front of the
+Active Alerts and Event Alerts titles are buttons. Click one (say the red
+critical count) to hide that severity's alerts from the list; its count stays
+on the title, dimmed and struck through, still saying how many it is hiding.
+Click it again to show them. Hidden alerts free their place under the **Row
+limit** for the next severity down, and they leave the CSV export too. This is
+a view choice, not a saved setting: it lasts until the page reloads and is
+not stored with the dashboard.
+
 The filters combine: a widget narrowed by region *and* type shows what matches
 both.
 
