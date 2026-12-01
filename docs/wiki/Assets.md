@@ -580,6 +580,16 @@ Poll is also refused for a device your integration's **device filter**
 excludes. A filter you set to keep Polaris off a host keeps this button off it
 too.
 
+**The System tab's Interfaces section has the same Poll button**, beside its
+heading. An interface's speed, duplex, status and counters are rewritten only by
+the scheduled interface poll (every 10 minutes by default). A discovery run,
+including **Discover Now**, does not touch them, so after you change a port, use
+Poll to see the change straight away. Poll also refreshes Storage, Hardware
+Sensors and LLDP, which come from the same read. The **Speed** column shows the
+negotiated duplex after the speed (`1 Gbps · full`) when the device reports one.
+**half** is shown in amber, because on a modern link it almost always means a
+speed/duplex negotiation mismatch.
+
 ### General
 
 Identity, location, coordinates, description, notes, tags, and the **upstream

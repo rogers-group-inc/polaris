@@ -132,7 +132,10 @@ function assetSystemViewHTML(a) {
   var telPollStamp     = _streamPollStampHTML(a.lastTelemetryAt,  a.lastTelemetryAttemptAt,  a.telemetryFailingSince,  a.telemetryLastError);
   var sysInfoPollStamp = _streamPollStampHTML(a.lastSystemInfoAt, a.lastSystemInfoAttemptAt, a.systemInfoFailingSince, a.systemInfoLastError);
   var telemetryBadgeFull  = telemetryBadge  + (telemetryBadge  && telPollStamp     ? " " : "") + telPollStamp;
-  var interfacesBadgeFull = interfacesBadge + (interfacesBadge && sysInfoPollStamp ? " " : "") + sysInfoPollStamp;
+  // The stamp sits in an id'd slot so the Interfaces Poll button can rewrite
+  // it from the fresh /system-info payload (_reloadSystemCurrentState).
+  var interfacesBadgeFull = interfacesBadge + (interfacesBadge ? " " : "") +
+    '<span id="asset-system-ifaces-stamp">' + sysInfoPollStamp + '</span>';
   // runStorageFor / runLldpFor stamp lastStorageAt / lastLldpAt on their own
   // passes; they track no attempt or failure, so a plain stamp.
   function plainStamp(at) {
@@ -253,7 +256,14 @@ function assetSystemViewHTML(a) {
     '<div id="asset-system-temps"><span class="empty-state">Loading…</span></div>' +
     '</div>') +
     '<div data-shot-section="interfaces" data-shot-label="Interfaces" data-shot-sub="hiddenIfaces">' +
-    sectionHeader("Interfaces", interfacesBadgeFull, false) +
+    // Poll: the interface rows are only rewritten by the system-info pass
+    // (every ~10 min) — a discovery run does not touch them — so an operator
+    // who just changed a port's speed re-asks the device here.
+    sectionHeader("Interfaces", interfacesBadgeFull,
+      (typeof canProbeAssets === "function" && canProbeAssets())
+        ? '<button type="button" class="btn btn-sm btn-secondary" id="asset-system-ifaces-refresh" ' +
+            'title="Re-read this device\'s interfaces (speed, duplex, status, counters) now">Poll</button>'
+        : false) +
     '<div id="asset-system-interfaces"><span class="empty-state">Loading…</span></div>' +
     '</div>' +
     // Storage is always EMITTED; whether it can carry data is decided by
@@ -954,7 +964,10 @@ function _currentStateStripHTML(opts) {
  */
 function _wireCurrentStateRefresh(refreshId, assetId, onDone) {
   var btn = document.getElementById(refreshId);
-  if (!btn) return;
+  // A button outside the markup its caller re-renders (the System tab's
+  // Interfaces header) is offered again on every repaint — wire it once.
+  if (!btn || btn.dataset.pollWired) return;
+  btn.dataset.pollWired = "1";
   btn.addEventListener("click", async function () {
     btn.disabled = true;
     btn.textContent = "Polling…";
@@ -1012,8 +1025,50 @@ function _treeElbow(isLast) {
     (isLast === false ? "├─" : "└─") + '</span>';
 }
 
+// The Speed cell: "1 Gbps · full". Duplex is "full" | "half" | null (null on
+// a down link or a source that can't say — then the speed stands alone).
+// Half duplex on a modern link is almost always a negotiation mismatch, so it
+// is drawn in the warning colour.
+function _ifaceSpeedDuplexHTML(iface) {
+  var speed = iface.speedBps != null ? _fmtSpeed(iface.speedBps) : "—";
+  var d = iface.duplex ? String(iface.duplex).toLowerCase() : "";
+  if (d !== "full" && d !== "half") return escapeHtml(speed);
+  return escapeHtml(speed) + ' <span style="color:' + (d === "half" ? "var(--color-warning);font-weight:600" : "var(--color-text-secondary)") +
+    '" title="' + (d === "half" ? "Half duplex — usually a speed/duplex negotiation mismatch" : "Full duplex") + '">· ' + d + '</span>';
+}
+
+// Re-read /system-info and repaint the sections that one pass writes
+// (interfaces, storage, sensors, LLDP, hardware inventory) plus the
+// Interfaces header's stamp. Narrower than _loadSystemTabFor, which would also
+// re-fetch telemetry history and repaint the charts.
+async function _reloadSystemCurrentState(assetId) {
+  var asset = (_currentAssetForRefresh && _currentAssetForRefresh.id === assetId) ? _currentAssetForRefresh : null;
+  try {
+    var si = await api.assets.systemInfo(assetId);
+    if (!document.getElementById("asset-system-interfaces")) return; // panel moved on
+    _assetSystemSiCache = si;
+    var stamp = document.getElementById("asset-system-ifaces-stamp");
+    if (stamp) stamp.innerHTML = _streamPollStampHTML(si.lastSystemInfoAt, si.lastSystemInfoAttemptAt, si.systemInfoFailingSince, si.systemInfoLastError);
+    _renderInterfacesTable(document.getElementById("asset-system-interfaces"), si, asset);
+    _renderStorageTable(document.getElementById("asset-system-storage"), si, asset);
+    _renderTemperatures(document.getElementById("asset-system-temps"), si, asset);
+    _renderLldpNeighborsCard(document.getElementById("asset-system-lldp"), si, asset);
+    _renderPhysicalEntities(si && si.physicalEntities);
+  } catch (err) {
+    showToast("Could not reload interfaces — " + ((err && err.message) || "unknown error"), "error");
+  }
+}
+
 function _renderInterfacesTable(container, si, asset) {
   if (!container) return;
+  // The header's Poll button lives outside the container, so it survives
+  // every re-render; _wireCurrentStateRefresh wires it once.
+  if (asset && asset.id) {
+    var pollAssetId = asset.id;
+    _wireCurrentStateRefresh("asset-system-ifaces-refresh", pollAssetId, function () {
+      return _reloadSystemCurrentState(pollAssetId);
+    });
+  }
   // IPsec tunnels are the IPsec tab's, not this table's: that tab lists them
   // with the peers connected through each, their pins and their history. A
   // FortiGate reports every IPsec tunnel twice — as an IPsec-stream tunnel and
@@ -1314,7 +1369,7 @@ function _buildInterfacesTableDOM(container, si, asset, rows, ipsecCount) {
       subtitle +
       '</td>';
 
-    var speed = iface.speedBps != null ? _fmtSpeed(iface.speedBps) : "—";
+    var speed = _ifaceSpeedDuplexHTML(iface);
     var errs  = ((iface.inErrors != null && iface.inErrors > 0) || (iface.outErrors != null && iface.outErrors > 0))
       ? ((iface.inErrors || 0) + " / " + (iface.outErrors || 0))
       : "0 / 0";
