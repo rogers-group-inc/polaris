@@ -210,7 +210,16 @@ header carrying a one-line summary; tap a header to open it. The refresh button 
 (or pulling the sheet down) re-reads what Polaris has for the device and
 repaints the sheet, keeping the sections you opened; it does not poll the device.
 The sheet does not refresh on its own, so tap it to catch up with the latest
-poll.
+poll. On an interface's page, refresh re-reads that interface too.
+
+**Poll asks the device now.** The Interfaces section has a **Poll** button beside
+**Show all**, and an interface's page has **Poll device**. Both re-read the
+device's interfaces straight away instead of waiting for the next scheduled
+poll (every 10 minutes by default), as the desktop's Poll button does. Use it
+after changing a port: a discovery run does not update interface speed or
+status. It needs the **Asset Probes** permission and is hidden without it. Speed
+shows the negotiated duplex when the device reports one (`1 Gbps · full`), and
+an interface's page has a **Duplex** row, amber when it is **half**.
 
 **The sheet keeps a history of the pages you open in it.** SD-WAN, the ARP,
 MAC and Wireless tables, an interface, the device's alerts, Storage, a volume, a

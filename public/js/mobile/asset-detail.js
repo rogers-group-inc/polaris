@@ -955,7 +955,10 @@
     childmac:      { render: function (el, p) { renderTablePage(el, "childmac", p.assetId); loadChildMacSheet(p.assetId); },
                      refresh: function (p) { loadChildMacSheet(p.assetId); },
                      leave: function () { _tableSheet = null; } },
-    iface:    { render: function (el, p) { renderInterfacePage(el, p.iface, p.info, p.assetId, p.monitored); } },
+    // Re-read system-info and redraw from the fresh copy of the same port —
+    // the page otherwise holds the row it was opened with.
+    iface:    { render: function (el, p) { renderInterfacePage(el, p.iface, p.info, p.assetId, p.monitored); },
+                refresh: function (p) { refetchIfacePage(p); } },
     alerts:   { render: function (el, p) { renderAlertsPage(el, p); },
                 leave: function () { if (window.PolarisMobileAlerts && PolarisMobileAlerts.close) PolarisMobileAlerts.close(); } },
     storage:  { render: function (el, p) { renderStoragePage(el, p); },
@@ -1866,7 +1869,7 @@
         var sub   = iface.alias && iface.ifName && iface.alias !== iface.ifName
           ? iface.ifName
           : (iface.ipAddress || "");
-        var speed = (iface.speedBps != null) ? formatBps(iface.speedBps) : "";
+        var speed = speedDuplexText(iface);
         var idx   = String(i);
         // operStatus drives the leading status dot — pinned-but-down monitored
         // interfaces should look down, not up, when the operator opens the section.
@@ -1890,9 +1893,13 @@
     var btnLabel = showAll
       ? "Show monitored only"
       : "Show all" + (allUp.length ? " (" + allUp.length + ")" : "");
+    // Poll sits beside the toggle: the rows are rewritten only by the
+    // system-info pass (~10 min), never by discovery, so this is how an
+    // operator who just changed a port sees it now.
     var toggleHtml = ''
-      + '<div style="padding:12px 16px 4px;">'
-      + '  <button class="btn btn-tonal" id="iface-show-all-btn" style="width:100%;">' + escapeHtml(btnLabel) + '</button>'
+      + '<div style="padding:12px 16px 4px;display:flex;gap:8px;">'
+      + '  <button class="btn btn-tonal" id="iface-show-all-btn" style="flex:1;">' + escapeHtml(btnLabel) + '</button>'
+      + (canPollDevice() ? '  <button class="btn btn-tonal" id="iface-poll-btn">Poll</button>' : '')
       + '</div>';
 
     // "4 IPsec tunnels are on the IPsec page" — the line that replaces them.
@@ -1923,11 +1930,71 @@
       });
     });
 
+    var pollBtn = document.getElementById("iface-poll-btn");
+    if (pollBtn) pollBtn.addEventListener("click", function () {
+      pollSystemInfo(assetId, pollBtn).then(function () {
+        if (_openId === assetId) loadSystemInfo(assetId, st, asset);
+      });
+    });
+
     // Wire the toggle — flips state and re-renders against the same data.
     var toggleBtn = document.getElementById("iface-show-all-btn");
     if (toggleBtn) toggleBtn.addEventListener("click", function () {
       if (st) st.interfacesShowAll = !st.interfacesShowAll;
       renderInterfaces(host, info, assetId, st, asset);
+    });
+  }
+
+  // "1 Gbps · full" — speed with the negotiated duplex when the source
+  // reports one ("full" | "half"; null on a down link).
+  function speedDuplexText(iface) {
+    var speed = iface.speedBps != null ? formatBps(iface.speedBps) : "";
+    var d = iface.duplex ? String(iface.duplex).toLowerCase() : "";
+    if (d !== "full" && d !== "half") return speed;
+    return speed ? speed + " · " + d : d;
+  }
+
+  // Poll (Interfaces section, interface page) is the desktop's Poll button:
+  // POST /assets/:id/refresh-system-info, gated assetsProbe:read.
+  function canPollDevice() {
+    var user = (window.PolarisMobile && PolarisMobile.user && PolarisMobile.user()) || null;
+    var have = (user && user.permissions && user.permissions.assetsProbe) || "none";
+    return (_PERM_RANK[have] || 0) >= _PERM_RANK.read;
+  }
+
+  // Ask the device for its interfaces now (the narrow system-info collector,
+  // which touches no monitor state). Always resolves; the caller re-reads.
+  function pollSystemInfo(assetId, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = "Polling…"; }
+    return api.assets.refreshSystemInfo(assetId).then(function (res) {
+      if (!res || res.supported === false) {
+        PolarisTabs.showSnackbar("Nothing to poll — this device doesn’t deliver interface data on its current polling method.");
+      } else if (!res.collected) {
+        PolarisTabs.showSnackbar("Poll failed — " + (res.error || "the device returned no data"), { error: true });
+      } else {
+        PolarisTabs.showSnackbar("Polled the device.");
+      }
+    }).catch(function (err) {
+      PolarisTabs.showSnackbar("Poll failed — " + ((err && err.message) || "error"), { error: true });
+    }).then(function () {
+      if (btn) { btn.disabled = false; btn.textContent = "Poll"; }
+    });
+  }
+
+  // The interface page's Refresh: re-read system-info and redraw from the
+  // fresh row for the same ifName (the page holds the row it was opened with).
+  function refetchIfacePage(p) {
+    saveScroll();
+    return api.assets.systemInfo(p.assetId).then(function (info) {
+      _systemInfoCache[p.assetId] = info;
+      if (currentPage() !== p) return;
+      var fresh = ((info && info.interfaces) || []).filter(function (i) { return i.ifName === p.iface.ifName; })[0];
+      if (fresh) p.iface = fresh;
+      p.info = info;
+      showPage();
+    }).catch(function (err) {
+      if (currentPage() !== p) return;
+      PolarisTabs.showSnackbar("Couldn’t refresh — " + ((err && err.message) || "error"), { error: true });
     });
   }
 
@@ -1986,6 +2053,15 @@
     if (iface.adminStatus) statusBits.push("admin " + iface.adminStatus);
     row("Status", statusBits.join(" · "));
     row("Speed", iface.speedBps != null ? formatBps(iface.speedBps) : null);
+    if (iface.duplex === "full" || iface.duplex === "half") {
+      // Half duplex is almost always a negotiation mismatch — tinted.
+      rows.push({
+        k: "Duplex",
+        html: iface.duplex === "half"
+          ? '<span style="color:var(--md-warning);font-weight:500;">half</span>'
+          : 'full',
+      });
+    }
     if (iface.ifType) row("Type", iface.ifType + (iface.vlanId != null ? " · VLAN " + iface.vlanId : ""));
     row("IP",  iface.ipAddress, true);
     if (iface.addressingMode) {
@@ -2083,6 +2159,9 @@
     var fcLogins = fcLoginCardsHtml(iface.fc);
     el.innerHTML = ''
       + detailRowsHtml
+      + (canPollDevice()
+        ? '<button class="btn btn-tonal" id="iface-page-poll-btn" style="width:100%;margin-top:12px;">Poll device</button>'
+        : '')
       + (monitored
         ? ''
           + '<div style="font-weight:500;margin:16px 0 8px;">Usage</div>'
@@ -2114,6 +2193,14 @@
         ? '<div style="font-weight:500;margin:16px 0 8px;">Logged in</div>' + fcLogins
           + (neighbors.length ? '<div style="font-weight:500;margin:16px 0 8px;">Neighbor</div>' + neighborHtml : '')
         : '<div style="font-weight:500;margin:16px 0 8px;">Neighbor</div>' + neighborHtml);
+
+    var pagePollBtn = el.querySelector("#iface-page-poll-btn");
+    if (pagePollBtn) pagePollBtn.addEventListener("click", function () {
+      pollSystemInfo(assetId, pagePollBtn).then(function () {
+        var p = currentPage();
+        if (p && p.kind === "iface" && p.assetId === assetId) refetchIfacePage(p);
+      });
+    });
 
     el.querySelectorAll(".iface-neighbor-pivot").forEach(function (b) {
       b.addEventListener("click", function () {
