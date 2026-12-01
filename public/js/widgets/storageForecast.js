@@ -52,6 +52,7 @@
   }
 
   function render(el, config, rows) {
+    var input = rows;
     config = config || {};
     // Gear "Minimum severity": narrow to volumes whose asset carries an active
     // alert at/above the tier, before the export / horizon filter / clip.
@@ -60,6 +61,9 @@
     // the clip so all three agree on which volumes lead and which get cut.
     rows = PolarisWidgets.applySort(rows, SORTS, config);
     PolarisWidgets.setHeaderSort(el, { options: SORTS, config: config });
+    // Header-pill click-to-hide: out before the export, horizon and clip.
+    var split = PolarisWidgets.splitHiddenSeverities(el, rows, { repaint: function () { render(el, config, input); } });
+    rows = split.shown;
     // Header export: every fetched volume row (pre horizon filter + clip),
     // severity-tiered on the owning asset's active automation alert.
     PolarisWidgets.setHeaderExport(el, {
@@ -86,9 +90,10 @@
     // filter, horizon and red guarantee). Unalerted volumes get no bucket — the
     // row count here is the operator's Row limit, not a fleet total (_topnBar's
     // rule). Stamped before the empty return so the pills clear with it.
-    PolarisWidgets.setHeaderSeverityCounts(el, shown, { unalerted: "omit" });
+    PolarisWidgets.setHeaderSeverityCounts(el, shown, { unalerted: "omit", hide: split });
     if (!shown.length) {
-      el.innerHTML = '<p class="empty-state">' + escapeHtml(PolarisWidgets.minSeverityEmptyText(config) || EMPTY) + '</p>';
+      el.innerHTML = '<p class="empty-state">' + escapeHtml(PolarisWidgets.hiddenSeveritiesEmptyText(split, "volumes") ||
+        PolarisWidgets.minSeverityEmptyText(config) || EMPTY) + '</p>';
       return;
     }
     el.innerHTML = shown.map(function (r) {

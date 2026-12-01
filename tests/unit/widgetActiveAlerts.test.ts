@@ -685,3 +685,67 @@ describe("hide acknowledged alerts (gear toggle)", () => {
     }
   });
 });
+
+describe("header severity pills hide and show their rows", () => {
+  const titleOf = (el: HTMLElement) => (el as any).closest(".dashboard-widget").querySelector(".dashboard-widget-title");
+  const pillsOf = (el: HTMLElement) =>
+    Array.from(titleOf(el).querySelectorAll(".widget-header-count .widget-pill")).map((p: any) => ({
+      text: p.textContent,
+      sev: p.getAttribute("data-pill-toggle"),
+      off: p.classList.contains("widget-pill-off"),
+      tag: p.tagName.toLowerCase(),
+    }));
+  const click = (el: HTMLElement, sev: string) =>
+    (titleOf(el).querySelector('[data-pill-toggle="' + sev + '"]') as any).click();
+  const feed = () => [
+    alert({ id: "c1", severity: "critical" }),
+    alert({ id: "c2", severity: "critical" }),
+    alert({ id: "s1", severity: "serious" }),
+    alert({ id: "w1", severity: "warning" }),
+  ];
+
+  it("draws each count as a button", () => {
+    const el = render(feed(), 4);
+    expect(pillsOf(el)).toEqual([
+      { text: "2", sev: "critical", off: false, tag: "button" },
+      { text: "1", sev: "serious", off: false, tag: "button" },
+      { text: "1", sev: "warning", off: false, tag: "button" },
+    ]);
+  });
+
+  it("a click hides that severity's rows but keeps its pill, dimmed, with the count it hides", () => {
+    const el = render(feed(), 4);
+    click(el, "critical");
+    expect(rowsOf(el).map((r) => r.getAttribute("data-alert-id"))).toEqual(["s1", "w1"]);
+    expect(pillsOf(el)[0]).toEqual({ text: "2", sev: "critical", off: true, tag: "button" });
+    click(el, "critical");
+    expect(rowsOf(el).map((r) => r.getAttribute("data-alert-id"))).toEqual(["c1", "c2", "s1", "w1"]);
+    expect(pillsOf(el)[0].off).toBe(false);
+  });
+
+  it("hides before the row limit, so the freed rows go to the next severity down", () => {
+    const el = render(feed(), 4, { rowLimit: 2 });
+    expect(rowsOf(el).map((r) => r.getAttribute("data-alert-id"))).toEqual(["c1", "c2"]);
+    click(el, "critical");
+    expect(rowsOf(el).map((r) => r.getAttribute("data-alert-id"))).toEqual(["s1", "w1"]);
+  });
+
+  it("says the pills emptied the widget when every severity is hidden, and keeps every pill to click back", () => {
+    const el = render(feed(), 4);
+    ["critical", "serious", "warning"].forEach((s) => click(el, s));
+    expect(rowsOf(el)).toEqual([]);
+    expect((el.querySelector(".empty-state") as any).textContent).toContain("All 4 alerts here are hidden");
+    expect(pillsOf(el).map((p) => p.off)).toEqual([true, true, true]);
+  });
+
+  it("keeps a hidden severity's pill at 0 once its alerts clear, so it can still be shown again", async () => {
+    const el = mountWidget();
+    (el as any).closest(".dashboard-widget").setAttribute("data-id", "w-zero");
+    mod.renderInstance(el, {}, { rows: feed(), total: 4 }, { onUnmount: () => {} });
+    click(el, "serious");
+    // A remount (the gear) with a feed where the serious alert has cleared.
+    const rows = feed().filter((r) => r.severity !== "serious");
+    mod.renderInstance(el, {}, { rows, total: 3 }, { onUnmount: () => {} });
+    expect(pillsOf(el).find((p) => p.sev === "serious")).toEqual({ text: "0", sev: "serious", off: true, tag: "button" });
+  });
+});

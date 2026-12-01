@@ -66,7 +66,9 @@ function mountWidget() {
     pills: () =>
       Array.from(title.querySelectorAll(".widget-header-count .widget-pill")).map((p: any) => ({
         text: p.textContent,
-        cls: (p.getAttribute("class") || "").replace("widget-pill ", ""),
+        // The pills are click-to-hide buttons in a dashboard shell; the
+        // severity colour is what these tests read.
+        cls: (p.getAttribute("class") || "").replace("widget-pill ", "").replace(" widget-pill-toggle", ""),
       })),
     host: () => title.querySelector(".widget-header-count"),
     rendered: () => el.querySelectorAll(".recent-item").length,
