@@ -229,8 +229,11 @@ describe("setHeaderTierCounts", () => {
 });
 
 describe("setHeaderSeverityCounts click-to-toggle", () => {
+  type Hide = { hidden?: Record<string, number> | null; onToggle?: (s: string) => void };
   type Opts = { unalerted?: string; hidden?: Record<string, number> | null; onToggle?: (s: string) => void };
-  const call = (el: unknown, r: Row[], o: Opts) => (W.setHeaderSeverityCounts as unknown as (e: unknown, r: Row[], o: Opts) => void)(el, r, o);
+  const call = (el: unknown, r: Row[], o: Opts) =>
+    (W.setHeaderSeverityCounts as unknown as (e: unknown, r: Row[], o: { unalerted?: string; hide?: Hide }) => void)(
+      el, r, { unalerted: o.unalerted, hide: o.onToggle ? { hidden: o.hidden, onToggle: o.onToggle } : undefined });
 
   it("stays plain spans without onToggle", () => {
     const { el, title } = mountWidget();
@@ -260,5 +263,69 @@ describe("setHeaderSeverityCounts click-to-toggle", () => {
     (title.querySelector('[data-pill-toggle="warning"]') as any).click();
     expect(clicks).toEqual(["serious"]);
     expect(later).toEqual(["warning"]);
+  });
+});
+
+describe("splitHiddenSeverities + the un-alerted bucket", () => {
+  type Split = { shown: Row[]; hidden: Record<string, number> | null; hiddenTotal: number; onToggle: ((k: string) => void) | null };
+  const WX = () => W as unknown as {
+    splitHiddenSeverities: (el: unknown, rows: Row[], o: { repaint?: () => void }) => Split;
+    hiddenSeveritiesEmptyText: (s: Split, noun?: string) => string | null;
+    setHeaderSeverityCounts: (el: unknown, rows: Row[], o: { hide?: Split }) => void;
+  };
+  const btns = (title: HTMLElement) =>
+    (Array.from(title.querySelectorAll(".widget-header-count button")) as any[]).map((b) => ({
+      text: b.textContent, key: b.getAttribute("data-pill-toggle"), off: b.classList.contains("widget-pill-off"),
+    }));
+
+  /** A tiny widget: split, then stamp the pills — what every widget's render does. */
+  function paintOn(el: unknown, data: Row[]) {
+    const out: { split?: Split } = {};
+    const paint = () => {
+      out.split = WX().splitHiddenSeverities(el, data, { repaint: paint });
+      WX().setHeaderSeverityCounts(el, out.split.shown, { hide: out.split });
+    };
+    paint();
+    return out;
+  }
+
+  it("does nothing outside a dashboard shell (the library preview)", () => {
+    const loose = doc.createElement("div");
+    const s = WX().splitHiddenSeverities(loose, rows(), { repaint: () => {} });
+    expect(s.shown.length).toBe(6);
+    expect(s.onToggle).toBeNull();
+  });
+
+  it("hides the grey no-alert bucket under the key 'none' and keeps its pill", () => {
+    const { el, title } = mountWidget();
+    const out = paintOn(el, rows());
+    expect(btns(title).map((b) => b.key)).toEqual(["critical", "serious", "warning", "none"]);
+    (title.querySelector('[data-pill-toggle="none"]') as any).click();
+    expect(out.split!.shown.map((r) => r.hostname)).toEqual(["warned", "serious-1", "serious-2", "critical-1"]);
+    expect(btns(title).at(-1)).toEqual({ text: "2", key: "none", off: true });
+  });
+
+  it("makes the red total pill (nothing alerts) a toggle, and says what emptied the widget", () => {
+    const { el, title } = mountWidget();
+    const quiet = [{ hostname: "a" }, { hostname: "b" }, { hostname: "c" }];
+    const out = paintOn(el, quiet);
+    expect(title.querySelector("button")!.className).toContain("widget-pill-red");
+    (title.querySelector('[data-pill-toggle="none"]') as any).click();
+    expect(out.split!.shown).toEqual([]);
+    expect(btns(title)).toEqual([{ text: "3", key: "none", off: true }]);
+    expect(WX().hiddenSeveritiesEmptyText(out.split!, "down assets")).toBe(
+      "All 3 down assets here are hidden — click a dimmed count above to show them again");
+  });
+
+  it("keeps hidden state per widget id across a remount", () => {
+    const a = mountWidget();
+    (a.el as any).closest(".dashboard-widget").setAttribute("data-id", "w-keep");
+    paintOn(a.el, rows());
+    (a.title.querySelector('[data-pill-toggle="critical"]') as any).click();
+    // The same widget mounted again (a gear change rebuilds it).
+    const b = mountWidget();
+    (b.el as any).closest(".dashboard-widget").setAttribute("data-id", "w-keep");
+    const out = paintOn(b.el, rows());
+    expect(out.split!.hidden).toEqual({ critical: 1 });
   });
 });

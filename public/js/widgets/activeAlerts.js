@@ -91,8 +91,6 @@
   // shows up, and it has to be one of the shared ROW_LIMIT_OPTIONS values or
   // the gear select would render with nothing marked selected.
   var DEFAULT_ROWS = 50;
-  // widget id → { severity: true } — what each widget's header pills hide.
-  var HIDDEN_SEVS = {};
 
   function severityOf(r) { return r.severity; }
   function rankOf(r) { return RANK[severityOf(r)] || 0; }
@@ -197,12 +195,10 @@
   // `kind` is the widget: KINDS.active (every alert but event-triggered ones)
   // or the Event Alerts widget's (only those).
   //
-  // `view` (optional) is the header pills' click-to-hide state:
-  // { hidden: { severity: true }, onToggle(severity) }. Without it (the
-  // library preview) the pills are plain counts.
-  function render(el, data, config, kind, view) {
+  // `repaint` (optional) re-runs this render; it is what the header pills'
+  // click-to-hide calls. Without it (the library preview) they are plain counts.
+  function render(el, data, config, kind, repaint) {
     kind = kind || KINDS.active;
-    var hiddenSevs = (view && view.hidden) || {};
     var rows = ((data && data.rows) || []).filter(kind.owns);
     var total = data && data.total != null ? data.total : null;
     var fetched = data && data.rows ? data.rows.length : 0;
@@ -232,13 +228,8 @@
     // go to the next severity down. Its pill stays, dimmed, counting what it
     // hides out of the filtered set — the click is a view choice for this
     // screen, not a filter saved in the layout.
-    var hiddenCounts = {};
-    Object.keys(hiddenSevs).forEach(function (s) { if (hiddenSevs[s]) hiddenCounts[s] = 0; });
-    var shown = filtered.filter(function (r) {
-      var s = severityOf(r);
-      if (hiddenSevs[s]) { hiddenCounts[s]++; return false; }
-      return true;
-    });
+    var split = PolarisWidgets.splitHiddenSeverities(el, filtered, { severityOf: severityOf, repaint: repaint });
+    var shown = split.shown;
     // Header export: the configured-severity listing pre the row-limit clip.
     // Severity is the raising automation's own tier, so "Critical only"
     // = critical automations rather than the old error-level Events.
@@ -270,14 +261,11 @@
     PolarisWidgets.setHeaderSeverityCounts(el, displayed, {
       unalerted: "omit",
       severityOf: severityOf,
-      hidden: view && view.onToggle ? hiddenCounts : null,
-      onToggle: view && view.onToggle,
+      hide: split,
     });
-    if (filtered.length && !shown.length) {
-      var nHidden = filtered.length;
-      el.innerHTML = '<p class="empty-state">' + escapeHtml(
-        (nHidden === 1 ? "The 1 alert here is hidden" : "All " + nHidden + " alerts here are hidden") +
-        " — click a dimmed count above to show it again") + '</p>';
+    var allHidden = PolarisWidgets.hiddenSeveritiesEmptyText(split, "alerts");
+    if (allHidden) {
+      el.innerHTML = '<p class="empty-state">' + escapeHtml(allHidden) + '</p>';
       return;
     }
     if (!filtered.length) {
@@ -501,20 +489,7 @@
         // never invent one, and they cost nothing once the feed stops sending it.
         var local = { acked: {}, cleared: {} };
         var latest = data;
-        // Severities hidden by a click on a header count pill. Held per widget
-        // id at module scope so a gear change (which remounts this instance)
-        // keeps them; a page reload resets them — a view choice, never saved.
-        var article = el.closest ? el.closest(".dashboard-widget") : null;
-        var wid = article && article.getAttribute("data-id");
-        var hidden = wid ? (HIDDEN_SEVS[wid] = HIDDEN_SEVS[wid] || {}) : {};
-        var view = {
-          hidden: hidden,
-          onToggle: function (sev) {
-            if (hidden[sev]) delete hidden[sev]; else hidden[sev] = true;
-            paint();
-          },
-        };
-        var paint = function () { render(el, applyLocal(latest, local), config, kind, view); };
+        var paint = function () { render(el, applyLocal(latest, local), config, kind, paint); };
         var refresh = function () {
           return fetchAlerts(config).then(function (d) { latest = d; paint(); }).catch(function () {});
         };

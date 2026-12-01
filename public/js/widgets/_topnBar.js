@@ -85,6 +85,7 @@
    *            valueHeader: the export's value column header.
    */
   function renderRows(el, rows, opts) {
+    var input = rows;
     opts = opts || {};
     var cfg = opts.config || {};
     // Gear "Minimum severity": drop rows below the configured alert tier before
@@ -99,6 +100,10 @@
     var sorts = sortsFor(opts);
     var sorted = PolarisWidgets.applySort(rows, sorts, cfg);
     PolarisWidgets.setHeaderSort(el, { options: sorts, config: cfg });
+    // Header-pill click-to-hide: out before the export, the row limit and the
+    // red guarantee — a hidden severity is the operator's call to look past it.
+    var split = PolarisWidgets.splitHiddenSeverities(el, sorted, { repaint: function () { renderRows(el, input, opts); } });
+    sorted = split.shown;
     // Header export: the full ranked set (pre row-limit, post the
     // gear's minimum-severity filter), severity-tiered on each asset's active
     // automation alert. The filename defaults from the widget's data-type
@@ -132,11 +137,12 @@
     // empty return below so the pills clear when the set empties. Unalerted rows
     // get no bucket here: a top-N list's row count is the operator's Row limit,
     // not a fleet total, so counting the quiet rows would be noise.
-    PolarisWidgets.setHeaderSeverityCounts(el, shown, { unalerted: "omit" });
+    PolarisWidgets.setHeaderSeverityCounts(el, shown, { unalerted: "omit", hide: split });
     if (!shown.length) {
       // A widget emptied by the severity filter says so, rather than reading as
       // "nothing is wrong".
-      var empty = PolarisWidgets.minSeverityEmptyText(cfg) || opts.emptyText || "Nothing to show";
+      var empty = PolarisWidgets.hiddenSeveritiesEmptyText(split, "rows") ||
+        PolarisWidgets.minSeverityEmptyText(cfg) || opts.emptyText || "Nothing to show";
       el.innerHTML = '<p class="empty-state">' + escapeHtml(empty) + '</p>';
       return;
     }

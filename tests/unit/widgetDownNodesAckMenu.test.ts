@@ -258,6 +258,33 @@ describe("hide acknowledged outages (gear toggle)", () => {
   });
 });
 
+describe("header count pills hide and show their rows", () => {
+  it("a click on the critical pill, then the grey no-alert pill, hides each one's rows; a second click shows them", () => {
+    const el = mountWidget();
+    const title = (el as any).closest(".dashboard-widget").querySelector(".dashboard-widget-title");
+    const cleanups: Array<() => void> = [];
+    const nodes = [
+      node({ id: "crit", alertId: "n-1", alertSeverity: "critical" }),
+      node({ id: "warn", alertId: "n-2", alertSeverity: "warning" }),
+      node({ id: "bare" }),
+    ];
+    mod.renderInstance(el, { groupBy: "none", rowLimit: 10 }, { nodes, total: 3 }, { onUnmount: (fn) => cleanups.push(fn) });
+    cleanups.forEach((fn) => fn());
+    const ids = () => Array.from(el.querySelectorAll(".dash-alert-item")).map((r) => r.getAttribute("data-asset-id"));
+    const click = (k: string) => (title.querySelector('[data-pill-toggle="' + k + '"]') as any).click();
+    expect(ids()).toEqual(["crit", "warn", "bare"]);
+    click("critical");
+    expect(ids()).toEqual(["warn", "bare"]);
+    click("none");
+    expect(ids()).toEqual(["warn"]);
+    expect(Array.from(title.querySelectorAll(".widget-pill-off")).map((p: any) => p.getAttribute("data-pill-toggle")))
+      .toEqual(["critical", "none"]);
+    click("critical");
+    click("none");
+    expect(ids()).toEqual(["crit", "warn", "bare"]);
+  });
+});
+
 describe("an unacknowledged alert: left click opens, right click asks", () => {
   it("a left click opens the device in place, not the Assets page", () => {
     const { ev } = clickFirstRow([node({ id: "a", alertId: "n-1", alertAcknowledged: false })]);

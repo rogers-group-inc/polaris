@@ -65,10 +65,14 @@
   }
 
   function render(el, rows, config) {
+    var input = rows;
     config = config || {};
     rows = PolarisWidgets.filterByMinSeverity(filterKinds(rows, config), config);
     rows = PolarisWidgets.applySort(rows, SORTS, config);
     PolarisWidgets.setHeaderSort(el, { options: SORTS, config: config });
+    // Header-pill click-to-hide: out before the export and the clip.
+    var split = PolarisWidgets.splitHiddenSeverities(el, rows, { repaint: function () { render(el, input, config); } });
+    rows = split.shown;
     PolarisWidgets.setHeaderExport(el, {
       filename: "sdwan-rule-failovers",
       columns: [
@@ -84,9 +88,10 @@
       rows: rows,
     });
     var clipped = PolarisWidgets.clip(rows, config.rowLimit);
-    PolarisWidgets.setHeaderSeverityCounts(el, clipped);
+    PolarisWidgets.setHeaderSeverityCounts(el, clipped, { hide: split });
     if (!clipped.length) {
-      var empty = PolarisWidgets.minSeverityEmptyText(config) || "Every SD-WAN rule is on its preferred link";
+      var empty = PolarisWidgets.hiddenSeveritiesEmptyText(split, "rules") ||
+        PolarisWidgets.minSeverityEmptyText(config) || "Every SD-WAN rule is on its preferred link";
       el.innerHTML = '<p class="empty-state">' + escapeHtml(empty) + '</p>';
       return;
     }

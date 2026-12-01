@@ -1038,7 +1038,7 @@ through helpers, never by walking the DOM:
 | Want | Call |
 |---|---|
 | A count on the title | `setHeaderCount(el, n, severity?)` |
-| A severity breakdown | `setHeaderSeverityCounts(el, rows, opts)` — `opts.onToggle` + `opts.hidden` make each pill a hide / show button (Active Alerts) |
+| A severity breakdown | `setHeaderSeverityCounts(el, rows, opts)` — with `opts.hide` (from `splitHiddenSeverities(el, rows, {severityOf, repaint})`, taken before the row limit) each pill is a hide / show button |
 | A non-alert tier breakdown | `setHeaderTierCounts(el, rows, opts)` |
 | CSV export (⤓) | `setHeaderExport(el, { filename, columns, rows })` |
 | Arbitrary pills | `setHeaderPills(el, [{ text, className, title }])` |
