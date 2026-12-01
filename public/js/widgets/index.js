@@ -401,9 +401,15 @@
   // every render tick — updateConfig rewrites the title's textContent, which
   // drops them until the next render re-stamps.
   //
-  // `pills` is [{ text, className, title? }]; the whole set is re-rendered every
-  // call, so counts AND colors track the current data.
-  window.PolarisWidgets.setHeaderPills = function (el, pills) {
+  // `pills` is [{ text, className, title?, toggle?, off? }]; the whole set is
+  // re-rendered every call, so counts AND colors track the current data.
+  //
+  // A pill carrying `toggle` (a key) is drawn as a BUTTON: clicking it calls
+  // opts.onToggle(key), and `off: true` draws it dimmed and struck through
+  // (`aria-pressed="false"`) — the Active Alerts severity pills, which hide and
+  // re-show a severity's rows. The handler is held on the host and replaced
+  // every call, so the one delegated listener always reaches the latest render.
+  window.PolarisWidgets.setHeaderPills = function (el, pills, opts) {
     var article = el && el.closest ? el.closest(".dashboard-widget") : null;
     var title = article ? article.querySelector(".dashboard-widget-title") : null;
     if (!title) return;
@@ -416,14 +422,27 @@
       host.style.display = "inline-flex";
       host.style.gap = "4px";
       host.style.verticalAlign = "middle";
+      host.addEventListener("click", function (ev) {
+        var b = ev.target && ev.target.closest ? ev.target.closest("[data-pill-toggle]") : null;
+        if (!b || !host.__polarisPillToggle) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        host.__polarisPillToggle(b.getAttribute("data-pill-toggle"));
+      });
     }
+    host.__polarisPillToggle = opts && typeof opts.onToggle === "function" ? opts.onToggle : null;
     // Always re-seat at the head: a host built before this ordering (or left
     // behind by an in-place title rewrite) would otherwise keep trailing.
     if (title.firstChild !== host) title.insertBefore(host, title.firstChild);
     host.innerHTML = pills.map(function (p) {
-      return '<span class="widget-pill ' + (p.className || "widget-pill-red") + '"' +
-        (p.title ? ' title="' + escapeHtml(p.title) + '"' : "") + '>' +
-        escapeHtml(String(p.text)) + '</span>';
+      var cls = "widget-pill " + (p.className || "widget-pill-red");
+      var tip = p.title ? ' title="' + escapeHtml(p.title) + '"' : "";
+      if (p.toggle != null && host.__polarisPillToggle) {
+        return '<button type="button" class="' + cls + ' widget-pill-toggle' + (p.off ? " widget-pill-off" : "") + '"' +
+          ' data-pill-toggle="' + escapeHtml(String(p.toggle)) + '" aria-pressed="' + (p.off ? "false" : "true") + '"' + tip + '>' +
+          escapeHtml(String(p.text)) + '</button>';
+      }
+      return '<span class="' + cls + '"' + tip + '>' + escapeHtml(String(p.text)) + '</span>';
     }).join("");
   };
 
@@ -476,17 +495,44 @@
   //   "omit" — dropped entirely (ranked top-N widgets, where the row count is
   //     just the operator's Row limit and a grey bucket is noise).
   // opts.severityOf overrides the feed-standard row.alertSeverity.
+  //
+  // Click-to-hide (opts.onToggle(severity)): every pill becomes a button. The
+  // caller removes a hidden severity's rows BEFORE passing `rows`, and hands
+  // their count in opts.hidden ({ severity: count }) — so a hidden severity
+  // keeps its pill, dimmed, with the number it is hiding, and stays there at 0
+  // too: the pill is the only way back, so it must not vanish with its rows.
   window.PolarisWidgets.setHeaderSeverityCounts = function (el, rows, opts) {
     opts = opts || {};
     rows = rows || [];
+    var rank = window.PolarisWidgets.ALERT_SEVERITY_RANK;
     var counts = window.PolarisWidgets.alertSeverityCounts(rows, opts.severityOf);
-    var pills = counts.map(function (c) {
-      return {
+    var hidden = opts.hidden || {};
+    var toggles = typeof opts.onToggle === "function";
+    var entries = counts.map(function (c) { return { severity: c.severity, count: c.count, off: false }; });
+    Object.keys(hidden).forEach(function (sev) {
+      if (!rank[sev]) return;
+      entries.push({ severity: sev, count: hidden[sev] || 0, off: true });
+    });
+    entries.sort(function (a, b) {
+      var d = rank[b.severity] - rank[a.severity];
+      return d !== 0 ? d : a.severity.localeCompare(b.severity);
+    });
+    var pills = entries.map(function (c) {
+      var p = {
         text: c.count,
         className: window.PolarisWidgets.alertSeverityPillClass(c.severity) || "widget-pill-watch",
-        title: c.count + " with an active " + c.severity + " alert",
+        title: c.off
+          ? c.count + " " + c.severity + " hidden — click to show"
+          : c.count + " with an active " + c.severity + " alert" + (toggles ? " — click to hide" : ""),
       };
+      if (toggles) { p.toggle = c.severity; p.off = c.off; }
+      return p;
     });
+    if (toggles) {
+      // A toggling caller (Active Alerts) omits un-alerted rows by construction.
+      window.PolarisWidgets.setHeaderPills(el, pills, { onToggle: opts.onToggle });
+      return;
+    }
     if (opts.unalerted !== "omit") {
       if (!pills.length) { window.PolarisWidgets.setHeaderCount(el, rows.length, null); return; }
       var quiet = rows.length - counts.reduce(function (n, c) { return n + c.count; }, 0);

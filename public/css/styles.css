@@ -8798,6 +8798,12 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
    theme, give the tier ladder its OWN tokens (--color-tier-*) carrying both halves;
    do not reach for the semantic four. */
 .widget-pill { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.3px; box-shadow: var(--shadow-pill); }
+/* A header count pill that hides / shows its severity's rows (Active Alerts):
+   a <button> wearing the pill unchanged, dimmed and struck through while off. */
+button.widget-pill-toggle { border: 0; margin: 0; font-family: inherit; line-height: inherit; cursor: pointer; }
+button.widget-pill-toggle:hover { filter: brightness(1.15); }
+button.widget-pill-toggle:focus-visible { outline: 2px solid var(--color-accent, currentColor); outline-offset: 1px; }
+.widget-pill-toggle.widget-pill-off { opacity: 0.45; text-decoration: line-through; box-shadow: none; }
 .widget-pill-ok    { background: rgba(76,175,80,0.18);  color: #81c784; }
 .widget-pill-watch { background: rgba(79,195,247,0.18); color: #4fc3f7; }
 .widget-pill-amber { background: rgba(255,193,7,0.18);  color: #ffd54f; }
