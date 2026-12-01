@@ -173,3 +173,67 @@ export function sdwanSegmentVerdict(
   }
   return { up: true, outOfSla: false, severity: worst };
 }
+
+// ── Outage window reset (business rule 67(a)) ───────────────────────────────
+
+/** The row shape the outage reset reads: one AssetPerfSlaSample. */
+export interface SdwanOutageRow {
+  assetId: string;
+  timestamp: Date;
+  healthCheck: string;
+  link: string;
+  state: string;
+}
+
+/** The (asset, health check, member) key the reading resolver groups by. */
+export function sdwanOutageKey(r: { assetId: string; healthCheck: string; link: string }): string {
+  return `${r.assetId}|${r.healthCheck}|${r.link}`;
+}
+
+/**
+ * Business rule 67(a): a TIME-windowed SD-WAN member aggregate (avg / min /
+ * max / median of latency, jitter or loss) is not judged over a window the
+ * member spent down. A dead member reports 100 % loss (and FortiOS's own loss
+ * figure is a rolling share of its recent probes, so the first samples after a
+ * recovery still carry the outage). Averaging that into a "loss" reading turns
+ * a WAN outage into a false loss alert the moment the outage ends and rule 90
+ * stops yielding to the down parent.
+ *
+ * Returns the keys whose window holds a `down` sample — samples at or after
+ * `sinceMs`, plus the newest sample whatever its age (the rule-178 stand-in
+ * reads it when the window is empty). Those members take NO reading until the
+ * outage has aged out of the window: no alert is raised, and a live one is
+ * retired by the vanished sweep. Member DOWN is the member-state condition's
+ * to report, never the averaged gauges'.
+ */
+export function sdwanOutageKeys(rows: readonly SdwanOutageRow[], sinceMs: number): Set<string> {
+  const out = new Set<string>();
+  const newest = new Map<string, SdwanOutageRow>();
+  for (const r of rows) {
+    const key = sdwanOutageKey(r);
+    const ts = r.timestamp.getTime();
+    if (r.state === "down" && ts >= sinceMs) out.add(key);
+    const n = newest.get(key);
+    if (!n || ts > n.timestamp.getTime()) newest.set(key, r);
+  }
+  for (const [key, r] of newest) if (r.state === "down") out.add(key);
+  return out;
+}
+
+/**
+ * Business rule 67(a), COUNT window: the series (newest first) is cut at the
+ * member's most recent `down` sample — it and everything older are the
+ * outage's — exactly as rule 67 cuts response time at an `assetDown` probe.
+ * `rollingAggregate` then refuses the partial window, so a recovered member
+ * has no reading until N clean samples have arrived.
+ */
+export function prepareSdwanWindow(
+  series: ReadonlyArray<{ v: number | null; row: { state?: string | null } }>,
+): Array<number | null> {
+  const out: Array<number | null> = [];
+  for (const e of series) {
+    if (e.row?.state === "down") break;
+    out.push(e.v);
+  }
+  return out;
+}
