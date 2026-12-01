@@ -131,6 +131,7 @@
   }
 
   function render(el, rows, config) {
+    var input = rows;
     // Gear "Minimum severity": drop rows whose owning asset carries no active
     // alert at/above the configured tier, before the header count / export /
     // clip so all three agree.
@@ -140,6 +141,10 @@
     var customSort = PolarisWidgets.isCustomSort(SORTS, config);
     rows = PolarisWidgets.applySort(rows, SORTS, config);
     PolarisWidgets.setHeaderSort(el, { options: SORTS, config: config });
+    // Header-pill click-to-hide (a severity, or "none" — the grey pill): out
+    // before the export and the clip, so freed rows go to the next ones down.
+    var split = PolarisWidgets.splitHiddenSeverities(el, rows, { repaint: function () { render(el, input, config); } });
+    rows = split.shown;
     // Header export: the merged interface + tunnel list (pre-clip),
     // severity-tiered on the owning asset's active automation alert.
     PolarisWidgets.setHeaderExport(el, {
@@ -163,9 +168,10 @@
     // RENDERED rows (most severe first, colored to that severity), plus a
     // trailing grey pill for the rendered rows carrying no alert, so the pills
     // sum to what's on screen. Stamped before the empty return so they clear.
-    PolarisWidgets.setHeaderSeverityCounts(el, clipped);
+    PolarisWidgets.setHeaderSeverityCounts(el, clipped, { hide: split });
     if (!clipped.length) {
-      var empty = PolarisWidgets.minSeverityEmptyText(config) || "No interfaces or tunnels down";
+      var empty = PolarisWidgets.hiddenSeveritiesEmptyText(split, "rows") ||
+        PolarisWidgets.minSeverityEmptyText(config) || "No interfaces or tunnels down";
       el.innerHTML = '<p class="empty-state">' + escapeHtml(empty) + '</p>';
       return;
     }

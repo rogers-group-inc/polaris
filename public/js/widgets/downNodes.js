@@ -148,6 +148,10 @@
     var sorts = sortsFor(config);
     nodes = PolarisWidgets.applySort(nodes, sorts, config);
     PolarisWidgets.setHeaderSort(el, { options: sorts, config: config });
+    // Header-pill click-to-hide (a severity, or "none" — the grey pill): out
+    // before the export and the clip, so freed rows go to the next ones down.
+    var split = PolarisWidgets.splitHiddenSeverities(el, nodes, { repaint: function () { render(el, data, config); } });
+    nodes = split.shown;
     // Header export: the full fetched list (pre-clip), severity-tiered on each
     // node's active automation alert (alertSeverity).
     PolarisWidgets.setHeaderExport(el, {
@@ -169,9 +173,11 @@
     // Header severity breakdown of the rows on screen, plus a trailing grey pill
     // for the rendered nodes carrying no active alert — so the pills sum to what
     // the panel shows. Stamped before the empty return so they clear with it.
-    PolarisWidgets.setHeaderSeverityCounts(el, clipped);
+    PolarisWidgets.setHeaderSeverityCounts(el, clipped, { hide: split });
     if (!clipped.length) {
-      var empty = ackHidden
+      var empty = split.hiddenTotal
+        ? PolarisWidgets.hiddenSeveritiesEmptyText(split, "down assets")
+        : ackHidden
         ? (ackHidden === 1 ? "The 1 down asset here is acknowledged" : "All " + ackHidden + " down assets here are acknowledged") +
           " — acknowledged outages are hidden"
         : PolarisWidgets.minSeverityEmptyText(config) || "No assets down";

@@ -52,11 +52,15 @@
   }
 
   function render(el, rows, config) {
+    var input = rows;
     config = config || {};
     rows = (rows || []).filter(function (r) { return config.showNoPath !== false || r.alivePaths > 0; });
     rows = PolarisWidgets.filterByMinSeverity(rows, config);
     rows = PolarisWidgets.applySort(rows, SORTS, config);
     PolarisWidgets.setHeaderSort(el, { options: SORTS, config: config });
+    // Header-pill click-to-hide: out before the export and the clip.
+    var split = PolarisWidgets.splitHiddenSeverities(el, rows, { repaint: function () { render(el, input, config); } });
+    rows = split.shown;
     PolarisWidgets.setHeaderExport(el, {
       filename: "sdwan-single-link-sites",
       columns: [
@@ -71,9 +75,10 @@
       rows: rows,
     });
     var clipped = PolarisWidgets.clip(rows, config.rowLimit);
-    PolarisWidgets.setHeaderSeverityCounts(el, clipped);
+    PolarisWidgets.setHeaderSeverityCounts(el, clipped, { hide: split });
     if (!clipped.length) {
-      var empty = PolarisWidgets.minSeverityEmptyText(config) || "Every SD-WAN site has a backup path";
+      var empty = PolarisWidgets.hiddenSeveritiesEmptyText(split, "sites") ||
+        PolarisWidgets.minSeverityEmptyText(config) || "Every SD-WAN site has a backup path";
       el.innerHTML = '<p class="empty-state">' + escapeHtml(empty) + '</p>';
       return;
     }

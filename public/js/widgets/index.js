@@ -496,18 +496,21 @@
   //     just the operator's Row limit and a grey bucket is noise).
   // opts.severityOf overrides the feed-standard row.alertSeverity.
   //
-  // Click-to-hide (opts.onToggle(severity)): every pill becomes a button. The
-  // caller removes a hidden severity's rows BEFORE passing `rows`, and hands
-  // their count in opts.hidden ({ severity: count }) — so a hidden severity
-  // keeps its pill, dimmed, with the number it is hiding, and stays there at 0
-  // too: the pill is the only way back, so it must not vanish with its rows.
+  // CLICK-TO-HIDE (2026-12): pass opts.hide — the result of
+  // splitHiddenSeverities() below — and every pill becomes a button that hides
+  // / shows its rows. The caller split the hidden rows out BEFORE its row
+  // limit and passes only what it is rendering as `rows`; opts.hide.hidden
+  // ({ key: count }) gives each hidden key its pill back, dimmed and struck
+  // through, with the number it is hiding — at 0 too, since the pill is the
+  // only way back. The un-alerted bucket's key is "none" (the grey pill, or the
+  // red total pill when nothing in the set alerts).
   window.PolarisWidgets.setHeaderSeverityCounts = function (el, rows, opts) {
     opts = opts || {};
     rows = rows || [];
     var rank = window.PolarisWidgets.ALERT_SEVERITY_RANK;
     var counts = window.PolarisWidgets.alertSeverityCounts(rows, opts.severityOf);
-    var hidden = opts.hidden || {};
-    var toggles = typeof opts.onToggle === "function";
+    var hide = opts.hide && typeof opts.hide.onToggle === "function" ? opts.hide : null;
+    var hidden = (hide && hide.hidden) || {};
     var entries = counts.map(function (c) { return { severity: c.severity, count: c.count, off: false }; });
     Object.keys(hidden).forEach(function (sev) {
       if (!rank[sev]) return;
@@ -517,30 +520,96 @@
       var d = rank[b.severity] - rank[a.severity];
       return d !== 0 ? d : a.severity.localeCompare(b.severity);
     });
+    var hint = hide ? " — click to hide" : "";
     var pills = entries.map(function (c) {
       var p = {
         text: c.count,
         className: window.PolarisWidgets.alertSeverityPillClass(c.severity) || "widget-pill-watch",
         title: c.off
           ? c.count + " " + c.severity + " hidden — click to show"
-          : c.count + " with an active " + c.severity + " alert" + (toggles ? " — click to hide" : ""),
+          : c.count + " with an active " + c.severity + " alert" + hint,
       };
-      if (toggles) { p.toggle = c.severity; p.off = c.off; }
+      if (hide) { p.toggle = c.severity; p.off = c.off; }
       return p;
     });
-    if (toggles) {
-      // A toggling caller (Active Alerts) omits un-alerted rows by construction.
-      window.PolarisWidgets.setHeaderPills(el, pills, { onToggle: opts.onToggle });
-      return;
-    }
     if (opts.unalerted !== "omit") {
-      if (!pills.length) { window.PolarisWidgets.setHeaderCount(el, rows.length, null); return; }
       var quiet = rows.length - counts.reduce(function (n, c) { return n + c.count; }, 0);
-      if (quiet > 0) {
-        pills.push({ text: quiet, className: "widget-pill-neutral", title: quiet + " with no active alert" });
+      var quietOff = hide && Object.prototype.hasOwnProperty.call(hidden, "none");
+      if (quietOff) {
+        var n = hidden.none || 0;
+        pills.push({ text: n, className: "widget-pill-neutral", title: n + " with no active alert hidden — click to show", toggle: "none", off: true });
+      } else if (!pills.length) {
+        // Nothing alerts: the plain red total, as before — a button when toggling.
+        if (!hide) { window.PolarisWidgets.setHeaderCount(el, rows.length, null); return; }
+        if (rows.length) pills.push({ text: rows.length, className: "widget-pill-red", title: rows.length + " with no active alert" + hint, toggle: "none", off: false });
+      } else if (quiet > 0) {
+        var q = { text: quiet, className: "widget-pill-neutral", title: quiet + " with no active alert" + hint };
+        if (hide) { q.toggle = "none"; q.off = false; }
+        pills.push(q);
       }
     }
-    window.PolarisWidgets.setHeaderPills(el, pills);
+    window.PolarisWidgets.setHeaderPills(el, pills, hide ? { onToggle: hide.onToggle } : null);
+  };
+
+  // ─── Header-pill click-to-hide state ─────────────────────────────────────
+  // widget id → { key: true }, key = an alert severity or "none" (no active
+  // alert). Module scope, keyed by the shell's data-id, so a gear change (which
+  // remounts the instance) keeps it; a page reload resets it. A VIEW choice for
+  // this screen — never written to the saved layout, so a shared dashboard or
+  // the wallboard is not changed for anyone else.
+  var HIDDEN_SEVERITIES = {};
+  function hiddenSeverityState(el) {
+    var article = el && el.closest ? el.closest(".dashboard-widget") : null;
+    if (!article) return null; // library preview: plain counts
+    var id = article.getAttribute("data-id");
+    if (id) return HIDDEN_SEVERITIES[id] || (HIDDEN_SEVERITIES[id] = {});
+    return article.__polarisHiddenSeverities || (article.__polarisHiddenSeverities = {});
+  }
+
+  // Split a widget's rows by the header pills' hide state. Call it on the
+  // rows that survived the widget's own filters and sort, BEFORE the row limit
+  // — so a hidden severity's rows free their places for the next one down —
+  // and render / clip `shown`. opts: { severityOf, repaint() } — repaint
+  // re-runs the render that made this split (the toggle calls it). Returns
+  // { shown, hidden: { key: count } | null, hiddenTotal, onToggle | null }; pass
+  // it as setHeaderSeverityCounts' opts.hide. Outside a dashboard shell, or
+  // without repaint, nothing is hidden and the pills stay plain.
+  window.PolarisWidgets.splitHiddenSeverities = function (el, rows, opts) {
+    opts = opts || {};
+    rows = rows || [];
+    var state = hiddenSeverityState(el);
+    if (!state || typeof opts.repaint !== "function") return { shown: rows, hidden: null, hiddenTotal: 0, onToggle: null };
+    var rank = window.PolarisWidgets.ALERT_SEVERITY_RANK;
+    var sevOf = opts.severityOf || function (r) { return r && r.alertSeverity; };
+    var hidden = {};
+    Object.keys(state).forEach(function (k) { if (state[k]) hidden[k] = 0; });
+    var hiddenTotal = 0;
+    var shown = rows.filter(function (r) {
+      var s = sevOf(r);
+      var key = s && rank[s] ? s : "none";
+      if (!state[key]) return true;
+      hidden[key]++;
+      hiddenTotal++;
+      return false;
+    });
+    return {
+      shown: shown,
+      hidden: hidden,
+      hiddenTotal: hiddenTotal,
+      onToggle: function (key) {
+        if (state[key]) delete state[key]; else state[key] = true;
+        opts.repaint();
+      },
+    };
+  };
+
+  // Empty-state text for a widget the header pills emptied, or null.
+  window.PolarisWidgets.hiddenSeveritiesEmptyText = function (split, noun) {
+    if (!split || !split.hiddenTotal || split.shown.length) return null;
+    var n = split.hiddenTotal;
+    noun = noun || "rows";
+    return (n === 1 ? "The 1 " + noun.replace(/s$/, "") + " here is hidden" : "All " + n + " " + noun + " here are hidden") +
+      " — click a dimmed count above to show " + (n === 1 ? "it" : "them") + " again";
   };
 
   // The same breakdown for a widget whose rows carry their OWN severity

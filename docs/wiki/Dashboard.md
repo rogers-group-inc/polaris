@@ -294,14 +294,22 @@ alerts** (Down Assets: **Hide acknowledged outages**) in the widget's gear. The
 setting is per widget. A down asset with no alert at all is always listed. When
 the setting is what empties a widget, the widget says so.
 
-**Hiding a severity for a moment.** The coloured counts at the front of the
-Active Alerts and Event Alerts titles are buttons. Click one (say the red
-critical count) to hide that severity's alerts from the list; its count stays
-on the title, dimmed and struck through, still saying how many it is hiding.
-Click it again to show them. Hidden alerts free their place under the **Row
-limit** for the next severity down, and they leave the CSV export too. This is
-a view choice, not a saved setting: it lasts until the page reloads and is
-not stored with the dashboard.
+**Hiding a severity for a moment.** The coloured counts at the front of a
+widget's title are buttons, on every widget that shows them: Active Alerts,
+Event Alerts, Down Assets, Down Interfaces, Recent Reboots, Sites with Issues,
+SD-WAN Sites on One Link, SD-WAN Rules Off Preferred Link, Storage Forecast and
+the ranked widgets (Highest Avg CPU, Highest Avg Memory, Slowest Response, Packet Loss, Highest
+Disk Usage, Highest Temperature, SD-WAN Flapping Links, SD-WAN SLA Compliance
+and SD-WAN SLA Headroom). Click one (say the red critical count) to hide that severity's rows;
+its count stays on the title, dimmed and struck through, still saying how many
+it is hiding. Click it again to show them. On Down Assets and Down Interfaces
+the grey count — rows with no active alert — hides the same way. Hidden rows
+free their place under the **Row limit** for the next ones down, and they leave
+the CSV export too. Recent Reboots is the exception to the refill: its list
+arrives already cut to the Row limit. This is a view choice, not a saved
+setting: it lasts until the page reloads and is not stored with the dashboard,
+so nobody else's view of a shared dashboard or wallboard changes. Capacity
+Health's counts are not buttons: they count disk-space reasons, not rows.
 
 The filters combine: a widget narrowed by region *and* type shows what matches
 both.
