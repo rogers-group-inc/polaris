@@ -58,6 +58,8 @@ type SystemInfoPins = {
   model: string | null;
   hostname: string | null;
   manufacturer: string | null;
+  /** The operator's manufacturer pin (business rule 201): never offer another. */
+  manufacturerOverride: string | null;
   osVersion: string | null;
   os: string | null;
   /** For the OUI-override guard in adoptSysDescrIdentity. */
@@ -499,6 +501,9 @@ export async function applyDescrIdentity(
     const override = await lookupOuiOverride(pinned.macAddress);
     if (override) delete diff.manufacturer;
   }
+  // Rule 201: the operator pinned the manufacturer; the write guard would put
+  // it back, and the audit below would report a move that never happened.
+  if (pinned.manufacturerOverride) delete diff.manufacturer;
 
   if (Object.keys(diff).length === 0) return;
   await prisma.asset.update({ where: { id: assetId }, data: diff });
@@ -617,7 +622,7 @@ export async function recordSystemInfoResult(assetId: string, result: Collection
   // history fold and the model adoption.
   const pinned: SystemInfoPins = await prisma.asset.findUnique({
     where: { id: assetId },
-    select: { monitoredInterfaces: true, monitoredStorage: true, monitoredIpsecTunnels: true, ipAddress: true, ipv6Address: true, model: true, hostname: true, manufacturer: true, osVersion: true, os: true, macAddress: true, assetType: true, productType: true, serialNumber: true },
+    select: { monitoredInterfaces: true, monitoredStorage: true, monitoredIpsecTunnels: true, ipAddress: true, ipv6Address: true, model: true, hostname: true, manufacturer: true, manufacturerOverride: true, osVersion: true, os: true, macAddress: true, assetType: true, productType: true, serialNumber: true },
   });
 
   // Reconcile the collected names against the identity of record BEFORE

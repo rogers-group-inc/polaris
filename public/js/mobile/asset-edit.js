@@ -539,6 +539,10 @@
     var hostHint = a.hostnameOverride
       ? "Manually overridden — clear the field to resume the discovered hostname."
       : (a.discoveredByIntegrationId ? "Discovered — saving a change pins it as a manual override." : "");
+    // Business rule 201: a changed Manufacturer is a pin, like Hostname.
+    var mfrHint = a.manufacturerOverride
+      ? "Manually overridden — clear the field to resume the discovered manufacturer."
+      : (a.discoveredByIntegrationId ? "Discovered — saving a change pins it as a manual override." : "");
     var ipHint = a.ipBlankPinned
       ? "Manually cleared — discovery will not put an address back; one it reports raises a conflict."
       : a.ipOverride
@@ -559,7 +563,7 @@
 
       sectionLabel("Asset details") +
       tf("Asset tag", input("ae-assetTag", a.assetTag || "", ' placeholder="e.g. ACME-00421"')) +
-      tf("Manufacturer", input("ae-manufacturer", a.manufacturer || "", ' placeholder="e.g. Dell, Cisco, HP"')) +
+      tf("Manufacturer", input("ae-manufacturer", a.manufacturer || "", ' placeholder="e.g. Dell, Cisco, HP"'), esc(mfrHint)) +
       tf("Model", input("ae-model", a.model || "", ' placeholder="e.g. PowerEdge R740"')) +
       tf("Type", '<select class="field" id="ae-assetType"' + (locked ? ' disabled' : '') + '>' + optionsHtml(typeOpts, curType) + '</select>',
         locked ? "Locked — discovered by an integration." : "") +
@@ -647,7 +651,7 @@
     document.querySelectorAll('#ae-tags input[name="ae-tag"]:checked').forEach(function (cb) { tags.push(cb.value); });
     var data = {
       assetTag:       fieldVal("ae-assetTag") || undefined,
-      manufacturer:   fieldVal("ae-manufacturer") || undefined,
+      manufacturer:   fieldVal("ae-manufacturer"), // "" releases the override (rule 201)
       model:          fieldVal("ae-model") || undefined,
       assetType:      $("ae-assetType").value,
       status:         $("ae-status").value,

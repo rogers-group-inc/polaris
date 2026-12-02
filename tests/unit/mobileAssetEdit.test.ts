@@ -16,7 +16,7 @@
  *
  *   • EACH SHEET SENDS THE DESKTOP'S PAYLOAD for its own fields — the keys
  *     that clear when blank ("" location / notes / description / hostname /
- *     IP), the coordinate pair, tags a registry doesn't list, a STORED
+ *     manufacturer / IP), the coordinate pair, tags a registry doesn't list, a STORED
  *     per-stream credential behind "Inherit" — and nothing from the other tabs.
  *
  *   • THE QUESTIONS ASKED BEFORE A NEW ADDRESS LANDS (rule 40(i) duplicate,
@@ -279,6 +279,8 @@ describe("General sheet", () => {
     expect(body).toMatchObject({
       hostname: "SERVER-1", ipAddress: "10.0.0.5", location: "DC1 rack 4", notes: "", description: "b:Shop",
       department: "Infra", assetType: "server", status: "active", latitude: null, longitude: null,
+      // Rule 201: Manufacturer is sent even when empty — "" releases the pin.
+      manufacturer: "",
     });
     expect(body.tags.sort()).toEqual(["auto-discovered", "prod"]);
     expect(Object.keys(body).some((k) => /Polling|CredentialId|monitored/.test(k))).toBe(false);

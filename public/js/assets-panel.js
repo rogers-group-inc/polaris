@@ -1038,7 +1038,9 @@ function _assetGeneralTabHTML(a, sources) {
       viewRow("Serial Number", a.serialNumber, false, false, true) +
       (a.macAddress && !a.manufacturer
         ? '<div class="detail-row"><span class="detail-label">Manufacturer</span><span class="detail-value">- <button class="btn btn-sm btn-secondary" onclick="singleOuiLookup(' + jsArg(a.id) + ')" title="OUI manufacturer lookup from MAC address">OUI Lookup</button></span></div>'
-        : viewRow("Manufacturer", a.manufacturer)) +
+        : (a.manufacturerOverride
+          ? '<div class="detail-row"><span class="detail-label">Manufacturer</span><span class="detail-value">' + escapeHtml(a.manufacturer || "-") + '<span class="badge hue-pill" style="--hue:#6b7280;margin-left:6px" title="Manufacturer manually overridden — discovery will not change it. Clear the Manufacturer field in Edit to resume the discovered value.">overridden</span></span></div>'
+          : viewRow("Manufacturer", a.manufacturer))) +
       viewRow("Model", a.model) +
       viewRow("Type", ASSET_TYPE_LABELS[a.assetType] || a.assetType) +
       viewRow("Status", a.status ? a.status.charAt(0).toUpperCase() + a.status.slice(1) : "-") +

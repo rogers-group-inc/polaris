@@ -745,10 +745,19 @@ router.post("/oui/overrides", requirePermission("serverSettingsSystem", "write")
     const macPrefix = clean.match(/.{2}/g)!.join(":");
     const updateData: { manufacturer: string; model?: string } = { manufacturer };
     if (deviceTrim) updateData.model = deviceTrim;
+    // Business rule 201: an asset whose manufacturer an operator pinned keeps
+    // it — updateMany is not covered by the write guard, so the pin is honoured
+    // here. The override's device still names such an asset's model.
     const updated = await prisma.asset.updateMany({
-      where: { macAddress: { startsWith: macPrefix } },
+      where: { macAddress: { startsWith: macPrefix }, manufacturerOverride: null },
       data: updateData,
     });
+    if (deviceTrim) {
+      await prisma.asset.updateMany({
+        where: { macAddress: { startsWith: macPrefix }, manufacturerOverride: { not: null } },
+        data: { model: deviceTrim },
+      });
+    }
 
     await logEvent({
       level: "info",
