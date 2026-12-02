@@ -19,7 +19,9 @@
  *    would make the monitor path a general projection writer.
  *  - **An operator's typed hostname wins** (`hostnameOverride`, re-asserted by
  *    the db.ts extension); this service does not even offer one. An operator
- *    OUI override likewise keeps the manufacturer, as on the sysDescr path.
+ *    OUI override likewise keeps the manufacturer, as on the sysDescr path,
+ *    and so does the operator's manufacturer pin (`manufacturerOverride`,
+ *    business rule 201).
  *
  * ── Steady state costs nothing ─────────────────────────────────────────────
  * A reading is acted on only when it differs from what this source last
@@ -184,7 +186,7 @@ async function applyProjection(assetId: string, sourceKind: string): Promise<boo
       where: { id: assetId },
       select: {
         hostname: true, hostnameOverride: true, serialNumber: true,
-        manufacturer: true, model: true, osVersion: true, macAddress: true,
+        manufacturer: true, manufacturerOverride: true, model: true, osVersion: true, macAddress: true,
       },
     }),
   ]);
@@ -219,6 +221,8 @@ async function applyProjection(assetId: string, sourceKind: string): Promise<boo
   // The operator's typed name is a pin; offering a different one would only
   // hand the db.ts guard a write to rewrite.
   if (asset.hostnameOverride) delete diff.hostname;
+  // The manufacturer pin (rule 201) is the same statement about the vendor.
+  if (asset.manufacturerOverride) delete diff.manufacturer;
   // An operator OUI override is an explicit statement about the vendor, which
   // the projection cannot see (Phase 9a writes it straight onto the Asset).
   if (diff.manufacturer && asset.macAddress && (await lookupOuiOverride(asset.macAddress))) {

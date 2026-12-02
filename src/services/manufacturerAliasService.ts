@@ -244,6 +244,27 @@ export async function applyAliasesToExistingRows(): Promise<{
     }
   }
 
+  // Operator manufacturer pins (business rule 201) are stored in the same
+  // canonical spelling. A pin left on the old spelling would have the write
+  // guard put it back over the row the loop above just canonicalized, so the
+  // pin and the column it pins move together. One updateMany per stale
+  // spelling; updateMany is not guarded, which is what lets this through.
+  const pinRaws = await prisma.asset.findMany({
+    where: { manufacturerOverride: { not: null } },
+    select: { manufacturerOverride: true },
+    distinct: ["manufacturerOverride"],
+  });
+  for (const r of pinRaws) {
+    if (!r.manufacturerOverride) continue;
+    const canonical = normalizeManufacturer(r.manufacturerOverride);
+    if (canonical && canonical !== r.manufacturerOverride) {
+      await prisma.asset.updateMany({
+        where: { manufacturerOverride: r.manufacturerOverride },
+        data: { manufacturerOverride: canonical, manufacturer: canonical },
+      });
+    }
+  }
+
   // MibFiles — same pattern. Watch out for the unique constraint on
   // (manufacturer, model, moduleName): if two existing rows would collapse
   // to the same canonical form we can't blindly updateMany. Update rows one

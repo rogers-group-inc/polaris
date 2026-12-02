@@ -239,6 +239,8 @@ const ASSET_LIST_SELECT = {
   associatedIpRows: { select: ASSOCIATED_IP_SELECT },
   serialNumber: true,
   manufacturer: true,
+  // Operator manufacturer pin (rule 201): the panel marks the row overridden.
+  manufacturerOverride: true,
   model: true,
   os: true,
   osVersion: true,

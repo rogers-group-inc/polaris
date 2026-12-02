@@ -252,7 +252,7 @@ const READERS: Record<AssetSection, SectionReader> = {
     const a = await prisma.asset.findUnique({
       where: { id },
       select: {
-        hostnameOverride: true, dnsName: true, dnsNameFetchedAt: true, ipSource: true, ipOverride: true,
+        hostnameOverride: true, manufacturerOverride: true, dnsName: true, dnsNameFetchedAt: true, ipSource: true, ipOverride: true,
         primaryAddressMac: true, primaryAddressIp: true, primaryAddressPinnedAt: true, primaryAddressPinnedBy: true,
         productType: true, fortinetTopology: true, managementAccess: true,
         snmpLocation: true, latitude: true, longitude: true, coordSource: true,

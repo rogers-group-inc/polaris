@@ -58,6 +58,36 @@ export function applyHostnameOverride(
 }
 
 /**
+ * Business rule 201: re-assert the operator's manufacturer pin over a pending
+ * Asset write. The sibling of applyHostnameOverride, and absolute in the same
+ * way: a write that stages `manufacturer` without touching
+ * `manufacturerOverride` (a discovery projection, the SNMP identity pass, an
+ * OUI override) has its value rewritten to the pin. A write that stages
+ * `manufacturerOverride` itself is the operator's own set / clear and is left
+ * alone. The pin is stored alias-normalized, so it is written as it stands.
+ *
+ * Handles the plain (`manufacturer: "x"`) and Prisma nested
+ * (`manufacturer: { set: "x" }`) shapes. Mutates `data` in place; returns
+ * whether it rewrote anything.
+ */
+export function applyManufacturerOverride(
+  data: Record<string, unknown>,
+  override: string | null | undefined,
+): boolean {
+  if (!data || typeof data !== "object") return false;
+  if (!("manufacturer" in data)) return false;
+  if ("manufacturerOverride" in data) return false;
+  if (!override) return false;
+  const v = data.manufacturer;
+  if (v && typeof v === "object" && "set" in (v as Record<string, unknown>)) {
+    (v as Record<string, unknown>).set = override;
+  } else {
+    data.manufacturer = override;
+  }
+  return true;
+}
+
+/**
  * Outcome of applying the operator IP override to a pending Asset write.
  *
  *   "none"       — no override on the row, write doesn't stage ipAddress, or
