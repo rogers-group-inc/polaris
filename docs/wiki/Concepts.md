@@ -38,7 +38,7 @@ source's answer side by side, and the **Sources** section of the Assets
 Settings modal lets you reorder the priority for learned location.
 
 **Pins** — operator overrides that freeze a projected field against discovery.
-Three exist: `hostnameOverride`, `ipOverride` and a manual coordinate source.
+Four exist: `hostnameOverride`, `manufacturerOverride`, `ipOverride` and a manual coordinate source.
 Set them by editing the field in the asset form; clear them by blanking it.
 
 **Monitor status** — six values, and they are not what you may expect:

@@ -4037,7 +4037,7 @@ export async function syncArcDevices(
   // ── Preload: two queries for the whole fleet ─────────────────────────────
   const allAssets = await prisma.asset.findMany({
     select: {
-      id: true, hostname: true, hostnameOverride: true, assetType: true, status: true,
+      id: true, hostname: true, hostnameOverride: true, manufacturerOverride: true, assetType: true, status: true,
       monitored: true, monitorOverride: true, acquiredAt: true, lastSeen: true,
       tags: true, discoveredByIntegrationId: true, dnsName: true, ipAddress: true,
       os: true, osVersion: true, serialNumber: true, manufacturer: true, model: true,
@@ -5853,7 +5853,7 @@ export async function syncActiveDirectoryDevices(
   // asset properties below.
   const allAssets = await prisma.asset.findMany({
     select: {
-      id: true, hostname: true, hostnameOverride: true, assetTag: true, assetType: true, status: true,
+      id: true, hostname: true, hostnameOverride: true, manufacturerOverride: true, assetTag: true, assetType: true, status: true,
       monitored: true, monitorOverride: true, acquiredAt: true, lastSeen: true,
       tags: true, discoveredByIntegrationId: true, dnsName: true, ipAddress: true,
       os: true, osVersion: true, serialNumber: true, manufacturer: true, model: true,

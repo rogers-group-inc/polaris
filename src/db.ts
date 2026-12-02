@@ -56,6 +56,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { normalizeManufacturer } from "./utils/manufacturerNormalize.js";
 import {
   applyHostnameOverride,
+  applyManufacturerOverride,
   applyIpBlankPin,
   applyIpCleared,
   applyIpOverride,
@@ -390,6 +391,11 @@ async function recordDecommissionRelease(base: PrismaClient, rows: ReleasedAddre
  */
 function normalizeManufacturerInData(data: any): void {
   if (!data || typeof data !== "object") return;
+  // The operator pin (rule 201) is stored in the same canonical spelling as
+  // the column it pins, so the guard can write it back as it stands.
+  if (typeof data.manufacturerOverride === "string") {
+    data.manufacturerOverride = normalizeManufacturer(data.manufacturerOverride);
+  }
   if (!("manufacturer" in data)) return;
   const v = data.manufacturer;
   if (v === null || v === undefined) return;
@@ -500,7 +506,8 @@ interface OperatorOverrideOutcome {
 }
 
 /**
- * Enforce the operator overrides (Asset.hostnameOverride / Asset.ipOverride)
+ * Enforce the operator overrides (Asset.hostnameOverride /
+ * Asset.manufacturerOverride / Asset.ipOverride)
  * on a pending update/upsert. Centralized here (like clampMonitoredForStatus)
  * so every discovery projection write path — integrations, agents, FMG
  * service, merge/split endpoints — respects the pins without each writer
@@ -514,7 +521,10 @@ interface OperatorOverrideOutcome {
  * deliberately not guarded — no current writer stages hostname or ipAddress
  * through it (re-verified 2026-07); add the guard if one appears.
  *
- * The hostname pin is absolute (always re-asserted). The IP pin gives
+ * The hostname and manufacturer pins are absolute (always re-asserted; the
+ * manufacturer one is business rule 201, and its two updateMany writers — the
+ * OUI override endpoint and the alias re-normalization — handle the pin
+ * themselves). The IP pin gives
  * discovery a vote via applyIpOverride: matching IP → the pin is released in
  * this same write; different IP → re-asserted, and the returned outcome
  * tells the hook to raise an ip-override Conflict once the write lands.
@@ -532,16 +542,22 @@ async function enforceOperatorOverrides(
   if (!d || typeof d !== "object") return null;
   const guardHostname = "hostname" in d && !("hostnameOverride" in d);
   const guardIp = "ipAddress" in d && !("ipOverride" in d) && !("ipBlankPinned" in d);
-  if (!guardHostname && !guardIp) return null;
+  // Rule 201: the manufacturer pin, absolute like the hostname pin. A write
+  // that stages an unchanged manufacturer is pruned before it gets here on the
+  // discovery paths, so the read is paid by pinned assets and real changes.
+  const guardManufacturer = "manufacturer" in d && !("manufacturerOverride" in d);
+  if (!guardHostname && !guardIp && !guardManufacturer) return null;
   try {
     const row = await base.asset.findFirst({
       where: where as any,
       select: {
-        id: true, hostnameOverride: true, ipOverride: true, ipBlankPinned: true, ipCleared: true,
+        id: true, hostnameOverride: true, manufacturerOverride: true,
+        ipOverride: true, ipBlankPinned: true, ipCleared: true,
         primaryAddressMac: true, primaryAddressIp: true, status: true,
       },
     });
     if (guardHostname) applyHostnameOverride(d, row?.hostnameOverride);
+    if (guardManufacturer) applyManufacturerOverride(d, row?.manufacturerOverride);
     // Business rule 40(k): a decommissioned asset holds no address, so a
     // discovery write re-staging one (without reactivating) is dropped.
     if (guardIp && dropAddressOnDecommissioned(d, row?.status)) return null;

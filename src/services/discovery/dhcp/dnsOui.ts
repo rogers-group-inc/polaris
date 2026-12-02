@@ -116,7 +116,9 @@ export async function applyOuiManufacturers(
       const override = await lookupOuiOverride(asset.macAddress);
       if (!override) return null;
       const data: { manufacturer?: string; model?: string } = {};
-      if (override.manufacturer !== asset.manufacturer) data.manufacturer = override.manufacturer;
+      // Rule 201: an operator's manufacturer pin on the asset outranks the
+      // per-prefix override, so no write is staged for the guard to undo.
+      if (override.manufacturer !== asset.manufacturer && !asset.manufacturerOverride) data.manufacturer = override.manufacturer;
       if (override.device && override.device !== asset.model) data.model = override.device;
       if (Object.keys(data).length === 0) return null;
       await prisma.asset.update({ where: { id: asset.id }, data });

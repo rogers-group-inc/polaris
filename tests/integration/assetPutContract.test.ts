@@ -151,6 +151,44 @@ d("PUT /assets/:id contract", () => {
     expect(row?.hostname).toBeNull();
   });
 
+  it("manufacturer: a real change pins, an echo does not, a clear releases, and other writers cannot move it (rule 201)", async () => {
+    // Change -> pin, stored in the canonical spelling.
+    let resp = await put({ manufacturer: "Citrix" });
+    expect(resp.status).toBe(200);
+    let row = await prisma.asset.findUnique({ where: { id: assetId } });
+    expect(row?.manufacturer).toBe("Citrix");
+    expect(row?.manufacturerOverride).toBe("Citrix");
+
+    // A discovery-style write that stages another vendor is put back.
+    await prisma.asset.update({ where: { id: assetId }, data: { manufacturer: "VMware", model: "VMware Virtual Platform" } });
+    row = await prisma.asset.findUnique({ where: { id: assetId } });
+    expect(row?.manufacturer).toBe("Citrix");
+    expect(row?.model).toBe("VMware Virtual Platform");
+
+    // Echoing the current manufacturer back must NOT alter the pin state.
+    await prisma.asset.update({ where: { id: assetId }, data: { manufacturerOverride: null } });
+    resp = await put({ manufacturer: "Citrix" });
+    expect(resp.status).toBe(200);
+    row = await prisma.asset.findUnique({ where: { id: assetId } });
+    expect(row?.manufacturerOverride).toBeNull();
+
+    // Clear -> releases the pin and reverts to the discovery projection
+    // (null for a manually created asset with no sources).
+    await prisma.asset.update({ where: { id: assetId }, data: { manufacturerOverride: "Citrix" } });
+    resp = await put({ manufacturer: "" });
+    expect(resp.status).toBe(200);
+    row = await prisma.asset.findUnique({ where: { id: assetId } });
+    expect(row?.manufacturerOverride).toBeNull();
+    expect(row?.manufacturer).toBeNull();
+
+    // Blank on an asset that has none is the form's echo: nothing is written.
+    resp = await put({ manufacturer: "" });
+    expect(resp.status).toBe(200);
+    row = await prisma.asset.findUnique({ where: { id: assetId } });
+    expect(row?.manufacturer).toBeNull();
+    expect(row?.manufacturerOverride).toBeNull();
+  });
+
   it("ipAddress: a real change pins with ipSource=manual; clearing pins the asset BLANK", async () => {
     let resp = await put({ ipAddress: "10.97.0.99" });
     expect(resp.status).toBe(200);
