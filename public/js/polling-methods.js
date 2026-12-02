@@ -142,7 +142,10 @@ function _polarisSourceDefaultPolling(source, stream, opts) {
     // Everything vCenter can answer for, it answers for out of the box —
     // response time (power / connection state), CPU/RAM, interfaces and
     // storage. Temperature and LLDP have no vCenter source.
-    if (stream === "responseTime" || stream === "cpuMemory"
+    // "telemetry" is the dropdowns' legacy name for cpuMemory: without it the
+    // asset form's CPU/Memory select read "Inherit (Source vCenter: not
+    // delivered)" on a VM whose CPU and memory vCenter was delivering.
+    if (stream === "responseTime" || stream === "cpuMemory" || stream === "telemetry"
         || stream === "interfaces" || stream === "storage") return "vcenter";
     return null;
   }
