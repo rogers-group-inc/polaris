@@ -384,6 +384,12 @@ When the columns together are wider than the screen, every column keeps its
 width and the table scrolls sideways; the rightmost column is never squeezed
 to make the table fit.
 
+Width you take off a column goes to the one on its right, so in a table that
+scrolls sideways it ends up on the rightmost column. To make the whole table
+narrower, drag that column's own right edge to the left: it narrows until the
+table exactly fits the screen and stops there. Dragging it to the right widens
+the table into the sideways scroll.
+
 Publishing a saved filter needs `assets:write`; deleting someone else's needs
 `assets:fullwrite`.
 
