@@ -1471,9 +1471,9 @@ TableSF.prototype.apply = function (data) {
  * data-col-no-resize="true" pins a column to its declared width (no handle);
  * data-col-fit="content" does the same at its widest rendered cell, re-measured
  * on every tbody repaint. The rightmost resizable column auto-fills; when one
- * of those static columns sits on its right, the auto-fill column gets a
- * handle on that divider and narrowing it widens the static column (trailGive,
- * persisted in getPrefs).
+ * of those static columns sits on its right, narrowing the auto-fill column at
+ * that divider widens the static column (trailGive, persisted in getPrefs);
+ * with nothing on its right its handle sizes the row itself (startEdgeDrag).
  *
  * Reordering physically moves the <th>, its <col>, and each body row's cells,
  * because there is no CSS way to permute table columns. Pages that rebuild
@@ -1871,12 +1871,6 @@ function setupColumnLayout(tableEl, options) {
           cols[i].style.width = "";
         }
       }
-      // The auto-fill column's handle is shown only when a static-width column
-      // sits on its right to trade width with; with nothing there its right
-      // edge is the table border, and dragging it would pull the table off it.
-      // Every other resizable column keeps its handle.
-      var handle = ths[i] && ths[i].querySelector(".sf-resize-handle");
-      if (handle) handle.style.display = (i === lastIdx && absIdx < 0) ? "none" : "";
     });
     tableEl.style.tableLayout = anyWidth ? "fixed" : "";
     rewriteHideStyle();
@@ -1935,18 +1929,21 @@ function setupColumnLayout(tableEl, options) {
   //    its header content painting past the table border into overflow the
   //    wrapper's scrollbar can't reach. Rescue with the column's
   //    saved/measured width so the table grows and the scrollbar covers it.
+  /** What table width:100% resolves against (the parent's content box); 0 off-screen. */
+  function containerContentWidth() {
+    var tableRect = tableEl.getBoundingClientRect();
+    if (!tableRect.width) return 0;
+    var parent = tableEl.parentElement;
+    if (!parent) return tableRect.width;
+    var pcs = getComputedStyle(parent);
+    return parent.clientWidth - (parseFloat(pcs.paddingLeft) || 0) - (parseFloat(pcs.paddingRight) || 0);
+  }
+
   function fitColumnsToContainer() {
     var lastIdx = lastVisibleResizableIdx();
     if (lastIdx < 0) return;
-    var tableRect = tableEl.getBoundingClientRect();
-    if (!tableRect.width) return;                   // off-screen; nothing to measure
-    // What table width:100% resolves against: the parent's content box.
-    var availW = tableRect.width;
-    var parent = tableEl.parentElement;
-    if (parent) {
-      var pcs = getComputedStyle(parent);
-      availW = parent.clientWidth - (parseFloat(pcs.paddingLeft) || 0) - (parseFloat(pcs.paddingRight) || 0);
-    }
+    var availW = containerContentWidth();
+    if (!availW) return;                            // off-screen; nothing to measure
     // Walked in DISPLAY order so the rounding residual lands on the column the
     // operator actually sees last (== lastIdx, by construction).
     var flex = [], flexSum = 0, fixedSum = 0;
@@ -2185,12 +2182,70 @@ function setupColumnLayout(tableEl, options) {
     document.addEventListener("mouseup", onUp);
   }
 
+  /**
+   * The narrowest the auto-fill column may go when nothing sits on its right:
+   * the width at which the row exactly fills the container (its right edge on
+   * the table border), never under its own floor. Below that the fit pass
+   * would re-spread the slack across every column. Read after
+   * commitStretchedWidths, so the other columns' bases are what is on screen.
+   */
+  function edgeMinWidth(lastIdx) {
+    var others = 0;
+    colIds.forEach(function (id, i) {
+      if (i !== lastIdx && !hidden[id]) others += baseWidthOf(i);
+    });
+    return Math.max(autofillFloor(lastIdx), Math.floor(containerContentWidth() - others));
+  }
+
+  /**
+   * Resize drag on the auto-fill column's handle when its right edge is the
+   * table's own border. Width narrowed off the other columns lands on this one
+   * (each drag trades with its right neighbour), so in a table wider than its
+   * container it ends up holding all of it — and with no handle of its own the
+   * operator could never take the row's width back down (the Assets list's
+   * Last Seen, 2026-12-02). Narrowing shortens the row until it fills the
+   * container exactly and stops there; widening grows it into the wrapper's
+   * horizontal scroll.
+   */
+  function startEdgeDrag(lastIdx, startX) {
+    ensureAllWidthsMeasured();
+    commitStretchedWidths();
+    var id = colIds[lastIdx];
+    var startW = parseFloat(cols[lastIdx].style.width) || widths[id] ||
+      ths[lastIdx].getBoundingClientRect().width;
+    var minW = edgeMinWidth(lastIdx);
+    function onMove(ev) {
+      widths[id] = Math.round(Math.max(minW, startW + (ev.clientX - startX)));
+      applyWidths();
+    }
+    function onUp() {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      document.body.classList.remove("sf-resizing");
+      if (typeof options.onChange === "function") options.onChange();
+    }
+    document.body.classList.add("sf-resizing");
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }
+
   function autofitColumn(i) {
     if (i === lastVisibleResizableIdx()) {
       // The auto-fill column fits like a drag on its divider: what it gives up
       // (or takes back) is the static column's give on its right.
       var absAt = trailAbsorberIdx(i);
-      if (absAt < 0) return;
+      if (absAt < 0) {
+        // Nothing on its right: fit to content, never narrower than the width
+        // that fills the container.
+        ensureAllWidthsMeasured();
+        commitStretchedWidths();
+        var edgeFit = contentWidthOf(i);
+        if (!(edgeFit > 0)) return;
+        widths[colIds[i]] = Math.round(Math.max(edgeMinWidth(i), edgeFit));
+        applyWidths();
+        if (typeof options.onChange === "function") options.onChange();
+        return;
+      }
       ensureAllWidthsMeasured();
       commitStretchedWidths();
       var parentEl = tableEl.parentElement;
@@ -2264,10 +2319,12 @@ function setupColumnLayout(tableEl, options) {
       e.stopPropagation();
       // The auto-fill column's handle is the divider with the static-width
       // column on its right: dragging trades width with that column's give.
-      // With no such column its handle is hidden; bail all the same.
+      // With no such column its right edge is the table border, and the drag
+      // changes the row's own width.
       if (i === lastVisibleResizableIdx()) {
         var absAt = trailAbsorberIdx(i);
         if (absAt >= 0) startTrailDrag(i, absAt, e.clientX);
+        else startEdgeDrag(i, e.clientX);
         return;
       }
       ensureAllWidthsMeasured();
