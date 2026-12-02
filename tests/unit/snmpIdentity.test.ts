@@ -136,6 +136,8 @@ describe("vendorFromSysObjectId", () => {
     expect(vendorFromSysObjectId("1.3.6.1.4.1.12356.101.1.1000")).toBe("Fortinet");
     expect(vendorFromSysObjectId("1.3.6.1.4.1.318.1.3.2.10")).toBe("APC");
     expect(vendorFromSysObjectId("1.3.6.1.4.1.14988.1")).toBe("MikroTik");
+    // NetScaler's arc: the appliance never says "Citrix" in sysDescr.
+    expect(vendorFromSysObjectId("1.3.6.1.4.1.5951.1")).toBe("Citrix");
   });
 
   it("returns undefined for an arc it does not name, rather than guessing", () => {

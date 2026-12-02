@@ -153,6 +153,7 @@ const SNMP_ENTERPRISE_VENDORS: Record<number, string> = {
   2435:  "Brother",
   2636:  "Juniper",
   4526:  "Netgear",
+  5951:  "Citrix",
   6027:  "Force10",
   6574:  "Geist",
   8072:  "Net-SNMP",
