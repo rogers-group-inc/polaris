@@ -185,10 +185,41 @@ describe("column fit — spending the leftover width", () => {
     expect(colWidths().reduce((a, b) => a + b, 0)).toBe(AVAIL);
   });
 
-  it("hides the auto-fill column's handle when nothing sits on its right", () => {
+  it("keeps the auto-fill column's handle when nothing sits on its right", () => {
     layout.setPrefs({ widths: { hostname: 100, ip: 200, created: 100 } });
     const h = doc.querySelector('thead th[data-col-id="created"] .sf-resize-handle') as any;
-    expect(h.style.display).toBe("none");
+    expect(h.style.display).not.toBe("none");
+  });
+
+  it("narrows an over-wide auto-fill column from its own handle, down to the fill width", () => {
+    // 34 + 100 + 300 + 300 leaves 266; `created` holds 600, so the row scrolls.
+    // Width narrowed off the other columns lands here, and this handle is the
+    // only way to take it back off the row.
+    layout.setPrefs({ widths: { hostname: 300, ip: 300, created: 600 } });
+    dragHandle("created", -100);
+    expect(widthOf("created")).toBe(500);
+    expect(widthOf("hostname")).toBe(300);
+    expect(widthOf("ip")).toBe(300);
+
+    // Past the point where the row fills the container it stops: no slack is
+    // made for the fit pass to re-spread over the other columns.
+    dragHandle("created", -1000);
+    expect(widthOf("created")).toBe(266);
+    expect(widthOf("hostname")).toBe(300);
+    expect(colWidths().reduce((a, b) => a + b, 0)).toBe(AVAIL);
+    expect(layout.getPrefs().widths.created).toBe(266);
+  });
+
+  it("widens the auto-fill column into the scroll, and holds a filled row still when narrowed", () => {
+    layout.setPrefs({ widths: { hostname: 100, ip: 200, created: 100 } });
+    dragHandle("created", -80);
+    expect(widthOf("created")).toBe(217);
+    expect(widthOf("hostname")).toBe(216);
+
+    dragHandle("created", 100);
+    expect(widthOf("created")).toBe(317);
+    expect(widthOf("hostname")).toBe(216);
+    expect(widthOf("ip")).toBe(433);
   });
 });
 
