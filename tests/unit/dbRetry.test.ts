@@ -1,8 +1,8 @@
 /**
  * tests/unit/dbRetry.test.ts
  *
- * retryOnDeadlock: SQLSTATE 40P01 (under any of the Prisma adapter shapes, or
- * the "deadlock detected" message) is retried up to 3 times with a jittered
+ * retryOnDeadlock: SQLSTATE 40P01 / 40001 and Prisma P2034 (under any of the
+ * Prisma adapter shapes, or the deadlock / write-conflict message) are retried up to 3 times with a jittered
  * sleep; anything else is rethrown at once; the 4th deadlock surfaces the
  * original error untouched.
  */
@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const sleepMock = vi.hoisted(() => vi.fn(async (_ms: number) => undefined));
 vi.mock("../../src/utils/sleep.js", () => ({ sleep: sleepMock }));
 
-import { retryOnDeadlock } from "../../src/utils/dbRetry.js";
+import { compareLockKeys, retryOnDeadlock } from "../../src/utils/dbRetry.js";
 
 beforeEach(() => sleepMock.mockClear());
 
@@ -21,6 +21,11 @@ const deadlockShapes: Array<[string, unknown]> = [
   ["adapter originalCode", { meta: { driverAdapterError: { cause: { originalCode: "40P01" } } } }],
   ["adapter cause code", { meta: { driverAdapterError: { cause: { code: "40P01" } } } }],
   ["message only", new Error("ERROR: deadlock detected")],
+  ["Prisma P2034", Object.assign(new Error("x"), { code: "P2034" })],
+  ["adapter serialization failure 40001", { meta: { driverAdapterError: { cause: { originalCode: "40001" } } } }],
+  ["Prisma write-conflict message", new Error(
+    "Invalid `prisma.asset.update()` invocation: Transaction failed due to a write conflict or a deadlock. Please retry your transaction",
+  )],
 ];
 
 describe("retryOnDeadlock", () => {
@@ -66,5 +71,18 @@ describe("retryOnDeadlock", () => {
     const op = vi.fn().mockRejectedValue("boom");
     await expect(retryOnDeadlock(op)).rejects.toBe("boom");
     expect(op).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("compareLockKeys", () => {
+  it("orders keys by code unit, case-sensitively and without locale rules", () => {
+    const keys = ["b", "B", "a", "/subscriptions/Z", "/subscriptions/a", "a"];
+    expect(keys.slice().sort(compareLockKeys)).toEqual(["/subscriptions/Z", "/subscriptions/a", "B", "a", "a", "b"]);
+  });
+
+  it("returns 0 for equal keys and is antisymmetric", () => {
+    expect(compareLockKeys("x", "x")).toBe(0);
+    expect(compareLockKeys("a", "b")).toBe(-1);
+    expect(compareLockKeys("b", "a")).toBe(1);
   });
 });
