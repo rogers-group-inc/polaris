@@ -57,17 +57,23 @@ A FortiGate's OS guess from its detected-device list is recorded on the FortiGat
 source and only reaches the asset when no better source has an answer
 ([rule 198](Business-Rules#rule-198)).
 
-### Three operator pins freeze a projected field
+### Four operator pins freeze a projected field
 
 | Pin | Set by | Cleared by |
 |---|---|---|
 | `hostnameOverride` | editing Hostname in the asset form | blanking it |
+| `manufacturerOverride` | editing Manufacturer in the asset form | blanking it |
 | `ipOverride` | editing IP | blanking it |
 | manual coordinates | setting them by hand | — |
 
 The hostname pin is enforced centrally: any write staging a hostname has the pin
 re-asserted over it. Pinned assets are also excluded from the
 duplicate-hostname ghost merge.
+
+The manufacturer pin works the same way ([rule 201](Business-Rules#rule-201)).
+Use it for a virtual appliance found through vCenter, which reports every guest
+as "VMware": type the appliance's own vendor and that vendor's
+manufacturer profile applies. The model is not pinned.
 
 **The IP pin gets a vote from discovery.** A discovery write staging the
 *same* IP as the pin **releases it** in that write (self-disabling, audited). A

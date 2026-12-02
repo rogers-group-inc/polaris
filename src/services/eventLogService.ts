@@ -286,6 +286,9 @@ export interface DiscoveryAuditContext {
 export function snapshotMaterialAssetFields(asset: Record<string, unknown>): Record<string, unknown> {
   const snap: Record<string, unknown> = {};
   for (const f of MATERIAL_ASSET_FIELDS) snap[f] = (asset as any)[f] ?? null;
+  // Not a material field: it tells computeMaterialAssetChanges the manufacturer
+  // is pinned (rule 201). Absent when the caller's row was read without it.
+  if ((asset as any).manufacturerOverride) snap.manufacturerOverride = (asset as any).manufacturerOverride;
   return snap;
 }
 
@@ -320,6 +323,9 @@ export function computeMaterialAssetChanges(
   const changes: Record<string, { from: unknown; to: unknown }> = {};
   for (const f of MATERIAL_ASSET_FIELDS) {
     if (!(f in after)) continue; // discovery didn't touch this field this write
+    // Rule 201: the write guard puts a pinned manufacturer back, so what the
+    // sync staged never landed and is not a change to report.
+    if (f === "manufacturer" && (before as any).manufacturerOverride) continue;
     const a = (before as any)[f] ?? null;
     const b = (after as any)[f] ?? null;
     if (!jsonEqual(a, b)) changes[f] = { from: a, to: b };

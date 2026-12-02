@@ -266,7 +266,12 @@ function assetFormHTML(defaults) {
   '<p style="font-size:0.75rem;text-transform:uppercase;letter-spacing:1px;color:var(--color-text-tertiary);margin-bottom:0.75rem">Asset Details</p>' +
   '<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 16px">' +
     '<div class="form-group"><label>Asset Tag</label><input type="text" id="f-assetTag" value="' + escapeHtml(d.assetTag || "") + '" placeholder="e.g. ACME-00421"></div>' +
-    '<div class="form-group"><label>Manufacturer</label><input type="text" id="f-manufacturer" value="' + escapeHtml(d.manufacturer || "") + '" placeholder="e.g. Dell, Cisco, HP"></div>' +
+    '<div class="form-group"><label>Manufacturer</label><input type="text" id="f-manufacturer" value="' + escapeHtml(d.manufacturer || "") + '" placeholder="e.g. Dell, Cisco, HP">' +
+      // Business rule 201: a changed Manufacturer is a pin, like Hostname.
+      (d.manufacturerOverride
+        ? '<p class="hint">Manually overridden — clear the field to resume the discovered manufacturer.</p>'
+        : (d.discoveredByIntegrationId ? '<p class="hint">Discovered — saving a change pins it as a manual override.</p>' : '')) +
+    '</div>' +
     '<div class="form-group"><label>Model</label><input type="text" id="f-model" value="' + escapeHtml(d.model || "") + '" placeholder="e.g. PowerEdge R740"></div>' +
     '<div class="form-group"><label>Type' + (isAssetTypeLocked(d) ? ' <span style="font-weight:normal;color:var(--color-text-tertiary);font-size:0.75rem">(locked — discovered by integration)</span>' : '') + '</label><select id="f-assetType"' + (isAssetTypeLocked(d) ? ' disabled' : '') + '>' +
       assetTypeOptionsHTML(d.assetType) +
@@ -451,7 +456,9 @@ function getAssetFormData() {
   var war = document.getElementById("f-warrantyExpiry").value;
   var data = {
     assetTag:      val("f-assetTag") || undefined,
-    manufacturer:  val("f-manufacturer") || undefined,
+    // Always sent (including "") — an emptied Manufacturer releases the
+    // operator pin and resumes the discovered value (business rule 201).
+    manufacturer:  val("f-manufacturer"),
     model:         val("f-model") || undefined,
     assetType:     document.getElementById("f-assetType").value,
     status:        document.getElementById("f-status").value,

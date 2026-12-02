@@ -38,7 +38,7 @@ const SYNC_ASSET_SELECT = {
   id: true, hostname: true, hostnameOverride: true, assetType: true, status: true,
   monitored: true, monitorOverride: true, acquiredAt: true, lastSeen: true,
   tags: true, discoveredByIntegrationId: true, dnsName: true, ipAddress: true,
-  os: true, osVersion: true, serialNumber: true, manufacturer: true, model: true,
+  os: true, osVersion: true, serialNumber: true, manufacturer: true, manufacturerOverride: true, model: true,
   learnedLocation: true, notes: true, assignedTo: true, macAddress: true,
   macAddressRows: { select: MAC_ROW_SELECT },
 } satisfies Prisma.AssetSelect;

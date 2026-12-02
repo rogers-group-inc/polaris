@@ -780,6 +780,15 @@ model Asset {
   assetTag              String?     @unique // Internal tracking tag, e.g. "ACME-00421"
   serialNumber          String?
   manufacturer          String?
+  // Operator manufacturer pin (business rule 201) — the hostnameOverride
+  // pattern. When set, this value IS the effective manufacturer: the assets PUT
+  // handler writes both fields, and the Prisma extension in src/db.ts re-asserts
+  // it over any later write that sets `manufacturer` without touching
+  // `manufacturerOverride` (every discovery projection write, the SNMP identity
+  // pass, an OUI override). Stored alias-normalized, like `manufacturer`.
+  // Cleared by saving an empty Manufacturer in the edit form — manufacturer then
+  // reverts to the discovery-projected value.
+  manufacturerOverride  String?
   model                 String?
   assetType             String      @default("other") // validated against AssetTypeDef registry at write time
   status                AssetStatus @default(active)

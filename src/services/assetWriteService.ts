@@ -30,6 +30,7 @@ import { manualCoordPatchError } from "../utils/geo.js";
 import { reconcileMapRegions, assertAddedRegionTagsNameARegion } from "./mapRegionService.js";
 import { withArcOwnedTags } from "../utils/tagNormalize.js";
 import { projectAssetFromSources } from "../utils/assetProjection.js";
+import { normalizeManufacturer } from "../utils/manufacturerNormalize.js";
 import { resolvePendingIpOverrideConflicts } from "./ipOverrideService.js";
 import { archiveAgentHostPins, reinstateAgentHostPins, resolvePendingCheckinConflicts } from "./agentHostPinService.js";
 import { dropDecommissionedPathCheckSources } from "./pathCheckService.js";
@@ -296,6 +297,9 @@ export async function createAsset(
   // Hostname: trim; an empty box means "not provided", not "" (the edit
   // form now always sends the field, including blank).
   if (typeof input.hostname === "string") data.hostname = input.hostname.trim() || null;
+  // Manufacturer: the forms send the box even when empty (that is how the edit
+  // flow releases a pin, rule 201); on create an empty box is "not provided".
+  if (typeof input.manufacturer === "string") data.manufacturer = input.manufacturer.trim() || null;
   // Location: same — the form always sends it, and "" is "none", not a value.
   if (typeof input.location === "string") data.location = input.location.trim() || null;
   if (input.acquiredAt) data.acquiredAt = new Date(input.acquiredAt);
@@ -576,6 +580,28 @@ async function buildAssetUpdatePatch(
       delete data.hostname;
     }
   }
+  // Manufacturer: the same operator pin (business rule 201). A real change
+  // pins it — compared in the alias-normalized spelling the column stores, so
+  // the form echoing "HPE" back at an asset that says "HPE" pins nothing.
+  // A blanked field releases the pin and reverts to the discovery-projected
+  // value (null when no source has an opinion); blank on an asset that already
+  // has none is the form's echo and writes nothing.
+  if (input.manufacturer !== undefined) {
+    const typed = normalizeManufacturer(input.manufacturer.trim());
+    if (!typed) {
+      if (existing.manufacturerOverride || existing.manufacturer) {
+        data.manufacturerOverride = null;
+        data.manufacturer = (await loadProjection()).projected.manufacturer;
+      } else {
+        delete data.manufacturer;
+      }
+    } else if (typed !== existing.manufacturer) {
+      data.manufacturer = typed;
+      data.manufacturerOverride = typed;
+    } else {
+      delete data.manufacturer;
+    }
+  }
   // IP Address: same operator-override pattern as Hostname, with
   // discovery-gets-a-vote semantics on later writes (see Asset.ipOverride
   // in schema.prisma: discovery reporting the pinned IP releases the pin;
@@ -824,7 +850,7 @@ async function applyAssetUpdateSideEffects(
   }
   // `os` is in the tracked set; `osVersion` deliberately isn't, because
   // UpdateAssetSchema doesn't accept it — firmware is discovery/agent-owned.
-  const trackFields = ["hostname", "hostnameOverride", "ipAddress", "ipOverride", "ipBlankPinned", "macAddress", "manufacturer", "model", "serialNumber", "assetType", "status", "location", "latitude", "longitude", "notes", "description", "dnsName", "os"] as const;
+  const trackFields = ["hostname", "hostnameOverride", "ipAddress", "ipOverride", "ipBlankPinned", "macAddress", "manufacturer", "manufacturerOverride", "model", "serialNumber", "assetType", "status", "location", "latitude", "longitude", "notes", "description", "dnsName", "os"] as const;
   const before: Record<string, unknown> = {};
   const after: Record<string, unknown> = {};
   for (const f of trackFields) { before[f] = (existing as any)[f]; after[f] = (asset as any)[f]; }

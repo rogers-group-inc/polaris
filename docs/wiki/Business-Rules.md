@@ -4080,3 +4080,17 @@ Missing card is information only: it never changes what the asset's fields say, 
 asset counts as still reported by something, or how it is matched or merged, and it is not
 counted in the Assets table's **Sources** column ([rule 199](Business-Rules#rule-199)) once
 the source has removed its record.
+
+### Rule 201
+
+**A manufacturer you type is kept until you clear it.** Typing a different **Manufacturer**
+in an asset's edit form pins it. No integration, SNMP reading, MAC-vendor lookup or OUI
+override changes a pinned manufacturer afterwards, and the asset's details page marks it
+*overridden*. Clearing the field and saving releases the pin, and the asset goes back to the
+manufacturer its sources report. Saving the form without changing the field pins nothing.
+
+The pin exists for devices whose source names the wrong vendor. The usual case is a virtual
+appliance found through vCenter, which reports every guest as "VMware": pin the appliance's
+own vendor and that vendor's manufacturer profile applies. Only the manufacturer is pinned.
+The model still follows discovery, or the profile's own model reading. What each source
+reports stays visible on the asset's **Sources** tab.

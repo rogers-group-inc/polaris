@@ -2352,6 +2352,14 @@ on one of the addresses it already has, use **Set as primary** in its
 Saving the form while the field is already empty changes nothing, so editing
 another field on an asset with no address never pins it blank.
 
+**Manufacturer** is kept the same way as Hostname
+([rule 201](Business-Rules#rule-201)). Type a different manufacturer and it is
+pinned: discovery no longer changes it, and the details page marks it
+*overridden*. Clear the field and save to go back to the discovered
+manufacturer. Saving the form without changing the field pins nothing. This is
+how a virtual appliance that vCenter reports as "VMware" is given its real
+vendor, so that vendor's manufacturer profile applies to it.
+
 ## Still blocked on a FortiGate
 
 Releasing a quarantine lifts the block on every FortiGate that holds it. If one of them
