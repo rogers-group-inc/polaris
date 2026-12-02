@@ -10,6 +10,7 @@
  */
 
 import { chunkArray } from "../../utils/chunk.js";
+import { compareLockKeys, retryOnDeadlock } from "../../utils/dbRetry.js";
 import { clearSourcesMissing, markSourcesMissing, retireSourceRows } from "../assetSourceAbsenceService.js";
 import { createTrailingThrottle } from "../../utils/trailingThrottle.js";
 import { prisma } from "../../db.js";
@@ -4136,22 +4137,37 @@ export async function syncArcDevices(
   // ── Batched writes ───────────────────────────────────────────────────────
   // At 2000 machines a per-machine update is 2000 sequential round trips.
   // Chunked $transaction mirrors presenceVerificationService's WRITE_CHUNK.
+  //
+  // A chunk holds row locks on up to 200 Asset rows until it commits, while
+  // the monitor passes and other discovery runs write the same rows. Two
+  // guards keep that from failing the run:
+  //   - each chunk is written in ascending key order (asset id; ARM id for
+  //     the source rows), so two writers that both lock in key order queue
+  //     behind each other instead of deadlocking;
+  //   - the chunk is re-run through retryOnDeadlock on P2034 / 40P01 —
+  //     Postgres rolled the whole chunk back, so it is safe to replay. The
+  //     queue holds plain data (not PrismaPromises) so each attempt builds
+  //     fresh queries.
   const WRITE_CHUNK = 200;
-  const pendingSourceUpserts: any[] = [];
+  const pendingSourceUpserts: { assetId: string; m: azureArc.DiscoveredArcMachine; lastSeen: Date }[] = [];
   const pendingAssetUpdates: { id: string; data: Record<string, unknown> }[] = [];
   const flush = async () => {
     if (pendingSourceUpserts.length > 0) {
       const batch = pendingSourceUpserts.splice(0, pendingSourceUpserts.length);
+      batch.sort((a, b) => compareLockKeys(a.m.armId, b.m.armId));
       for (let i = 0; i < batch.length; i += WRITE_CHUNK) {
-        await prisma.$transaction(batch.slice(i, i + WRITE_CHUNK));
+        const chunk = batch.slice(i, i + WRITE_CHUNK);
+        await retryOnDeadlock(() => prisma.$transaction(chunk.map((s) => arcSourceUpsert(s.assetId, s.m, s.lastSeen))));
       }
     }
     if (pendingAssetUpdates.length > 0) {
       const batch = pendingAssetUpdates.splice(0, pendingAssetUpdates.length);
+      batch.sort((a, b) => compareLockKeys(a.id, b.id));
       for (let i = 0; i < batch.length; i += WRITE_CHUNK) {
-        await prisma.$transaction(
-          batch.slice(i, i + WRITE_CHUNK).map((u) => prisma.asset.update({ where: { id: u.id }, data: u.data as any })),
-        );
+        const chunk = batch.slice(i, i + WRITE_CHUNK);
+        await retryOnDeadlock(() => prisma.$transaction(
+          chunk.map((u) => prisma.asset.update({ where: { id: u.id }, data: u.data as any })),
+        ));
       }
     }
   };
@@ -4296,7 +4312,7 @@ export async function syncArcDevices(
       // Source row first, then project over the (cached) full source list with
       // this run's arc blob spliced in — no re-read needed, we know exactly
       // what we just wrote.
-      pendingSourceUpserts.push(arcSourceUpsert(existing.id, m, now));
+      pendingSourceUpserts.push({ assetId: existing.id, m, lastSeen: now });
       const cached = (sourcesByAssetId.get(existing.id) ?? []).filter((s) => s.sourceKind !== "arc");
       const sourceRows = [
         ...cached,
@@ -4758,9 +4774,12 @@ export async function sweepArcAbsence(
           select: { id: true, tags: true },
         });
         const tagged = rows.filter((a) => a.tags.some(isAzureTag));
+        // Ascending id order + replay on a lock conflict — the same guards as
+        // the Arc sync's flush().
+        tagged.sort((a, b) => compareLockKeys(a.id, b.id));
         for (const batch of chunkArray(tagged, 100)) {
-          await prisma.$transaction(batch.map((a) =>
-            prisma.asset.update({ where: { id: a.id }, data: { tags: a.tags.filter((t) => !isAzureTag(t)) } })));
+          await retryOnDeadlock(() => prisma.$transaction(batch.map((a) =>
+            prisma.asset.update({ where: { id: a.id }, data: { tags: a.tags.filter((t) => !isAzureTag(t)) } }))));
         }
       }
     },
