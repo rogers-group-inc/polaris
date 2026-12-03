@@ -182,6 +182,29 @@ also deletes the old chassis's claim rows outright, since that box will never
 re-assert them. A live gate is never dropped: two active gates arguing is still
 the report this rule exists for.
 
+### 83(d) — two hosts that report one serial are not one device (2026-12-03)
+
+The automatic serial merge rested on "a shared real serial has no innocent explanation".
+It has one: virtual appliances. Prod, 2026-12-03: three NetScaler VPX VMs (an HA pair and
+a DR appliance) all answered the same `sysHardwareSerialNumber`. The Citrix manufacturer
+profile's serial row (rule 171) wrote it onto all three assets, the group was within
+`MAX_PLAUSIBLE_DUPLICATES` (3), and the 30-minute pass folded them into one asset: two
+monitored appliances gone from the inventory, and the survivor carrying the vCenter
+sources of VMs on two different clusters. `isUsableSerial` cannot catch this, because the
+string is a well-formed serial, and the cap only catches four or more.
+
+`decideDuplicateSerialGroup` now skips a group in which any two records differ in BOTH
+short hostname and address. Every real "one device recorded twice" case seen so far
+agrees on at least one (the 2026-09-22 FortiSwitch pair agreed on both; a directory
+record beside an agent record shares the name). A side with no address, no name, or a
+name that is just the serial does not refuse. The check is on the automatic pass only:
+the `duplicate-serial` card still raises for the group, and the operator's merge from it
+is untouched, because a person can know what the sweep cannot. Assets merged before the
+change are not split; the Sources tab's Split verb takes a source back off the survivor.
+
+The same day the serial row was removed from the toolbox's Citrix profile: a VPX's
+serial is not an identity, and an MPX owner can add the row back.
+
 ### Rule 83 — the invariant as stated in full until 2026-09-22
 > Moved here verbatim from the invariants file on 2026-09-22, when the invariant layer was cut back to the contract alone; the short invariant now points here for the reasoning and the dated history. Nothing below was rewritten; this is the text as `main` carried it at the 2026-09-23 merge, which had already gained clauses the branch had not seen.
 
