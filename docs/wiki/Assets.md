@@ -1710,7 +1710,11 @@ example ([rule 202](Business-Rules#rule-202)). Each line shows the row's name,
 its state, its address, the firewall that publishes it, the value columns the
 profile chose, and a small chart of recent history. Type in the box above the
 list to filter by name, state, address or firewall. Click a column heading to
-sort. Click a name to open that row's page: its current values and a chart per
+sort by it, or type in the box under a heading to filter on that column. With
+no column sorted the busiest rows are first. Hover the heading row and click
+the gear at its right to show, hide, resize or reorder columns. A row shown as
+*Down by design* is not up on purpose (the profile names such rows by a
+pattern) and is never counted as a problem. Click a name to open that row's page: its current values and a chart per
 group of columns, over 1 hour to 30 days. The back arrow at the top of the
 panel returns to the list. A value at or past its warning or critical level is
 marked amber or red. A row the device no longer returns stays in the list,

@@ -132,6 +132,13 @@ servers, a PDU's outlets, a router's BGP peers. The form asks for:
   the value (or values, separated by commas) that mean healthy, and the values
   that are not a problem, such as a row switched off on purpose. Any other value
   is a problem. You can rename the three states.
+- **Down by design when the name matches** (optional): a regular expression
+  on the row name, ignoring case. A matching row that is not healthy is shown
+  as *Down by design* (you can rename it) instead of as a problem. It is never
+  marked and never alerts. Use it for rows built to stay down. On a NetScaler
+  that is the HTTP-to-HTTPS redirect virtual servers: they have no services
+  bound and are DOWN on purpose, because the redirect only works while they
+  are. For example `httpredir` matches every row with that in its name.
 - **Value columns**, up to eight. Each has a label, the MIB column, how to read
   it, a unit, and optionally a chart name and a warning and critical level.
   **As read** stores the value. **Per second (counter)** stores how fast a

@@ -107,7 +107,30 @@ describe("classifyEntityState", () => {
   });
 
   it("round-trips its stored code", () => {
-    for (const s of ["ok", "idle", "problem"] as const) expect(entityStateFromCode(entityStateCode(s))).toBe(s);
+    for (const s of ["ok", "idle", "problem", "expected"] as const) expect(entityStateFromCode(entityStateCode(s))).toBe(s);
+    expect(entityStateCode("expected")).toBe(3);
+  });
+
+  it("calls a not-up row down by design when its name matches the pattern, and only then", () => {
+    const c = normalizeEntityTableConfig({ ...RAW, expectedPattern: "httpredir|_redirect$" });
+    expect(c.stateLabels.expected).toBe("Down by design");
+    expect(classifyEntityState("1", c, "vs_app_HTTPredir")).toBe("expected");
+    expect(classifyEntityState("1", c, "vs_app_redirect")).toBe("expected");
+    expect(classifyEntityState("1", c, "vs_app_https")).toBe("problem");
+    // The pattern only excuses: a healthy or idle matching row keeps its state.
+    expect(classifyEntityState("7", c, "vs_app_httpredir")).toBe("ok");
+    expect(classifyEntityState("4", c, "vs_app_httpredir")).toBe("idle");
+    // No name, or no pattern: nothing is excused.
+    expect(classifyEntityState("1", c)).toBe("problem");
+    expect(classifyEntityState("1", cfg, "vs_app_httpredir")).toBe("problem");
+  });
+
+  it("drops a pattern that does not compile, and refuses to save one", () => {
+    expect(normalizeEntityTableConfig({ ...RAW, expectedPattern: "(" }).expectedPattern).toBeNull();
+    expect(entityTableConfigProblem({ ...RAW, expectedPattern: "(" })).toMatch(/not a valid regular expression/);
+    expect(entityTableConfigProblem({ ...RAW, expectedPattern: "x".repeat(201) })).toMatch(/longer than 200/);
+    expect(entityTableConfigProblem({ ...RAW, stateSymbol: null, expectedPattern: "redir" })).toMatch(/needs a state column/);
+    expect(entityTableConfigProblem({ ...RAW, expectedPattern: "httpredir" })).toBeNull();
   });
 });
 
@@ -132,6 +155,7 @@ describe("levels", () => {
     expect(rowLevel({ "1": 60, "2": 5 }, cfg, "ok")).toBe("warning");
     expect(rowLevel({ "1": 0 }, cfg, "problem")).toBe("critical");
     expect(rowLevel({ "1": 0 }, cfg, "idle")).toBe("none");
+    expect(rowLevel({ "1": 0 }, cfg, "expected")).toBe("none");
     expect(rowLevel({}, cfg, null)).toBe("none");
   });
 });
