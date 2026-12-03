@@ -7459,6 +7459,7 @@ model AssistantMessage {
   createdAt      DateTime              @default(now())
   reports        AssistantReport[]
   images         AssistantMessageImage[]
+  sheets         AssistantSheet[]
 
   @@index([conversationId, createdAt])
   @@map("assistant_messages")
@@ -7506,6 +7507,30 @@ model AssistantMemoryEntry {
 // the database via the create_report tool, never from model text, and are
 // snapshotted so reopening the conversation downloads the figures the user
 // saw at the time. Capped at 5000 rows by the service.
+// A spreadsheet of assets attached to a user turn (business rule 205): the
+// parsed cells, which columns identify a device, and each row's match against
+// the inventory. Matching is done by Polaris (assetListMatchService), never by
+// the model, which sees `summary` and reads rows through the sheet_matches
+// tool. Deleted with its message, so retention, /clear and delete need nothing.
+model AssistantSheet {
+  id        String           @id @default(uuid())
+  messageId String
+  message   AssistantMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  fileName  String
+  sheetName String? // the workbook sheet read (an .xlsx); null for a CSV
+  columns   Json // string[] — the header row, made unique
+  rows      Json // string[][] — every data row, cells as text
+  rowCount  Int
+  mapping   Json             @default("{}") // { [column]: "hostname" | "ip" | "mac" | "serial" | "assetTag" }
+  results   Json             @default("[]") // one per row: { r, a?, on?, n?, k? } — see assetListMatchService.RowMatch
+  summary   Json             @default("{}") // counts by result + matched-on, as of matchedAt
+  matchedAt DateTime?
+  createdAt DateTime         @default(now())
+
+  @@index([messageId])
+  @@map("assistant_sheets")
+}
+
 model AssistantReport {
   id          String           @id @default(uuid())
   messageId   String

@@ -456,7 +456,7 @@ describe("beginTurn — a new question", () => {
   it("stores the trimmed question and titles a fresh thread from it", async () => {
     owns();
     const out = await beginTurn("u1", "c1", { content: "  Why is sw1 down?  ", integrationId: "llm1" });
-    expect(out).toEqual({ question: "Why is sw1 down?", images: [] });
+    expect(out).toEqual({ question: "Why is sw1 down?", images: [], sheet: null });
     expect(msg.create.mock.calls[0][0].data).toEqual({ conversationId: "c1", role: "user", content: "Why is sw1 down?" });
     expect(conv.update.mock.calls[0][0]).toEqual({ where: { id: "c1" }, data: { integrationId: "llm1", title: "Why is sw1 down?" } });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
@@ -482,6 +482,18 @@ describe("beginTurn — a new question", () => {
     expect(conv.update.mock.calls[1][0].data).toEqual({ integrationId: "llm1" });
   });
 
+  it("stores an attached spreadsheet nested in the message (rule 205); a sheet alone is a question", async () => {
+    owns();
+    msg.create.mockResolvedValue({ images: [], sheets: [{ id: "s1", fileName: "list.xlsx", rowCount: 2 }] });
+    const sheet = { fileName: "list.xlsx", sheetName: "Assets", otherSheets: [], columns: ["Host"], rows: [["a"], ["b"]] };
+    const out = await beginTurn("u1", "c1", { content: "", sheet, integrationId: "llm1" });
+    expect(out).toEqual({ question: "", images: [], sheet: { id: "s1", fileName: "list.xlsx", rowCount: 2 } });
+    expect(msg.create.mock.calls[0][0].data.sheets.create).toEqual({
+      fileName: "list.xlsx", sheetName: "Assets", columns: ["Host"], rows: [["a"], ["b"]], rowCount: 2,
+    });
+    expect(conv.update.mock.calls[0][0].data.title).toBe("Spreadsheet: list.xlsx");
+  });
+
   it("refuses an empty message with 400", async () => {
     owns();
     const err = await rejection(beginTurn("u1", "c1", { content: "   ", integrationId: "llm1" }));
@@ -493,7 +505,7 @@ describe("beginTurn — a new question", () => {
     owns();
     msg.create.mockResolvedValue({ images: [{ id: "i1", mimeType: "image/png" }, { id: "i2", mimeType: "image/jpeg" }] });
     const out = await beginTurn("u1", "c1", { content: "", images: [PNG, JPEG], integrationId: "llm1" });
-    expect(out).toEqual({ question: "", images: [{ id: "i1", mimeType: "image/png" }, { id: "i2", mimeType: "image/jpeg" }] });
+    expect(out).toEqual({ question: "", images: [{ id: "i1", mimeType: "image/png" }, { id: "i2", mimeType: "image/jpeg" }], sheet: null });
     const created = msg.create.mock.calls[0][0].data.images.create;
     expect(created).toHaveLength(2);
     expect(created[0]).toMatchObject({ mimeType: "image/png", sizeBytes: PNG.length, position: 0 });
@@ -537,7 +549,7 @@ describe("beginTurn — /retry", () => {
       { id: "m1", role: "user", content: "the question" },
     ]);
     const out = await beginTurn("u1", "c1", { regenerate: true, integrationId: "llm2" });
-    expect(out).toEqual({ question: "the question", images: [] });
+    expect(out).toEqual({ question: "the question", images: [], sheet: null });
     expect(msg.delete).toHaveBeenCalledWith({ where: { id: "m2" } });
     expect(conv.update).toHaveBeenCalledWith({ where: { id: "c1" }, data: { integrationId: "llm2" } });
     expect(msg.create).not.toHaveBeenCalled();

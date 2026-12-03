@@ -135,6 +135,7 @@
     title: "",
     messages: [],           // { role, content, toolsUsed, stopped, reports, images?, error?, local? }
     pendingImages: [],      // screenshots in the tray: { blob, url } (rule 95(l))
+    pendingSheet: null,     // a spreadsheet of assets in the tray: a File (rule 205)
     busy: false,
     abort: null,
     slashIndex: 0,
@@ -175,6 +176,8 @@
   var ICON_HISTORY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>';
   var ICON_NEW = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
   var ICON_MEMORY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>';
+  var ICON_SHEET = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/><path d="M8 12h8M8 16h8M12 12v8"/></svg>';
+  var ICON_CLIP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>';
   var ICON_MIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>';
 
   function build() {
@@ -224,6 +227,9 @@
         // Pasted / dropped screenshots waiting to be sent (rule 95(l)).
         '<div class="asst-attach" data-r="attach" hidden></div>' +
         '<div class="asst-input-row">' +
+          // Rule 205: a spreadsheet of assets to check against the inventory.
+          '<button type="button" class="asst-icon-btn asst-clip" data-a="attach-sheet" title="Attach a spreadsheet of assets (.xlsx or .csv) to check against Polaris" aria-label="Attach a spreadsheet">' + ICON_CLIP + '</button>' +
+          '<input type="file" data-r="sheetFile" accept=".xlsx,.xlsm,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>' +
           '<textarea class="asst-input" data-r="input" rows="1" placeholder="Ask about devices, alerts, networks… or type / for commands" aria-label="Message the assistant"></textarea>' +
           '<button type="button" class="btn btn-primary asst-send" data-a="send" aria-label="Send">Send</button>' +
         '</div>' +
@@ -238,7 +244,7 @@
     S.els = {
       fab: fab, panel: panel, head: panel.querySelector(".asst-head"),
       title: q("title"), sub: q("sub"), body: q("body"), history: q("history"),
-      historyList: q("historyList"), slash: q("slash"), input: q("input"), attach: q("attach"), hint: q("hint"),
+      historyList: q("historyList"), slash: q("slash"), input: q("input"), attach: q("attach"), hint: q("hint"), sheetFile: q("sheetFile"),
       send: panel.querySelector('[data-a="send"]'),
       advisor: q("advisor"),
       memory: q("memory"), memoryList: q("memoryList"), memoryOn: q("memoryOn"), memoryInput: q("memoryInput"),
@@ -263,6 +269,7 @@
       else if (act === "memory-add") addMemoryFromInput();
       else if (act === "memory-clear") clearAllMemory();
       else if (act === "send") { if (S.busy) stop(); else submit(); }
+      else if (act === "attach-sheet") S.els.sheetFile.click();
     });
     panel.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && S.els.slash.hidden && S.els.history.hidden && S.els.memory.hidden) { e.preventDefault(); closePanel(); }
@@ -271,6 +278,7 @@
     });
     wireInput();
     wireImages();
+    wireSheets();
     wireDrag();
     wireResize();
     window.addEventListener("resize", function () { clampIntoView(); });
@@ -320,7 +328,7 @@
     S.els.sub.textContent = S.title && S.title !== "New conversation"
       ? S.title
       : (intg ? (intg.name + (intg.model ? " · " + intg.model : "")) : "");
-    S.els.hint.textContent = "Enter to send · Shift+Enter for a new line" + (imagesAccepted() ? " · Paste a screenshot to attach it" : "");
+    S.els.hint.textContent = "Enter to send · Shift+Enter for a new line" + (imagesAccepted() ? " · Paste a screenshot to attach it" : "") + " · The paperclip checks a spreadsheet of assets";
   }
 
   /**
@@ -698,6 +706,7 @@
           var src = imageSrc(img);
           return src ? '<a href="' + esc(src) + '" target="_blank" rel="noopener" class="asst-shot" title="Open full size"><img src="' + esc(src) + '" alt="Screenshot"></a>' : "";
         }).join("") + '</div>' : "") +
+        (m.sheets || []).map(sheetHTML).join("") +
         (m.content ? '<div class="asst-bubble">' + esc(m.content) + '</div>' : "") +
         (sent ? '<div class="asst-meta">' + sent + '</div>' : "") +
         '</div>';
@@ -810,6 +819,7 @@
         signOff: m.signOff || null,
         // Stored ids only: a local preview's blob URL dies with this page.
         images: (m.images || []).filter(function (i) { return i.id; }).map(function (i) { return { id: i.id }; }),
+        sheets: (m.sheets || []).filter(function (x) { return x.id; }),
         reports: (m.reports || []).map(function (r) {
           var rows = r.rows || [];
           return Object.assign({}, r, { rows: rows.slice(0, SNAP_REPORT_ROWS), partial: !!r.partial || rows.length > SNAP_REPORT_ROWS });
@@ -825,7 +835,7 @@
 
   function fromServer(c) {
     return (c.messages || []).map(function (m) {
-      return { role: m.role, content: m.content, createdAt: m.createdAt || null, toolsUsed: m.toolsUsed || [], stopped: m.stopped, preface: m.preface || null, signOff: m.signOff || null, images: m.images || [], reports: m.reports || [] };
+      return { role: m.role, content: m.content, createdAt: m.createdAt || null, toolsUsed: m.toolsUsed || [], stopped: m.stopped, preface: m.preface || null, signOff: m.signOff || null, images: m.images || [], sheets: m.sheets || [], reports: m.reports || [] };
     });
   }
 
@@ -1168,11 +1178,15 @@
 
   function renderAttach() {
     var box = S.els.attach;
-    box.hidden = !S.pendingImages.length;
-    box.innerHTML = S.pendingImages.map(function (p, i) {
-      return '<div class="asst-attach-item"><img src="' + esc(p.url) + '" alt="Screenshot ' + (i + 1) + '">' +
-        '<button type="button" class="asst-attach-remove" data-unattach="' + i + '" title="Remove" aria-label="Remove screenshot ' + (i + 1) + '">×</button></div>';
-    }).join("");
+    box.hidden = !S.pendingImages.length && !S.pendingSheet;
+    box.innerHTML = (S.pendingSheet
+      ? '<div class="asst-attach-sheet" title="' + esc(S.pendingSheet.name) + '">' + ICON_SHEET + '<span>' + esc(S.pendingSheet.name) + '</span>' +
+        '<button type="button" class="asst-attach-remove" data-unattach="sheet" title="Remove" aria-label="Remove the spreadsheet">×</button></div>'
+      : "") +
+      S.pendingImages.map(function (p, i) {
+        return '<div class="asst-attach-item"><img src="' + esc(p.url) + '" alt="Screenshot ' + (i + 1) + '">' +
+          '<button type="button" class="asst-attach-remove" data-unattach="' + i + '" title="Remove" aria-label="Remove screenshot ' + (i + 1) + '">×</button></div>';
+      }).join("");
   }
 
   function clearAttach(revoke) {
@@ -1214,6 +1228,8 @@
     });
     S.els.panel.addEventListener("drop", function (e) {
       S.els.panel.classList.remove("is-drop");
+      var dropped = e.dataTransfer && e.dataTransfer.files ? Array.prototype.filter.call(e.dataTransfer.files, isSheetFile) : [];
+      if (dropped.length) { e.preventDefault(); setSheet(dropped[0]); return; }
       var files = imageFilesFrom(e.dataTransfer);
       if (!files.length) return;
       e.preventDefault();
@@ -1222,11 +1238,95 @@
     S.els.attach.addEventListener("click", function (e) {
       var b = e.target.closest("[data-unattach]");
       if (!b) return;
+      if (b.getAttribute("data-unattach") === "sheet") { S.pendingSheet = null; renderAttach(); S.els.input.focus(); return; }
       var i = +b.getAttribute("data-unattach");
       var gone = S.pendingImages.splice(i, 1)[0];
       if (gone) URL.revokeObjectURL(gone.url);
       renderAttach();
       S.els.input.focus();
+    });
+  }
+
+  // ─── Spreadsheets of assets (rule 205) ──────────────────────────────────────
+  //
+  // The paperclip (or a dropped .xlsx / .csv) puts ONE spreadsheet in the tray;
+  // it goes with the next Send. Polaris matches every row against the
+  // inventory server-side; the card under the question shows the totals and
+  // downloads the whole sheet with each row's result appended.
+
+  var MAX_SHEET_BYTES = 10 * 1024 * 1024;
+  var SHEET_RESULTS = [
+    ["found", "Found"], ["partial", "Partial match"], ["ambiguous", "Ambiguous"],
+    ["conflict", "Conflict"], ["not_found", "Not found"], ["no_identifier", "No identifier"],
+  ];
+  var SHEET_KIND_LABELS = { hostname: "Hostname", ip: "IP", mac: "MAC", serial: "Serial", assetTag: "Asset tag" };
+
+  /** True for a file the sheet upload takes, by its name or type. Exported for tests. */
+  function isSheetFile(f) {
+    return !!f && (/\.(xlsx|xlsm|csv)$/i.test(f.name || "") || /spreadsheetml|^text\/csv$/.test(f.type || ""));
+  }
+
+  function setSheet(file) {
+    if (!file) return;
+    if (!isSheetFile(file)) { toast("Attach an Excel workbook (.xlsx) or a .csv file", "warning"); return; }
+    if (file.size > MAX_SHEET_BYTES) { toast("The spreadsheet must be 10 MB or smaller", "warning"); return; }
+    S.pendingSheet = file;
+    renderAttach();
+    S.els.input.focus();
+  }
+
+  function sheetDownloadUrl(sh, format) {
+    return "/api/v1/assistant/conversations/" + encodeURIComponent(S.convId || "") + "/sheets/" + encodeURIComponent(sh.id) + "/download?format=" + format;
+  }
+
+  /** A spreadsheet on a sent question: name, rows, totals, what it matched on, downloads. Exported for tests. */
+  function sheetHTML(sh) {
+    var sm = sh.summary;
+    var rows = sh.rowCount != null ? Number(sh.rowCount).toLocaleString() + " row" + (sh.rowCount === 1 ? "" : "s") : "";
+    var body;
+    if (sm && sm.counts) {
+      var counts = SHEET_RESULTS.filter(function (r) { return sm.counts[r[0]] > 0; }).map(function (r) {
+        return '<span class="asst-sheet-count is-' + r[0] + '"><b>' + Number(sm.counts[r[0]]).toLocaleString() + '</b> ' + esc(r[1]) + '</span>';
+      }).join("");
+      var using = Object.keys(sm.mapping || {}).map(function (col) {
+        return esc(SHEET_KIND_LABELS[sm.mapping[col]] || sm.mapping[col]) + ' (“' + esc(col) + '”)';
+      });
+      body = '<div class="asst-sheet-counts">' + counts + '</div>' +
+        '<div class="asst-sheet-using">' + (using.length
+          ? "Matched on " + using.join(", ")
+          : "No hostname, IP, MAC, serial or asset-tag column was recognized — tell the assistant which column to use.") + '</div>' +
+        (sm.decommissioned ? '<div class="asst-sheet-using">' + Number(sm.decommissioned).toLocaleString() + " matched asset" + (sm.decommissioned === 1 ? " is" : "s are") + " decommissioned</div>" : "") +
+        '<div class="asst-report-actions">' +
+          '<a class="btn btn-sm btn-secondary" href="' + esc(sheetDownloadUrl(sh, "xlsx")) + '" download>Excel</a>' +
+          '<a class="btn btn-sm btn-secondary" href="' + esc(sheetDownloadUrl(sh, "csv")) + '" download>CSV</a>' +
+        '</div>';
+    } else {
+      body = '<div class="asst-sheet-using"><span class="asst-thinking">' + (sh.id ? "Checking against Polaris…" : "Uploading…") + '</span></div>';
+    }
+    return '<div class="asst-report asst-sheet">' +
+      '<div class="asst-report-head"><strong class="asst-sheet-name">' + ICON_SHEET + esc(sh.fileName || "Spreadsheet") + '</strong><span>' + esc(rows) + '</span></div>' +
+      body + '</div>';
+  }
+
+  /** Apply a `sheet` event (a match or re-match) to the question that carries it. */
+  function applySheetEvent(data) {
+    for (var i = S.messages.length - 1; i >= 0; i--) {
+      var list = S.messages[i].sheets || [];
+      for (var j = 0; j < list.length; j++) {
+        if (list[j].id === data.id) {
+          list[j] = Object.assign({}, list[j], data);
+          renderOne(i);
+          return;
+        }
+      }
+    }
+  }
+
+  function wireSheets() {
+    S.els.sheetFile.addEventListener("change", function () {
+      var f = S.els.sheetFile.files && S.els.sheetFile.files[0];
+      S.els.sheetFile.value = ""; // the same file can be picked again
+      setSheet(f);
     });
   }
 
@@ -1313,7 +1413,7 @@
 
   function submit() {
     var text = S.els.input.value.trim();
-    if (!text && !S.pendingImages.length) return;
+    if (!text && !S.pendingImages.length && !S.pendingSheet) return;
     var slash = text ? parseSlash(text) : null;
     S.els.input.value = "";
     lsSet(LS.draft, null);
@@ -1322,8 +1422,10 @@
     // A command leaves the tray alone; the screenshots go with the next question.
     if (slash) { runCommand(slash); return; }
     var images = S.pendingImages;
+    var sheet = S.pendingSheet;
+    S.pendingSheet = null;
     clearAttach(false); // the previews live on in the transcript
-    ask({ content: text, images: images });
+    ask({ content: text, images: images, sheet: sheet });
   }
 
   // ─── Commands ───────────────────────────────────────────────────────────────
@@ -1573,9 +1675,14 @@
       var convId = await ensureConversation();
       markActive();
       var images = (!regenerate && opts.images) || [];
+      var sheet = (!regenerate && opts.sheet) || null;
       var userMsg = null;
       if (!regenerate) {
-        userMsg = { role: "user", content: opts.display || opts.content || "", createdAt: new Date().toISOString(), images: images.map(function (p) { return { url: p.url }; }) };
+        userMsg = {
+          role: "user", content: opts.display || opts.content || "", createdAt: new Date().toISOString(),
+          images: images.map(function (p) { return { url: p.url }; }),
+          sheets: sheet ? [{ fileName: sheet.name }] : [],
+        };
         S.messages.push(userMsg);
       }
       S.messages.push({ role: "assistant", content: "", tools: [], reports: [], live: true, startedAt: Date.now(), thinkingChars: 0 });
@@ -1594,11 +1701,12 @@
       // question stays JSON.
       var headers = { Accept: "text/event-stream" };
       var reqBody;
-      if (images.length) {
+      if (images.length || sheet) {
         reqBody = new FormData();
         reqBody.append("content", opts.content || "");
         if (S.integrationId) reqBody.append("integrationId", S.integrationId);
         images.forEach(function (p, i) { reqBody.append("images", p.blob, "screenshot-" + (i + 1) + (p.blob.type === "image/jpeg" ? ".jpg" : ".png")); });
+        if (sheet) reqBody.append("sheet", sheet, sheet.name);
       } else {
         headers["Content-Type"] = "application/json";
         reqBody = JSON.stringify(regenerate
@@ -1618,6 +1726,9 @@
         try { var j = await res.json(); msg = j.error || j.message || msg; } catch (_) { /* not JSON */ }
         // Refused before anything was stored: hand the screenshots back to the tray.
         if (images.length && !S.pendingImages.length) { S.pendingImages = images; renderAttach(); }
+        if (sheet && !S.pendingSheet) { S.pendingSheet = sheet; renderAttach(); }
+        // The question was never stored: its card goes with it.
+        if (userMsg) userMsg.sheets = [];
         throw new Error(msg);
       }
 
@@ -1634,7 +1745,13 @@
           if (userMsg && data.images && data.images.length) {
             userMsg.images = data.images.map(function (s, i) { return { id: s.id, url: userMsg.images[i] ? userMsg.images[i].url : null }; });
           }
+          // Rule 205: the stored spreadsheet; its totals follow in a `sheet` event.
+          if (userMsg && data.sheet) {
+            userMsg.sheets = [{ id: data.sheet.id, fileName: data.sheet.fileName, rowCount: data.sheet.rowCount }];
+            renderOne(S.messages.indexOf(userMsg));
+          }
         }
+        else if (ev === "sheet") { applySheetEvent(data); }
         else if (ev === "token") { m.content += data.text || ""; schedule(); }
         // The model wrote a tool call as text; the server ran it instead, so
         // that round's text is withdrawn from the bubble.
@@ -1947,6 +2064,8 @@
     _messageHTML: messageHTML,
     _fitWithin: fitWithin,
     _imageFilesFrom: imageFilesFrom,
+    _isSheetFile: isSheetFile,
+    _sheetHTML: sheetHTML,
     _LOADING_LINES: LOADING_LINES,
     _ADVISOR_GREETINGS: ADVISOR_GREETINGS,
     _ADVISOR_FAREWELLS: ADVISOR_FAREWELLS,

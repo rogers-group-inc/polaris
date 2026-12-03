@@ -51,9 +51,11 @@ import {
   toolLabel,
   REPORT_SOURCE_NAMES,
   WINDOW_OPTIONAL_TOOLS,
+  SHEET_TOOL_NAMES,
   type AssistantReportPayload,
   type ReportFormat,
 } from "./assistantToolService.js";
+import { conversationSheets, matchSheet, sheetPromptNote, type SheetHeader } from "./assetListMatchService.js";
 import {
   beginTurn,
   finishTurn,
@@ -62,6 +64,7 @@ import {
   getEfficiencyAdvisor,
   recentAdvisorLines,
   type ToolUseRecord,
+  type TurnSheet,
 } from "./assistantConversationService.js";
 import { WIKI_BASE_URL, wikiPageNames } from "./helpIndexService.js";
 import { FUNCTION_KEYS, normalizePermissions, isAdminEquivalentPermissions } from "../api/middleware/permissions.js";
@@ -90,7 +93,7 @@ import {
   type TurnSignals,
 } from "./efficiencyAdvisorService.js";
 
-export type AssistantEmit = (event: "start" | "token" | "retract" | "thinking" | "tool" | "report" | "preface" | "signoff" | "memory" | "done" | "error", data: unknown) => void;
+export type AssistantEmit = (event: "start" | "token" | "retract" | "thinking" | "tool" | "report" | "sheet" | "preface" | "signoff" | "memory" | "done" | "error", data: unknown) => void;
 
 /**
  * Ceiling on one tool result handed back to the model (characters of JSON);
@@ -721,8 +724,10 @@ export function pickResentImages(turns: Array<{ imageIds?: string[] }>, max: num
 }
 
 /** The text a user turn carries to the model: its words, or a stand-in, plus a note for images not resent. Exported for tests. */
-export function userTurnText(content: string, imageCount: number, resentCount: number, canRead: boolean): string {
-  const lines = [content.trim() || (imageCount ? "(Screenshot sent without a question — say what it shows.)" : "")];
+export function userTurnText(content: string, imageCount: number, resentCount: number, canRead: boolean, hasSheet = false): string {
+  const lines = [content.trim()
+    || (hasSheet ? "(Spreadsheet sent without a question — say whether its assets are in Polaris: the totals from the spreadsheet note, and what stands out.)" : "")
+    || (imageCount ? "(Screenshot sent without a question — say what it shows.)" : "")];
   const notSent = imageCount - resentCount;
   if (notSent > 0) {
     lines.push(canRead
@@ -766,6 +771,22 @@ export function stripTurnHeaders(text: string): string {
   return text.replace(/^[ \t]*\[Polaris: (?:sent|answered) [^\]\n]*\][ \t]*(?:\r?\n)*/gm, "").trimStart();
 }
 
+/**
+ * Rides as a leading system message on every turn of a conversation that holds
+ * a spreadsheet (rule 205), followed by one note per sheet (sheetPromptNote).
+ * The notes live HERE, not in the turn that attached the sheet, so a sheet
+ * uploaded ten turns ago is still known after its turn has left the history.
+ */
+const SHEET_GUIDANCE =
+  "The person attached a spreadsheet of assets to this conversation. Polaris has ALREADY matched every row against the " +
+  "inventory itself — the totals below are its own and are facts you may quote. Answer \"are these in Polaris?\" from " +
+  "those totals; read rows with sheet_matches (filter by result, e.g. not_found) when they ask which ones; build a " +
+  "download of a filtered set with create_report source sheet_matches; and when they say a column was read wrongly, or " +
+  "no column was recognized, call rematch_sheet. The full sheet with every row's result downloads from the spreadsheet " +
+  "card under their message — say so rather than listing hundreds of rows. Found = one asset matched; Partial = only a " +
+  "short name or a former address matched; Ambiguous = several assets fit; Conflict = its identifiers point at " +
+  "different assets; No identifier = the row had no hostname, IP, MAC, serial or asset tag.";
+
 /** The share of the prompt budget every tool definition together may take before the optional ones are held back. */
 const TOOL_DEFS_SHARE = 0.45;
 
@@ -805,6 +826,11 @@ export function compactToolResults(messages: ChatMessage[], budgetTokens: number
   return compacted;
 }
 
+/** What the widget's spreadsheet card shows (rule 205) — the header and totals, never rows. */
+function sheetEvent(s: SheetHeader) {
+  return { id: s.id, messageId: s.messageId, fileName: s.fileName, sheetName: s.sheetName, rowCount: s.rowCount, summary: s.summary };
+}
+
 /**
  * Run one streamed turn. Never throws once streaming has started: failures are
  * emitted as `error` events (and any partial answer is still saved).
@@ -819,6 +845,8 @@ export async function streamAssistantTurn(input: {
   regenerate?: boolean;
   /** Pasted screenshots (rule 95(l)); the route has already checked the model accepts them. */
   images?: Buffer[];
+  /** An attached spreadsheet of assets (rule 205), parsed by the route, which checked `assets` read. */
+  sheet?: TurnSheet;
   emit: AssistantEmit;
   signal: AbortSignal;
 }): Promise<void> {
@@ -828,24 +856,47 @@ export async function streamAssistantTurn(input: {
   // server that cannot be listed fails here, before the question is stored.
   const config: LlmConfig = { ...integration.config, model: await resolveChatModel(integration.id, integration.config) };
 
-  const { question, images: storedImages } = await beginTurn(input.userId, input.conversationId, {
+  const { question, images: storedImages, sheet: storedSheet } = await beginTurn(input.userId, input.conversationId, {
     content: input.content,
     regenerate: input.regenerate,
     integrationId: integration.id,
     images: input.images,
+    sheet: input.sheet,
   });
   // Ownership passed and the question is stored: the route opens the stream
   // on this event, so its keep-alive covers a slow first token. `images` are
   // the stored ids, so the widget can swap its local previews for them.
-  emit("start", { question, images: storedImages });
+  emit("start", { question, images: storedImages, ...(storedSheet ? { sheet: storedSheet } : {}) });
 
-  const [allTurns, advisor, memoryOn, scope] = await Promise.all([
+  // Rule 205: an attached spreadsheet is matched by Polaris before the model
+  // runs, and the match counts as this turn's lookup — its totals are facts
+  // the answer may quote (rule 95(m) would otherwise retract them).
+  const uploadUses: ToolUseRecord[] = [];
+  if (storedSheet) {
+    const label = "matched the spreadsheet";
+    emit("tool", { name: "match_sheet", label, status: "running" });
+    try {
+      const matched = await matchSheet(input.userId, input.conversationId, storedSheet.id);
+      emit("sheet", sheetEvent(matched));
+      uploadUses.push({ name: "match_sheet", label, ok: true });
+    } catch (err) {
+      logger.warn({ err }, "assistant: spreadsheet match failed");
+      uploadUses.push({ name: "match_sheet", label, ok: false });
+    }
+    emit("tool", { name: "match_sheet", label, status: "done", ok: uploadUses[0].ok });
+  }
+
+  const [allTurns, advisor, memoryOn, scope, sheets] = await Promise.all([
     recentTurns(input.conversationId, config.contextMessages ?? LLM_DEFAULTS.contextMessages),
     getEfficiencyAdvisor(input.userId),
     getMemoryEnabled(input.userId),
     // The person's regions + scope tags for the prompt; a failure only costs the hint.
     getEffectiveTagScopes(input.userId).catch(() => null),
+    conversationSheets(input.conversationId),
   ]);
+  // Rule 205: every sheet of the conversation, as one leading system message.
+  const sheetGuidance = sheets.length ? [SHEET_GUIDANCE, ...sheets.map(sheetPromptNote)].join("\n") : null;
+  const sheetMessageIds = new Set(sheets.map((s) => s.messageId));
   // Rule 95(i): the person's memory rides in the system prompt (so the
   // context budget below counts it) and the remember/forget tools are offered
   // only while their "Remember things" switch is on.
@@ -860,7 +911,9 @@ export async function streamAssistantTurn(input: {
       onChange: (change) => emit("memory", change),
     }
     : null;
-  const allTools = memoryTurn ? [...assistantToolDefs(), ...memoryToolDefs()] : assistantToolDefs();
+  // The spreadsheet tools ride only on a conversation that holds a sheet (rule 205).
+  const lookupTools = sheets.length ? assistantToolDefs() : assistantToolDefs().filter((t) => !SHEET_TOOL_NAMES.has(t.function.name));
+  const allTools = memoryTurn ? [...lookupTools, ...memoryToolDefs()] : lookupTools;
   // The provider's default when the field is blank, capped on model-router (rule 95(o)).
   const budget = contextBudget(effectiveContextWindow(config));
   // What the turn did, for the Efficiency Advisor's sign-off (rule 95(h)).
@@ -892,14 +945,16 @@ export async function streamAssistantTurn(input: {
   // procedure rides as a second leading system message for this turn and its
   // tools are the only ones offered on round 0. A report request or a how-to
   // keeps priority (they steer round 0 themselves, below).
-  const playbook = !asksForReport(question) && !asksHowTo(question) ? pickPlaybook(question) : null;
+  // A turn that attached a spreadsheet is about that sheet: no playbook, no how-to steering.
+  const playbook = !storedSheet && !asksForReport(question) && !asksHowTo(question) ? pickPlaybook(question) : null;
   const tools = toolsForWindow(allTools, budget.promptTokens, new Set(playbook?.firstRoundTools ?? []));
   // Rule 95(l): the newest screenshots ride along, costed into the history budget.
   const canReadImages = acceptsImages(config);
   const resent = canReadImages ? pickResentImages(allTurns) : new Set<string>();
   // Rule 95(n): every resent turn opens with its turnHeader, costed in too.
   const turns = fitHistory(
-    estimateTokens(systemPrompt) + estimateTokens(JSON.stringify(tools)) + (playbook ? estimateTokens(playbook.guidance) : 0),
+    estimateTokens(systemPrompt) + estimateTokens(JSON.stringify(tools)) + (playbook ? estimateTokens(playbook.guidance) : 0)
+      + (sheetGuidance ? estimateTokens(sheetGuidance) : 0),
     allTurns.map((t) => {
       const header = turnHeader(t);
       return { ...t, header, extraTokens: estimateTokens(header) + (t.imageIds ?? []).filter((id) => resent.has(id)).length * IMAGE_TOKENS };
@@ -919,7 +974,7 @@ export async function streamAssistantTurn(input: {
     });
     return {
       role: "user",
-      content: `${t.header}\n${userTurnText(t.content, ids.length, images.length, canReadImages)}`,
+      content: `${t.header}\n${userTurnText(t.content, ids.length, images.length, canReadImages, sheetMessageIds.has(t.id))}`,
       ...(images.length ? { images } : {}),
     };
   });
@@ -935,6 +990,7 @@ export async function streamAssistantTurn(input: {
     { role: "system", content: systemPrompt },
     ...(playbook ? [{ role: "system" as const, content: playbook.guidance }] : []),
     ...(imageBytes.size ? [{ role: "system" as const, content: SCREENSHOT_GUIDANCE }] : []),
+    ...(sheetGuidance ? [{ role: "system" as const, content: sheetGuidance }] : []),
     ...historyMessages,
   ];
   // A playbook narrows round 0 to its lookups, but never hides the memory tools: a user who says
@@ -945,7 +1001,7 @@ export async function streamAssistantTurn(input: {
     : [];
   const wantsReport = asksForReport(question);
   const reportOnlyTools = tools.filter((t) => t.function.name === "create_report");
-  const wantsHowTo = !wantsReport && asksHowTo(question);
+  const wantsHowTo = !wantsReport && !storedSheet && asksHowTo(question);
   // A how-to opens on the help, but keeps the two lookups that say whether
   // the thing asked about exists — help ALONE made a small model answer data
   // questions from the documentation (rule 95(o)).
@@ -961,11 +1017,14 @@ export async function streamAssistantTurn(input: {
   const maxRows = Math.min(Math.max(config.maxRowsPerTool ?? LLM_DEFAULTS.maxRowsPerTool, 10), 1000);
 
   let answer = "";
-  const toolsUsed: ToolUseRecord[] = [];
+  const toolsUsed: ToolUseRecord[] = [...uploadUses];
   const reports: AssistantReportPayload[] = [];
   const toolCtx = {
     req,
     maxRows,
+    userId: input.userId,
+    conversationId: input.conversationId,
+    onSheet: (sheet: SheetHeader) => emit("sheet", sheetEvent(sheet)),
     onReport: (r: AssistantReportPayload) => {
       reports.push(r);
       emit("report", r);
@@ -974,7 +1033,7 @@ export async function streamAssistantTurn(input: {
   };
   let stopped = false;
   let failure: string | null = null;
-  let lookups = 0;
+  let lookups = uploadUses.filter((u) => u.ok).length;
   let nudged = false;
   // Which model answered each round, as the server names it (rule 95(o)):
   // on a model-router deployment the rounds of one turn may differ.

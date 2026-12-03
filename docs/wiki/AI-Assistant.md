@@ -367,6 +367,55 @@ show it what you are looking at:
 
 See [rule 95](Business-Rules#rule-95).
 
+## Checking a spreadsheet of assets
+
+Attach a spreadsheet and ask whether the devices in it are in Polaris: a
+purchase list, an audit export, another team's inventory. Polaris checks
+**every row** against the whole inventory itself. The assistant does not read
+your rows to guess at them, so a 10,000-row list is answered as exactly as a
+10-row one.
+
+- Click the **paperclip** beside the message box, or **drag** an `.xlsx` or
+  `.csv` file onto the chat window. It waits above the box; **×** removes it.
+  One spreadsheet per message, up to **10 MB** and **25,000 rows**. An old
+  `.xls` workbook must be saved as `.xlsx` or `.csv` first. A workbook with
+  several sheets is read from its first sheet that has anything on it.
+- Polaris finds the columns that identify a device (**hostname or DNS name,
+  IP address, MAC address, serial number, asset tag**) from their headings
+  and from what is in them. A column of addresses is used whatever its heading
+  says; a **Name** column of people's names is not. Columns such as owner,
+  location or model are kept in the download but never used to match.
+- Each row gets one result:
+
+  | Result | Meaning |
+  |---|---|
+  | **Found** | one asset matches. When several identifier columns have a value, they all agree on it |
+  | **Partial match** | nothing matched exactly, but a short name matches an asset's full name (`web01` and `web01.corp.local`), or the address is one an asset **held before** |
+  | **Ambiguous** | more than one asset fits, e.g. two assets both named `printer`. Another column, such as the serial, can settle it |
+  | **Conflict** | the row's identifiers point at different assets, e.g. the hostname names one device and the serial another |
+  | **Not found** | no asset has any of the row's identifiers |
+  | **No identifier** | the row has no usable hostname, IP, MAC, serial or asset tag. Blanks, `N/A` and placeholder serials such as *To be filled by O.E.M.* do not count |
+
+  A Found row also notes anything Polaris holds **differently**, e.g.
+  *Serial in Polaris: FGT60F…*. Decommissioned assets are matched and counted
+  separately.
+- A card on your message shows the totals and the columns used, with
+  **Excel** and **CSV** buttons. The download is your whole spreadsheet with
+  **Polaris result**, **Matched on**, the matched asset's hostname, IP, type
+  and status, and **Notes** added on the right. A link column to each asset is
+  added when the server's public URL is set.
+- Ask follow-ups: *"which ones are missing?"*, *"any of them decommissioned?"*,
+  *"give me a report of the conflicts"*. If a column was read wrongly, say so,
+  e.g. *"the S/N column is the serial, and ignore Owner"*. The assistant
+  re-checks the sheet and the card updates.
+- Checking a spreadsheet needs **read access to Assets**. The spreadsheet is
+  saved with the conversation, private to you, and deleted with it. Only the
+  totals and the rows the assistant looks up go to the model server.
+- The phone's Chat tab shows the card and its downloads; attach from the
+  desktop.
+
+See [rule 205](Business-Rules#rule-205).
+
 ## Conversations
 
 - Conversations are **saved** and reopen where you left off. The history button
