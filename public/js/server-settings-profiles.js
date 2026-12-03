@@ -825,6 +825,11 @@ function _widgetEntityTableForm(et) {
       _widgetFormField("Anything else is called", txt("mfg-et-label-problem", labels.problem, "Not up")) +
     '</div>' +
     '<div class="hint" style="margin:2px 0 8px;font-size:0.74rem">Several values are separated by commas. A row that is neither healthy nor "not a problem" is a problem row.</div>' +
+    '<div style="display:grid;grid-template-columns:2fr 1fr;gap:6px 10px">' +
+      _widgetFormField("Down by design when the name matches (optional)", txt("mfg-et-expected", o.expectedPattern, "e.g. httpredir|_redirect$", true)) +
+      _widgetFormField("Down by design is called", txt("mfg-et-label-expected", labels.expected, "Down by design")) +
+    '</div>' +
+    '<div class="hint" style="margin:2px 0 8px;font-size:0.74rem">A regular expression on the row name, ignoring case. A matching row that is not healthy is shown as down by design: it is never a problem row, never marked and never alerts. Use it for rows built to stay down, such as a load balancer\'s HTTP-to-HTTPS redirect virtual servers.</div>' +
     '<div style="display:flex;align-items:center;gap:10px;margin:8px 0 6px">' +
       '<span style="font-size:0.78rem;font-weight:600">Value columns</span>' +
       '<span class="hint" style="font-size:0.74rem">up to ' + MFG_ET_MAX_COLUMNS + '</span>' +
@@ -901,7 +906,11 @@ function _readWidgetEntityTable(scope) {
   }
   var out = {
     stateSymbol: stateSymbol || null, healthyValues: healthy, idleValues: list("mfg-et-idle"),
-    stateLabels: { ok: val("mfg-et-label-ok") || "Up", idle: val("mfg-et-label-idle") || "Out of service", problem: val("mfg-et-label-problem") || "Not up" },
+    stateLabels: {
+      ok: val("mfg-et-label-ok") || "Up", idle: val("mfg-et-label-idle") || "Out of service", problem: val("mfg-et-label-problem") || "Not up",
+      expected: val("mfg-et-label-expected") || "Down by design",
+    },
+    expectedPattern: val("mfg-et-expected") || null,
     addressSymbol: val("mfg-et-address") || null, portSymbol: val("mfg-et-port") || null,
     columns: columns, sparkChart: val("mfg-et-spark") || null,
   };

@@ -872,7 +872,12 @@ function _renderCustomWidgetTable(w) {
     cols.forEach(function (c) {
       var v = r[c];
       var txt = (v === null || v === undefined) ? "" : (typeof v === "object" ? JSON.stringify(v) : String(v));
-      html += '<td>' + escapeHtml(txt) + '</td>';
+      // The row's index, read as the name it encodes when it encodes one
+      // (_decodeTextIndex, assets-entity-table.js).
+      var name = c === "index" && typeof _decodeTextIndex === "function" ? _decodeTextIndex(txt) : null;
+      html += name
+        ? '<td title="' + escapeHtml("Index " + txt) + '">' + escapeHtml(name) + '</td>'
+        : '<td>' + escapeHtml(txt) + '</td>';
     });
     html += '</tr>';
   });
