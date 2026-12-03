@@ -2,8 +2,9 @@
  * tests/integration/deleteGuards.test.ts — business rule 167 against a real
  * database: a credential a Discovery still tries cannot be deleted (a bare id
  * with no foreign key, so before this the delete went through and the
- * reference dangled). A MIB is no longer guarded: the per-stream pins that
- * named one are retired (rule 173), and a stale pin must not block a delete.
+ * reference dangled). A MIB is no longer guarded by stream pins (retired by
+ * rule 173), but a profile's custom widget still names one by foreign key: that
+ * delete is a 409 naming the profile, never the "not found" it used to read as.
  * Skips when DATABASE_URL isn't reachable.
  */
 
@@ -51,6 +52,21 @@ d("deleting a MIB (rule 173: no stream pin holds it)", () => {
     const m = await mib("FREE");
     await deleteMib(m.id);
     await expect(deleteMib(m.id)).rejects.toMatchObject({ httpStatus: 404 });
+  });
+
+  it("a MIB a profile's custom widget names is refused with a 409 naming the profile, and stays", async () => {
+    const m = await mib("WIDGET");
+    const profile = await prisma.manufacturerProfile.create({ data: { manufacturer: `${PFX}-mibuser` } as never });
+    await prisma.manufacturerCustomWidget.create({ data: { profileId: profile.id, name: "Virtual Servers", widgetType: "entityTable", symbol: "vsvrFullName", mibId: m.id } as never });
+    await expect(deleteMib(m.id)).rejects.toMatchObject({
+      httpStatus: 409,
+      message: `DELETE-GUARD-TEST-WIDGET is in use by the ${PFX}-mibuser manufacturer profile (widget: Virtual Servers). Delete those widgets or the profile first.`,
+    });
+    expect(await prisma.mibFile.findUnique({ where: { id: m.id } })).not.toBeNull();
+    // Once the profile (and with it the widget) is gone, the MIB deletes.
+    await prisma.manufacturerProfile.delete({ where: { id: profile.id } });
+    await deleteMib(m.id);
+    expect(await prisma.mibFile.findUnique({ where: { id: m.id } })).toBeNull();
   });
 });
 
