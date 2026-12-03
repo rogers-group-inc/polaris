@@ -822,8 +822,10 @@ model Asset {
   latitude              Float? // Geo coordinate (decimal degrees). Discovery-populated on FortiGate firewalls (from `config system global` / metavars / geocoded sysLocation) OR operator-typed via the asset edit form (any asset type).
   longitude             Float? // Geo coordinate (decimal degrees)
   // Provenance of latitude/longitude: "manual" = operator-typed via the asset
-  // edit form — discovery must NOT overwrite (syncDhcpSubnets skips the
-  // projected coord write, projectionDriftService skips lat/long drift).
+  // edit form; "topology" = from where the asset is placed on a map-based
+  // Device Map Topology view, on Save (business rule 203; never a firewall,
+  // never over "manual"). Discovery must NOT overwrite either
+  // (utils/coordSource.ts → coordsHeldByOperator).
   // null = discovery-owned (or unset). Clearing manual coords resets to null
   // so discovery may repopulate on the next cycle.
   coordSource           String?

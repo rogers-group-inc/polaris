@@ -300,6 +300,8 @@ function assetFormHTML(defaults) {
     '<div class="form-group"><label>Longitude</label><input type="number" step="any" min="-180" max="180" id="f-longitude" value="' + (d.longitude != null ? String(d.longitude) : "") + '" placeholder="e.g. -74.0060"></div>' +
     (d.coordSource === "manual"
       ? '<p class="hint" style="grid-column:1 / -1;margin-top:-0.5rem">Coordinates are manually pinned — clear both fields to resume discovered values.</p>'
+      : d.coordSource === "topology"
+      ? '<p class="hint" style="grid-column:1 / -1;margin-top:-0.5rem">Coordinates come from where this device is placed on a Device Map topology view — saving a change here pins them as manual.</p>'
       : (d.latitude != null
         ? '<p class="hint" style="grid-column:1 / -1;margin-top:-0.5rem">Coordinates were discovered from the device — saving a change pins them as manual.</p>'
         : '')) +

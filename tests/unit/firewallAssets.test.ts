@@ -497,6 +497,10 @@ describe("syncFirewallAssets — sources, coordinates, location fields", () => {
     const data = db.update.mock.calls[0][0].data;
     expect(data).not.toHaveProperty("latitude");
     expect(data).not.toHaveProperty("longitude");
+    // Rule 203: coordinates from a Device Map placement are held the same way.
+    db.update.mockClear();
+    await runUpdate(device({ latitude: 36.1, longitude: -86.7 }), existing({ coordSource: "topology" }));
+    expect(db.update.mock.calls[0][0].data).not.toHaveProperty("latitude");
   });
 
   it("only touches snmpLocation / learnedAddress when this cycle looked", async () => {

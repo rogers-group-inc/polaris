@@ -17,6 +17,7 @@ import {
   sanitizeRacks,
   sanitizeRackPlacements,
   sanitizeLocationCodeChanges,
+  sanitizePlacementCoordinates,
   sanitizeWalls,
   sanitizeWallPlacements,
   sanitizeLayers,
@@ -186,6 +187,22 @@ describe("sanitizeLocationCodeChanges", () => {
     // Rule 168: a placement that sets a floor sets a number.
     expect(status(() => sanitizeLocationCodeChanges([{ assetId: A1, codes: { floor: "Surface" }, levels: ["floor"] }]))).toBe(400);
     expect(sanitizeLocationCodeChanges([{ assetId: A1, codes: { floor: "-1" }, levels: ["floor"] }])[0].codes.floor).toBe("-1");
+  });
+});
+
+describe("sanitizePlacementCoordinates (rule 203)", () => {
+  it("rounds to 7 places and refuses bad, duplicate or out-of-range entries", () => {
+    expect(sanitizePlacementCoordinates([{ assetId: A1, latitude: 37.123456789, longitude: -84.5 }]))
+      .toEqual([{ assetId: A1, latitude: 37.1234568, longitude: -84.5 }]);
+    expect(sanitizePlacementCoordinates([])).toEqual([]);
+    expect(status(() => sanitizePlacementCoordinates({}))).toBe(400);
+    expect(status(() => sanitizePlacementCoordinates([{ assetId: "x", latitude: 1, longitude: 1 }]))).toBe(400);
+    expect(status(() => sanitizePlacementCoordinates([{ assetId: A1, latitude: 91, longitude: 1 }]))).toBe(400);
+    expect(status(() => sanitizePlacementCoordinates([{ assetId: A1, latitude: 1, longitude: 181 }]))).toBe(400);
+    expect(status(() => sanitizePlacementCoordinates([{ assetId: A1, latitude: "1", longitude: 1 }]))).toBe(400);
+    expect(status(() => sanitizePlacementCoordinates([
+      { assetId: A2, latitude: 1, longitude: 1 }, { assetId: A2, latitude: 2, longitude: 2 },
+    ]))).toBe(400);
   });
 });
 
