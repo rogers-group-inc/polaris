@@ -2784,7 +2784,13 @@ export async function runMonitorPass(opts?: { concurrency?: number; cadences?: M
     lossSample: { collected: 0, failed: 0 },
     customWidget: { collected: 0, failed: 0 },
   };
-  if (work.length === 0) {
+  // The batched ICMP probes and the loss sweep are NOT work items (they run
+  // after the per-asset workers, below), so an empty `work` is not an empty
+  // pass. Returning on `work` alone skipped them whenever nothing else was due
+  // — on a fleet whose light loop is all ICMP (a fresh cursor-mode install with
+  // only directory / hypervisor / workload integrations) no asset was ever
+  // probed and every one sat with no monitor status, silently.
+  if (work.length === 0 && probeBatch.length === 0 && lossSamples.length === 0) {
     endPassTimer();
     return stats;
   }
