@@ -4123,3 +4123,9 @@ belongs to that row ([rule 77](Business-Rules#rule-77)), which is how a publishe
 server is tied to the firewall in front of it. The match is by address only. While the widget
 is switched on for the device, such a VIP is shown on its row and not on the asset's General
 tab. A VIP that matches no row stays on the General tab.
+
+An automation can alert on a row. **Table row state** fires for each row in a problem state;
+a row switched off on purpose is not a problem, and a row whose state could not be read
+neither raises nor clears an alert. **Table row level** fires for each row with a value at or
+past its warning or critical level. Each row has its own alert, named after the row. See
+[Automation Triggers](Automation-Triggers).

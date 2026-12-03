@@ -37,6 +37,7 @@ import { poeIsFault } from "../utils/poePorts.js";
 import { sdwanDimensionTerms } from "../utils/sdwanDimensions.js";
 import { loadScopeAssetIds } from "./notificationEngine.js";
 import { listStateProbes, listCachedProfiles } from "./manufacturerProfileService.js";
+import { ENTITY_TABLE_WIDGET_TYPE, normalizeEntityTableConfig, type EntityTableConfig } from "../utils/entityTable.js";
 import { genericApiWidgetId, type GenericApiConfig } from "./genericApiService.js";
 import { GENERIC_API_TYPE } from "../utils/genericApiSource.js";
 import { widgetLevelsOf, type WidgetLevels } from "../utils/widgetLevel.js";
@@ -110,6 +111,7 @@ export interface DimensionNarrow {
   sensorClass?: string;
   healthCheck?: string;
   stateProbeId?: string;
+  entityWidgetId?: string;
   /**
    * The COMPARISON the condition row is making, not a sibling dimension value —
    * the only narrowing input that isn't. It exists for one case: `poeStatus ==
@@ -444,6 +446,40 @@ const DIMENSION_SOURCES: Record<string, DimensionSource> = {
         },
       })).map((r) => ({ value: r.rowLabel, assetId: r.assetId })),
   },
+  // Which "table with history" widget (entityRowState / entityRowLevel,
+  // business rule 202). Strict, an exact widget id named by `labelOf`. Pairs
+  // come from the CURRENT rows table, not the samples: one row per named row
+  // per device, so the group-by is small whatever the poll history.
+  entityWidgetId: {
+    noun: "tables with history",
+    strict: true,
+    candidateWhere: { monitored: true },
+    labelOf: () => {
+      const byId = new Map(listEntityTableCatalog().map((w) => [w.id, `${w.name} (${w.source})`]));
+      return (value: string) => byId.get(value);
+    },
+    pairs: async (ids) =>
+      (await prisma.assetEntityRow.groupBy({
+        by: ["widgetId", "assetId"],
+        where: { assetId: { in: ids } },
+      })).map((r) => ({ value: r.widgetId, assetId: r.assetId })),
+  },
+  // Its rows by name, narrowed to the widget the row already filters on.
+  entityRowPattern: {
+    noun: "table rows",
+    strict: false,
+    candidateWhere: { monitored: true },
+    narrowLabel: (n) => {
+      if (!n.entityWidgetId) return "";
+      const w = listEntityTableCatalog().find((x) => x.id === n.entityWidgetId);
+      return w ? ` of ${w.name}` : "";
+    },
+    pairs: async (ids, _since, narrow) =>
+      (await prisma.assetEntityRow.findMany({
+        where: { assetId: { in: ids }, ...(narrow.entityWidgetId ? { widgetId: narrow.entityWidgetId } : {}) },
+        select: { label: true, assetId: true },
+      })).map((r) => ({ value: r.label, assetId: r.assetId })),
+  },
   // Which agent-run path check (path* metrics). Strict like
   // stateProbeId — an exact registry id, so free text could only be a typo —
   // and labelled by the check's name. Pairs come from MEMBERSHIP
@@ -583,6 +619,33 @@ export async function listCustomWidgetCatalog(): Promise<CustomWidgetCatalogEntr
           unit: w.unit ?? "",
         });
       }
+    }
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name) || a.source.localeCompare(b.source));
+}
+
+/** One "table with history" widget an entityRowState / entityRowLevel condition can name. */
+export interface EntityTableCatalogEntry {
+  id: string;
+  name: string;
+  /** The manufacturer profile that defines it. */
+  source: string;
+  config: EntityTableConfig;
+  /** True when a value column carries a warning or critical level. */
+  hasLevels: boolean;
+}
+
+/** Every "table with history" widget (business rule 202), from the in-memory profile cache. */
+export function listEntityTableCatalog(): EntityTableCatalogEntry[] {
+  const out: EntityTableCatalogEntry[] = [];
+  for (const profile of listCachedProfiles()) {
+    for (const w of profile.widgets) {
+      if (w.widgetType !== ENTITY_TABLE_WIDGET_TYPE) continue;
+      const config = normalizeEntityTableConfig(((w.displayOptions ?? {}) as Record<string, unknown>).entityTable);
+      out.push({
+        id: w.id, name: w.name, source: profile.manufacturer, config,
+        hasLevels: config.columns.some((c) => c.warning !== null || c.critical !== null),
+      });
     }
   }
   return out.sort((a, b) => a.name.localeCompare(b.name) || a.source.localeCompare(b.source));

@@ -499,7 +499,7 @@ describe("rule 167(a) — deleting a widget an automation is narrowed to", () =>
     stubbed(prisma.manufacturerCustomWidget.findUnique).mockResolvedValue({ id: "w1", name: "PSU", profileId: "p1" });
     h.dimensionTargetReferrers.mockResolvedValue(["PSU alarm"]);
     await expect(deleteWidget("w1")).rejects.toMatchObject({ httpStatus: 409, message: expect.stringContaining('Widget "PSU" is still named by PSU alarm. Point it') });
-    expect(h.dimensionTargetReferrers).toHaveBeenCalledWith(["widgetId", "stateProbeId"], ["w1"]);
+    expect(h.dimensionTargetReferrers).toHaveBeenCalledWith(["widgetId", "stateProbeId", "entityWidgetId"], ["w1"]);
     expect(prisma.manufacturerCustomWidget.delete).not.toHaveBeenCalled();
   });
 
@@ -514,7 +514,7 @@ describe("rule 167(a) — deleting a widget an automation is narrowed to", () =>
     stubbed(prisma.manufacturerCustomWidget.findMany).mockResolvedValue([{ id: "w1", name: "A" }, { id: "w2", name: "B" }]);
     await deleteProfile("p1");
     expect(h.dimensionTargetReferrers).toHaveBeenCalledTimes(1);
-    expect(h.dimensionTargetReferrers).toHaveBeenCalledWith(["widgetId", "stateProbeId"], ["w1", "w2"]);
+    expect(h.dimensionTargetReferrers).toHaveBeenCalledWith(["widgetId", "stateProbeId", "entityWidgetId"], ["w1", "w2"]);
     expect(prisma.manufacturerProfile.delete).toHaveBeenCalledWith({ where: { id: "p1" } });
   });
 
