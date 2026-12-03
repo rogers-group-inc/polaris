@@ -45,6 +45,7 @@ import {
   createMib,
   findMibWalkAsset,
   deleteMib,
+  mibInUseMessage,
   getMibFacets,
 } from "../../src/services/mibService.js";
 
@@ -449,6 +450,10 @@ describe("createMib", () => {
 });
 
 describe("deleteMib", () => {
+  beforeEach(() => {
+    stubbed(prisma.manufacturerCustomWidget.findMany).mockResolvedValue([]);
+  });
+
   it("deletes and refreshes the registry in the background", async () => {
     stubbed(prisma.mibFile.delete).mockResolvedValue({});
     await deleteMib("m1");
@@ -457,10 +462,34 @@ describe("deleteMib", () => {
     expect(h.refresh).toHaveBeenCalled();
   });
 
-  it("a failing delete is a 404 and skips the refresh", async () => {
-    stubbed(prisma.mibFile.delete).mockRejectedValue(new Error("P2025"));
-    await expect(deleteMib("x")).rejects.toMatchObject({ httpStatus: 404 });
+  it("a MIB that is not there is a 404 and skips the refresh", async () => {
+    stubbed(prisma.mibFile.delete).mockRejectedValue(Object.assign(new Error("gone"), { code: "P2025" }));
+    await expect(deleteMib("x")).rejects.toMatchObject({ httpStatus: 404, message: "MIB not found" });
     expect(h.refresh).not.toHaveBeenCalled();
+  });
+
+  it("a MIB a profile's widgets name is refused with a 409 naming the profile and widgets, and nothing is deleted", async () => {
+    stubbed(prisma.manufacturerCustomWidget.findMany).mockResolvedValue([
+      { name: "Virtual Servers", profile: { manufacturer: "Citrix" } },
+      { name: "HA State", profile: { manufacturer: "Citrix" } },
+    ]);
+    stubbed(prisma.mibFile.findUnique).mockResolvedValue({ moduleName: "NS-ROOT-MIB" });
+    await expect(deleteMib("m1")).rejects.toMatchObject({
+      httpStatus: 409,
+      message: "NS-ROOT-MIB is in use by the Citrix manufacturer profile (widgets: Virtual Servers, HA State). Delete those widgets or the profile first.",
+    });
+    expect(prisma.mibFile.delete).not.toHaveBeenCalled();
+    expect(h.refresh).not.toHaveBeenCalled();
+  });
+
+  it("a widget saved between the check and the delete is still a 409, never a 404", async () => {
+    stubbed(prisma.mibFile.delete).mockRejectedValue(Object.assign(new Error("fk"), { code: "P2003" }));
+    await expect(deleteMib("m1")).rejects.toMatchObject({ httpStatus: 409 });
+  });
+
+  it("any other failure surfaces as itself, not as a 404", async () => {
+    stubbed(prisma.mibFile.delete).mockRejectedValue(new Error("connection lost"));
+    await expect(deleteMib("m1")).rejects.toThrow("connection lost");
   });
 
   it("a failing background refresh does not surface", async () => {
@@ -468,6 +497,21 @@ describe("deleteMib", () => {
     h.refresh.mockRejectedValue(new Error("x"));
     await expect(deleteMib("m1")).resolves.toBeUndefined();
     await flush();
+  });
+});
+
+describe("mibInUseMessage", () => {
+  it("lists up to five widgets per profile and counts the rest", () => {
+    const uses = ["A", "B", "C", "D", "E", "F", "G"].map((w) => ({ profile: "Citrix", widget: w }));
+    expect(mibInUseMessage("NS-ROOT-MIB", uses)).toBe(
+      "NS-ROOT-MIB is in use by the Citrix manufacturer profile (widgets: A, B, C, D, E and 2 more). Delete those widgets or the profile first.",
+    );
+  });
+
+  it("names every profile, and a single widget in the singular", () => {
+    expect(mibInUseMessage("X-MIB", [{ profile: "Acme", widget: "Temp" }, { profile: "Beta", widget: "Load" }, { profile: "Gamma", widget: "Fan" }])).toBe(
+      "X-MIB is in use by the Acme manufacturer profile (widget: Temp), the Beta manufacturer profile (widget: Load) and the Gamma manufacturer profile (widget: Fan). Delete those widgets or the profile first.",
+    );
   });
 });
 
