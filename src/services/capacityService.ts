@@ -551,6 +551,7 @@ const SAMPLE_TABLES: Array<{
   // radio on controller-managed FortiAPs only, which no per-asset multiplier
   // models honestly, so it projects measured-only like the tables above.
   { name: "asset_ap_radio_samples",      entity: "cpuMem",      tier: "detail", countKey: null         },
+  { name: "asset_entity_samples",        entity: "interfaces",  tier: "detail", countKey: null         },
   // Agent-run path checks. countKey null for the same reason as the
   // standalone tables: rows are per (agent host × check), which no per-asset
   // cadence multiplier models honestly — measured-only. The traceroutes ride

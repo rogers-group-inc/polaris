@@ -304,6 +304,9 @@ export const METRIC_META: Record<string, { label: string; unit: string }> = {
   // the builder renders the probe's own labels ("Alarm" / "OK") instead of the
   // numbers, and there's no unit because there's no magnitude.
   customStateValue: { label: "Device state flag (0/1)", unit: "" },
+  // Business rule 202: one reading per row of a "table with history" widget.
+  entityRowState: { label: "Table row state (problem / healthy)", unit: "" },
+  entityRowLevel: { label: "Table row level (1 = warning, 2 = critical)", unit: "" },
   // Agent-run path checks (asset = the agent host, dimension = check).
   pathLatencyMs: { label: "Path latency", unit: "ms" },
   pathHttpStatus: { label: "Path HTTP status", unit: "" },
