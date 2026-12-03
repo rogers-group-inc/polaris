@@ -305,6 +305,13 @@ Two things about it ([rule 30](Business-Rules#rule-30)):
 on Debian, `fping` and `ping` carry `cap_net_raw=ep`, so a process without
 `CAP_NET_RAW` fails at exec.
 
+**A device monitored by name.** When an asset has no address and is pinged by
+its DNS name, Polaris resolves the name itself and pings the address. A name
+that does not resolve is skipped for that cycle: it records no reading rather
+than 100% loss, and it does not slow the sweep for other devices. Polaris
+remembers the answer for a few minutes (ten when the name failed), so a DNS fix
+can take up to ten minutes to show.
+
 ---
 
 ## Credentials
