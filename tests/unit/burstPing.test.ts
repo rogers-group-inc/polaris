@@ -9,8 +9,8 @@
  * reformatting its summary line breaks a test rather than a dashboard.
  */
 
-import { describe, it, expect, vi } from "vitest";
-import { parseFpingOutput, suggestedSweepIntervalSec, bucketByTimeout, resolvePingTarget } from "../../src/utils/burstPing.js";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { parseFpingOutput, suggestedSweepIntervalSec, bucketByTimeout, resolvePingTargets, __setNameLookupForTests } from "../../src/utils/burstPing.js";
 import { parsePingSummary } from "../../src/utils/icmpPing.js";
 
 describe("parseFpingOutput", () => {
@@ -244,27 +244,72 @@ describe("bucketByTimeout", () => {
   });
 });
 
-// The no-fping fallback resolves names itself so an unresolvable one is
-// "never attempted" (absent), as fping reports it — not a 100% loss reading.
-describe("resolvePingTarget", () => {
+// Names are resolved by Polaris, never by fping or ping: a name with no address
+// is "never attempted" (absent), and a slow one costs a bounded wait, once.
+describe("resolvePingTargets", () => {
+  afterEach(() => { __setNameLookupForTests(null); });
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
   it("passes an IPv4 or IPv6 address through without a lookup", async () => {
-    const resolve = vi.fn();
-    expect(await resolvePingTarget("10.77.0.11", 50, resolve)).toBe("10.77.0.11");
-    expect(await resolvePingTarget("2001:db8::1", 50, resolve)).toBe("2001:db8::1");
-    expect(resolve).not.toHaveBeenCalled();
+    const lookup = vi.fn();
+    __setNameLookupForTests(lookup);
+    const m = await resolvePingTargets(["10.77.0.11", "2001:db8::1"], 50);
+    expect(m.get("10.77.0.11")).toBe("10.77.0.11");
+    expect(m.get("2001:db8::1")).toBe("2001:db8::1");
+    expect(lookup).not.toHaveBeenCalled();
   });
 
-  it("returns the resolved address for a name", async () => {
-    expect(await resolvePingTarget("pve1.lab", 50, async () => ({ address: "10.77.0.11" }))).toBe("10.77.0.11");
+  it("maps a name to its resolved address, and remembers it", async () => {
+    const lookup = vi.fn(async () => ({ address: "10.77.0.11" }));
+    __setNameLookupForTests(lookup);
+    expect((await resolvePingTargets(["pve1.lab"], 50)).get("pve1.lab")).toBe("10.77.0.11");
+    expect((await resolvePingTargets(["pve1.lab"], 50)).get("pve1.lab")).toBe("10.77.0.11");
+    expect(lookup).toHaveBeenCalledTimes(1);
   });
 
-  it("returns null when the name does not resolve", async () => {
+  it("leaves out a name that does not resolve, and does not ask again", async () => {
     const enotfound = Object.assign(new Error("getaddrinfo ENOTFOUND vm-stopped"), { code: "ENOTFOUND" });
-    expect(await resolvePingTarget("vm-stopped", 50, async () => { throw enotfound; })).toBeNull();
+    const lookup = vi.fn(async () => { throw enotfound; });
+    __setNameLookupForTests(lookup);
+    expect((await resolvePingTargets(["vm-stopped", "10.0.0.1"], 50)).has("vm-stopped")).toBe(false);
+    const again = await resolvePingTargets(["vm-stopped", "10.0.0.1"], 50);
+    expect(again.has("vm-stopped")).toBe(false);
+    expect(again.get("10.0.0.1")).toBe("10.0.0.1");
+    expect(lookup).toHaveBeenCalledTimes(1);
   });
 
-  it("returns null when the resolver is slower than the deadline", async () => {
-    const slow = () => new Promise<{ address: string }>((r) => setTimeout(() => r({ address: "10.0.0.1" }), 500));
-    expect(await resolvePingTarget("slow-name", 20, slow)).toBeNull();
+  it("waits no longer than the deadline for a slow name, then finds the answer waiting", async () => {
+    const lookup = vi.fn(() => new Promise<{ address: string }>((r) => setTimeout(() => r({ address: "10.0.0.9" }), 120)));
+    __setNameLookupForTests(lookup);
+    const started = Date.now();
+    const first = await resolvePingTargets(["slow-name", "10.0.0.1"], 20);
+    expect(Date.now() - started).toBeLessThan(100);
+    expect(first.has("slow-name")).toBe(false);
+    expect(first.get("10.0.0.1")).toBe("10.0.0.1");
+    // A second sweep while the lookup is still running joins it — no second lookup.
+    await resolvePingTargets(["slow-name"], 5);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    await sleep(160);
+    expect((await resolvePingTargets(["slow-name"], 5)).get("slow-name")).toBe("10.0.0.9");
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs at most two lookups at once", async () => {
+    let active = 0;
+    let peak = 0;
+    const lookup = vi.fn(async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await sleep(15);
+      active--;
+      return { address: "10.0.0.2" };
+    });
+    __setNameLookupForTests(lookup);
+    const names = Array.from({ length: 10 }, (_, i) => `host-${i}`);
+    const m = await resolvePingTargets(names, 2_000);
+    expect(m.size).toBe(10);
+    expect(lookup).toHaveBeenCalledTimes(10);
+    expect(peak).toBe(2);
   });
 });
