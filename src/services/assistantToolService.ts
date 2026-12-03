@@ -45,6 +45,12 @@ import type { ChatToolDef } from "./llmService.js";
 import { ASSET_SECTIONS, ASSET_SECTION_HELP, readAssetSections } from "./assetDetailReadService.js";
 import { listIpsecConnections, countIpsecConnectionsByKind } from "./ipsecConnectionService.js";
 import { IPSEC_CONNECTION_KINDS } from "../utils/fortiosIpsec.js";
+import {
+  querySheetRows, matchSheet, conversationSheets,
+  IDENTIFIER_KINDS, MATCH_RESULTS, KIND_LABELS, RESULT_LABELS,
+  type ColumnMapping, type IdentifierKind, type SheetHeader,
+} from "./assetListMatchService.js";
+import { AppError } from "../utils/errors.js";
 
 export const REPORT_ROW_CAP = 5000;
 
@@ -78,6 +84,11 @@ export interface ToolContext {
    * over create_report's `formats` argument, which a small model often omits.
    */
   reportFormats?: ReportFormat[];
+  /** The caller and the conversation — the spreadsheet tools (rule 205) read the caller's own sheets. */
+  userId?: string;
+  conversationId?: string;
+  /** Called when rematch_sheet re-matched a sheet, so the widget's sheet card shows the new counts. */
+  onSheet?: (sheet: SheetHeader) => void;
 }
 
 export interface ToolResult {
@@ -2682,7 +2693,7 @@ const LIST_TOOLS: ListToolDef[] = [listAssetsTool, countAssetsTool, listAlertsTo
 const LIST_BY_NAME = new Map(LIST_TOOLS.map((t) => [t.name, t]));
 
 /** The list tools a report can be built from (create_report's `source`). */
-export const REPORT_SOURCE_NAMES = ["list_assets", "count_assets", "list_alerts", "list_events", "list_networks", "list_reservations", "telemetry_summary", "list_services", "path_check_summary", "interface_summary", "list_ipsec_connections"] as const;
+export const REPORT_SOURCE_NAMES = ["list_assets", "count_assets", "list_alerts", "list_events", "list_networks", "list_reservations", "telemetry_summary", "list_services", "path_check_summary", "interface_summary", "list_ipsec_connections", "sheet_matches"] as const;
 
 const ReportArgs = z.object({
   title: z.string().min(1).max(150),
@@ -3164,14 +3175,171 @@ const getAutomationTool: ToolDef = {
   },
 };
 
+// ─── Spreadsheets (rule 205) ─────────────────────────────────────────────────
+//
+// A spreadsheet of assets attached to a turn is matched by Polaris
+// (assetListMatchService) — the model reads the summary in the turn's note and
+// the rows here. Offered only on a conversation that holds a sheet
+// (SHEET_TOOL_NAMES, assistantChatService). Gated on `assets` read: the rows
+// name assets.
+
+/** Words a model uses for a result or an identifier kind → the stored code. Exported for tests. */
+export function sheetCode(v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  const k = v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const aliases: Record<string, string> = {
+    match: "found", matched: "found", exists: "found", partial_match: "partial", missing: "not_found",
+    notfound: "not_found", no_match: "not_found", conflicts: "conflict", noidentifier: "no_identifier",
+    host: "hostname", name: "hostname", fqdn: "hostname", dns: "hostname", dns_name: "hostname", ip_address: "ip", address: "ip",
+    mac_address: "mac", serial_number: "serial", serialnumber: "serial", sn: "serial", asset_tag: "assetTag", assettag: "assetTag", tag: "assetTag",
+    ignore: "none", skip: "none", nothing: "none", not_an_identifier: "none",
+  };
+  return aliases[k] ?? k;
+}
+
+/** A list argument with every entry run through sheetCode. */
+const sheetCodes = (v: unknown) => (Array.isArray(v) ? v.map(sheetCode) : typeof v === "string" ? v.split(",").map(sheetCode) : v);
+
+const SheetMatchesArgs = z.object({
+  sheetId: z.string().guid().optional(),
+  result: z.preprocess(sheetCodes, oneOrMany(z.enum(MATCH_RESULTS), 6)),
+  matchedOn: z.preprocess(sheetCodes, oneOrMany(z.enum(IDENTIFIER_KINDS), 5)),
+  assetStatus: oneOrMany(z.string().max(40), 6),
+  column: z.string().max(200).optional(),
+  contains: z.string().max(200).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
+
+/** A sheet failure the model can act on (no sheet, a wrong column) comes back as a tool error. */
+function sheetError(err: unknown): ToolResult {
+  if (err instanceof AppError) return { ok: false, data: { error: err.message } };
+  throw err;
+}
+
+const sheetMatchesTool: ListToolDef = {
+  name: "sheet_matches",
+  label: "read the spreadsheet matches",
+  description:
+    "Rows of a spreadsheet the user attached to this conversation, each with Polaris's match against the inventory: " +
+    "polarisResult (Found / Partial match / Ambiguous / Conflict / Not found / No identifier), the column(s) it matched on, " +
+    "the matched asset's hostname, IP, type, status and assetId, and a note (what differs from Polaris, or which assets " +
+    "an ambiguous / conflicting row points at). Filter by result (found, partial, ambiguous, conflict, not_found, " +
+    "no_identifier), matchedOn (hostname, ip, mac, serial, assetTag), assetStatus (e.g. decommissioned), and a column " +
+    "containing text. Omit sheetId for the newest sheet. The match totals are in the spreadsheet note on the user's " +
+    "turn — use this for the rows themselves, and create_report with source sheet_matches for a download of a filtered set.",
+  parameters: {
+    type: "object",
+    properties: {
+      sheetId: { type: "string", description: "The sheetId from the spreadsheet note; omit for the newest" },
+      result: { type: "array", items: { type: "string", enum: [...MATCH_RESULTS] } },
+      matchedOn: { type: "array", items: { type: "string", enum: [...IDENTIFIER_KINDS] } },
+      assetStatus: { type: "array", items: { type: "string" }, description: "The matched asset's status, e.g. [\"decommissioned\"]" },
+      column: { type: "string", description: "A column of the sheet to search with `contains`" },
+      contains: { type: "string", description: "Only rows whose column (any column when none is given) contains this text" },
+      offset: { type: "integer", description: "Skip this many matching rows (paging)" },
+    },
+  },
+  columns: [],
+  argSchema: SheetMatchesArgs,
+  async rows(args, ctx, cap) {
+    if (!hasPermission(ctx.req, "assets", "read")) return denied("assets");
+    if (!ctx.userId || !ctx.conversationId) return { ok: false, data: { error: "No spreadsheet is attached to this conversation" } };
+    const p = SheetMatchesArgs.safeParse(args ?? {});
+    if (!p.success) return invalid(p.error);
+    try {
+      const res = await querySheetRows(ctx.userId, ctx.conversationId, p.data, cap);
+      return {
+        rows: res.rows,
+        total: res.total,
+        extra: {
+          reportColumns: res.columns,
+          sheet: { sheetId: res.sheet.id, fileName: res.sheet.fileName, rowCount: res.sheet.rowCount },
+          note: "These are Polaris's own matches. Take counts from `total` and the spreadsheet note; the user can download every row with its result from the spreadsheet card.",
+        },
+      };
+    } catch (err) { return sheetError(err); }
+  },
+  async run(args, ctx) {
+    const res = await sheetMatchesTool.rows(args, ctx, ctx.maxRows);
+    if ("ok" in res) return res;
+    const { reportColumns: _cols, ...extra } = res.extra ?? {};
+    return listResult({ ...res, extra });
+  },
+};
+
+const RematchArgs = z.object({
+  sheetId: z.string().guid().optional(),
+  columns: z.record(z.string().max(200), z.preprocess(sheetCode, z.enum([...IDENTIFIER_KINDS, "none"]))),
+});
+
+const rematchSheetTool: ToolDef = {
+  name: "rematch_sheet",
+  label: "re-matched the spreadsheet",
+  description:
+    "Change which spreadsheet columns identify a device and match every row again — when the user says a column holds " +
+    "serial numbers (or is NOT a hostname), or when the spreadsheet note says no column was recognized. `columns` maps a " +
+    "column name exactly as the note lists it to hostname, ip, mac, serial, assetTag, or none (stop using it); columns " +
+    "not named keep their current use. Returns the new totals.",
+  parameters: {
+    type: "object",
+    properties: {
+      sheetId: { type: "string", description: "Omit for the newest sheet" },
+      columns: {
+        type: "object",
+        description: "e.g. {\"Device\": \"hostname\", \"S/N\": \"serial\", \"Owner\": \"none\"}",
+        additionalProperties: { type: "string", enum: [...IDENTIFIER_KINDS, "none"] },
+      },
+    },
+    required: ["columns"],
+  },
+  async run(args, ctx) {
+    if (!hasPermission(ctx.req, "assets", "read")) return denied("assets");
+    if (!ctx.userId || !ctx.conversationId) return { ok: false, data: { error: "No spreadsheet is attached to this conversation" } };
+    const p = RematchArgs.safeParse(args ?? {});
+    if (!p.success) return invalid(p.error);
+    try {
+      const sheets = await conversationSheets(ctx.conversationId);
+      const current = p.data.sheetId ? sheets.find((s) => s.id === p.data.sheetId) : sheets[sheets.length - 1];
+      if (!current) return { ok: false, data: { error: p.data.sheetId ? "Spreadsheet not found" : "No spreadsheet is attached to this conversation" } };
+      const mapping: ColumnMapping = { ...(current.summary?.mapping ?? {}) };
+      for (const [col, kind] of Object.entries(p.data.columns)) {
+        if (kind === "none") delete mapping[col];
+        else mapping[col] = kind as IdentifierKind;
+      }
+      const sheet = await matchSheet(ctx.userId, ctx.conversationId, current.id, mapping);
+      ctx.onSheet?.(sheet);
+      const sm = sheet.summary;
+      return {
+        ok: true,
+        data: {
+          sheetId: sheet.id,
+          matchedUsing: Object.fromEntries(Object.entries(sm.mapping).map(([c, k]) => [c, KIND_LABELS[k]])),
+          totals: Object.fromEntries(MATCH_RESULTS.filter((r) => sm.counts[r] > 0).map((r) => [RESULT_LABELS[r], sm.counts[r]])),
+          decommissioned: sm.decommissioned,
+          withDifferences: sm.withDifferences,
+          note: "These totals replace the ones in the spreadsheet note. The card the user sees shows them too.",
+        },
+      };
+    } catch (err) { return sheetError(err); }
+  },
+};
+
+/** The tools a turn offers only when its conversation holds a spreadsheet. */
+export const SHEET_TOOL_NAMES: ReadonlySet<string> = new Set(["sheet_matches", "rematch_sheet"]);
+
 // ─── Registry ────────────────────────────────────────────────────────────────
 
 const TOOLS: ToolDef[] = [
   searchHelpTool, searchTool, fleetSummaryTool, listAssetsTool, countAssetsTool, telemetrySummaryTool, getAssetTool, assetDetailsTool, getDependenciesTool, listServicesTool, findEndpointTool, pathCheckSummaryTool, interfaceSummaryTool,
   listIpsecConnectionsTool, listAlertsTool, listEventsTool, listSubnetsTool, getNetworkTool, listReservationsTool, createReportTool,
   listProfilesTool, getProfileTool, listMibsTool, searchMibSymbolsTool, listAutomationsTool, getAutomationTool,
+  sheetMatchesTool, rematchSheetTool,
 ];
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
+// The spreadsheet list tool is declared after LIST_TOOLS (with the other
+// spreadsheet code), so it joins the report sources here (rule 205).
+LIST_TOOLS.push(sheetMatchesTool);
+LIST_BY_NAME.set(sheetMatchesTool.name, sheetMatchesTool);
 
 /**
  * Tools a turn offers only when the model's window has room for every
