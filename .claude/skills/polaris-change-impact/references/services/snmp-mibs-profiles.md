@@ -52,6 +52,35 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 ---
 
+## services/entityTableService.ts
+
+**What it owns:** The two tables behind a table-with-history custom widget (business rule 202) — `asset_entity_rows` (current rows) and `asset_entity_samples` (history) — and every read of them. The rules of a reading are NOT here: `utils/entityTable.ts` decides state, level, rate and row identity.
+
+**Public API:** `planEntityRowWrites` (pure), `persistEntityTablePass`, `persistEntityTables`, `pruneStaleEntityRows`, `getAssetEntityTable`, `getAssetEntityRow`, `entityRowsByAddress`, `sparkSlotsFor`.
+
+**Cross-service deps:** `db.ts` only. The caller supplies the VIP list (`assetVipService → resolveAssetVips`), so this service never reads reservations.
+
+**Used by:**
+- `services/monitoringService.ts → collectManufacturerWidgetSamples` builds an `EntityTablePass` per switched-on entityTable widget (one SNMP walk per column, `joinEntityRows`); `recordWidgetSampleSet` hands them to `persistEntityTables` after the scalar / state transaction.
+- `services/monitoring/retentionPrune.ts → pruneSystemInfoSamples` — `asset_entity_samples` via `pruneTierByDays` on `interfaces.detail`; `pruneStaleEntityRows` on the same window (at least one day).
+- `api/routes/assets/telemetry.ts` — `GET /assets/:id/entity-tables/:widgetId`, `…/row`, and the `entityRows` annotation on `GET /assets/:id/vips`.
+
+**Invariants:**
+- **Single writer.** Only `persistEntityTablePass` writes either table, in one transaction: delete the reported row keys, re-create them, append the samples. `firstSeen` and `stateSince` are carried from the rows read just before.
+- **A row the device did not report is not deleted by a poll.** It keeps its `lastSeen`, reads as `current: false`, and is pruned by age. Deleting on absence would lose a row's identity across one missed walk.
+- **Rates are stored, not derived on read** — the opposite of interface samples. The previous counters live on the current row (`raw`, `rawAt`), so a pruned or first-seen row has no rate for one poll.
+- **Timestamps in raw SQL are naive UTC literals** (`naiveUtc`), never `now()` or a tz-aware parameter: the columns are `timestamp(3)` written by Prisma in UTC, and the session zone is not UTC on every install.
+- **The slot list is built from validated integers**, never from request text; `rowKey` is always a bound parameter.
+- **No FK from `asset_entity_samples` to assets** (a cascade DELETE into a compressed chunk bloats it); `asset_entity_rows` is a plain table and does cascade.
+
+**When changing this:**
+- A new value-column property goes in `utils/entityTable.ts` (normalize + problem + its test) first; the profile file carries `displayOptions` verbatim, so no file-format change — but record it in the `polaris-manufacturer-profiles` skill of `../polaris-toolbox`.
+- More than eight columns means a migration adding slots to `asset_entity_samples` and to the insert in `persistEntityTablePass`.
+- Adding rollups: follow "Tiered time-series rollups" — the slots are gauges (rates included), so avg / max per slot, no first / last.
+- Scale check: a pass is one `findMany` + one transaction per widget; the list read is one `findMany` + one grouped query. Neither grows with fleet size, only with rows per device (capped at 500).
+
+---
+
 ## services/customWidgetEnablementService.ts
 
 **What it owns:** Which manufacturer custom widgets POLL which assets (business rule 130) — the `AssetCustomWidgetEnable` rows. A widget applies to every asset its profile GOVERNS (business rule 131: keyed by the canonical manufacturer, else the profile's `matchPattern`) and whose model satisfies its `modelPattern`; it polls only where switched on. Also owns `widgetProfileForAsset`, the one answer to "which profile's widgets does this asset get" that the collector, the Custom MIB tab and the switch share.

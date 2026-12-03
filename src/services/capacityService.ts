@@ -546,6 +546,7 @@ const SAMPLE_TABLES: Array<{
   { name: "asset_process_log_samples",   entity: "process",     tier: "detail", countKey: null         },
   { name: "asset_custom_widget_samples", entity: "interfaces",  tier: "detail", countKey: null         },
   { name: "asset_state_samples",         entity: "interfaces",  tier: "detail", countKey: null         },
+  { name: "asset_entity_samples",        entity: "interfaces",  tier: "detail", countKey: null         },
   // Agent-run path checks. countKey null for the same reason as the
   // standalone tables: rows are per (agent host × check), which no per-asset
   // cadence multiplier models honestly — measured-only. The traceroutes ride

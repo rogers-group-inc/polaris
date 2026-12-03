@@ -617,7 +617,7 @@ sudo systemctl start polaris.target 2>/dev/null || sudo systemctl start polaris
 sudo journalctl -u polaris-web -f --no-pager
 ```
 
-After step 10 succeeds, follow [docs/INSTALL.md](INSTALL.md#required-timescaledb) → *Required: TimescaleDB* to install the extension. On the first restart afterward, Polaris detects the extension and converts the twenty-eight monitoring sample tables to hypertables — eight source tables, sixteen `*_hourly` / `*_daily` rollup tables produced by the tiered-retention rollup job, and four detail-only standalone tables (~5-15 min for a fleet that's been running for weeks; no operator action required, just patience as conversions log in the journal).
+After step 10 succeeds, follow [docs/INSTALL.md](INSTALL.md#required-timescaledb) → *Required: TimescaleDB* to install the extension. On the first restart afterward, Polaris detects the extension and converts the twenty-nine monitoring sample tables to hypertables — eight source tables, sixteen `*_hourly` / `*_daily` rollup tables produced by the tiered-retention rollup job, and four detail-only standalone tables (~5-15 min for a fleet that's been running for weeks; no operator action required, just patience as conversions log in the journal).
 
 ---
 
