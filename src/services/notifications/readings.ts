@@ -74,6 +74,13 @@ interface AggregationWindow {
   fallbackSinceMs?: number;
 }
 
+/** "Radio 2 (5 GHz, ch 36)" — the name a channel-utilization alert carries. */
+export function apRadioDimLabel(r: { radioIndex: number; band: string | null; channel: number | null }): string {
+  const band = r.band ? r.band.replace("GHz", " GHz") : "";
+  const bits = [band, r.channel != null ? `ch ${r.channel}` : ""].filter(Boolean);
+  return `Radio ${r.radioIndex}${bits.length ? ` (${bits.join(", ")})` : ""}`;
+}
+
 function reduceReadings(
   rows: Array<{ assetId: string; timestamp: Date }>,
   assetIndex: Map<string, ScopeAssetRow>,
@@ -811,6 +818,18 @@ export async function resolveAssetMetricReadings(
       // the asset chart's tier lookup can't drift from what actually fires.
       const filtered = df.sensorNamePattern ? rows.filter((r) => hwSensorFilterMatches(df, r)) : rows;
       return reduceReadings(filtered, index, (r) => r.sensorName, (r) => `${r.sensorName} (${r.sensorClass})`, (r) => r.value ?? null, agg, winPolls);
+    }
+    case "apChannelUtilPct": {
+      // Business rule 204: a FortiAP radio's channel utilization, one alert per
+      // RADIO (dimKey = radio index, so a channel change mid-alert keeps the
+      // same alert). Newest first so the label names the band and channel the
+      // radio is on now. radioBand narrows in SQL.
+      const rows = await prisma.assetApRadioSample.findMany({
+        where: { assetId: { in: ids }, timestamp: { gte: since }, ...(df.radioBand ? { band: df.radioBand } : {}) },
+        orderBy: { timestamp: "desc" },
+        select: { assetId: true, timestamp: true, radioIndex: true, band: true, channel: true, channelUtilPct: true },
+      });
+      return reduceReadings(rows, index, (r) => String(r.radioIndex), apRadioDimLabel, (r) => r.channelUtilPct ?? null, agg, winPolls);
     }
     case "hwSensorAlarm": {
       // The device's OWN alarm bit, read off the column the hardware-sensor

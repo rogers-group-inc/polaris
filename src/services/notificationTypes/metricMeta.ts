@@ -269,6 +269,10 @@ export const METRIC_META: Record<string, { label: string; unit: string }> = {
   // the device knows its own per-model limits, and for a fan tray or a PSU the
   // health is IN this bit rather than in any comparable number.
   hwSensorAlarm: { label: "Hardware sensor alarm", unit: "" },
+  // Business rule 204: the share of airtime a FortiAP radio found its channel
+  // busy, as the controller reports it — one reading per radio per CPU & memory
+  // poll. Alert with ">" and a hold, e.g. > 70% for 10 polls.
+  apChannelUtilPct: { label: "Wireless channel utilization", unit: "%" },
   storageUsedPct: { label: "Storage used", unit: "%" },
   storageUsedBytes: { label: "Storage used", unit: "bytes" },
   // Forecast metric: projected days until each growing filesystem fills

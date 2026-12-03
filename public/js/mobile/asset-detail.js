@@ -4091,6 +4091,9 @@
         var band = wirelessBandLabel(r.band);
         if (band) bits.push(band);
         if (r.channel != null) bits.push("ch " + r.channel + (r.bandwidthMhz != null ? " · " + r.bandwidthMhz + " MHz" : ""));
+        // Business rule 204: the desktop Wireless tab's Channel utilization
+        // column, as a figure in the heading (no fresh reading = left out).
+        if (r.channelUtilPct != null) bits.push(Math.round(r.channelUtilPct) + "% busy");
         bits.push(clients + (clients === 1 ? " client" : " clients"));
         var inner = rn.vaps.length ? rn.vaps.map(function (vn) {
           var v = vn.vap;

@@ -94,6 +94,13 @@ export interface ProbeResult {
 
 export interface TelemetrySample {
   cpuPct?:        number | null;
+  /**
+   * Per-radio channel utilization of a controller-managed FortiAP (business
+   * rule 204), off the managed_ap row the FortiAP REST collector already
+   * reads. Written to AssetApRadioSample, not the telemetry row. Absent on
+   * every other collector.
+   */
+  apRadioUtilization?: import("../../utils/fortiapMonitorRow.js").ApRadioUtilReading[];
   memPct?:        number | null;
   memUsedBytes?:  number | null;
   memTotalBytes?: number | null;

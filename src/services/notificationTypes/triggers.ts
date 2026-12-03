@@ -507,6 +507,9 @@ export const ASSET_METRICS = [
   // device carries a live all-cores cpuPct alert (business rule 89).
   "cpuPct", "cpuCorePct", "memPct", "memUsedBytes", "memDaysUntilFull", "memForecastPct", "sessionCount", "responseTimeMs", "uptimeSec", "probeLossPct",
   "hwSensorValue", "hwSensorAlarm", "storageUsedPct", "storageUsedBytes", "storageDaysUntilFull",
+  // A controller-managed FortiAP radio's channel utilization, 0-100, one
+  // alert per radio (business rule 204, AssetApRadioSample).
+  "apChannelUtilPct",
   "ifInErrorRate", "ifOutErrorRate", "ifInBps", "ifOutBps",
   // A pinned fibre-channel port's fcIfErrorTable counters as a rate per
   // minute, one metric per counter (business rule 159a, FC_RATE_METRICS).
@@ -805,6 +808,9 @@ const dimensionFilterSchema = z
     // not want the PHYs alerting too. Substring-matched like the other
     // *Pattern dimensions, and ANDs with sensorClass when both are set.
     sensorNamePattern: z.string().max(200).optional(),
+    // FortiAP radio band (apChannelUtilPct, business rule 204). Closed enum —
+    // the three values AssetApRadio.band / AssetApRadioSample.band hold.
+    radioBand: z.enum(["2.4GHz", "5GHz", "6GHz"]).optional(),
     mountPathPattern: z.string().max(200).optional(),
     // Which SD-WAN service RULE (sdwanRuleStatus / sdwanSelectedMember alert
     // per ruleName dimension; this narrows to the named rule[s]). Substring-

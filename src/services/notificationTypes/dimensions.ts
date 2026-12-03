@@ -9,6 +9,7 @@ import { type Trigger } from "./triggers.js";
 export const METRIC_DIMENSIONS: Record<string, string[]> = {
   hwSensorValue: ["sensorClass", "sensorNamePattern"],
   hwSensorAlarm: ["sensorClass", "sensorNamePattern"],
+  apChannelUtilPct: ["radioBand"],
   storageUsedPct: ["mountPathPattern"],
   storageUsedBytes: ["mountPathPattern"],
   storageDaysUntilFull: ["mountPathPattern"],

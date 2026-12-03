@@ -246,6 +246,7 @@ function makeAutomationSentences(s) {
   var AGG_PHRASE = Object.assign({ latest: "", avg: "avg over", median: "median over", min: "min over", max: "max over" }, s.aggregationPhrases || {});
   var DIM_PHRASE = Object.assign({
     sensorClass: "for sensors of class {value}", sensorNamePattern: "on sensors matching {value}",
+    radioBand: "on {value} radios",
     ifNamePattern: "on interfaces matching {value}",
     ifTag: "on interfaces tagged {value}",
     hostnamePattern: "on devices whose hostname matches {value}",
@@ -569,7 +570,7 @@ function makeAutomationSentences(s) {
   // as min()/max() of a boolean is the same unreadability the state labels fix.
   var FORMULA_STATE_AGG = { latest: "latest", max: "any", min: "all", avg: "avg", median: "median" };
   var FORMULA_DIM = Object.assign({
-    sensorClass: "class=", sensorNamePattern: "name~", ifNamePattern: "if~", ifTag: "ifTag=",
+    sensorClass: "class=", sensorNamePattern: "name~", radioBand: "band=", ifNamePattern: "if~", ifTag: "ifTag=",
     mountPathPattern: "mount~", sdwanRulePattern: "rule~", healthCheck: "health=", link: "member=",
     tunnelName: "tunnel=", widgetId: "widget=", processNamePattern: "process~",
     stateProbeId: "probe=", stateRowPattern: "row~", hostnamePattern: "host~", checkId: "check=",

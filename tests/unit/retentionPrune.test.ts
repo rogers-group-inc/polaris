@@ -75,6 +75,8 @@ const TELEMETRY_MODELS = [
   "assetTelemetrySample", "assetTelemetrySampleHourly", "assetTelemetrySampleDaily",
   "assetHardwareSensorSample", "assetHardwareSensorSampleHourly", "assetHardwareSensorSampleDaily",
   "assetProcessSample", "assetProcessSampleHourly", "assetProcessSampleDaily",
+  // Business rule 204: FortiAP channel utilization, on the cpuMem window.
+  "assetApRadioSample",
 ];
 const SYSTEM_INFO_MODELS = [
   "assetInterfaceSample", "assetInterfaceSampleHourly", "assetInterfaceSampleDaily",
@@ -239,7 +241,8 @@ describe("runRetentionPrune — counts", () => {
     for (const m of ALL_MODELS) del(m).mockResolvedValue({ count: 1 });
     const r = await runRetentionPrune();
     expect(r.monitor).toBe(3);
-    expect(r.telemetry).toBe(9);
+    // 3 telemetry + 3 hardware + 3 process tiers + the FortiAP radio samples (rule 204).
+    expect(r.telemetry).toBe(10);
     expect(r.skipped).toBe(false);
   });
 
@@ -454,6 +457,7 @@ describe("hypertable coverage", () => {
     await runRetentionPrune();
     const tables = dropped().map(([t]) => t).sort();
     expect(tables).toEqual([
+      "asset_ap_radio_samples",
       "asset_custom_widget_samples",
       "asset_hardware_sensor_samples", "asset_hardware_sensor_samples_daily", "asset_hardware_sensor_samples_hourly",
       "asset_interface_samples", "asset_interface_samples_daily", "asset_interface_samples_hourly",
