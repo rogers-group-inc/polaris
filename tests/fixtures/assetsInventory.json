@@ -462,6 +462,7 @@
     "_quarantinePushAvailable",
     "_quarantineStrandedHTML",
     "_radioBandLabel",
+    "_radioChannelUtilHTML",
     "_radioPowerLabel",
     "_rasterizeChartSvgToImage",
     "_rdpAction",
