@@ -201,6 +201,39 @@ describe("decideDuplicateSerialGroup", () => {
     expect(decideDuplicateSerialGroup([a, b]).kind).toBe("merge");
   });
 
+  it("refuses hosts that differ in both name and address: cloned appliances reporting one serial", () => {
+    // Prod 2026-12-03: an HA pair and a DR NetScaler VPX, one serial between them.
+    const ns1 = row({ id: "ns1", hostname: "corns1", ipAddress: "10.0.0.11", serialNumber: "HE2H81UJ47" });
+    const ns2 = row({ id: "ns2", hostname: "corns2.example.com", ipAddress: "10.0.0.12", serialNumber: "HE2H81UJ47" });
+    const dr = row({ id: "dr", hostname: "flxns1", ipAddress: "10.9.0.11", serialNumber: "HE2H81UJ47" });
+    const d = decideDuplicateSerialGroup([ns1, ns2, dr]);
+    expect(d.kind).toBe("skip");
+    if (d.kind === "skip") expect(d.reason).toMatch(/two hosts reporting one serial/);
+  });
+
+  it("still merges one device recorded twice: same name, or same address, or a side with neither", () => {
+    const base = { serialNumber: "S108FFTV21018409" };
+    // Same name (one fully qualified), different addresses.
+    expect(decideDuplicateSerialGroup([
+      row({ id: "a", hostname: "IDF-1", ipAddress: "10.0.0.5", ...base }),
+      row({ id: "b", hostname: "idf-1.example.com", ipAddress: "10.0.1.5", ...base }),
+    ]).kind).toBe("merge");
+    // Different names, same address.
+    expect(decideDuplicateSerialGroup([
+      row({ id: "a", hostname: "IDF-1", ipAddress: "10.0.0.5", ...base }),
+      row({ id: "b", hostname: "switch-old", ipAddress: "10.0.0.5", ...base }),
+    ]).kind).toBe("merge");
+    // One side has no address, or is named by the serial itself.
+    expect(decideDuplicateSerialGroup([
+      row({ id: "a", hostname: "IDF-1", ipAddress: "10.0.0.5", ...base }),
+      row({ id: "b", hostname: "other", ipAddress: null, ...base }),
+    ]).kind).toBe("merge");
+    expect(decideDuplicateSerialGroup([
+      row({ id: "a", hostname: "IDF-1", ipAddress: "10.0.0.5", ...base }),
+      row({ id: "b", hostname: "S108FFTV21018409", ipAddress: "10.0.9.9", ...base }),
+    ]).kind).toBe("merge");
+  });
+
   it("keeps the hostname pass's tier order — identity sources still win", () => {
     const sw = row({ id: "sw", sources: [{ sourceKind: "fortiswitch" }], lastSeen: new Date("2026-09-01") });
     const entra = row({ id: "en", sources: [{ sourceKind: "entra" }], lastSeen: new Date("2026-01-01") });

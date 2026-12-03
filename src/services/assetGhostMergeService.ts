@@ -326,6 +326,18 @@ export function decideDuplicateHostnameGroup(rows: DuplicateHostnameAssetRow[]):
 }
 
 /**
+ * A record's name for the serial pass's two-hosts check: the short hostname,
+ * lower-cased. A hostname that IS the serial (FortiOS names a managed switch's
+ * DHCP client by it) is no name at all.
+ */
+function serialGroupName(row: DuplicateHostnameAssetRow): string {
+  const name = (row.hostname ?? "").trim().toLowerCase().split(".")[0] ?? "";
+  if (!name) return "";
+  if (row.serialNumber && normalizeSerialKey(name) === normalizeSerialKey(row.serialNumber)) return "";
+  return name;
+}
+
+/**
  * Pick the canonical row of a duplicate-SERIAL group. Same tier ordering as
  * the hostname pass, and deliberately WITHOUT its MAC tie-safety.
  *
@@ -341,8 +353,31 @@ export function decideDuplicateHostnameGroup(rows: DuplicateHostnameAssetRow[]):
  *
  * Callers must therefore have filtered the group through `isUsableSerial` +
  * `MAX_PLAUSIBLE_DUPLICATES` first — this function trusts the grouping.
+ *
+ * The one refusal (rule 83(d)): a pair that differs in BOTH hostname and
+ * address. See the comment in the body.
  */
 export function decideDuplicateSerialGroup(rows: DuplicateHostnameAssetRow[]): DuplicateGroupDecision {
+  // Two records that disagree on BOTH name and address are two hosts that
+  // report one serial, not one device recorded twice (business rule 83(d)):
+  // cloned virtual appliances do exactly that. Prod 2026-12-03: three
+  // NetScaler VPX VMs answered the same sysHardwareSerialNumber and this pass
+  // folded an HA pair and a DR appliance into one asset. One device recorded
+  // twice agrees on at least one of the two; a pair that agrees on neither is
+  // left to the duplicate-serial card, where a person decides.
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = i + 1; j < rows.length; j++) {
+      const a = rows[i], b = rows[j];
+      const an = serialGroupName(a), bn = serialGroupName(b);
+      const ai = (a.ipAddress ?? "").trim(), bi = (b.ipAddress ?? "").trim();
+      if (an && bn && an !== bn && ai && bi && ai !== bi) {
+        return {
+          kind: "skip",
+          reason: `different names and addresses (${an} at ${ai}, ${bn} at ${bi}) — two hosts reporting one serial`,
+        };
+      }
+    }
+  }
   const decorated = rankBySourceTier(rows);
   return {
     kind: "merge",
