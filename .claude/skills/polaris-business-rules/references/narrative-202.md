@@ -1,0 +1,25 @@
+# Business rule 202 — full narrative
+
+<a id="rule-202"></a>
+
+## Rule 202 — A table with history keeps every named row of a device's table over time, and the profile, not Polaris, says which columns
+
+**The ask (2026-12-02 / 12-03, owner).** Three load balancers were brought under SNMP monitoring with a manufacturer profile. A profile `table` widget stores only the latest value of one column, rows named by SNMP index. "polaris is a monitoring platform, so there should be information about the traffic going through the netscalers, the vservers that is important." The design was drawn on a canvas first and approved: a list of the device's virtual servers on its Custom MIB tab (name, state, address, the firewall that publishes it, health, clients, requests, traffic in and out, a sparkline), a page per row with charts, and the definition on the profile. The owner then added: warning and critical levels on value columns, a dashboard / Dash widget, a phone version, and "discovered VIPs from firewalls show up on these assets … I want those vips moved from general tab and correlated to the vservers that are discovered. this will show the relationship between the firewall and the netscaler".
+
+**Why a widget type and not a NetScaler feature.** No vendor OID may live in `src/` (the vendor-SNMP knowledge boundary), and the same shape fits a PDU's outlets, a storage array's volumes, a router's BGP peers. So the profile declares the columns and Polaris stores what it is told to: `widgetType: "entityTable"`, the widget's own `symbol` the NAME column, and the rest under `displayOptions.entityTable` — the state column with its healthy and idle readings, an optional address and port column, up to eight value columns (label, symbol, as-read or rate-from-counter, unit, scale, chart name, warning and critical level, shown in the list or not), the sparkline's chart and the row cap. Riding on `displayOptions` means the profile FILE format (`polaris.manufacturer-profile` v1) carries a definition with no format change.
+
+**The rules of a reading** (`utils/entityTable.ts`, pure):
+
+- **Identity is the name.** A row is keyed by its name so a reordered table keeps its history; two rows with one name are told apart by their index; a blank name falls back to the index.
+- **State is three-way, and unreadable is a fourth outcome.** Healthy readings are `ok`, the declared idle readings `idle` (administratively off — not a problem), anything else `problem`. No state column, or no reading, is `null`: never collapsed into `ok` (a claim of health) or `problem` (an alert about something that may not exist). This is the state-probe rule restated for three states.
+- **A rate is the change per second between two polls, or nothing.** No previous reading, a counter that went backwards, a zero interval, or a gap over an hour yields `null`. Rates are computed at WRITE time and stored, unlike interface counters (stored raw, rate derived on read): the columns are operator-declared, so the reader could not know which slot is a counter without the definition, and a stored rate is what a level, a sparkline and a later rollup all want.
+- **Levels.** A value at or past its warning or critical level marks the row; critical must lie beyond warning on the same side. An idle row is never marked.
+- **The cap is loud.** `maxRows` (default 200, hard ceiling 500) truncates with a warn-level log, and the count the device returned is written as the widget's own scalar sample so the list can say rows were cut.
+
+**Storage** (`services/entityTableService.ts`). `asset_entity_rows` holds the current rows: each poll deletes and re-creates the rows it reported in one transaction (carrying `firstSeen` and `stateSince`), and leaves alone the rows it did not, which are shown as not current and age out on `lastSeen` over the interfaces detail window. `asset_entity_samples` is the history, one row per named row per poll with fixed slots `v1..v8` — a standalone detail-only hypertable on the same window, no rollups yet. A pass costs one read and one three-statement transaction per widget whatever the row count; only devices with such a widget switched on (rule 130) pay it.
+
+**Firewall VIPs.** The General tab's VIP rows are computed from `Reservation.vipInfo` stamps (rule 77) for each of the asset's addresses. A VIP whose address equals a row's own address belongs to that row: `GET /assets/:id/vips` names the rows on each entry (`entityRows`), and the row reads return the VIPs on it, only for a caller holding `reservations:read`. The match is by address alone: discovery does not read a VIP's ports, so two rows on one address both show it.
+
+**What is not built yet (later batches of the same project).** The Custom MIB tab's list and row page, the profile editor's form, moving the VIP rows off the General tab, an automation on a row's state or level, the dashboard / Dash widgets, the phone pages, and hourly / daily rollups. Until the editor exists a definition can only arrive in a profile file or over the API.
+
+Pinned by `tests/unit/entityTable.test.ts`, `tests/unit/entityTableService.test.ts` and `tests/integration/entityTables.test.ts`.

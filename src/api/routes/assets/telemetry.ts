@@ -17,6 +17,7 @@ import { readAssetIpsec } from "../../../services/ipsecConnectionService.js";
 import { resolveSdwanPollIntervalForAsset } from "../../../services/monitoringService.js";
 import { resolveAssetUpstream } from "../../../services/assetUpstreamService.js";
 import { resolveAssetVips } from "../../../services/assetVipService.js";
+import { getAssetEntityTable, getAssetEntityRow, entityRowsByAddress } from "../../../services/entityTableService.js";
 import { setInterfaceTags } from "../../../services/interfaceTagService.js";
 import { pickSampleTierForAsset } from "../../../services/sampleQueryRouter.js";
 import { resolveRange, extendSinceForLookback } from "../../../utils/chartRange.js";
@@ -72,6 +73,42 @@ router.put("/:id/custom-widgets/:widgetId/enabled", requirePermission("assets", 
       (req as any).session?.username,
     );
     res.json({ enabled: parsed.data.enabled });
+  } catch (err) { next(err); }
+});
+
+// GET /assets/:id/entity-tables/:widgetId?range=... — a "table with history"
+// widget's rows on this asset (business rule 202): current values, state,
+// level and a sparkline over the range. The firewall VIPs that map to a row's
+// address ride on the row, but only for a caller who may read reservations —
+// the facts come off the Reservations discovery stamps, as on /:id/vips.
+router.get("/:id/entity-tables/:widgetId", requirePermission("assets", "read"), async (req, res, next) => {
+  try {
+    const id = req.params.id as string;
+    const { since } = resolveRange(req);
+    const vips = hasPermission(req, "reservations", "read") ? (await resolveAssetVips(id))?.vips ?? [] : null;
+    const result = await getAssetEntityTable(id, req.params.widgetId as string, {
+      rangeSeconds: Math.max(60, Math.round((Date.now() - since.getTime()) / 1000)), vips,
+    });
+    if (!result) throw new AppError(404, "Widget not found");
+    res.json(result);
+  } catch (err) { next(err); }
+});
+
+// GET /assets/:id/entity-tables/:widgetId/row?rowKey=...&range=... — one row's
+// page: its stored row, the firewall VIPs on its address, and every value
+// column's series bucketed across the range.
+router.get("/:id/entity-tables/:widgetId/row", requirePermission("assets", "read"), async (req, res, next) => {
+  try {
+    const id = req.params.id as string;
+    const rowKey = typeof req.query.rowKey === "string" ? req.query.rowKey : "";
+    if (!rowKey) throw new AppError(400, "rowKey query parameter is required");
+    const { since } = resolveRange(req);
+    const vips = hasPermission(req, "reservations", "read") ? (await resolveAssetVips(id))?.vips ?? [] : null;
+    const result = await getAssetEntityRow(id, req.params.widgetId as string, rowKey, {
+      rangeSeconds: Math.max(60, Math.round((Date.now() - since.getTime()) / 1000)), vips,
+    });
+    if (!result) throw new AppError(404, "Row not found");
+    res.json(result);
   } catch (err) { next(err); }
 });
 
@@ -375,9 +412,14 @@ router.get(
   requirePermission("reservations", "read"),
   async (req, res, next) => {
     try {
-      const result = await resolveAssetVips(req.params.id as string);
+      const id = req.params.id as string;
+      const result = await resolveAssetVips(id);
       if (!result) throw new AppError(404, "Asset not found");
-      res.json(result);
+      // Business rule 202: a VIP whose address is a table-with-history row's
+      // own address is shown on that row, so each entry names the rows it
+      // belongs to and the General tab leaves those out.
+      const rowsByAddress = result.vips.length ? await entityRowsByAddress(id) : new Map();
+      res.json({ vips: result.vips.map((v) => ({ ...v, entityRows: rowsByAddress.get(v.ip) ?? [] })) });
     } catch (err) { next(err); }
   },
 );

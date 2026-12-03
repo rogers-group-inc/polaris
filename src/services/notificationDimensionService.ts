@@ -560,7 +560,7 @@ export async function listCustomWidgetCatalog(): Promise<CustomWidgetCatalogEntr
   const out: CustomWidgetCatalogEntry[] = [];
   for (const profile of listCachedProfiles()) {
     for (const w of profile.widgets) {
-      if (w.widgetType === "state" || w.widgetType === "table") continue;
+      if (w.widgetType === "state" || w.widgetType === "table" || w.widgetType === "entityTable") continue;
       const opts = (w.displayOptions ?? {}) as Record<string, unknown>;
       out.push({
         id: w.id, name: w.name, source: profile.manufacturer,
