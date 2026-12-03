@@ -1792,7 +1792,8 @@ integers with no unit, because that MIB publishes none.
 its own traffic, neighbouring networks and interference together — as a bar with the
 percentage (blue, amber above 50%, red above 75%). It is the latest reading from the
 AP's CPU & memory poll through the controlling FortiGate, so it needs that stream polled
-over REST API; hover for when it was read. A dash means no reading in the last hour.
+over REST API; hover for when it was read. A dash means no reading in the last hour, or a radio that is not
+on a channel (the controller reports channel 0), which is not counted as an idle 0%.
 To be told when a radio stays busy, use the **Wireless channel utilization** automation
 trigger ([rule 204](Business-Rules#rule-204)).
 

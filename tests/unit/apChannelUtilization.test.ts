@@ -55,6 +55,24 @@ describe("parseFortiapRadioUtilization", () => {
     expect(out?.map((r) => r.radioIndex)).toEqual([2]);
   });
 
+  it("leaves out a radio that is not on air (oper_chan 0), and reads none from a real FP231F row", () => {
+    // Shape of a managed_ap radio[] seen on FortiOS 7.6.9 with an FP231F v7.6.5:
+    // AP radios with no channel report 0%; `channel_utilization` is a boolean
+    // switch; the Monitor radio carries a scan range, not a percent.
+    const out = parseFortiapRadioUtilization({
+      radio: [
+        { radio_id: 1, mode: "AP", radio_type: "802.11ax-2G", oper_chan: 0, channel_utilization: true, channel_utilization_percent: 0 },
+        { radio_id: 2, mode: "AP", radio_type: "802.11ax-5G", oper_chan: 0, channel_utilization: true, channel_utilization_percent: 0 },
+        { radio_id: 3, mode: "Monitor", min_2g_channel: 4, min_2g_channel_utilization: 2, max_2g_channel: 6, max_2g_channel_utilization: 38 },
+        { radio_id: 4, mode: "Virtual Lan AP" },
+        { radio_id: 5, mode: "Not Exist" },
+      ],
+    });
+    expect(out).toBeUndefined();
+    const live = parseFortiapRadioUtilization({ radio: [{ radio_id: 1, mode: "AP", oper_chan: 0, channel_utilization_percent: 0 }, { radio_id: 2, mode: "AP", oper_chan: 36, channel_utilization: true, channel_utilization_percent: 17 }] });
+    expect(live?.map((r) => [r.radioIndex, r.channelUtilPct])).toEqual([[2, 17]]);
+  });
+
   it("is undefined when the row has no radio array", () => {
     expect(parseFortiapRadioUtilization({ name: "AP" })).toBeUndefined();
   });
