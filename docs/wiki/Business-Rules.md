@@ -4150,7 +4150,8 @@ the AP's CPU & memory poll, so it needs that stream polled over **REST API** (th
 an AP polled over SNMP gets none. The [Wireless tab](Assets#wireless-access-points) shows each
 radio's latest figure, and the **Wireless channel utilization** trigger
 ([Automation Triggers](Automation-Triggers)) alerts per radio, optionally on one band. A radio
-that reports no figure is shown as a dash and never counted as 0%, so it cannot clear an alert.
+that reports no figure, or is not on a channel, is shown as a dash and never counted as 0%,
+so it cannot clear an alert.
 
 ### Rule 205
 
