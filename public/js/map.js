@@ -2016,9 +2016,35 @@
     var choice = changes.length ? await _confirmLocationCodeChanges(changes) : "save";
     if (choice === "back") return false;
     var siteId = topoState.siteId;
+    // Rule 203: read the placements before the session lands (the canvas may re-render).
+    var view = _currentView();
+    var coords = inst && typeof inst.placedCoordinates === "function" && view && view.mode === "topology" ? inst.placedCoordinates() : [];
     await _commitEditSession();
     if (choice === "save") await _commitLocationCodes(siteId, changes);
+    await _commitPlacementCoordinates(siteId, view, coords);
     return true;
+  }
+  // Rule 203: a placed device takes its place on the map as its latitude /
+  // longitude. Assets write only; the server skips firewalls and coordinates
+  // typed on the asset, and writes only what changed.
+  async function _commitPlacementCoordinates(siteId, view, coords) {
+    if (!coords.length || !view || !view.id) return;
+    if (typeof permAtLeast === "function" && !permAtLeast("assets", "write")) return;
+    try {
+      var res = await api.map.commitTopologyCoordinates(siteId, view.id, coords);
+      var results = (res && res.results) || [];
+      var updated = results.filter(function (r) { return r.status === "updated"; }).length;
+      var refused = results.filter(function (r) { return r.status === "refused"; });
+      if (typeof showToast === "function") {
+        if (refused.length) {
+          showToast(updated + " device location" + (updated === 1 ? "" : "s") + " updated; " + refused.length + " refused — " + refused[0].reason, "warning");
+        } else if (updated) {
+          showToast(updated + " device location" + (updated === 1 ? "" : "s") + " updated from the map");
+        }
+      }
+    } catch (err) {
+      if (typeof showToast === "function") showToast("Device locations not written — " + (err && err.message ? err.message : String(err)), "error");
+    }
   }
 
   // == Saved views (business rules 147-149) ================================

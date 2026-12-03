@@ -30,6 +30,8 @@
  *   POST   /map/sites/:id/topology/views/:viewId/cad — read a DXF (no `layers`) or import it as a floor plan (rule 182)
  *   POST   /map/sites/:id/topology/location-codes — rewrite descriptions from
  *          polygon placements (rule 148; assets=write + the assets write scope, not deviceMap)
+ *   POST   /map/sites/:id/topology/views/:viewId/coordinates — placed devices' latitude /
+ *          longitude from a map-based Topology view (rule 203; same gate as location-codes)
  *
  * ArcGIS layers (rule 188) are READ, never written; the token stays here:
  *   GET /map/arcgis-layers — the configured layers and their styles (deviceMap=read)
@@ -79,6 +81,8 @@ import {
   getBackgroundImage,
   sanitizeLocationCodeChanges,
   applyLocationCodeChanges,
+  sanitizePlacementCoordinates,
+  applyPlacementCoordinates,
   regionViewsForSite,
   MAX_BACKGROUND_IMAGE_BYTES,
 } from "../../services/topologyViewService.js";
@@ -745,6 +749,27 @@ router.post("/sites/:id/topology/location-codes", requirePermission("assets", "w
     const changes = sanitizeLocationCodeChanges(input.changes);
     const scope = await resolveWriteScope(req, "assets");
     const results = await applyLocationCodeChanges(changes, {
+      actor: req.session?.username ?? null,
+      inScope: (rec) => inWriteScope(scope, rec),
+    });
+    res.json({ results });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Rule 203: the coordinate half of saving a map-based Topology view. Same
+// gate as the location codes above (latitude / longitude are asset fields);
+// each asset is checked against the caller's assets write scope in the service.
+const PlacementCoordinatesSchema = z.object({ coordinates: z.array(z.unknown()).max(2000) });
+
+router.post("/sites/:id/topology/views/:viewId/coordinates", requirePermission("assets", "write"), async (req, res, next) => {
+  try {
+    const viewId = z.string().uuid().parse(req.params.viewId);
+    const input = PlacementCoordinatesSchema.parse(req.body);
+    const coords = sanitizePlacementCoordinates(input.coordinates);
+    const scope = await resolveWriteScope(req, "assets");
+    const results = await applyPlacementCoordinates(req.params.id as string, viewId, coords, {
       actor: req.session?.username ?? null,
       inScope: (rec) => inWriteScope(scope, rec),
     });

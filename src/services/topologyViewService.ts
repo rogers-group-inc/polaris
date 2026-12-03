@@ -1385,6 +1385,109 @@ export async function applyLocationCodeChanges(
   return results;
 }
 
+// ─── Placement coordinates (rule 203) ─────────────────────────────────────────
+
+const MAX_PLACEMENT_COORDINATES = 2000;
+
+export interface PlacementCoordinate {
+  assetId: string;
+  latitude: number;
+  longitude: number;
+}
+
+export type PlacementCoordinateResult =
+  | { assetId: string; status: "updated" | "unchanged" }
+  | { assetId: string; status: "skipped" | "refused"; reason: string };
+
+/** Parse the coordinates body (pure): ≤ 2000 placed assets, each once, rounded to 7 places. */
+export function sanitizePlacementCoordinates(raw: unknown): PlacementCoordinate[] {
+  if (!Array.isArray(raw)) bad("coordinates must be an array");
+  const arr = raw as unknown[];
+  if (arr.length > MAX_PLACEMENT_COORDINATES) bad(`at most ${MAX_PLACEMENT_COORDINATES} placed devices per save`);
+  const seen = new Set<string>();
+  return arr.map((c, i) => {
+    if (!isObj(c)) bad(`coordinate ${i + 1} must be an object`);
+    const cr = c as Record<string, unknown>;
+    if (typeof cr.assetId !== "string" || !/^[0-9a-f-]{36}$/.test(cr.assetId)) bad(`coordinate ${i + 1} needs an assetId`);
+    if (seen.has(cr.assetId as string)) bad("an asset appears twice in coordinates");
+    seen.add(cr.assetId as string);
+    const lat = finite(cr.latitude, `coordinate ${i + 1} latitude`, 90);
+    const lng = finite(cr.longitude, `coordinate ${i + 1} longitude`, 180);
+    return { assetId: cr.assetId as string, latitude: Math.round(lat * 1e7) / 1e7, longitude: Math.round(lng * 1e7) / 1e7 };
+  });
+}
+
+/** True when two coordinates differ by more than the 7-place rounding. */
+function coordChanged(a: number | null, b: number): boolean {
+  return a === null || Math.abs(a - b) > 5e-8;
+}
+
+/**
+ * Rule 203: where an asset is placed on a map-based Topology view becomes its
+ * latitude / longitude, on Save. The view must be a Topology view of this
+ * site on the map (an image ground is not geographic: 400). Per asset:
+ * a firewall is SKIPPED (its coordinates are the site's — rule 191 and the
+ * map regions read them), as are coordinates typed on the asset form
+ * (`coordSource "manual"` wins); missing, decommissioned or out-of-scope
+ * assets are REFUSED. Changed rows are written in one transaction with
+ * `coordSource "topology"`, each with an `asset.updated` Event, batched.
+ */
+export async function applyPlacementCoordinates(
+  siteId: string,
+  viewId: string,
+  coords: PlacementCoordinate[],
+  ctx: { actor: string | null; inScope: (rec: { createdBy: string | null; tags: string[] }) => boolean },
+): Promise<PlacementCoordinateResult[]> {
+  const view = await prisma.topologyView.findFirst({ where: { id: viewId, siteId }, select: { mode: true, background: true } });
+  if (!view) throw new AppError(404, "Topology view not found");
+  if (view.mode !== "topology") bad("Only a Topology view places devices on the map");
+  const bg = view.background as { kind?: string } | null;
+  if (bg && bg.kind === "image") bad("This view's ground is an image, not the map: its placements have no coordinates");
+  if (!coords.length) return [];
+
+  const rows = await prisma.asset.findMany({
+    where: { id: { in: coords.map((c) => c.assetId) } },
+    select: { id: true, hostname: true, ipAddress: true, assetType: true, status: true, createdBy: true, tags: true, latitude: true, longitude: true, coordSource: true },
+  });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const results: PlacementCoordinateResult[] = [];
+  const writes: Array<{ id: string; name: string; from: { latitude: number | null; longitude: number | null; coordSource: string | null }; to: PlacementCoordinate }> = [];
+  for (const c of coords) {
+    const a = byId.get(c.assetId);
+    if (!a) { results.push({ assetId: c.assetId, status: "refused", reason: "Asset not found" }); continue; }
+    if (a.id === siteId || a.assetType === "firewall") { results.push({ assetId: a.id, status: "skipped", reason: "A firewall's coordinates are its site's" }); continue; }
+    if (a.coordSource === "manual") { results.push({ assetId: a.id, status: "skipped", reason: "Coordinates were typed on the asset" }); continue; }
+    if (a.status === "decommissioned") { results.push({ assetId: a.id, status: "refused", reason: "Asset is decommissioned" }); continue; }
+    if (!ctx.inScope({ createdBy: a.createdBy, tags: a.tags })) { results.push({ assetId: a.id, status: "refused", reason: "Outside your assets write scope" }); continue; }
+    if (!coordChanged(a.latitude, c.latitude) && !coordChanged(a.longitude, c.longitude) && a.coordSource === "topology") {
+      results.push({ assetId: a.id, status: "unchanged" });
+      continue;
+    }
+    writes.push({ id: a.id, name: a.hostname || a.ipAddress || "unknown", from: { latitude: a.latitude, longitude: a.longitude, coordSource: a.coordSource }, to: c });
+    results.push({ assetId: a.id, status: "updated" });
+  }
+  if (writes.length) {
+    await prisma.$transaction(writes.map((w) => prisma.asset.update({
+      where: { id: w.id },
+      data: { latitude: w.to.latitude, longitude: w.to.longitude, coordSource: "topology" },
+    })));
+    await logEventsBatch(writes.map((w) => ({
+      action: "asset.updated",
+      resourceType: "asset",
+      resourceId: w.id,
+      resourceName: w.name,
+      actor: ctx.actor ?? undefined,
+      message: `Asset "${w.name}" updated (coordinates from its place on a Device Map topology view)`,
+      details: {
+        changes: buildChanges(w.from, { latitude: w.to.latitude, longitude: w.to.longitude, coordSource: "topology" }),
+        via: "topology-view",
+        viewId,
+      },
+    })));
+  }
+  return results;
+}
+
 // ─── Background images ────────────────────────────────────────────────────────
 
 export interface BackgroundImageDto {
