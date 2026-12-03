@@ -207,10 +207,28 @@ export function parseFpingOutput(out: string): Map<string, BurstPingResult> {
   return map;
 }
 
+/** What an fping run produced, plus enough about HOW it ended to say why a
+ *  run that produced nothing did so (see the warning in burstPing). */
+interface FpingRun {
+  results: Map<string, BurstPingResult>;
+  /** Killed at the wall-clock ceiling rather than exiting by itself. */
+  timedOut: boolean;
+  /** Never started (spawn refused). */
+  spawnFailed: boolean;
+  exitCode: number | null;
+  /** The last of what it printed that was not a summary line. */
+  outputTail: string;
+}
+
+function fpingOutputTail(out: string): string {
+  const other = out.split(/\r?\n/).filter((l) => l.trim() !== "" && !/xmt\/rcv\/%loss/.test(l));
+  return other.slice(-3).join(" | ").slice(0, 300);
+}
+
 async function runFpingChunk(
   targets: string[],
   opts: Required<Pick<BurstPingOptions, "count" | "periodMs" | "timeoutMs">>,
-): Promise<Map<string, BurstPingResult>> {
+): Promise<FpingRun> {
   const args = [
     "-q",                             // summary only, no per-packet lines
     "-c", String(opts.count),
@@ -224,7 +242,8 @@ async function runFpingChunk(
   // fping writes its per-count summary to stderr; read both streams so a build
   // that sends it to stdout parses identically.
   const hardLimitMs = opts.count * opts.periodMs + opts.timeoutMs + 15_000;
-  return await new Promise<Map<string, BurstPingResult>>((resolve) => {
+  return await new Promise<FpingRun>((resolve) => {
+    const failed = (): FpingRun => ({ results: new Map(), timedOut: false, spawnFailed: true, exitCode: null, outputTail: "" });
     // Synchronous spawn failure (EPERM on a cap_net_raw binary) is not loss,
     // the same as the "error" event below: hand back an empty map so the caller
     // falls back instead of recording a fleet-wide outage. See detectFping.
@@ -232,92 +251,189 @@ async function runFpingChunk(
     try {
       child = spawn("fping", args, { stdio: ["ignore", "pipe", "pipe"] });
     } catch {
-      resolve(new Map());
+      resolve(failed());
       return;
     }
     let out = "";
     let done = false;
-    const finish = (m: Map<string, BurstPingResult>): void => {
+    const finish = (r: FpingRun): void => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve(m);
+      resolve(r);
     };
+    const parsed = (timedOut: boolean, exitCode: number | null): FpingRun => ({
+      results: parseFpingOutput(out), timedOut, spawnFailed: false, exitCode, outputTail: fpingOutputTail(out),
+    });
     const timer = setTimeout(() => {
       try { child.kill("SIGKILL"); } catch { /* already exited */ }
       // Partial output still parses — the hosts fping reached are real readings.
-      finish(parseFpingOutput(out));
+      finish(parsed(true, null));
     }, hardLimitMs);
     child.stdout.on("data", (d) => { out += String(d); });
     child.stderr.on("data", (d) => { out += String(d); });
     // Spawn failure is NOT loss: hand back an empty map so the caller falls back
     // rather than recording a fleet-wide outage.
-    child.on("error", () => finish(new Map()));
+    child.on("error", () => finish(failed()));
     // Exit code ignored on purpose — fping exits non-zero whenever ANY target
     // was unreachable, which is the normal case for a real fleet.
-    child.on("close", () => finish(parseFpingOutput(out)));
+    child.on("close", (code) => finish(parsed(false, code)));
   });
 }
 
-/** How long the fallback waits for a NAME to resolve before treating the
- *  target as not attempted this cycle. */
-const NAME_RESOLVE_DEADLINE_MS = 5_000;
+// ── Name resolution ─────────────────────────────────────────────────────────
+// Both backends are handed ADDRESSES, never names. A target is a name when the
+// asset has no address to dial (a directory host carrying only its DNS name, a
+// stopped workload guest), and neither tool can be trusted with one:
+//
+//   - fping resolves EVERY name, one after another, before it sends a packet,
+//     and prints its summaries only at the end. Ten names that fail slowly
+//     (~7 s each on the install that found this, 2026-12-03) held a 500-host
+//     chunk for 75 s; the wall-clock ceiling killed it at ~18 s with nothing
+//     printed, so the whole chunk read as "fping unusable" and fell back —
+//     500 `ping` spawns per sweep, per monitor process. A spawn is synchronous
+//     on the event loop, and from a 2 GB process it is slow: 40% of the main
+//     thread went to it, pool checkouts timed out behind it (pg-boss "timeout
+//     exceeded when trying to connect", Prisma P2028 against an idle database),
+//     and the fleet's samples stopped being written.
+//   - `ping` handed a name it cannot resolve gives up without a summary line,
+//     which the parse reads as a total loss.
+//
+// So names are resolved HERE, under rules that keep a bad name from costing
+// anything but itself: a sweep waits a bounded time for names it has no answer
+// for, an answer (either way) is remembered, a lookup still in flight is never
+// started twice, and only a couple run at once — `dns.lookup` runs on libuv's
+// four-thread pool, which file I/O and every new database connection share.
+// A name with no address is ABSENT from the sweep — never attempted, never loss.
 
-/**
- * The address the fallback should ping for `target`, or null when a name does
- * not resolve (or not within the deadline). Exported for tests.
- *
- * fping resolves every name before it sends anything and leaves an
- * unresolvable one out of its summary, so the batched path reads it as "never
- * attempted". `ping` handed the name itself did not agree: it gives up without
- * a summary line, and when the resolver is slow (an unqualified name walking a
- * search domain took ~6 s on the dev stack) burstPingHost's ceiling kills it
- * first. Either way the parse read silence as a TOTAL LOSS, so on an install
- * without a usable fping (a podman container without CAP_NET_RAW, a host with
- * no fping) every unresolvable name in the sweep — a directory host carrying
- * only a DNS name, a workload guest with no address — charted 100% packet loss.
- * Resolving here first keeps the two backends to one contract, and `ping` then
- * only ever gets an address, so its ceiling measures the echoes alone.
- */
-export async function resolvePingTarget(
-  target: string,
-  deadlineMs: number = NAME_RESOLVE_DEADLINE_MS,
-  resolve: (name: string) => Promise<{ address: string }> = (name) => lookup(name),
-): Promise<string | null> {
-  if (isValidIpAddress(target)) return target;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+/** How long one sweep waits for names it has no cached answer for. */
+const NAME_RESOLVE_WAIT_MS = 2_000;
+/** Lookups in flight at once — half of libuv's default pool, on purpose. */
+const NAME_RESOLVE_CONCURRENCY = 2;
+/** How long an answer is trusted. A failure is kept longer: a name that does
+ *  not resolve rarely starts to, and it is the slow case. */
+const NAME_OK_TTL_MS = 5 * 60_000;
+const NAME_FAIL_TTL_MS = 10 * 60_000;
+/** Above this many remembered names, expired entries are dropped. */
+const NAME_CACHE_PRUNE_AT = 5_000;
+
+type NameLookup = (name: string) => Promise<{ address: string }>;
+let nameLookup: NameLookup = (name) => lookup(name);
+const nameCache = new Map<string, { address: string | null; expiresAt: number }>();
+const nameInFlight = new Map<string, Promise<void>>();
+let nameActive = 0;
+const nameWaiters: Array<() => void> = [];
+
+async function withNameSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (nameActive >= NAME_RESOLVE_CONCURRENCY) {
+    await new Promise<void>((r) => { nameWaiters.push(r); });
+  } else {
+    nameActive++;
+  }
   try {
-    const hit = await Promise.race([
-      resolve(target),
-      new Promise<null>((r) => { timer = setTimeout(() => r(null), deadlineMs); }),
-    ]);
-    return hit?.address ?? null;
-  } catch {
-    return null;
+    return await fn();
   } finally {
-    if (timer) clearTimeout(timer);
+    // Hand the slot straight to the next waiter rather than freeing it, so a
+    // caller arriving in between cannot jump the queue.
+    const next = nameWaiters.shift();
+    if (next) next(); else nameActive--;
   }
 }
 
-/** Bounded-concurrency fan-out of per-host bursts — the no-fping fallback. */
-async function runPingFallback(
+/** Start (or join) the lookup for `name`. Settles when the answer is cached;
+ *  never rejects. */
+function startNameLookup(name: string): Promise<void> {
+  const running = nameInFlight.get(name);
+  if (running) return running;
+  const p = withNameSlot(async () => {
+    let address: string | null = null;
+    try {
+      address = (await nameLookup(name))?.address || null;
+    } catch {
+      address = null;
+    }
+    const now = Date.now();
+    if (nameCache.size >= NAME_CACHE_PRUNE_AT) {
+      for (const [k, v] of nameCache) if (v.expiresAt <= now) nameCache.delete(k);
+    }
+    nameCache.set(name, { address, expiresAt: now + (address ? NAME_OK_TTL_MS : NAME_FAIL_TTL_MS) });
+    nameInFlight.delete(name);
+  });
+  nameInFlight.set(name, p);
+  return p;
+}
+
+/**
+ * The address to ping for each target: target -> address, for the targets that
+ * have one. An address maps to itself without a lookup. A name is answered from
+ * memory when it can be; otherwise the call waits up to `waitMs` for the
+ * lookup and leaves the name OUT when it has not answered in time (the lookup
+ * carries on, so a later sweep finds the answer waiting). A name whose
+ * remembered address has gone stale is pinged at that address while it is
+ * looked up again. Exported for tests.
+ */
+export async function resolvePingTargets(
   targets: string[],
+  waitMs: number = NAME_RESOLVE_WAIT_MS,
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const awaited: string[] = [];
+  const pending: Array<Promise<void>> = [];
+  const now = Date.now();
+  for (const t of targets) {
+    if (isValidIpAddress(t)) { out.set(t, t); continue; }
+    const hit = nameCache.get(t);
+    if (hit && hit.expiresAt > now) {
+      if (hit.address) out.set(t, hit.address);
+      continue;
+    }
+    if (hit?.address) {
+      out.set(t, hit.address);
+      void startNameLookup(t);
+      continue;
+    }
+    awaited.push(t);
+    pending.push(startNameLookup(t));
+  }
+  if (pending.length > 0) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all(pending),
+      new Promise<void>((r) => { timer = setTimeout(r, waitMs); }),
+    ]);
+    if (timer) clearTimeout(timer);
+    for (const t of awaited) {
+      const hit = nameCache.get(t);
+      if (hit?.address) out.set(t, hit.address);
+    }
+  }
+  return out;
+}
+
+/** Test-only: swap the resolver and forget every remembered name. */
+export function __setNameLookupForTests(fn: NameLookup | null): void {
+  nameLookup = fn ?? ((name) => lookup(name));
+  nameCache.clear();
+  nameInFlight.clear();
+}
+
+/** Bounded-concurrency fan-out of per-host bursts — the no-fping fallback.
+ *  Takes ADDRESSES (see Name resolution above). */
+async function runPingFallback(
+  addresses: string[],
   opts: Required<Pick<BurstPingOptions, "count" | "periodMs" | "timeoutMs">>,
 ): Promise<Map<string, BurstPingResult>> {
   const map = new Map<string, BurstPingResult>();
   // burstPingHost never rejects (a spawn failure resolves sent: 0).
-  await mapWithConcurrency(targets, FALLBACK_CONCURRENCY, async (t) => {
-    // An unresolvable name is absent — never attempted, never loss (see above).
-    const address = await resolvePingTarget(t);
-    if (!address) return;
+  await mapWithConcurrency(addresses, FALLBACK_CONCURRENCY, async (address) => {
     const r = await burstPingHost(address, {
       count: opts.count,
       intervalMs: opts.periodMs,
       timeoutMs: opts.timeoutMs,
     });
     // sent === 0 means we never reached the network (no ping binary) — absent
-    // from the map, exactly as an unresolvable fping target is.
-    if (r.sent > 0) map.set(t, r);
+    // from the map, exactly as an unresolvable target is.
+    if (r.sent > 0) map.set(address, r);
   });
   return map;
 }
@@ -347,11 +463,30 @@ export async function burstPing(
   };
   const backend = opts.backend ?? ((await detectFping()) ? "fping" : "ping");
 
-  if (backend === "ping") return await runPingFallback(uniq, resolved);
+  // Names become addresses before either backend sees them, and two targets
+  // that share an address are pinged once (see Name resolution above).
+  const addressOf = await resolvePingTargets(uniq);
+  const targetsByAddress = new Map<string, string[]>();
+  for (const [target, address] of addressOf) {
+    const list = targetsByAddress.get(address);
+    if (list) list.push(target); else targetsByAddress.set(address, [target]);
+  }
+  const addresses = Array.from(targetsByAddress.keys());
+  if (addresses.length === 0) return new Map();
+  const byTarget = (byAddress: Map<string, BurstPingResult>): Map<string, BurstPingResult> => {
+    const m = new Map<string, BurstPingResult>();
+    for (const [address, r] of byAddress) {
+      for (const target of targetsByAddress.get(address) ?? []) m.set(target, r);
+    }
+    return m;
+  };
+
+  if (backend === "ping") return byTarget(await runPingFallback(addresses, resolved));
 
   const out = new Map<string, BurstPingResult>();
-  for (const c of chunkArray(uniq, BURST_CHUNK)) {
-    const got = await runFpingChunk(c, resolved);
+  for (const c of chunkArray(addresses, BURST_CHUNK)) {
+    const run = await runFpingChunk(c, resolved);
+    const got = run.results;
     // A chunk that produced NOTHING while it had targets means fping ran but we
     // could not use it — an unsupported flag on an old build, a permissions
     // refusal, a wording change this parser does not know. Fall back for that
@@ -359,8 +494,11 @@ export async function burstPing(
     // quietly losing its loss measurement is exactly the failure this module
     // exists to make visible.
     if (got.size === 0) {
+      // WHY it produced nothing rides the line: before 2026-12-03 this warning
+      // fired ~450 times an hour on one install for two days and said nothing
+      // about the cause (fping killed at the ceiling while resolving names).
       logger.warn(
-        { targets: c.length },
+        { targets: c.length, timedOut: run.timedOut, spawnFailed: run.spawnFailed, exitCode: run.exitCode, fpingSaid: run.outputTail },
         "fping produced no parseable summaries — falling back to per-host ping for this chunk",
       );
       for (const [k, v] of await runPingFallback(c, resolved)) out.set(k, v);
@@ -368,7 +506,7 @@ export async function burstPing(
     }
     for (const [k, v] of got) out.set(k, v);
   }
-  return out;
+  return byTarget(out);
 }
 
 // ─── Per-target timeouts ─────────────────────────────────────────────────────
