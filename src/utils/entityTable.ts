@@ -1,0 +1,338 @@
+/**
+ * src/utils/entityTable.ts
+ *
+ * Pure rules for a "table with history" custom widget (business rule 202): a
+ * manufacturer profile widget that names an SNMP table's columns so every row
+ * of it is kept over time — a load balancer's virtual servers, a PDU's outlets,
+ * a router's BGP peers. No vendor knowledge lives here: the profile declares
+ * which column is the name, which the state, which values to keep and how to
+ * read each one.
+ *
+ * The definition rides on `ManufacturerCustomWidget.displayOptions.entityTable`
+ * (so the profile FILE format carries it unchanged); the widget's own `symbol`
+ * is the NAME column. Everything here is dependency-free apart from the IP
+ * canonicaliser, and never throws on a stored value: validation strictness
+ * belongs on the authoring path (`entityTableConfigProblem`), while the
+ * collector reads through `normalizeEntityTableConfig` so a hand-edited row
+ * degrades to a usable definition instead of failing once per scrape.
+ */
+
+import { canonicalIp } from "./cidr.js";
+
+export const ENTITY_TABLE_WIDGET_TYPE = "entityTable";
+/** Value columns per widget — one fixed storage slot each (v1..v8). */
+export const MAX_ENTITY_COLUMNS = 8;
+export const DEFAULT_ENTITY_MAX_ROWS = 200;
+/** Hard ceiling on rows kept per device, whatever the definition asks for. */
+export const HARD_ENTITY_MAX_ROWS = 500;
+/** A counter delta across a gap longer than this is not turned into a rate. */
+export const MAX_RATE_GAP_SECONDS = 3600;
+
+export type EntityState = "ok" | "idle" | "problem";
+export type EntityLevelName = "none" | "warning" | "critical";
+
+interface EntityLevel {
+  op: "above" | "below";
+  value: number;
+}
+
+export interface EntityColumn {
+  /** Storage slot, 1..MAX_ENTITY_COLUMNS. Stable for the life of the column. */
+  slot: number;
+  label: string;
+  symbol: string;
+  /** "raw" stores the value as read; "rate" the change per second between polls. */
+  reading: "raw" | "rate";
+  unit: string;
+  /** Columns sharing a chart name are drawn together on a row's page. */
+  chart: string | null;
+  /** Applied to the stored value (8 turns a byte counter into bits). */
+  scale: number;
+  warning: EntityLevel | null;
+  critical: EntityLevel | null;
+  inList: boolean;
+}
+
+export interface EntityTableConfig {
+  stateSymbol: string | null;
+  /** Raw readings that mean the row is healthy. */
+  healthyValues: string[];
+  /** Raw readings that are neither healthy nor a problem (administratively off). */
+  idleValues: string[];
+  stateLabels: { ok: string; idle: string; problem: string };
+  addressSymbol: string | null;
+  portSymbol: string | null;
+  columns: EntityColumn[];
+  /** Chart name the list's sparkline draws; null = the first charted column. */
+  sparkChart: string | null;
+  maxRows: number;
+}
+
+const DEFAULT_LABELS = { ok: "Up", idle: "Out of service", problem: "Not up" };
+
+function str(v: unknown, max = 200): string {
+  return typeof v === "string" ? v.trim().slice(0, max) : "";
+}
+
+function strList(v: unknown): string[] {
+  const src = Array.isArray(v) ? v : typeof v === "string" || typeof v === "number" ? String(v).split(",") : [];
+  const out: string[] = [];
+  for (const item of src) {
+    const s = String(item ?? "").trim();
+    if (s && !out.includes(s) && out.length < 32) out.push(s);
+  }
+  return out;
+}
+
+function level(v: unknown): EntityLevel | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const value = typeof o.value === "number" ? o.value : Number(o.value);
+  if (!Number.isFinite(value) || o.value === null || o.value === "") return null;
+  return { op: o.op === "below" ? "below" : "above", value };
+}
+
+/** A usable definition from whatever is stored. Never throws. */
+export function normalizeEntityTableConfig(raw: unknown): EntityTableConfig {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const labels = o.stateLabels && typeof o.stateLabels === "object" ? (o.stateLabels as Record<string, unknown>) : {};
+  const columns: EntityColumn[] = [];
+  const usedSlots = new Set<number>();
+  for (const c of Array.isArray(o.columns) ? o.columns : []) {
+    if (!c || typeof c !== "object" || columns.length >= MAX_ENTITY_COLUMNS) continue;
+    const col = c as Record<string, unknown>;
+    const symbol = str(col.symbol);
+    if (!symbol) continue;
+    let slot = Number(col.slot);
+    if (!Number.isInteger(slot) || slot < 1 || slot > MAX_ENTITY_COLUMNS || usedSlots.has(slot)) {
+      slot = 0;
+      for (let s = 1; s <= MAX_ENTITY_COLUMNS; s++) if (!usedSlots.has(s)) { slot = s; break; }
+      if (!slot) continue;
+    }
+    usedSlots.add(slot);
+    const scale = Number(col.scale);
+    columns.push({
+      slot,
+      label: str(col.label, 60) || symbol,
+      symbol,
+      reading: col.reading === "rate" ? "rate" : "raw",
+      unit: str(col.unit, 20),
+      chart: str(col.chart, 60) || null,
+      scale: Number.isFinite(scale) && scale !== 0 ? scale : 1,
+      warning: level(col.warning),
+      critical: level(col.critical),
+      inList: col.inList !== false,
+    });
+  }
+  const maxRows = Number(o.maxRows);
+  return {
+    stateSymbol: str(o.stateSymbol) || null,
+    healthyValues: strList(o.healthyValues),
+    idleValues: strList(o.idleValues),
+    stateLabels: {
+      ok: str(labels.ok, 40) || DEFAULT_LABELS.ok,
+      idle: str(labels.idle, 40) || DEFAULT_LABELS.idle,
+      problem: str(labels.problem, 40) || DEFAULT_LABELS.problem,
+    },
+    addressSymbol: str(o.addressSymbol) || null,
+    portSymbol: str(o.portSymbol) || null,
+    columns,
+    sparkChart: str(o.sparkChart, 60) || null,
+    maxRows: Number.isInteger(maxRows) && maxRows >= 1 ? Math.min(maxRows, HARD_ENTITY_MAX_ROWS) : DEFAULT_ENTITY_MAX_ROWS,
+  };
+}
+
+/** Why a posted definition cannot be saved, or null when it can. */
+export function entityTableConfigProblem(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object") return "A table with history needs its column definition";
+  const o = raw as Record<string, unknown>;
+  const cols = Array.isArray(o.columns) ? o.columns : [];
+  if (cols.length > MAX_ENTITY_COLUMNS) return `A table with history keeps at most ${MAX_ENTITY_COLUMNS} value columns`;
+  const slots = new Set<number>();
+  const labels = new Set<string>();
+  for (const c of cols) {
+    const col = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
+    const label = str(col.label, 60);
+    if (!str(col.symbol)) return "Every value column needs a symbol";
+    if (!label) return "Every value column needs a label";
+    if (labels.has(label.toLowerCase())) return `Two value columns are both labelled "${label}"`;
+    labels.add(label.toLowerCase());
+    if (col.slot !== undefined) {
+      const slot = Number(col.slot);
+      if (!Number.isInteger(slot) || slot < 1 || slot > MAX_ENTITY_COLUMNS) return `Column "${label}" has an invalid slot`;
+      if (slots.has(slot)) return `Two value columns share slot ${slot}`;
+      slots.add(slot);
+    }
+    if (col.reading !== undefined && col.reading !== "raw" && col.reading !== "rate") return `Column "${label}" has an invalid reading`;
+    const w = level(col.warning);
+    const k = level(col.critical);
+    if (w && k) {
+      if (w.op !== k.op) return `Column "${label}": warning and critical must both be "above" or both "below"`;
+      if (w.op === "above" ? k.value <= w.value : k.value >= w.value) return `Column "${label}": the critical level must lie beyond the warning level`;
+    }
+  }
+  if (o.stateSymbol !== undefined && o.stateSymbol !== null && str(o.stateSymbol) && strList(o.healthyValues).length === 0) {
+    return "A state column needs at least one healthy value";
+  }
+  if (o.maxRows !== undefined) {
+    const n = Number(o.maxRows);
+    if (!Number.isInteger(n) || n < 1 || n > HARD_ENTITY_MAX_ROWS) return `Rows kept per device must be between 1 and ${HARD_ENTITY_MAX_ROWS}`;
+  }
+  return null;
+}
+
+function sameReading(a: string, b: string): boolean {
+  const na = Number(a);
+  const nb = Number(b);
+  if (a !== "" && b !== "" && Number.isFinite(na) && Number.isFinite(nb)) return na === nb;
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/**
+ * What a state reading means. `null` = unreadable, or the widget has no state
+ * column: it is NOT collapsed into "ok" (a positive claim of health) nor into
+ * "problem" (an alert about something that may not exist).
+ */
+export function classifyEntityState(raw: string | null | undefined, cfg: EntityTableConfig): EntityState | null {
+  if (!cfg.stateSymbol) return null;
+  const v = (raw ?? "").trim();
+  if (!v) return null;
+  if (cfg.healthyValues.some((h) => sameReading(v, h))) return "ok";
+  if (cfg.idleValues.some((h) => sameReading(v, h))) return "idle";
+  return "problem";
+}
+
+/** Stored code for a state: 1 ok, 2 idle, 0 problem, null unknown. */
+export function entityStateCode(state: EntityState | null): number | null {
+  return state === "ok" ? 1 : state === "idle" ? 2 : state === "problem" ? 0 : null;
+}
+
+export function entityStateFromCode(code: number | null | undefined): EntityState | null {
+  return code === 1 ? "ok" : code === 2 ? "idle" : code === 0 ? "problem" : null;
+}
+
+function past(value: number, lv: EntityLevel | null): boolean {
+  if (!lv) return false;
+  return lv.op === "above" ? value >= lv.value : value <= lv.value;
+}
+
+export function columnLevel(value: number | null | undefined, col: EntityColumn): EntityLevelName {
+  if (value == null || !Number.isFinite(value)) return "none";
+  if (past(value, col.critical)) return "critical";
+  if (past(value, col.warning)) return "warning";
+  return "none";
+}
+
+/** The worst level any of a row's values is at. An idle row is never marked. */
+export function rowLevel(values: Record<string, number | null>, cfg: EntityTableConfig, state: EntityState | null): EntityLevelName {
+  if (state === "idle") return "none";
+  let worst: EntityLevelName = "none";
+  for (const col of cfg.columns) {
+    const lv = columnLevel(values[String(col.slot)], col);
+    if (lv === "critical") return "critical";
+    if (lv === "warning") worst = "warning";
+  }
+  return worst;
+}
+
+export interface EntityWalks {
+  /** OID index suffix → the row's name (the widget's own symbol). */
+  names: Map<string, string>;
+  state: Map<string, string> | null;
+  address: Map<string, string> | null;
+  port: Map<string, string> | null;
+  /** slot → (OID index suffix → raw number). */
+  columns: Map<number, Map<string, number>>;
+}
+
+export interface EntityRowReading {
+  /** Stable identity: the row's name, so a reordered table keeps its history. */
+  rowKey: string;
+  label: string;
+  address: string | null;
+  port: number | null;
+  stateRaw: string | null;
+  state: EntityState | null;
+  /** slot → raw reading, before rate / scale. */
+  raw: Record<string, number | null>;
+}
+
+/**
+ * Join the column walks on their shared OID index into rows. A row is every
+ * index the NAME walk returned (or, failing that, any walk), keyed by name;
+ * two rows with one name are told apart by their index. Capped at the
+ * definition's `maxRows` — `total` reports how many the device returned.
+ */
+export function joinEntityRows(walks: EntityWalks, cfg: EntityTableConfig): { rows: EntityRowReading[]; total: number } {
+  const order: string[] = [];
+  const seenIdx = new Set<string>();
+  const add = (m: Map<string, unknown> | null | undefined) => {
+    if (!m) return;
+    for (const k of m.keys()) if (!seenIdx.has(k)) { seenIdx.add(k); order.push(k); }
+  };
+  add(walks.names);
+  if (order.length === 0) {
+    add(walks.state);
+    for (const m of walks.columns.values()) add(m);
+  }
+  const rows: EntityRowReading[] = [];
+  const usedKeys = new Set<string>();
+  for (const idx of order) {
+    if (rows.length >= cfg.maxRows) break;
+    const name = (walks.names.get(idx) ?? "").trim();
+    const bare = idx.replace(/^\./, "") || "0";
+    let rowKey = (name || bare).slice(0, 200);
+    if (usedKeys.has(rowKey)) rowKey = `${rowKey} (${bare})`.slice(0, 240);
+    usedKeys.add(rowKey);
+    const stateRaw = walks.state?.get(idx)?.trim() || null;
+    const portNum = Number(walks.port?.get(idx));
+    const raw: Record<string, number | null> = {};
+    for (const col of cfg.columns) {
+      const v = walks.columns.get(col.slot)?.get(idx);
+      raw[String(col.slot)] = typeof v === "number" && Number.isFinite(v) ? v : null;
+    }
+    rows.push({
+      rowKey,
+      label: name || bare,
+      address: canonicalIp(walks.address?.get(idx) ?? null),
+      port: Number.isInteger(portNum) && portNum > 0 && portNum <= 65535 ? portNum : null,
+      stateRaw,
+      state: classifyEntityState(stateRaw, cfg),
+      raw,
+    });
+  }
+  return { rows, total: order.length };
+}
+
+/**
+ * The values to STORE for one row: an as-read column scaled, a rate column as
+ * the change per second since the previous poll. A rate with no previous
+ * reading, a counter that went backwards (a reset), or a gap too long to be one
+ * interval yields null — never a guess.
+ */
+export function deriveEntityValues(
+  cfg: EntityTableConfig,
+  raw: Record<string, number | null>,
+  prev: { raw: Record<string, number | null>; at: Date } | null,
+  now: Date,
+): Record<string, number | null> {
+  const out: Record<string, number | null> = {};
+  const dt = prev ? (now.getTime() - prev.at.getTime()) / 1000 : 0;
+  for (const col of cfg.columns) {
+    const key = String(col.slot);
+    const cur = raw[key];
+    if (cur == null || !Number.isFinite(cur)) { out[key] = null; continue; }
+    if (col.reading === "raw") { out[key] = cur * col.scale; continue; }
+    const before = prev?.raw?.[key];
+    if (before == null || !Number.isFinite(before) || dt <= 0 || dt > MAX_RATE_GAP_SECONDS || cur < before) { out[key] = null; continue; }
+    out[key] = ((cur - before) / dt) * col.scale;
+  }
+  return out;
+}
+
+/** Every MIB symbol a definition reads, for resolving them in one pass. */
+export function entityTableSymbols(cfg: EntityTableConfig): string[] {
+  const out = cfg.columns.map((c) => c.symbol);
+  for (const s of [cfg.stateSymbol, cfg.addressSymbol, cfg.portSymbol]) if (s) out.push(s);
+  return out;
+}

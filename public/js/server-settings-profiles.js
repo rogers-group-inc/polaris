@@ -298,9 +298,9 @@ function renderProfileDetail(detail) {
 
 var WIDGET_TYPE_LABELS = {
   gauge: "Gauge", line: "Line chart", value: "Value", table: "Table",
-  state: "State (0/1)", http: "HTTP check",
+  state: "State (0/1)", http: "HTTP check", entityTable: "Table with history",
 };
-var WIDGET_TYPE_ORDER  = ["gauge", "line", "value", "table", "state", "http"];
+var WIDGET_TYPE_ORDER  = ["gauge", "line", "value", "table", "entityTable", "state", "http"];
 
 // ─── State probes (widgetType "state") ──────────────────────────────────
 // A status-shaped OID rather than a gauge: an alarm bit, a PSU present flag, a
@@ -476,6 +476,9 @@ function renderAddWidgetCard(profileId, manufacturer) {
 // per-field selectors.
 function _renderWidgetFormCard(o) {
   var snmpHidden = o.widgetTypeSelected === "http";
+  // A table with history (rule 202): its Symbol is the column that names the
+  // rows, always a table column, read as is.
+  var isEt = o.widgetTypeSelected === "entityTable";
   var html = '<div class="' + o.formClass + '" data-profile-id="' + escapeHtml(o.profileId) + '"' + o.dataAttrs + ' style="border:1px solid var(--color-primary,#4fc3f7);border-radius:6px;padding:10px 12px;margin-bottom:6px;background:var(--color-bg-secondary,rgba(127,127,127,0.04))">' +
     '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
       '<span style="font-weight:600;font-size:0.85rem">' + escapeHtml(o.title) + '</span>' +
@@ -496,11 +499,11 @@ function _renderWidgetFormCard(o) {
       _widgetFormField("MIB *",
         renderMibSelect(o.mibSelected, "mfg-widget-mib", o.manufacturer, true), snmpHidden) +
       _widgetFormField("Symbol type",
-        renderWidgetTypeSelect(o.typeSelected, "mfg-widget-type"), snmpHidden) +
-      _widgetFormField("Symbol *",
-        renderSymbolPicker(o.symbolValue, o.mibSelected, "mfg-widget-symbol", o.typeSelected), snmpHidden) +
+        renderWidgetTypeSelect(o.typeSelected, "mfg-widget-type"), snmpHidden || isEt) +
+      _widgetFormField(isEt ? "Name column *" : "Symbol *",
+        renderSymbolPicker(o.symbolValue, o.mibSelected, "mfg-widget-symbol", isEt ? "table" : o.typeSelected), snmpHidden) +
       _widgetFormField("Transform",
-        renderTransformSelect(o.transformValue, "mfg-widget-transform"), snmpHidden) +
+        renderTransformSelect(o.transformValue, "mfg-widget-transform"), snmpHidden || isEt) +
       _widgetFormField("Model regex (optional)",
         '<input type="text" class="mfg-widget-model" value="' + escapeHtml(o.modelValue) + '" placeholder="e.g. FortiAP-231F" style="width:100%;font-size:0.82rem">') +
       _widgetFormField("Order",
@@ -513,6 +516,9 @@ function _renderWidgetFormCard(o) {
       (o.widgetTypeSelected === "http"
         ? '<div style="font-size:0.78rem;font-weight:600;margin-bottom:6px">HTTP check</div>' +
           _widgetHttpCheckForm(o.httpCheck, o.credentialId)
+        : isEt
+        ? '<div style="font-size:0.78rem;font-weight:600;margin-bottom:6px">Table with history</div>' +
+          _widgetEntityTableForm((o.displayOptions || {}).entityTable)
         : o.widgetTypeSelected === "state"
         ? '<div style="font-size:0.78rem;font-weight:600;margin-bottom:6px">State mapping</div>' +
           _widgetStateOptionsForm(o.stateMap, o.labelSymbol, o.typeSelected)
@@ -739,10 +745,190 @@ function _widgetDisplayOptionsForm(widgetType, opts) {
   return '<div style="font-size:0.78rem;color:var(--color-text-tertiary)">Table widgets render every column from the latest sample. No display options to configure.</div>';
 }
 
+// ─── "Table with history" (widgetType "entityTable", business rule 202) ─────
+// The definition of a table whose every named row is kept over time: which
+// column names the rows (the widget's own Symbol), which gives their state,
+// their address, and up to eight value columns. Stored whole under
+// displayOptions.entityTable; src/utils/entityTable.ts is the reader, and
+// MFG_ET_MAX_COLUMNS mirrors its MAX_ENTITY_COLUMNS.
+//
+// Every column field carries a class of its own (mfg-et-c<i>-…): the editor's
+// re-render keeps typed values by a field's first mfg-* class, so two fields
+// sharing one would overwrite each other. The rows are a grid of divs, never a
+// <table> — a <tr> is what the same code takes for a metric row.
+var MFG_ET_MAX_COLUMNS = 8;
+var MFG_ET_GRID = "display:grid;grid-template-columns:1.1fr 1.5fr 1.5fr 0.7fr 1.2fr 0.7fr 0.8fr 0.8fr 3rem;gap:4px 6px;align-items:center";
+
+/** One value-column row of the form; `c` is the stored column, or null for an unused row. */
+function _mfgEtColumnRowHTML(i, c, shown) {
+  c = c || {};
+  var p = "mfg-et-c" + i + "-";
+  var scale = Number(c.scale);
+  if (!Number.isFinite(scale) || scale === 0) scale = 1;
+  var reading = c.reading === "rate" ? "rate" : "raw";
+  var sel = scale === 1 ? reading : (reading === "rate" && scale === 8 ? "rate8" : "custom:" + reading);
+  var below = (c.warning && c.warning.op === "below") || (!c.warning && c.critical && c.critical.op === "below");
+  function val(v) { return escapeHtml(v === null || v === undefined ? "" : String(v)); }
+  function lvl(l) { return l && l.value !== null && l.value !== undefined ? String(l.value) : ""; }
+  var st = "width:100%;font-size:0.8rem;min-width:0";
+  return '<div class="mfg-et-col-row" data-et-row="' + i + '" style="' + MFG_ET_GRID + (shown ? "" : ";display:none") + '">' +
+    '<input type="text" class="' + p + 'label" value="' + val(c.label) + '" placeholder="Label" aria-label="Column ' + (i + 1) + ' label" style="' + st + '">' +
+    '<input type="text" class="' + p + 'symbol" value="' + val(c.symbol) + '" placeholder="MIB column" aria-label="Column ' + (i + 1) + ' symbol" style="' + st + ';font-family:var(--font-mono)">' +
+    '<select class="' + p + 'reading" aria-label="Column ' + (i + 1) + ' reading" style="' + st + '">' +
+      '<option value="raw"' + (sel === "raw" ? " selected" : "") + '>As read</option>' +
+      '<option value="rate"' + (sel === "rate" ? " selected" : "") + '>Per second (counter)</option>' +
+      '<option value="rate8"' + (sel === "rate8" ? " selected" : "") + '>Bits per second (byte counter)</option>' +
+      (sel.indexOf("custom:") === 0 ? '<option value="' + sel + '" selected>' + (reading === "rate" ? "Per second" : "As read") + ' × ' + scale + '</option>' : '') +
+    '</select>' +
+    '<input type="text" class="' + p + 'unit" value="' + val(c.unit) + '" placeholder="b/s, %" aria-label="Column ' + (i + 1) + ' unit" style="' + st + '">' +
+    '<input type="text" class="' + p + 'chart" value="' + val(c.chart) + '" placeholder="none" aria-label="Column ' + (i + 1) + ' chart" style="' + st + '">' +
+    '<select class="' + p + 'when" aria-label="Column ' + (i + 1) + ' level direction" style="' + st + '">' +
+      '<option value="above"' + (below ? "" : " selected") + '>≥</option>' +
+      '<option value="below"' + (below ? " selected" : "") + '>≤</option>' +
+    '</select>' +
+    '<input type="number" step="any" class="' + p + 'warn" value="' + val(lvl(c.warning)) + '" placeholder="none" aria-label="Column ' + (i + 1) + ' warning level" style="' + st + '">' +
+    '<input type="number" step="any" class="' + p + 'crit" value="' + val(lvl(c.critical)) + '" placeholder="none" aria-label="Column ' + (i + 1) + ' critical level" style="' + st + '">' +
+    '<span style="text-align:center"><input type="checkbox" class="' + p + 'inlist"' + (c.inList === false ? "" : " checked") + ' aria-label="Show column ' + (i + 1) + ' in the list"></span>' +
+    '<input type="hidden" class="' + p + 'slot" value="' + val(c.slot) + '">' +
+    '<input type="hidden" class="' + p + 'scale" value="' + val(scale) + '">' +
+  '</div>';
+}
+
+function _widgetEntityTableForm(et) {
+  var o = et && typeof et === "object" ? et : {};
+  var cols = Array.isArray(o.columns) ? o.columns.slice(0, MFG_ET_MAX_COLUMNS) : [];
+  var labels = o.stateLabels || {};
+  function list(v) { return Array.isArray(v) ? v.join(", ") : (v === null || v === undefined ? "" : String(v)); }
+  function txt(cls, v, ph, mono) {
+    return '<input type="text" class="' + cls + '" value="' + escapeHtml(v === null || v === undefined ? "" : String(v)) + '" placeholder="' + escapeHtml(ph || "") +
+      '" style="width:100%;font-size:0.82rem' + (mono ? ";font-family:var(--font-mono)" : "") + '">';
+  }
+  var rows = "";
+  for (var i = 0; i < MFG_ET_MAX_COLUMNS; i++) rows += _mfgEtColumnRowHTML(i, cols[i] || null, i < Math.max(1, cols.length));
+  var head = ["Label", "Column", "Reading", "Unit", "Chart", "Levels", "Warning", "Critical", "In list"].map(function (h) {
+    return '<span style="font-size:0.72rem;color:var(--color-text-secondary)">' + h + '</span>';
+  }).join("");
+  return '<div class="hint" style="margin:0 0 8px;font-size:0.74rem">Every row of the table is kept over time and listed on the asset\'s Custom MIB tab, each with a page of charts. ' +
+      'Rows are tracked by the Name column above, so a reordered table keeps its history. Type each column\'s name as the MIB spells it.</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px">' +
+      _widgetFormField("Address column (optional)", txt("mfg-et-address", o.addressSymbol, "the row's own IP address", true)) +
+      _widgetFormField("Port column (optional)", txt("mfg-et-port", o.portSymbol, "", true)) +
+    '</div>' +
+    '<div class="hint" style="margin:2px 0 8px;font-size:0.74rem">A firewall VIP that maps to a row\'s address is shown on that row instead of the asset\'s General tab.</div>' +
+    '<div style="font-size:0.78rem;font-weight:600;margin:8px 0 6px">State column</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px">' +
+      _widgetFormField("Column (optional)", txt("mfg-et-state", o.stateSymbol, "", true)) +
+      _widgetFormField("Healthy when value is", txt("mfg-et-healthy", list(o.healthyValues), "e.g. 7", true)) +
+      _widgetFormField("Not a problem when value is", txt("mfg-et-idle", list(o.idleValues), "e.g. 4", true)) +
+      _widgetFormField("Healthy is called", txt("mfg-et-label-ok", labels.ok, "Up")) +
+      _widgetFormField("Not a problem is called", txt("mfg-et-label-idle", labels.idle, "Out of service")) +
+      _widgetFormField("Anything else is called", txt("mfg-et-label-problem", labels.problem, "Not up")) +
+    '</div>' +
+    '<div class="hint" style="margin:2px 0 8px;font-size:0.74rem">Several values are separated by commas. A row that is neither healthy nor "not a problem" is a problem row.</div>' +
+    '<div style="display:flex;align-items:center;gap:10px;margin:8px 0 6px">' +
+      '<span style="font-size:0.78rem;font-weight:600">Value columns</span>' +
+      '<span class="hint" style="font-size:0.74rem">up to ' + MFG_ET_MAX_COLUMNS + '</span>' +
+      '<button type="button" class="btn btn-sm btn-secondary mfg-et-addcol" style="margin-left:auto">+ Add column</button>' +
+    '</div>' +
+    '<div style="' + MFG_ET_GRID + ';margin-bottom:4px">' + head + '</div>' +
+    '<div class="mfg-et-cols" style="display:flex;flex-direction:column;gap:4px">' + rows + '</div>' +
+    '<div class="hint" style="margin:6px 0 8px;font-size:0.74rem">Columns that share a Chart name are drawn on one chart on a row\'s page; a column with no chart is a number only. ' +
+      'A value at or past its Warning or Critical level marks the row. Clear a column\'s name to remove it.</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px">' +
+      _widgetFormField("Sparkline chart", txt("mfg-et-spark", o.sparkChart, "the first chart")) +
+      _widgetFormField("Rows kept (up to 500)", '<input type="number" class="mfg-et-maxrows" min="1" max="500" step="1" value="' +
+        escapeHtml(o.maxRows === null || o.maxRows === undefined ? "" : String(o.maxRows)) + '" placeholder="200" style="width:100%;font-size:0.82rem">') +
+    '</div>';
+}
+
+/** Show every column row that holds a name — after a re-render put typed values back into rows drawn hidden. */
+function _mfgEtSyncRows(scope) {
+  if (!scope) return;
+  scope.querySelectorAll(".mfg-et-col-row").forEach(function (row) {
+    var i = row.getAttribute("data-et-row");
+    var sym = row.querySelector(".mfg-et-c" + i + "-symbol");
+    if (sym && sym.value.trim() !== "") row.style.display = "grid";
+  });
+}
+
+/** Read the definition back from the form; null (after a toast) when it cannot be saved. */
+function _readWidgetEntityTable(scope) {
+  function val(cls) { var el = scope.querySelector("." + cls); return el ? String(el.value || "").trim() : ""; }
+  function list(cls) { return val(cls).split(",").map(function (v) { return v.trim(); }).filter(function (v) { return v !== ""; }); }
+  function num(cls) { var s = val(cls); if (s === "") return null; var n = Number(s); return Number.isFinite(n) ? n : null; }
+  var columns = [], used = {};
+  for (var i = 0; i < MFG_ET_MAX_COLUMNS; i++) {
+    var p = "mfg-et-c" + i + "-";
+    var symbol = val(p + "symbol");
+    if (!symbol) continue;
+    var readSel = val(p + "reading") || "raw";
+    var reading = readSel === "rate" || readSel === "rate8" || readSel === "custom:rate" ? "rate" : "raw";
+    var scale = readSel === "rate8" ? 8 : readSel.indexOf("custom:") === 0 ? (Number(val(p + "scale")) || 1) : 1;
+    var op = val(p + "when") === "below" ? "below" : "above";
+    var warn = num(p + "warn"), crit = num(p + "crit");
+    if (warn !== null && crit !== null && (op === "below" ? crit > warn : crit < warn)) {
+      showToast((val(p + "label") || symbol) + ": Critical must be " + (op === "below" ? "at or below" : "at or above") + " Warning", "error");
+      return null;
+    }
+    var inList = scope.querySelector("." + p + "inlist");
+    var slot = Number(val(p + "slot"));
+    if (!Number.isInteger(slot) || slot < 1 || slot > MFG_ET_MAX_COLUMNS || used[slot]) slot = 0;
+    if (slot) used[slot] = true;
+    columns.push({
+      slot: slot, label: val(p + "label") || symbol, symbol: symbol, reading: reading, unit: val(p + "unit"),
+      chart: val(p + "chart") || null, scale: scale,
+      warning: warn === null ? null : { op: op, value: warn },
+      critical: crit === null ? null : { op: op, value: crit },
+      inList: inList ? !!inList.checked : true,
+    });
+  }
+  // A column keeps the storage slot it was saved with, so its history stays
+  // its own; a new column takes the lowest slot nothing else holds.
+  columns.forEach(function (c) {
+    if (c.slot) return;
+    for (var s = 1; s <= MFG_ET_MAX_COLUMNS; s++) if (!used[s]) { c.slot = s; used[s] = true; break; }
+  });
+  var stateSymbol = val("mfg-et-state");
+  var healthy = list("mfg-et-healthy");
+  if (stateSymbol && !healthy.length) {
+    showToast("Say which value of the state column means healthy", "error");
+    return null;
+  }
+  var maxRows = num("mfg-et-maxrows");
+  if (maxRows !== null && (maxRows < 1 || maxRows > 500 || !Number.isInteger(maxRows))) {
+    showToast("Rows kept must be a whole number from 1 to 500", "error");
+    return null;
+  }
+  var out = {
+    stateSymbol: stateSymbol || null, healthyValues: healthy, idleValues: list("mfg-et-idle"),
+    stateLabels: { ok: val("mfg-et-label-ok") || "Up", idle: val("mfg-et-label-idle") || "Out of service", problem: val("mfg-et-label-problem") || "Not up" },
+    addressSymbol: val("mfg-et-address") || null, portSymbol: val("mfg-et-port") || null,
+    columns: columns, sparkChart: val("mfg-et-spark") || null,
+  };
+  if (maxRows !== null) out.maxRows = maxRows;
+  return out;
+}
+
+/** "state by vsvrState · 5 value columns (Health, Clients…) · 200 rows kept" for the view card. */
+function _entityTableSummary(et) {
+  var o = et && typeof et === "object" ? et : {};
+  var cols = Array.isArray(o.columns) ? o.columns : [];
+  var parts = [];
+  if (o.stateSymbol) parts.push("state by " + o.stateSymbol);
+  if (o.addressSymbol) parts.push("address by " + o.addressSymbol);
+  parts.push(cols.length + " value column" + (cols.length === 1 ? "" : "s") +
+    (cols.length ? " (" + cols.map(function (c) { return c.label || c.symbol; }).join(", ") + ")" : ""));
+  var levels = cols.filter(function (c) { return c.warning || c.critical; }).length;
+  if (levels) parts.push(levels + " with levels");
+  parts.push((o.maxRows || 200) + " rows kept");
+  return parts.join(" · ");
+}
+
 // Compact one-line summary of displayOptions for the view card.
 function _widgetOptionsSummary(w) {
   var o = w.displayOptions || {};
   var parts = [];
+  if (w.widgetType === "entityTable") return escapeHtml(_entityTableSummary(o.entityTable));
   if (w.widgetType === "gauge") {
     if (o.min != null) parts.push("min " + o.min);
     if (o.max != null) parts.push("max " + o.max);
@@ -1748,6 +1934,21 @@ function wireManufacturerProfileControls() {
       }
       return;
     }
+    // "+ Add column" on a table-with-history definition: show the next unused row.
+    var etAdd = target.closest(".mfg-et-addcol");
+    if (etAdd) {
+      var etCard = etAdd.closest(".mfg-widget-edit-card, .mfg-widget-add-card");
+      var etRows = etCard ? etCard.querySelectorAll(".mfg-et-col-row") : [];
+      var etNext = null;
+      for (var eti = 0; eti < etRows.length; eti++) {
+        if (etRows[eti].style.display === "none") { etNext = etRows[eti]; break; }
+      }
+      if (!etNext) { showToast("A table with history keeps up to " + MFG_ET_MAX_COLUMNS + " value columns", "error"); return; }
+      etNext.style.display = "grid";
+      var etFirst = etNext.querySelector("input[type=text]");
+      if (etFirst) etFirst.focus();
+      return;
+    }
     var widgetSaveBtn = target.closest(".mfg-widget-save");
     if (widgetSaveBtn) return saveWidgetEdit(widgetSaveBtn.closest(".mfg-widget-edit-card"));
     var widgetCancelBtn = target.closest(".mfg-widget-cancel");
@@ -2038,6 +2239,8 @@ function _mfgRestoreEditors(snap) {
         field.value = vals[fk];
         if (field.classList.contains("mib-sym-combo")) _symComboMarkUnknown(field);
       });
+      // A value column typed into a row the fresh render drew hidden.
+      _mfgEtSyncRows(c);
     });
 }
 
@@ -2929,6 +3132,13 @@ function _readWidgetFormPayload(scope) {
     order:          Number(orderRaw) || 0,
     modelPattern:   modelPattern.trim() ? modelPattern.trim() : null,
   };
+  if (widgetType === "entityTable") {
+    var et = _readWidgetEntityTable(scope);
+    if (!et) return null;
+    payload.type = "table";
+    payload.transform = null;
+    payload.displayOptions = { entityTable: et };
+  }
   if (isHttp) {
     payload.httpCheck    = _readWidgetHttpCheck(scope);
     payload.credentialId = (scope.querySelector(".mfg-http-cred") || {}).value || null;

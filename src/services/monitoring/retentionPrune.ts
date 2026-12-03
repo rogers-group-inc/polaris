@@ -10,6 +10,7 @@ import pg from "pg";
 import { dropChunks, getEffectiveCompressAfterDays } from "../timescaleService.js";
 import { getSampleRetention, getAppMapConnectionRetentionDays, getArpEntryRetentionDays, FOREVER, unselectedSlowPruneWindow, tieredPruneWindow } from "../sampleRetentionService.js";
 import { getDirectDatabaseUrl } from "../../utils/dbConnections.js";
+import { pruneStaleEntityRows } from "../entityTableService.js";
 
 // ─── Retention prune helpers ────────────────────────────────────────────────
 //
@@ -198,6 +199,11 @@ async function pruneSystemInfoSamples(): Promise<number> {
     // State-probe samples ride the same standalone-hypertable path and the same
     // system-info umbrella window — they're collected by the same pass.
     pruneTierByDays((w) => prisma.assetStateSample.deleteMany({ where: w as any }), r.interfaces.detail, "timestamp", "asset_state_samples"),
+    // Table-with-history samples (business rule 202): the same standalone
+    // hypertable path and umbrella window. Their CURRENT rows live in a plain
+    // table and age out on `lastSeen` over the same window.
+    pruneTierByDays((w) => prisma.assetEntitySample.deleteMany({ where: w as any }), r.interfaces.detail, "timestamp", "asset_entity_samples"),
+    r.interfaces.detail === FOREVER ? 0 : pruneStaleEntityRows(new Date(Date.now() - Math.max(1, r.interfaces.detail) * 86_400_000)),
     // Process logs are a standalone detail-only hypertable (no rollups) — prune
     // on the process entity's detail window via the same compression-safe path.
     pruneTierByDays((w) => prisma.assetProcessLogSample.deleteMany({ where: w as any }), r.process.detail, "timestamp", "asset_process_log_samples"),
