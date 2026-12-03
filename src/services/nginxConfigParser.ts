@@ -36,7 +36,7 @@ const KNOWN_ADD_HEADERS = new Set(["Alt-Svc", "Strict-Transport-Security"]);
 
 /** Location blocks deploy/nginx/polaris.conf.template ships. Keep in lockstep
  *  with that file — a mismatch reports drift on every managed install. */
-const EXPECTED_LOCATION_BLOCKS = 11;
+const EXPECTED_LOCATION_BLOCKS = 12;
 
 /**
  * Every `location` block in the (comment-stripped) text, as selector + body.
