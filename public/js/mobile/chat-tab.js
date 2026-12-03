@@ -71,6 +71,28 @@
       + '</div>';
   }
 
+  // A spreadsheet of assets a question carried (rule 205): its totals and the
+  // downloads of every row with its match. Attached from the desktop widget;
+  // the phone shows the card so a thread reads the same on both.
+  var SHEET_RESULTS = [["found", "Found"], ["partial", "Partial"], ["ambiguous", "Ambiguous"], ["conflict", "Conflict"], ["not_found", "Not found"], ["no_identifier", "No identifier"]];
+  function sheetHTML(sh) {
+    var sm = sh.summary;
+    var counts = sm && sm.counts
+      ? SHEET_RESULTS.filter(function (r) { return sm.counts[r[0]] > 0; }).map(function (r) { return Number(sm.counts[r[0]]).toLocaleString() + ' ' + r[1]; }).join(' · ')
+      : 'Not checked yet';
+    var url = function (f) {
+      return '/api/v1/assistant/conversations/' + encodeURIComponent(S.convId || '') + '/sheets/' + encodeURIComponent(sh.id) + '/download?format=' + f;
+    };
+    return ''
+      + '<div class="chat-report chat-sheet">'
+      + '  <div class="chat-report-title">' + escapeHtml(sh.fileName || 'Spreadsheet') + '</div>'
+      + '  <div class="chat-report-meta">' + Number(sh.rowCount || 0).toLocaleString() + ' rows · ' + escapeHtml(counts) + '</div>'
+      + (sm && sh.id
+        ? '  <div class="chat-report-actions"><a class="btn-tonal" href="' + escapeHtml(url('xlsx')) + '" download>Excel</a><a class="btn-tonal" href="' + escapeHtml(url('csv')) + '" download>CSV</a></div>'
+        : '')
+      + '</div>';
+  }
+
   // When a message was sent: the time alone today, the date as well before
   // that — as the desktop widget shows it.
   function stampHTML(iso) {
@@ -89,7 +111,10 @@
 
   function messageHTML(m, i) {
     if (m.local) return '<div class="chat-msg assistant"><div class="chat-bubble local">' + md(m.content) + '</div></div>';
-    if (m.role === "user") return '<div class="chat-msg user"><div class="chat-bubble">' + escapeHtml(m.content) + '</div>' + stampHTML(m.createdAt) + '</div>';
+    if (m.role === "user") {
+      return '<div class="chat-msg user">' + (m.sheets || []).map(sheetHTML).join("")
+        + (m.content ? '<div class="chat-bubble">' + escapeHtml(m.content) + '</div>' : '') + stampHTML(m.createdAt) + '</div>';
+    }
     var text = m.content ? md(m.content)
       : m.waiting ? '<span class="chat-thinking">Still answering your last question…</span>'
       : (m.live && !m.error ? '<span class="chat-thinking">Thinking…</span>' : "");
@@ -160,7 +185,7 @@
   // ─── Conversations ─────────────────────────────────────────────────────
   function fromServer(c) {
     return (c.messages || []).map(function (m) {
-      return { role: m.role, content: m.content, createdAt: m.createdAt || null, toolsUsed: m.toolsUsed || [], stopped: m.stopped, preface: m.preface || null, signOff: m.signOff || null, reports: m.reports || [] };
+      return { role: m.role, content: m.content, createdAt: m.createdAt || null, toolsUsed: m.toolsUsed || [], stopped: m.stopped, preface: m.preface || null, signOff: m.signOff || null, sheets: m.sheets || [], reports: m.reports || [] };
     });
   }
 
@@ -314,6 +339,13 @@
           schedule();
         }
         else if (ev === "report") { m.reports.push(data); schedule(); }
+        // A re-match (rule 205) updates the card on the question that carries the sheet.
+        else if (ev === "sheet") {
+          S.messages.forEach(function (x) {
+            (x.sheets || []).forEach(function (sh, j) { if (sh.id === data.id) x.sheets[j] = Object.assign({}, sh, data); });
+          });
+          schedule();
+        }
         else if (ev === "preface") { m.preface = data.text || null; schedule(); }
         else if (ev === "signoff") { m.signOff = data.text || null; schedule(); }
         else if (ev === "done") { m.stopped = !!data.stopped; }

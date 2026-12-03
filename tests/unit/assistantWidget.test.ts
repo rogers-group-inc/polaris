@@ -298,3 +298,40 @@ describe("screenshots", () => {
     expect(only).not.toContain("asst-bubble");
   });
 });
+
+describe("assistant widget — a spreadsheet of assets (rule 205)", () => {
+  it("isSheetFile takes .xlsx / .csv by name or type, nothing else", () => {
+    expect(A._isSheetFile({ name: "Assets.XLSX", type: "" })).toBe(true);
+    expect(A._isSheetFile({ name: "list.csv", type: "" })).toBe(true);
+    expect(A._isSheetFile({ name: "export", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })).toBe(true);
+    expect(A._isSheetFile({ name: "old.xls", type: "application/vnd.ms-excel" })).toBe(false);
+    expect(A._isSheetFile({ name: "shot.png", type: "image/png" })).toBe(false);
+  });
+
+  it("a sheet card waits, then shows the non-zero totals, the columns used and both downloads", () => {
+    expect(A._sheetHTML({ fileName: "list.xlsx" })).toContain("Uploading");
+    expect(A._sheetHTML({ id: "s1", fileName: "list.xlsx", rowCount: 2 })).toContain("Checking against Polaris");
+    const html = A._sheetHTML({
+      id: "s1", fileName: "<b>list</b>.xlsx", rowCount: 10000,
+      summary: { counts: { found: 9000, partial: 0, not_found: 1000 }, mapping: { Device: "hostname", "S/N": "serial" }, decommissioned: 3 },
+    });
+    expect(html).toContain("&lt;b&gt;list&lt;/b&gt;.xlsx");
+    expect(html).toMatch(/<b>9,000<\/b> Found/);
+    expect(html).toMatch(/<b>1,000<\/b> Not found/);
+    expect(html).not.toContain("Partial match");
+    expect(html).toContain("Matched on Hostname (“Device”), Serial (“S/N”)");
+    expect(html).toContain("3 matched assets are decommissioned");
+    expect(html).toMatch(/sheets\/s1\/download\?format=xlsx/);
+    expect(html).toMatch(/sheets\/s1\/download\?format=csv/);
+  });
+
+  it("says so when no identifier column was recognized", () => {
+    const html = A._sheetHTML({ id: "s1", fileName: "x.csv", rowCount: 1, summary: { counts: { no_identifier: 1 }, mapping: {} } });
+    expect(html).toContain("tell the assistant which column to use");
+  });
+
+  it("a user message draws its sheet card above the text", () => {
+    const html = A._messageHTML({ role: "user", content: "are these ours?", sheets: [{ fileName: "list.xlsx" }] }, 0, false);
+    expect(html.indexOf("asst-sheet")).toBeLessThan(html.indexOf("asst-bubble"));
+  });
+});

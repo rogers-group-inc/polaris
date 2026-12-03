@@ -4105,3 +4105,14 @@ their own coordinates, because a firewall's position is its site's
 over a placement. Changing them on the form makes them typed; clearing both fields hands
 them back to discovery. Taking a device off the map keeps its last coordinates, and a view
 whose ground is an uploaded image writes none.
+
+### Rule 205
+
+**A spreadsheet of assets attached to the AI assistant is checked by Polaris, row by row,
+against the whole inventory, never by the model.** Each row is Found, Partial match,
+Ambiguous, Conflict, Not found or No identifier, judged by its hostname or DNS name, IP, MAC,
+serial and asset tag together. A short name or an address an asset held before counts only
+when nothing matched exactly. The assistant answers from Polaris's totals and reads rows
+through its own lookups. The whole sheet downloads with each row's result added. Checking
+needs read access to Assets, and the spreadsheet is private to its conversation. See
+[Checking a spreadsheet of assets](AI-Assistant#checking-a-spreadsheet-of-assets).
