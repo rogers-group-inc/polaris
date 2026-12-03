@@ -38,6 +38,13 @@ A vendor's main module usually imports a core module (FORTINET-FORTIGATE-MIB
 imports FORTINET-CORE-MIB). Upload the core module first; the upload result names
 any module that is still missing.
 
+**Replacing a MIB with another copy.** A module can be uploaded only once per
+manufacturer, so delete the old copy first. A MIB that a profile's custom widgets
+or state probes use cannot be deleted: the delete names the profile and its
+widgets. Delete those widgets, or the whole profile, then the MIB; upload the new
+copy and import or rebuild the profile. The profile's System-tab rows do not
+block a delete; they read *unresolved* until the module is back.
+
 ## The rows
 
 A new profile has eight rows. Five are read when Polaris collects:
