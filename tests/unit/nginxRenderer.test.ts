@@ -134,11 +134,22 @@ describe("renderNginxConfig — defaults", () => {
     expect(block).toMatch(/proxy_pass http:\/\/127\.0\.0\.1:3000;/);
   });
 
-  it("only those three locations override the limit", () => {
+  it("raises the body limit for an AI assistant question's attachments to 32 MiB (rule 205)", () => {
+    // Four 3.5 MiB screenshots plus a 10 MB spreadsheet in one multipart body;
+    // the server-level 8m refused anything past it at the edge.
+    const sel = "location ~ ^/api/v1/assistant/conversations/[^/]+/messages$ {";
+    expect(contents).toContain(sel);
+    const block = contents.split(sel)[1]!.split("}")[0]!;
+    expect(block).toMatch(/^\s*client_max_body_size 32m;/m);
+    expect(block).toMatch(/^\s*proxy_request_buffering off;/m);
+    expect(block).toMatch(/proxy_pass http:\/\/127\.0\.0\.1:3000;/);
+  });
+
+  it("only those four locations override the limit", () => {
     // Anchored to directive lines so the surrounding explanatory comments
-    // don't count as occurrences: the server-level 8m plus the three overrides.
-    expect((contents.match(/^\s*client_max_body_size .+;/gm) ?? []).length).toBe(4);
-    expect((contents.match(/^\s*proxy_request_buffering .+;/gm) ?? []).length).toBe(3);
+    // don't count as occurrences: the server-level 8m plus the four overrides.
+    expect((contents.match(/^\s*client_max_body_size .+;/gm) ?? []).length).toBe(5);
+    expect((contents.match(/^\s*proxy_request_buffering .+;/gm) ?? []).length).toBe(4);
   });
 
   it("points the restore override at the app upstream, not dash or metrics", () => {

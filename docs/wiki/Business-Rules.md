@@ -4151,3 +4151,14 @@ an AP polled over SNMP gets none. The [Wireless tab](Assets#wireless-access-poin
 radio's latest figure, and the **Wireless channel utilization** trigger
 ([Automation Triggers](Automation-Triggers)) alerts per radio, optionally on one band. A radio
 that reports no figure is shown as a dash and never counted as 0%, so it cannot clear an alert.
+
+### Rule 205
+
+**A spreadsheet of assets attached to the AI assistant is checked by Polaris, row by row,
+against the whole inventory, never by the model.** Each row is Found, Partial match,
+Ambiguous, Conflict, Not found or No identifier, judged by its hostname or DNS name, IP, MAC,
+serial and asset tag together. A short name or an address an asset held before counts only
+when nothing matched exactly. The assistant answers from Polaris's totals and reads rows
+through its own lookups. The whole sheet downloads with each row's result added. Checking
+needs read access to Assets, and the spreadsheet is private to its conversation. See
+[Checking a spreadsheet of assets](AI-Assistant#checking-a-spreadsheet-of-assets).

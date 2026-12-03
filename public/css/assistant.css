@@ -342,6 +342,36 @@ body.asst-mounted .toast-container { bottom: 5.25rem; }
 .asst-attach-remove:hover { background: var(--color-danger); color: #fff; }
 .asst-panel.is-drop { outline: 2px dashed var(--color-accent); outline-offset: -4px; }
 
+/* A spreadsheet of assets waiting to be sent (rule 205): a named chip in the tray. */
+.asst-attach-sheet {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 48px;
+  padding: 0 28px 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-primary);
+  font-size: 0.78rem;
+  color: var(--color-text-primary);
+}
+.asst-attach-sheet svg { width: 16px; height: 16px; flex: 0 0 auto; color: var(--color-accent); }
+.asst-attach-sheet span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.asst-clip { align-self: center; }
+
+/* The spreadsheet card on a sent question (rule 205): the report card's frame. */
+.asst-msg.user .asst-sheet { align-self: stretch; text-align: left; margin-top: 0; margin-bottom: 6px; }
+.asst-sheet-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.asst-sheet-name svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--color-accent); }
+.asst-sheet-counts { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 0.76rem; color: var(--color-text-secondary); }
+.asst-sheet-count b { color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
+.asst-sheet-count.is-found b { color: var(--color-success); }
+.asst-sheet-count.is-not_found b { color: var(--color-danger); }
+.asst-sheet-count.is-conflict b, .asst-sheet-count.is-ambiguous b { color: var(--color-warning); }
+.asst-sheet-using { color: var(--color-text-tertiary); font-size: 0.72rem; margin-top: 3px; }
+
 /* Screenshots on a sent question, above its bubble. */
 .asst-shots { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-bottom: 4px; max-width: 92%; }
 .asst-shot {

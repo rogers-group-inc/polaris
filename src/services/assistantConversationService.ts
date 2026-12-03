@@ -23,6 +23,10 @@ import { AppError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { logEvent } from "./eventLogService.js";
 import type { AssistantReportPayload } from "./assistantToolService.js";
+import type { ParsedSheet } from "../utils/spreadsheetParse.js";
+
+/** A spreadsheet attached to a turn (rule 205): what the route parsed, plus the file's name. */
+export type TurnSheet = ParsedSheet & { fileName: string };
 
 const SETTINGS_KEY = "assistant";
 const DEFAULT_RETENTION_DAYS = 90;
@@ -189,6 +193,12 @@ export async function getConversation(userId: string, id: string) {
           id: true, role: true, content: true, toolsUsed: true, stopped: true, preface: true, signOff: true, createdAt: true,
           // Ids only — the bytes are fetched one by one (getConversationImage).
           images: { orderBy: { position: "asc" }, select: { id: true, mimeType: true } },
+          // Rule 205: the header and the summary only — rows and results are
+          // read by the tool and the download, never shipped with a conversation.
+          sheets: {
+            orderBy: { createdAt: "asc" },
+            select: { id: true, fileName: true, sheetName: true, rowCount: true, summary: true, matchedAt: true },
+          },
           reports: {
             orderBy: { generatedAt: "asc" },
             select: { id: true, title: true, columns: true, rows: true, rowCount: true, truncated: true, formats: true, generatedAt: true },
@@ -250,7 +260,7 @@ export async function clearConversation(userId: string, id: string): Promise<voi
  * never results, rule 95(d)) for the chat service's turn header (rule 95(n)).
  */
 export async function recentTurns(conversationId: string, n: number): Promise<Array<{
-  role: "user" | "assistant"; content: string; imageIds?: string[];
+  id: string; role: "user" | "assistant"; content: string; imageIds?: string[];
   createdAt: Date; toolsUsed: ToolUseRecord[]; reports: Array<{ title: string; rowCount: number }>;
 }>> {
   const rows = await prisma.assistantMessage.findMany({
@@ -259,12 +269,14 @@ export async function recentTurns(conversationId: string, n: number): Promise<Ar
     take: Math.max(n, 1),
     // Image ids only: the chat service decides which are resent (rule 95(l)) and loads just those.
     select: {
-      role: true, content: true, createdAt: true, toolsUsed: true,
+      id: true, role: true, content: true, createdAt: true, toolsUsed: true,
       images: { orderBy: { position: "asc" }, select: { id: true } },
       reports: { orderBy: { generatedAt: "asc" }, select: { title: true, rowCount: true } },
     },
   });
   return rows.reverse().map((r) => ({
+    // The message id: the chat service hangs a turn's spreadsheet note on it (rule 205).
+    id: r.id,
     role: r.role === "assistant" ? "assistant" : "user",
     content: r.content,
     createdAt: r.createdAt,
@@ -282,8 +294,8 @@ export async function recentTurns(conversationId: string, n: number): Promise<Ar
 export async function beginTurn(
   userId: string,
   conversationId: string,
-  input: { content?: string; regenerate?: boolean; integrationId: string; images?: Buffer[] },
-): Promise<{ question: string; images: Array<{ id: string; mimeType: string }> }> {
+  input: { content?: string; regenerate?: boolean; integrationId: string; images?: Buffer[]; sheet?: TurnSheet },
+): Promise<{ question: string; images: Array<{ id: string; mimeType: string }>; sheet: { id: string; fileName: string; rowCount: number } | null }> {
   const conv = await ownedOrThrow(userId, conversationId);
   if (input.regenerate) {
     const last = await prisma.assistantMessage.findMany({
@@ -298,13 +310,16 @@ export async function beginTurn(
     if (lastAssistant) await prisma.assistantMessage.delete({ where: { id: lastAssistant.id } });
     await prisma.assistantConversation.update({ where: { id: conversationId }, data: { integrationId: input.integrationId } });
     // Its images are already stored on it; recentTurns brings them back.
-    return { question: lastUser.content, images: [] };
+    return { question: lastUser.content, images: [], sheet: null };
   }
   const content = (input.content ?? "").trim();
   const images = checkedImages(input.images ?? []);
-  if (!content && !images.length) throw new AppError(400, "Message is empty");
+  const sheet = input.sheet;
+  if (!content && !images.length && !sheet) throw new AppError(400, "Message is empty");
   const isFirst = (await prisma.assistantMessage.count({ where: { conversationId } })) === 0;
-  const title = content ? titleFromQuestion(content) : images.length === 1 ? "Screenshot" : "Screenshots";
+  const title = content ? titleFromQuestion(content)
+    : sheet ? titleFromQuestion(`Spreadsheet: ${sheet.fileName}`)
+    : images.length === 1 ? "Screenshot" : "Screenshots";
   const [message] = await prisma.$transaction([
     prisma.assistantMessage.create({
       data: {
@@ -314,8 +329,24 @@ export async function beginTurn(
         ...(images.length
           ? { images: { create: images.map((img, i) => ({ mimeType: img.mimeType, bytes: new Uint8Array(img.bytes), sizeBytes: img.bytes.length, position: i })) } }
           : {}),
+        ...(sheet
+          ? {
+            sheets: {
+              create: {
+                fileName: sheet.fileName.slice(0, 200),
+                sheetName: sheet.sheetName,
+                columns: sheet.columns as never,
+                rows: sheet.rows as never,
+                rowCount: sheet.rows.length,
+              },
+            },
+          }
+          : {}),
       },
-      select: { images: { orderBy: { position: "asc" }, select: { id: true, mimeType: true } } },
+      select: {
+        images: { orderBy: { position: "asc" }, select: { id: true, mimeType: true } },
+        sheets: { select: { id: true, fileName: true, rowCount: true } },
+      },
     }),
     prisma.assistantConversation.update({
       where: { id: conversationId },
@@ -325,7 +356,7 @@ export async function beginTurn(
       },
     }),
   ]);
-  return { question: content, images: message.images ?? [] };
+  return { question: content, images: message.images ?? [], sheet: message.sheets?.[0] ?? null };
 }
 
 /** Store the assistant's answer (whole, or partial with stopped=true), its Efficiency Advisor lines and its reports. */

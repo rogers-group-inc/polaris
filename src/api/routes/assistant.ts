@@ -12,8 +12,11 @@
  *   DELETE /conversations/:id/messages      /clear — empty it, keep the thread
  *   POST   /conversations/:id/stop          Stop the running turn (a page change does not)
  *   POST   /conversations/:id/messages      ask; answers as a text/event-stream (JSON, or multipart
- *                                            with up to 4 `images` — pasted screenshots, rule 95(l))
+ *                                            with up to 4 `images` — pasted screenshots, rule 95(l) —
+ *                                            and/or one `sheet` — an .xlsx / .csv of assets, rule 205)
  *   GET    /conversations/:id/images/:imageId   one stored screenshot's bytes
+ *   GET    /conversations/:id/sheets/:sheetId/download?format=xlsx|csv
+ *                                            the attached sheet with every row's match appended (rule 205)
  *   PUT    /settings                        conversation retention (serverSettingsSystem write)
  *   PUT    /preferences                     the caller's own Efficiency Advisor checkbox (rule 95(h)) and
  *                                            "Remember things" switch (rule 95(i))
@@ -32,7 +35,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import multer from "multer";
 import { z } from "zod";
 import { AppError } from "../../utils/errors.js";
-import { requirePermission } from "../middleware/permissions.js";
+import { requirePermission, hasPermission } from "../middleware/permissions.js";
 import { makeRateLimiter } from "../middleware/rateLimits.js";
 import {
   listConversations,
@@ -49,6 +52,8 @@ import {
   IMAGE_LIMITS,
 } from "../../services/assistantConversationService.js";
 import { acceptsImages } from "../../services/llmService.js";
+import { parseSpreadsheet, SHEET_LIMITS } from "../../utils/spreadsheetParse.js";
+import { sheetDownload } from "../../services/assetListMatchService.js";
 import {
   listAssistantIntegrations,
   resolveAssistantIntegration,
@@ -87,25 +92,47 @@ const AskSchema = z.object({
   regenerate: z.preprocess((v) => (v === "true" ? true : v === "false" ? false : v), z.boolean().optional()),
 });
 
-// Screenshots for one ask, in memory: at most IMAGE_LIMITS.perMessage files
-// of IMAGE_LIMITS.maxBytes each. Parsed here — after the session gate the
-// router is mounted behind and after askLimiter — never by the app-wide 1 MB
-// JSON parser, which stays the pre-auth ceiling.
-const imageUpload = multer({
+// Screenshots (at most IMAGE_LIMITS.perMessage of IMAGE_LIMITS.maxBytes) and
+// one spreadsheet (SHEET_LIMITS.maxBytes, rule 205) for one ask, in memory.
+// Parsed here — after the session gate the router is mounted behind and after
+// askLimiter — never by the app-wide 1 MB JSON parser, which stays the
+// pre-auth ceiling. multer's per-file limit is the larger of the two; an image
+// over its own 3.5 MB is refused by checkedImages (413).
+const askUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: IMAGE_LIMITS.maxBytes, files: IMAGE_LIMITS.perMessage, fields: 10, fieldSize: 64 * 1024 },
+  limits: {
+    fileSize: Math.max(IMAGE_LIMITS.maxBytes, SHEET_LIMITS.maxBytes),
+    files: IMAGE_LIMITS.perMessage + 1,
+    fields: 10,
+    fieldSize: 64 * 1024,
+  },
 });
 
-function uploadImages(req: Request, res: Response, next: NextFunction) {
-  imageUpload.array("images", IMAGE_LIMITS.perMessage)(req, res, (err: unknown) => {
+function uploadAttachments(req: Request, res: Response, next: NextFunction) {
+  askUpload.fields([{ name: "images", maxCount: IMAGE_LIMITS.perMessage }, { name: "sheet", maxCount: 1 }])(req, res, (err: unknown) => {
     if (!err) return next();
     const code = (err as { code?: string }).code;
-    if (code === "LIMIT_FILE_SIZE") return next(new AppError(413, "Each screenshot must be 3.5 MB or smaller"));
+    if (code === "LIMIT_FILE_SIZE") return next(new AppError(413, "A screenshot must be 3.5 MB or smaller, a spreadsheet 10 MB or smaller"));
     if (code === "LIMIT_FILE_COUNT" || code === "LIMIT_UNEXPECTED_FILE") {
-      return next(new AppError(400, `At most ${IMAGE_LIMITS.perMessage} images per message, in the "images" field`));
+      return next(new AppError(400, `At most ${IMAGE_LIMITS.perMessage} images (the "images" field) and one spreadsheet (the "sheet" field) per message`));
     }
     next(err);
   });
+}
+
+/** The uploaded files of one field (multer `.fields` gives a map). */
+function uploaded(req: Request, field: string): Express.Multer.File[] {
+  const files = req.files as Record<string, Express.Multer.File[]> | undefined;
+  return files?.[field] ?? [];
+}
+
+/** A file name fit to show and to store: the base name, control characters removed. */
+function cleanFileName(raw: string | undefined): string {
+  // multer hands the name over as latin1 bytes; a UTF-8 name arrives mangled.
+  let name = raw ? Buffer.from(raw, "latin1").toString("utf8") : "";
+  if (name.includes("\ufffd")) name = raw ?? "";
+  name = name.replace(/^.*[\\/]/, "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  return name.slice(0, 200) || "spreadsheet";
 }
 
 const SettingsSchema = z.object({
@@ -256,6 +283,28 @@ router.get("/conversations/:id/images/:imageId", async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /conversations/:id/sheets/:sheetId/download — the attached spreadsheet
+// (rule 205) with every row's match appended, as .xlsx or .csv. Owner-only
+// like the conversation; the asset facts in it are read now, so it needs
+// Assets read as the match did.
+const DownloadQuery = z.object({ format: z.enum(["xlsx", "csv"]).default("xlsx") });
+
+router.get("/conversations/:id/sheets/:sheetId/download", async (req, res, next) => {
+  try {
+    const { userId } = sessionUser(req);
+    const sheetId = IdParam.safeParse(req.params.sheetId);
+    if (!sheetId.success) throw new AppError(404, "Spreadsheet not found");
+    if (!hasPermission(req, "assets", "read")) throw new AppError(403, "Downloading the match needs read access to Assets");
+    const { format } = DownloadQuery.parse(req.query);
+    const file = await sheetDownload(userId, convId(req), sheetId.data, format);
+    res.setHeader("Content-Type", file.contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${file.fileName.replace(/[^\w .()-]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file.fileName)}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(file.body);
+  } catch (err) { next(err); }
+});
+
 router.patch("/conversations/:id", async (req, res, next) => {
   try {
     const { userId } = sessionUser(req);
@@ -304,7 +353,7 @@ router.delete("/conversations/:id", async (req, res, next) => {
 // stream into one late chunk. `X-Accel-Buffering: no` does the same for the
 // shipped nginx front. A proxy that buffers anyway (a corporate load balancer)
 // degrades this to "the whole answer arrives at once", never to a failure.
-router.post("/conversations/:id/messages", askLimiter, uploadImages, async (req: Request, res: Response, next: NextFunction) => {
+router.post("/conversations/:id/messages", askLimiter, uploadAttachments, async (req: Request, res: Response, next: NextFunction) => {
   let streaming = false;
   let controller: AbortController | null = null;
   let claimedId: string | null = null;
@@ -312,8 +361,16 @@ router.post("/conversations/:id/messages", askLimiter, uploadImages, async (req:
     const { userId, username } = sessionUser(req);
     const id = convId(req);
     const body = AskSchema.parse(req.body ?? {});
-    const images = ((req.files as Express.Multer.File[] | undefined) ?? []).map((f) => f.buffer);
-    if (!body.regenerate && !(body.content && body.content.trim()) && !images.length) throw new AppError(400, "Message is empty");
+    const images = uploaded(req, "images").map((f) => f.buffer);
+    const sheetFile = body.regenerate ? undefined : uploaded(req, "sheet")[0];
+    if (!body.regenerate && !(body.content && body.content.trim()) && !images.length && !sheetFile) throw new AppError(400, "Message is empty");
+    // Rule 205: matching a spreadsheet reads the whole inventory, so it needs
+    // Assets read; the file is read here, before the stream opens, so a bad
+    // one is an ordinary 400 naming what is wrong with it.
+    if (sheetFile && !hasPermission(req, "assets", "read")) {
+      throw new AppError(403, "Checking a spreadsheet against the inventory needs read access to Assets");
+    }
+    const sheet = sheetFile ? { ...(await parseSpreadsheet(sheetFile.buffer)), fileName: cleanFileName(sheetFile.originalname) } : undefined;
     const integration = await resolveAssistantIntegration(body.integrationId);
     if (!integration) throw new AppError(409, "No AI Assistant integration is enabled. Add one under Integrations.");
     if (images.length && !acceptsImages(integration.config)) {
@@ -360,6 +417,7 @@ router.post("/conversations/:id/messages", askLimiter, uploadImages, async (req:
         content: body.content,
         regenerate: body.regenerate,
         images: body.regenerate ? undefined : images,
+        sheet,
         signal: turn.signal,
         emit: (event, data) => {
           open();
