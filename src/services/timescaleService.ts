@@ -91,6 +91,7 @@ export const ROLLUP_TABLES = [
 export const STANDALONE_SAMPLE_TABLES = [
   "asset_custom_widget_samples",
   "asset_state_samples",
+  "asset_entity_samples",
   "asset_process_log_samples",
   "asset_service_log_samples",
   "asset_path_check_traceroutes",

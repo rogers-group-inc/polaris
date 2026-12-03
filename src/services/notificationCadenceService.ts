@@ -130,6 +130,8 @@ export const METRIC_STREAM: Record<string, CadenceStream> = {
   customWidgetValue: "systemInfo",
   customWidgetLevel: "systemInfo",
   customStateValue: "systemInfo",
+  entityRowState: "systemInfo",
+  entityRowLevel: "systemInfo",
   // Agent-run path checks — each check's own intervalSec. Without
   // these entries a `forPolls` hold would be converted at the probe cadence.
   pathLatencyMs: "pathCheck",

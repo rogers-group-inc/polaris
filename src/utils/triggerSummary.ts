@@ -234,10 +234,17 @@ export function triggerSummary(parts: TriggerSummaryParts): string {
 
   // A widget's own level (business rule 181) is 0 / 1 / 2 — "is 2" would be
   // nonsense. The widget is the subject: "Bank 2 Current is in critical state".
-  if (trigger.metric === "customWidgetLevel") {
-    const widget = parts.dimensionLabel || "A custom widget";
+  if (trigger.metric === "customWidgetLevel" || trigger.metric === "entityRowLevel") {
+    const widget = parts.dimensionLabel || (trigger.metric === "entityRowLevel" ? "A table row" : "A custom widget");
     const lvl = widgetLevelWord(parts.value) ?? widgetLevelWord(trigger.threshold ?? null) ?? "warning";
     return lvl === "normal" ? `${widget} is back to normal` : `${widget} is in ${lvl} state`;
+  }
+  // A table-with-history row's state (business rule 202) is 0 / 1; the row is
+  // the subject: "vs_web_prod_443 is in a problem state".
+  if (trigger.metric === "entityRowState") {
+    const row = parts.dimensionLabel || "A table row";
+    const v = typeof parts.value === "number" ? parts.value : Number(parts.value);
+    return v === 0 ? `${row} is healthy again` : `${row} is in a problem state`;
   }
   const subject = triggerSubject(trigger, parts.dimensionLabel);
   // The alarm metric is a 0/1 flag — "is 1" would be nonsense to a reader.
@@ -350,10 +357,15 @@ export function triggerTokenParts(
       const valueDisplay = value === null || value === undefined ? "" : flag === 1 || flag === true || flag === "1" ? "in ALARM" : "OK";
       return { metricLabel, valueDisplay, thresholdDisplay: "" };
     }
-    if (trigger.metric === "customWidgetLevel") {
+    if (trigger.metric === "entityRowState") {
+      const flag = value;
+      const valueDisplay = value === null || value === undefined ? "" : flag === 1 || flag === true || flag === "1" ? "Problem" : "Healthy";
+      return { metricLabel: "Table row state", valueDisplay, thresholdDisplay: "" };
+    }
+    if (trigger.metric === "customWidgetLevel" || trigger.metric === "entityRowLevel") {
       const at = widgetLevelWord(trigger.threshold ?? null);
       return {
-        metricLabel: "Custom widget level",
+        metricLabel: trigger.metric === "entityRowLevel" ? "Table row level" : "Custom widget level",
         valueDisplay: widgetLevelWord(value ?? null) ?? "",
         thresholdDisplay: at ? `${at} or worse` : "",
       };

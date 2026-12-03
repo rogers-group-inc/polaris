@@ -138,9 +138,11 @@ function _cmibHiddenOff(w) { return _cmibIsMfr(w) && !w.enabled; }
 function _cmibLayoutHTML(layout, byId, editing, arrange) {
   var html = '<div class="cmib-layout' + (arrange ? ' editing' : '') + '">';
   layout.columns.forEach(function (c, ci) {
+    // A "table with history" widget is a full-width list below the cards
+    // (assets-entity-table.js), so outside edit mode it takes no card.
     var shown = c.widgets.filter(function (x) {
       var w = byId[x.id];
-      return w && (editing || !_cmibHiddenOff(w));
+      return w && (editing || (!_cmibHiddenOff(w) && w.widgetType !== "entityTable"));
     });
     if (!shown.length && !arrange) return;
     html += '<div class="cmib-col" data-col-id="' + escapeHtml(c.id) + '" style="grid-column:span ' + c.width + '">';
@@ -243,7 +245,7 @@ function _customMibTabHTML(payload) {
     html += _cmibLayoutHTML(_cmibCompleteLayout(payload.widgetLayout, payload.widgets), byId, false, false);
   } else {
     html += '<div class="custom-mib-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px">' +
-      mfrWidgets.filter(function (w) { return !_cmibHiddenOff(w); })
+      mfrWidgets.filter(function (w) { return !_cmibHiddenOff(w) && w.widgetType !== "entityTable"; })
         .map(function (w) { return _cmibCardHTML(w); }).join("") + '</div>';
   }
   // Generic API widgets are an integration's, not the profile's: never part of
@@ -252,12 +254,16 @@ function _customMibTabHTML(payload) {
     html += '<div class="custom-mib-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:12px">' +
       genericWidgets.map(function (w) { return _cmibCardHTML(w); }).join("") + '</div>';
   }
+  // The lists of the "table with history" widgets switched on here (rule 202):
+  // placeholders, filled by _loadEntityTables once this HTML is on the page.
+  if (typeof _etSectionsHTML === "function") html += _etSectionsHTML(payload);
   return html + '</div>';
 }
 
 function _cmibRerender() {
   var panel = document.getElementById("asset-view-tab-customMib");
   if (panel && _cmib.payload) panel.innerHTML = _customMibTabHTML(_cmib.payload);
+  if (typeof _loadEntityTables === "function") _loadEntityTables();
 }
 
 function _cmibFindCol(colId) {
@@ -483,6 +489,7 @@ document.addEventListener("change", async function (e) {
     var payload = await api.assets.customWidgets(assetId);
     var panel = document.getElementById("asset-view-tab-customMib");
     if (panel && payload) panel.innerHTML = _customMibTabHTML(payload);
+    if (typeof _loadEntityTables === "function") _loadEntityTables();
   } catch (err) {
     input.checked = !want;
     input.disabled = false;
@@ -495,6 +502,10 @@ function _renderCustomWidgetBody(w) {
   // samples live in their own table) — checked before the no-sample guard so a
   // probe with rows renders even though `latest` is always null for one.
   if (w.widgetType === "state") return _renderCustomWidgetState(w);
+  // Only reached in edit mode, where the card carries the polling switch.
+  if (w.widgetType === "entityTable") {
+    return '<p class="empty-state" style="padding:0.5rem 0;margin:0">A table with history: its rows are listed below the cards, not in one.</p>';
+  }
   if (!w.latest) {
     return '<p class="empty-state" style="padding:0.5rem 0;margin:0">No sample yet.</p>';
   }

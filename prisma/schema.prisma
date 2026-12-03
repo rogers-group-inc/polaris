@@ -932,6 +932,7 @@ model Asset {
   customWidgetCredential   Credential? @relation("AssetCustomWidgetCred", fields: [customWidgetCredentialId], references: [id], onDelete: SetNull)
   // Manufacturer custom widgets switched on for this asset (business rule 130).
   customWidgetEnables      AssetCustomWidgetEnable[]
+  entityRows               AssetEntityRow[]
   processesCredentialId    String?
   processesCredential      Credential? @relation("AssetProcessesCred", fields: [processesCredentialId], references: [id], onDelete: SetNull)
   eventLogCredentialId     String?
@@ -5177,7 +5178,7 @@ model ManufacturerCustomWidget {
   mibId          String?
   mib            MibFile?            @relation("ManufacturerCustomWidgetMib", fields: [mibId], references: [id])
   type           String              @default("scalar") // "scalar" | "table" (auto-detected; operator can override)
-  widgetType     String // "gauge" | "line" | "value" | "table" | "state" | "http"
+  widgetType     String // "gauge" | "line" | "value" | "table" | "state" | "http" | "entityTable" (rule 202; its definition is displayOptions.entityTable)
   // -- HTTP checks (widgetType = "http") -----------------------------------
   // The check DEFINITION (useHttps / port / path / expectStatus / expectBody /
   // matchMode / caseSensitive / failOnMismatch / verifyTls), validated by
@@ -5217,6 +5218,7 @@ model ManufacturerCustomWidget {
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
   assetEnables   AssetCustomWidgetEnable[]
+  entityRows     AssetEntityRow[]
 
   @@index([profileId, order])
   @@index([mibId])
@@ -5241,6 +5243,67 @@ model AssetCustomWidgetEnable {
   @@id([assetId, widgetId])
   @@index([widgetId])
   @@map("asset_custom_widget_enables")
+}
+
+// Business rule 202 — a "table with history" widget's CURRENT rows: one per
+// (asset, widget, named row), upserted by the custom-widget pass. It is what
+// the asset's list reads, what a firewall VIP is matched against (`address`),
+// and where the collector finds the previous counter readings (`raw`, `rawAt`)
+// to turn into a rate. `values` holds what was stored for the latest poll,
+// keyed by column slot ("1".."8"). A row the device stops reporting keeps its
+// `lastSeen` and is pruned once it is older than the interfaces detail window.
+model AssetEntityRow {
+  id         String                   @id @default(uuid())
+  assetId    String
+  asset      Asset                    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  widgetId   String
+  widget     ManufacturerCustomWidget @relation(fields: [widgetId], references: [id], onDelete: Cascade)
+  rowKey     String // the row's NAME (stable across an index reorder)
+  label      String
+  address    String? // canonical IP from the definition's address column
+  port       Int?
+  state      Int? // 1 ok | 2 idle | 0 problem | null unknown (utils/entityTable.ts)
+  stateRaw   String?
+  stateSince DateTime?
+  level      String                   @default("none") // none | warning | critical
+  values     Json                     @default("{}")
+  raw        Json                     @default("{}")
+  rawAt      DateTime                 @default(now())
+  firstSeen  DateTime                 @default(now())
+  lastSeen   DateTime                 @default(now())
+
+  @@unique([assetId, widgetId, rowKey])
+  @@index([assetId, address])
+  @@index([widgetId])
+  @@map("asset_entity_rows")
+}
+
+// Business rule 202 — the history: one row per (asset, widget, named row) per
+// poll. v1..v8 are the definition's value-column slots, already scaled and,
+// for a "rate" column, already the change per second. A standalone detail-only
+// hypertable (timescaleService.STANDALONE_SAMPLE_TABLES): no FK to assets (a
+// cascade DELETE into a compressed chunk bloats it), composite PK with the
+// partition column, pruned on the interfaces detail window.
+model AssetEntitySample {
+  id        String   @default(uuid())
+  assetId   String
+  widgetId  String // ManufacturerCustomWidget.id; NOT an FK
+  rowKey    String
+  timestamp DateTime @default(now())
+  state     Int?
+  v1        Float?
+  v2        Float?
+  v3        Float?
+  v4        Float?
+  v5        Float?
+  v6        Float?
+  v7        Float?
+  v8        Float?
+
+  @@id([id, timestamp])
+  @@index([assetId, widgetId, rowKey, timestamp])
+  @@index([assetId, timestamp])
+  @@map("asset_entity_samples")
 }
 
 model Conflict {

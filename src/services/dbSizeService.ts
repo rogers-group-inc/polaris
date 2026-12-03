@@ -4,7 +4,7 @@
  * Everything here is CATALOG-ONLY: `pg_class.relpages × block_size`, never
  * `pg_database_size()` or `pg_total_relation_size()`. Those helpers stat() every
  * relfilenode behind a relation, and a TimescaleDB hypertable decomposes into
- * hundreds of chunks (28 hypertables at prod scale), which made the Maintenance
+ * hundreds of chunks (30 hypertables at prod scale), which made the Maintenance
  * tab wait minutes on the filesystem. The cost is freshness: relpages is
  * accurate as of the last VACUUM/ANALYZE, which is why `neverAnalyzedRelations`
  * and the bytes they hide are reported alongside every figure — after a
@@ -238,7 +238,7 @@ interface TableSizeRow {
  * chunks, indexes and TOAST folded into the owning table.
  *
  * Scale: one round trip, hash joins over the catalog. At 2000 monitored assets
- * pg_class holds the 28 hypertables' chunks plus their indexes and TOAST — tens
+ * pg_class holds the 30 hypertables' chunks plus their indexes and TOAST — tens
  * of thousands of rows, all in shared buffers. There is no per-table or
  * per-asset query here and there must never be one: this runs on a tab fetch.
  */
