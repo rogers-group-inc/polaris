@@ -4105,3 +4105,14 @@ their own coordinates, because a firewall's position is its site's
 over a placement. Changing them on the form makes them typed; clearing both fields hands
 them back to discovery. Taking a device off the map keeps its last coordinates, and a view
 whose ground is an uploaded image writes none.
+
+### Rule 204
+
+**A FortiAP radio's channel utilization is recorded on every CPU & memory poll, shown per
+radio, and can raise an alert one radio at a time.** Channel utilization is the share of
+airtime the radio found its channel busy. Polaris reads it from the controlling FortiGate on
+the AP's CPU & memory poll, so it needs that stream polled over **REST API** (the controller);
+an AP polled over SNMP gets none. The [Wireless tab](Assets#wireless-access-points) shows each
+radio's latest figure, and the **Wireless channel utilization** trigger
+([Automation Triggers](Automation-Triggers)) alerts per radio, optionally on one band. A radio
+that reports no figure is shown as a dash and never counted as 0%, so it cannot clear an alert.

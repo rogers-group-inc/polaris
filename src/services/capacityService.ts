@@ -546,6 +546,11 @@ const SAMPLE_TABLES: Array<{
   { name: "asset_process_log_samples",   entity: "process",     tier: "detail", countKey: null         },
   { name: "asset_custom_widget_samples", entity: "interfaces",  tier: "detail", countKey: null         },
   { name: "asset_state_samples",         entity: "interfaces",  tier: "detail", countKey: null         },
+  // FortiAP per-radio channel utilization (business rule 204): written by the
+  // CPU & memory poll and pruned on its window. countKey null — rows are per
+  // radio on controller-managed FortiAPs only, which no per-asset multiplier
+  // models honestly, so it projects measured-only like the tables above.
+  { name: "asset_ap_radio_samples",      entity: "cpuMem",      tier: "detail", countKey: null         },
   // Agent-run path checks. countKey null for the same reason as the
   // standalone tables: rows are per (agent host × check), which no per-asset
   // cadence multiplier models honestly — measured-only. The traceroutes ride

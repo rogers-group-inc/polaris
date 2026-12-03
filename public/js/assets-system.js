@@ -2937,8 +2937,27 @@ function _wirelessStationRow(s, parentKey, hidden, isLast) {
     '<td class="mono">' + escapeHtml(s.staIpAddr || "—") + '</td>' +
     '<td>' + _stationEndpointHTML(s) + '</td>' +
     '<td>' + escapeHtml(_wirelessBandLabel(s.band)) + '</td>' +
+    '<td></td>' +
     '<td style="text-align:right">' + escapeHtml(signal) + '</td>' +
   '</tr>';
+}
+
+/**
+ * Business rule 204: the radio's channel utilization — the share of airtime it
+ * found the channel busy, from its latest CPU & memory poll through the
+ * controller — as the canonical utilization bar (app-rows.js, same colour
+ * bands as the network list). An em dash, never an empty bar, when there is no
+ * fresh reading: 0% is a claim the channel is idle.
+ */
+function _radioChannelUtilHTML(r) {
+  if (r.channelUtilPct == null) {
+    return '<span style="color:var(--color-text-tertiary)" title="No channel-utilization reading in the last hour. It is read from the controlling FortiGate on this AP’s CPU &amp; memory poll, so that stream must be polled over REST API.">&mdash;</span>';
+  }
+  var pct = Math.round(r.channelUtilPct);
+  var title = "Channel " + pct + "% busy" +
+    (r.channelUtilAt && typeof timeAgo === "function" ? ", read " + timeAgo(r.channelUtilAt) : "");
+  if (typeof subnetUtilCellHTML === "function") return subnetUtilCellHTML(r.channelUtilPct, null, null, title);
+  return '<span title="' + escapeHtml(title) + '">' + pct + '%</span>';
 }
 
 /** One radio's header row — the level that carries channel, width and power. */
@@ -2972,6 +2991,7 @@ function _wirelessRadioRow(rn, key, isCollapsed) {
     '<td>—</td>' +
     '<td>—</td>' +
     '<td>' + escapeHtml(channelCell) + '</td>' +
+    '<td style="min-width:7rem">' + _radioChannelUtilHTML(r) + '</td>' +
     '<td style="text-align:right">' + escapeHtml(_radioPowerLabel(r)) +
       (r.txPowerMode ? _wirelessChip(r.txPowerMode, "Transmit-power mode") : "") +
     '</td>' +
@@ -2996,6 +3016,7 @@ function _wirelessVapRow(vn, key, hidden, isLast) {
     '<td>—</td>' +
     '<td>—</td>' +
     '<td>' + (v.vlanId != null ? "VLAN " + escapeHtml(String(v.vlanId)) : "—") + '</td>' +
+    '<td></td>' +
     '<td style="text-align:right">—</td>' +
   '</tr>';
 }
@@ -3070,7 +3091,7 @@ function _renderWirelessTree(container, radios, stations, asset, filter) {
     rows += _wirelessRadioRow(rn, key, isCollapsed);
     if (rn.vaps.length === 0) {
       rows += '<tr class="wireless-child" data-parent="' + escapeHtml(key) + '"' + hidden + '>' +
-        '<td colspan="6" style="padding-left:1.4rem;color:var(--color-text-tertiary);font-size:0.78rem">' +
+        '<td colspan="7" style="padding-left:1.4rem;color:var(--color-text-tertiary);font-size:0.78rem">' +
           'No SSIDs reported for this radio.' +
         '</td></tr>';
     }
@@ -3090,7 +3111,7 @@ function _renderWirelessTree(container, radios, stations, asset, filter) {
   // alternative is a tree that quietly disagrees with the client count.
   if (tree.unplaced.length > 0) {
     rows += '<tr style="background:var(--color-surface-2,#8881)">' +
-      '<td colspan="6"><strong>Not matched to a broadcast SSID</strong>' +
+      '<td colspan="7"><strong>Not matched to a broadcast SSID</strong>' +
         _wirelessChip(tree.unplaced.length + " of " + stations.length,
           "These clients reported a BSSID or SSID no radio in the inventory is broadcasting — usually radios and stations scraped by different sources a cycle apart.") +
       '</td></tr>';
@@ -3106,6 +3127,7 @@ function _renderWirelessTree(container, radios, stations, asset, filter) {
       '<th>IP</th>' +
       '<th>Endpoint</th>' +
       '<th>Channel / VLAN / Band</th>' +
+      '<th title="Share of airtime the radio found its channel busy, from its latest CPU &amp; memory poll">Channel utilization</th>' +
       '<th style="text-align:right">Power / Signal</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>';
 

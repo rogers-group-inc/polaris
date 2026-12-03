@@ -5,7 +5,7 @@
  */
 
 import { prisma } from "../../db.js";
-import { enqueueTelemetrySample, enqueueHardwareSensorSamples } from "../sampleWriteBuffer.js";
+import { enqueueTelemetrySample, enqueueHardwareSensorSamples, enqueueApRadioSamples } from "../sampleWriteBuffer.js";
 import { type TelemetrySample, type HardwareSensorSample, type CollectionResult } from "./types.js";
 
 // ─── Persisting telemetry / system info ─────────────────────────────────────
@@ -152,6 +152,18 @@ export async function recordTelemetryResult(
     memConsumedBytes:   bytesOrNull(d.memConsumedBytes),
     sessionCount:  d.sessionCount ?? null,
   });
+  // Business rule 204: a FortiAP's per-radio channel utilization, read off the
+  // same controller row as its CPU / memory, keeps the telemetry timestamp.
+  if (d.apRadioUtilization?.length) {
+    enqueueApRadioSamples(d.apRadioUtilization.map((r) => ({
+      assetId,
+      timestamp:      now,
+      radioIndex:     r.radioIndex,
+      band:           r.band,
+      channel:        r.channel,
+      channelUtilPct: finiteOrNull(r.channelUtilPct),
+    })));
+  }
   await prisma.asset.update({ where: { id: assetId }, data: { ...telemetrySuccessStamps(now), ...(sensorStamps ?? {}) } });
 }
 

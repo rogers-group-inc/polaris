@@ -42,6 +42,7 @@ that, its newest reading is used. See [rule 178](Business-Rules#rule-178).
 | `probeLossPct` — Packet loss (probe) | % | — (windowed ratio — see below) |
 | `hwSensorValue` — Hardware sensor value | sensor's own | sensor class, sensor name |
 | `hwSensorAlarm` — **Hardware sensor alarm** | 0/1 | sensor class, sensor name |
+| `apChannelUtilPct` — **Wireless channel utilization** | % | radio band (2.4GHz, 5GHz or 6GHz). One alert per FortiAP radio; needs the AP's CPU & memory polled over REST API ([rule 204](Business-Rules#rule-204)). *Above 70 sustained for 10 polls* reads "busy for about ten minutes" at a 60-second CPU & memory interval |
 | `storageUsedPct` / `storageUsedBytes` — **Storage used** | % / KB, MB, GB, TB | mount path (one condition in the builder — see below) |
 | `storageDaysUntilFull` | days | mount path |
 | `ifInErrorRate` / `ifOutErrorRate` | errors/s | interface name |

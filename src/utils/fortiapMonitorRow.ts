@@ -104,6 +104,9 @@ export interface FortiapTelemetrySnapshot {
   memFreeMb?: number;
   memTotalMb?: number;
   sensorTemperatures?: Array<{ name: string; celsius: number }>;
+  /** Per-radio channel utilization (business rule 204). Absent when the row
+   *  carried no radio array or no radio reported a utilization figure. */
+  radioUtilization?: ApRadioUtilReading[];
 }
 
 /**
@@ -151,6 +154,8 @@ export function parseFortiapTelemetrySnapshot(row: Record<string, unknown>): For
     }
   }
   if (sensors.length > 0) out.sensorTemperatures = sensors;
+  const radioUtilization = parseFortiapRadioUtilization(row);
+  if (radioUtilization) out.radioUtilization = radioUtilization;
   return out;
 }
 
@@ -445,6 +450,53 @@ export function parseFortiapRadios(row: Record<string, unknown>): ApRadioSample[
     });
   });
   return out;
+}
+
+/** One radio's channel-utilization READING (business rule 204). */
+export interface ApRadioUtilReading {
+  radioIndex:     number;
+  band:           string | null;
+  channel:        number | null;
+  /** 0-100, the share of airtime the radio found the channel busy. */
+  channelUtilPct: number;
+}
+
+/**
+ * Per-radio channel utilization off the managed_ap row's `radio` array — the
+ * READING the radio inventory deliberately does not hold (AssetApRadio merges
+ * per column, so a stored figure would outlive the radio reporting it). Kept
+ * apart from parseFortiapRadios for that reason: the inventory upsert never
+ * sees it, and it lands in its own time-series (AssetApRadioSample).
+ *
+ * Identity, band and channel come from parseFortiapRadios so a reading and the
+ * radio row it belongs to can never disagree about which radio it is. A radio
+ * that reports no utilization, or a figure outside 0-100, is left out rather
+ * than stored as 0 — 0 would be a positive claim of an idle channel that
+ * clears a live high-utilization alert. Returns undefined when no radio
+ * reported one.
+ */
+export function parseFortiapRadioUtilization(row: Record<string, unknown>): ApRadioUtilReading[] | undefined {
+  const raw = row.radio ?? row.radios ?? row["radio-list"];
+  if (!Array.isArray(raw)) return undefined;
+  const radios = parseFortiapRadios(row) ?? [];
+  const out: ApRadioUtilReading[] = [];
+  raw.forEach((entry, i) => {
+    if (!entry || typeof entry !== "object") return;
+    const r = entry as Record<string, unknown>;
+    const util = pickNum(r, [
+      "channel_utilization_percent", "channel-utilization-percent",
+      "channel_utilization", "channel-utilization", "chan_util", "chan-util",
+    ]);
+    if (util === undefined || util < 0 || util > 100) return;
+    const radioIndex = pickNum(r, ["radio-id", "radio_id", "radioId", "index"]) ?? i + 1;
+    if (!Number.isInteger(radioIndex)) return;
+    const inv = radios.find((x) => x.radioIndex === radioIndex);
+    // A radio that is switched off has no channel to be busy.
+    const mode = (inv?.mode ?? "").toLowerCase();
+    if (mode === "disabled") return;
+    out.push({ radioIndex, band: inv?.band ?? null, channel: inv?.channel ?? null, channelUtilPct: util });
+  });
+  return out.length > 0 ? out : undefined;
 }
 
 /** Tightened `format=` query for /api/v2/monitor/wifi/managed_ap. Single

@@ -54,6 +54,7 @@ const FN_NAMES = [
   "_wirelessChip",
   "_treeElbow",
   "_radioPowerLabel",
+  "_radioChannelUtilHTML",
   "_buildWirelessTree",
   "_stationEndpointHTML",
   "_wirelessStationRow",
@@ -220,6 +221,27 @@ describe("_renderWirelessTree", () => {
     expect(text).not.toContain("17 dBm");
     // Radio 1 has only the controller's percentage.
     expect(text).toContain("70%");
+  });
+
+  // Business rule 204: the Channel utilization column — a reading on the radio
+  // row, an em dash (never 0%) where none is fresh, nothing on SSID / client rows.
+  it("shows each radio's channel utilization, and a dash where there is no reading", () => {
+    const radios = makeRadios() as Array<Record<string, unknown>>;
+    radios[1]!.channelUtilPct = 83.4;
+    radios[1]!.channelUtilAt = new Date().toISOString();
+    g._renderWirelessTree(container, radios, [], ASSET, null);
+    const headers = Array.from(container.querySelectorAll("thead th")).map((th) => th.textContent);
+    expect(headers).toContain("Channel utilization");
+    const col = headers.indexOf("Channel utilization");
+    const radioRows = Array.from(container.querySelectorAll("tbody tr")).filter((tr) => /Radio \d/.test(tr.textContent || ""));
+    expect(radioRows).toHaveLength(2);
+    expect(radioRows[0]!.querySelectorAll("td")[col]!.textContent).toBe("—");
+    expect(radioRows[1]!.querySelectorAll("td")[col]!.textContent).toContain("83%");
+    // Every row has the same number of cells as the header.
+    for (const tr of Array.from(container.querySelectorAll("tbody tr"))) {
+      const cells = Array.from(tr.querySelectorAll("td")).reduce((n, td) => n + Number(td.getAttribute("colspan") || 1), 0);
+      expect(cells).toBe(headers.length);
+    }
   });
 
   it("lists unmatched clients under their own heading with a count", () => {

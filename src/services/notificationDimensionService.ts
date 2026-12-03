@@ -196,6 +196,18 @@ const DIMENSION_SOURCES: Record<string, DimensionSource> = {
         },
       })).map((r) => ({ value: r.sensorName, assetId: r.assetId })),
   },
+  // FortiAP radio bands (business rule 204) — the bands the scoped APs have
+  // actually reported a channel-utilization reading on.
+  radioBand: {
+    noun: "FortiAP radio bands",
+    strict: true,
+    candidateWhere: { monitored: true },
+    pairs: async (ids, since) =>
+      (await prisma.assetApRadioSample.groupBy({
+        by: ["band", "assetId"],
+        where: { assetId: { in: ids }, timestamp: { gte: since }, band: { not: null } },
+      })).map((r) => ({ value: r.band as string, assetId: r.assetId })),
+  },
   // ── Device-identifier dimensions ─────────────────────────────────────────
   // The scoped devices' own identity columns — Asset rows, not a sample table,
   // so `since` is unused (an identity has no cadence). The per-value counts
