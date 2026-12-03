@@ -45,6 +45,7 @@ import { reconcileMacAddresses } from "../../macAddressService.js";
 import { pruneUnchangedAssetFields } from "../../../utils/assetWritePrune.js";
 import { refreshIpHistoryLastSeen } from "../../assetIpHistoryService.js";
 import { logger } from "../../../utils/logger.js";
+import { coordsHeldByOperator } from "../../../utils/coordSource.js";
 
 /**
  * FortiGate-class equivalent (no enabled/credential branch — the FortiGate
@@ -457,11 +458,12 @@ export async function syncFirewallAssets(input: {
           updateData.ipAddress = fwProjected.ipAddress;
           updateData.ipSource = memberDevice.hostname || fgHostname || integrationType;
         }
-        // Operator-typed coordinates (coordSource="manual", set via the asset
-        // edit form) outrank the projected device-side coords — skip the
-        // write so discovery never clobbers a manual pin. Clearing the manual
-        // pair resets coordSource to null, which re-opens this path.
-        if (existingAsset.coordSource !== "manual") {
+        // Operator-set coordinates (coordSource "manual" from the asset edit
+        // form, or "topology" from a Device Map placement — rule 203) outrank
+        // the projected device-side coords — skip the write so discovery never
+        // clobbers them. Clearing the pair resets coordSource to null, which
+        // re-opens this path.
+        if (!coordsHeldByOperator(existingAsset.coordSource)) {
           if (fwProjected.latitude !== null) updateData.latitude = fwProjected.latitude;
           if (fwProjected.longitude !== null) updateData.longitude = fwProjected.longitude;
         }

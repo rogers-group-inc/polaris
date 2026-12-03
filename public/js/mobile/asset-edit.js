@@ -550,6 +550,8 @@
         : (a.discoveredByIntegrationId ? "Discovered — saving a change pins it as a manual override. Clearing it leaves the asset with no address." : "");
     var coordHint = a.coordSource === "manual"
       ? "Coordinates are manually pinned — clear both to resume discovered values."
+      : a.coordSource === "topology"
+      ? "From where this device is placed on a Device Map topology view — saving a change pins them as manual."
       : (a.latitude != null ? "Discovered from the device — saving a change pins them as manual." : "");
 
     body.innerHTML = '<form id="ae-form" autocomplete="off">' +

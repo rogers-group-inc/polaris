@@ -728,7 +728,17 @@ When you click the tick or **Save**, Polaris lists the descriptions that will
 change (codes now, codes after) before writing them. Writing descriptions
 needs Assets Read-Write; without it the view saves and the code changes are
 skipped. On a FortiSwitch or FortiAP the new description is also sent to the
-device when description sync is on. **Load** offers **Discard changes since
+device when description sync is on.
+
+On a Topology view drawn on the map, saving also gives each placed device
+**its place as its latitude and longitude**, on every floor
+([rule 203](Business-Rules#rule-203)). The asset's details then show the
+coordinates as *from the Device Map*, and discovery leaves them alone. Two
+kinds of asset keep their own: firewalls (their coordinates are the site's),
+and any asset whose coordinates were typed on its edit form. Taking a device
+off the map keeps its last coordinates. A view whose ground is an uploaded
+image writes no coordinates, because its positions are not on the map. Like
+the descriptions, this needs Assets Read-Write. **Load** offers **Discard changes since
 the last save**, and **Export** copies a picture of the map.
 
 **A Room view** stands for one room and shows its **racks** and its

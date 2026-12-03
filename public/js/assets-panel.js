@@ -2659,7 +2659,7 @@ var GEOCODE_FAILURE_TEXT = {
   disabled: "lookup off on this server",
 };
 function geocodeFailureFor(asset, sources) {
-  if (!asset || asset.coordSource === "manual") return null;
+  if (!asset || asset.coordSource === "manual" || asset.coordSource === "topology") return null;
   var fail = null;
   (sources || []).forEach(function (s) {
     var g = s && s.sourceKind === "fortigate-firewall" && s.observed && s.observed.geocodeFailure;
@@ -2699,11 +2699,11 @@ function geocodedAddressRowHTML(asset, sources, source) {
 // by the absence it caused.
 function coordinatesRowHTML(asset, sources) {
   var has = asset.latitude != null && asset.longitude != null;
-  var manual = asset.coordSource === "manual";
+  var origin = asset.coordSource === "manual" ? " (manual)" : asset.coordSource === "topology" ? " (from the Device Map)" : "";
   var fail = geocodeFailureFor(asset, sources);
   if (!has && !fail) return "";
   var value = has
-    ? escapeHtml(asset.latitude.toFixed(4) + ", " + asset.longitude.toFixed(4) + (manual ? " (manual)" : ""))
+    ? escapeHtml(asset.latitude.toFixed(4) + ", " + asset.longitude.toFixed(4) + origin)
     : "-";
   if (fail && !_geocodeFailureRowValue(asset, fail)) value += geocodeFailureFlagHTML(asset, fail);
   return '<div class="detail-row"><span class="detail-label">Coordinates</span>' +

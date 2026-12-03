@@ -65,6 +65,7 @@ import { clearSourcesMissing, markSourcesMissing, retireSourceRows } from "../as
 import { pruneUnchangedAssetFields } from "../../utils/assetWritePrune.js";
 import { refreshIpHistoryLastSeen } from "../assetIpHistoryService.js";
 import { mapSettledWithConcurrency } from "../../utils/concurrency.js";
+import { coordsHeldByOperator } from "../../utils/coordSource.js";
 
 const KIND = GENERIC_API_SOURCE_KIND;
 const MAC_SOURCE = "generic-api";
@@ -408,8 +409,8 @@ export async function syncGenericApiDevices(
           mergedMacs = merged as MacJsonEntry[];
           if (primary) updateData.macAddress = primary;
         }
-        // Operator-typed coordinates (coordSource "manual") are never moved.
-        if (existing.coordSource !== "manual" && typeof projected.latitude === "number" && typeof projected.longitude === "number"
+        // Operator-set coordinates (coordSource "manual" or "topology", rule 203) are never moved.
+        if (!coordsHeldByOperator(existing.coordSource) && typeof projected.latitude === "number" && typeof projected.longitude === "number"
           && (projected.latitude !== existing.latitude || projected.longitude !== existing.longitude)) {
           updateData.latitude = projected.latitude;
           updateData.longitude = projected.longitude;
