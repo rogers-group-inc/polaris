@@ -4129,3 +4129,14 @@ a row switched off on purpose is not a problem, and a row whose state could not 
 neither raises nor clears an alert. **Table row level** fires for each row with a value at or
 past its warning or critical level. Each row has its own alert, named after the row. See
 [Automation Triggers](Automation-Triggers).
+
+### Rule 203
+
+**A device placed on a map-based Topology view takes its place as its coordinates.** When
+you save a Topology view drawn on the map, each device placed on it, on any floor, gets that
+spot as its latitude and longitude, and discovery no longer changes them. Firewalls keep
+their own coordinates, because a firewall's position is its site's
+([rule 191](Business-Rules#rule-191)). Coordinates typed on an asset's edit form always win
+over a placement. Changing them on the form makes them typed; clearing both fields hands
+them back to discovery. Taking a device off the map keeps its last coordinates, and a view
+whose ground is an uploaded image writes none.

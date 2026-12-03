@@ -7,7 +7,9 @@
  *   - view CRUD, gated deviceMap=write (a read-only caller is refused);
  *   - a mode change resets the view: layouts, image, polygons, racks gone;
  *   - background upload (PNG/JPEG/WebP only) and the authenticated GET;
- *   - the location-code commit (assets=write, per-asset results, Event).
+ *   - the location-code commit (assets=write, per-asset results, Event);
+ *   - rule 203: a placement's coordinates on a map view (firewalls and
+ *     typed coordinates skipped, image grounds refused, Event written).
  *
  * Skips cleanly when DATABASE_URL isn't reachable; see _helpers.ts.
  */
@@ -264,6 +266,44 @@ d("topology views", () => {
     const after = await agent.get(`/api/v1/map/sites/${fgId}/topology/move-impact`);
     expect(after.body).toMatchObject({ plans: 0, placements: 0, polygons: 0 });
     await waitForEventCount("map.topology.views_reset_for_site_move", 1);
+  });
+
+  it("rule 203: a placement on a map view becomes the asset's coordinates; firewalls and typed coordinates are kept", async () => {
+    const { agent, csrf } = await authedAgent(app);
+    const created = await agent.post(`/api/v1/map/sites/${fgId}/topology/views`).set("X-CSRF-Token", csrf)
+      .send({ name: "Coords", mode: "topology" });
+    const viewId = created.body.id;
+    const url = `/api/v1/map/sites/${fgId}/topology/views/${viewId}/coordinates`;
+    await prisma.asset.update({ where: { id: epId }, data: { latitude: 1, longitude: 2, coordSource: "manual" } });
+    await prisma.asset.update({ where: { id: swId }, data: { latitude: null, longitude: null, coordSource: null } });
+    const fgBefore = await prisma.asset.findUnique({ where: { id: fgId }, select: { latitude: true, longitude: true } });
+
+    const res = await agent.post(url).set("X-CSRF-Token", csrf).send({ coordinates: [
+      { assetId: swId, latitude: 37.123456789, longitude: -84.5 },
+      { assetId: epId, latitude: 37.2, longitude: -84.6 },
+      { assetId: fgId, latitude: 10, longitude: 10 },
+    ] });
+    expect(res.status).toBe(200);
+    expect(res.body.results.map((r: { status: string }) => r.status)).toEqual(["updated", "skipped", "skipped"]);
+    const sw = await prisma.asset.findUnique({ where: { id: swId }, select: { latitude: true, longitude: true, coordSource: true } });
+    expect(sw).toEqual({ latitude: 37.1234568, longitude: -84.5, coordSource: "topology" });
+    const ep = await prisma.asset.findUnique({ where: { id: epId }, select: { latitude: true, coordSource: true } });
+    expect(ep).toEqual({ latitude: 1, coordSource: "manual" });
+    expect(await prisma.asset.findUnique({ where: { id: fgId }, select: { latitude: true, longitude: true } })).toEqual(fgBefore);
+    expect(await waitForEventCount("asset.updated", 1, swId)).toBeGreaterThanOrEqual(1);
+
+    // The same place again writes nothing.
+    const again = await agent.post(url).set("X-CSRF-Token", csrf).send({ coordinates: [{ assetId: swId, latitude: 37.1234568, longitude: -84.5 }] });
+    expect(again.body.results[0].status).toBe("unchanged");
+
+    // A read-only caller lacks assets=write.
+    const ro = await loginAs(`${PFX}-user-ro`);
+    expect((await ro.agent.post(url).set("X-CSRF-Token", ro.csrf).send({ coordinates: [] })).status).toBe(403);
+
+    // An image ground is not on the earth.
+    await prisma.topologyView.update({ where: { id: viewId }, data: { background: { kind: "image", imageId: "00000000-0000-4000-8000-000000000000", width: 1, height: 1 } } });
+    expect((await agent.post(url).set("X-CSRF-Token", csrf).send({ coordinates: [{ assetId: swId, latitude: 1, longitude: 1 }] })).status).toBe(400);
+    await prisma.asset.update({ where: { id: epId }, data: { latitude: null, longitude: null, coordSource: null } });
   });
 
   it("a mode change resets the view: layouts, image, polygons gone, an empty room, Event written", async () => {

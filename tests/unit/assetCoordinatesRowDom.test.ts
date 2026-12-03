@@ -91,6 +91,12 @@ describe("coordinatesRowHTML", () => {
     expect(el.querySelector(".geocode-failure")).toBeNull();
   });
 
+  it("labels coordinates taken from a Device Map placement (rule 203) and never flags them", () => {
+    const el = render({ ...FW, coordSource: "topology" }, [failedSource()]);
+    expect(el.textContent).toContain("(from the Device Map)");
+    expect(el.querySelector(".geocode-failure")).toBeNull();
+  });
+
   it("renders nothing with no coordinates and no failure", () => {
     expect(render({ latitude: null, longitude: null }, []).innerHTML).toBe("");
   });

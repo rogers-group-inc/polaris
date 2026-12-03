@@ -1963,6 +1963,7 @@ const api = {
     },
     // Rule 148: assets=write — rewrites descriptions from polygon placements.
     commitTopologyLocationCodes: (id, changes) => request("POST", `/map/sites/${id}/topology/location-codes`, { changes }),
+    commitTopologyCoordinates: (id, viewId, coordinates) => request("POST", `/map/sites/${id}/topology/views/${viewId}/coordinates`, { coordinates }),
   },
   applicationMap: {
     get:          ()                => request("GET",    "/application-map"),

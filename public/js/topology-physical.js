@@ -3036,6 +3036,25 @@
         Object.keys(byLayer).forEach(function (k) { Object.keys(byLayer[k]).forEach(function (id) { if (id.indexOf("edgepath:") !== 0) o[id] = true; }); });
         return o;
       },
+      // Rule 203: every placed device's latitude / longitude, on every floor —
+      // none when the ground is an image (its x / y are not on the earth).
+      placedCoordinates: function () {
+        if (imageGround()) return [];
+        var out = [], seen = {};
+        Object.keys(byLayer).forEach(function (k) {
+          var level = Number(k);
+          Object.keys(byLayer[k]).forEach(function (id) {
+            var p = byLayer[k][id], d = nodeById[id];
+            var assetId = d ? (d.assetId || id) : null;
+            if (!p || !assetId || seen[assetId] || !/^[0-9a-f-]{36}$/.test(assetId)) return;
+            var ll = localToLatLng(level, p.x, p.y);
+            if (!ll || !isFinite(ll.lat) || !isFinite(ll.lng) || Math.abs(ll.lat) > 90 || Math.abs(ll.lng) > 180) return;
+            seen[assetId] = true;
+            out.push({ assetId: assetId, latitude: Number(ll.lat.toFixed(7)), longitude: Number(L.Util.wrapNum(ll.lng, [-180, 180], true).toFixed(7)) });
+          });
+        });
+        return out;
+      },
       setSelected: function (id) { selectedId = id || null; paintSelected(); },
       // The Delete key (map.js): the selected placed device comes off the map.
       deleteSelected: function () {
