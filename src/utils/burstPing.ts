@@ -44,7 +44,9 @@ import { chunkArray } from "./chunk.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import { spawn, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
+import { lookup } from "node:dns/promises";
 import { burstPingHost, type BurstPingResult } from "./icmpPing.js";
+import { isValidIpAddress } from "./cidr.js";
 import { logger } from "./logger.js";
 
 export type { BurstPingResult } from "./icmpPing.js";
@@ -257,6 +259,46 @@ async function runFpingChunk(
   });
 }
 
+/** How long the fallback waits for a NAME to resolve before treating the
+ *  target as not attempted this cycle. */
+const NAME_RESOLVE_DEADLINE_MS = 5_000;
+
+/**
+ * The address the fallback should ping for `target`, or null when a name does
+ * not resolve (or not within the deadline). Exported for tests.
+ *
+ * fping resolves every name before it sends anything and leaves an
+ * unresolvable one out of its summary, so the batched path reads it as "never
+ * attempted". `ping` handed the name itself did not agree: it gives up without
+ * a summary line, and when the resolver is slow (an unqualified name walking a
+ * search domain took ~6 s on the dev stack) burstPingHost's ceiling kills it
+ * first. Either way the parse read silence as a TOTAL LOSS, so on an install
+ * without a usable fping (a podman container without CAP_NET_RAW, a host with
+ * no fping) every unresolvable name in the sweep — a directory host carrying
+ * only a DNS name, a workload guest with no address — charted 100% packet loss.
+ * Resolving here first keeps the two backends to one contract, and `ping` then
+ * only ever gets an address, so its ceiling measures the echoes alone.
+ */
+export async function resolvePingTarget(
+  target: string,
+  deadlineMs: number = NAME_RESOLVE_DEADLINE_MS,
+  resolve: (name: string) => Promise<{ address: string }> = (name) => lookup(name),
+): Promise<string | null> {
+  if (isValidIpAddress(target)) return target;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const hit = await Promise.race([
+      resolve(target),
+      new Promise<null>((r) => { timer = setTimeout(() => r(null), deadlineMs); }),
+    ]);
+    return hit?.address ?? null;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** Bounded-concurrency fan-out of per-host bursts — the no-fping fallback. */
 async function runPingFallback(
   targets: string[],
@@ -265,7 +307,10 @@ async function runPingFallback(
   const map = new Map<string, BurstPingResult>();
   // burstPingHost never rejects (a spawn failure resolves sent: 0).
   await mapWithConcurrency(targets, FALLBACK_CONCURRENCY, async (t) => {
-    const r = await burstPingHost(t, {
+    // An unresolvable name is absent — never attempted, never loss (see above).
+    const address = await resolvePingTarget(t);
+    if (!address) return;
+    const r = await burstPingHost(address, {
       count: opts.count,
       intervalMs: opts.periodMs,
       timeoutMs: opts.timeoutMs,
