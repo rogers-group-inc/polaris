@@ -531,8 +531,11 @@ function _etSeriesStats(series, slot) {
  * One chart: a line per column. A poll with no reading breaks the line rather
  * than being drawn through, so a gap in the data is a gap on the chart.
  */
-function _etChartSVG(series, cols, since, until) {
-  var W = 760, H = 180, padL = 64, padR = 10, padT = 8, padB = 20;
+function _etChartSVG(series, cols, since, until, width) {
+  // Drawn at the box's real width and the standard 200px chart height, one
+  // unit per pixel. A fixed viewBox stretched to the panel scaled the height
+  // and the axis text with it, so a wide panel drew a chart twice the size.
+  var W = Number(width) > 0 ? Math.max(320, Math.round(Number(width))) : 760, H = 200, padL = 64, padR = 10, padT = 8, padB = 20;
   var innerW = W - padL - padR, innerH = H - padT - padB;
   var max = 0, any = false;
   cols.forEach(function (c) {
@@ -578,8 +581,8 @@ function _etChartSVG(series, cols, since, until) {
     });
   });
   return '<div class="cw-line" style="position:relative">' +
-    '<svg width="100%" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' +
-      escapeHtml(cols.map(function (c) { return c.label; }).join(" and ")) + '" style="display:block;overflow:visible">' +
+    '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' +
+      escapeHtml(cols.map(function (c) { return c.label; }).join(" and ")) + '" style="display:block;max-width:100%;overflow:visible">' +
       grid +
       '<line x1="' + padL + '" y1="' + (padT + innerH) + '" x2="' + (W - padR) + '" y2="' + (padT + innerH) + '" stroke="rgba(127,127,127,0.4)"/>' +
       _chartXTicksSVG(since, until, padL, padT, innerW, innerH) +
@@ -606,7 +609,7 @@ function _etRowMetaHTML(asset, d) {
   return parts.join(" ");
 }
 
-function _etRowBodyHTML(d, range) {
+function _etRowBodyHTML(d, range, chartWidth) {
   var cfg = d.widget.config, row = d.row;
   var until = Date.now();
   var first = (d.series || [])[0];
@@ -633,7 +636,7 @@ function _etRowBodyHTML(d, range) {
       '<h4 style="margin:0;font-size:0.95rem">' + escapeHtml(g.name) + '</h4>' +
       '<div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:0.8rem;color:var(--color-text-secondary)">' + stats + '</div>' +
       '<div style="display:flex;gap:10px;font-size:0.72rem;color:var(--color-text-secondary)">' + legend + '</div>' +
-      '<div class="chart-box">' + _etChartSVG(d.series, g.cols, since, until) + '</div>' +
+      '<div class="chart-box">' + _etChartSVG(d.series, g.cols, since, until, chartWidth) + '</div>' +
     '</div>';
   }).join("");
   var ranges = ET_ROW_RANGES.map(function (r) {
@@ -641,7 +644,7 @@ function _etRowBodyHTML(d, range) {
   }).join("");
   return '<div style="padding:1rem 1.25rem">' +
     '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">' +
-      (row.current ? '' : '<span class="badge badge-readonly" title="The device did not return this row at the last poll">Not reported at the last poll</span>') +
+      (row.current !== false ? '' : '<span class="badge badge-readonly" title="The device did not return this row at the last poll">Not reported at the last poll</span>') +
       '<span class="hint">last reading ' + escapeHtml(timeAgo(row.lastSeen)) + '</span>' +
       '<div style="margin-left:auto;display:flex;gap:4px">' + ranges + '</div>' +
     '</div>' +
@@ -697,7 +700,8 @@ async function openEntityRowPanel(asset, widgetId, rowKey, opts) {
     titleEl.textContent = d.row.label || rowKey;
     metaEl.innerHTML = _etRowMetaHTML(asset, d);
     if (typeof _wireDependencyTreeLinks === "function") _wireDependencyTreeLinks(metaEl);
-    bodyEl.innerHTML = _etRowBodyHTML(d, range);
+    // The page's side padding (1.25rem each) and the chart box's own padding and border.
+    bodyEl.innerHTML = _etRowBodyHTML(d, range, (bodyEl.clientWidth || 0) - 58);
     bodyEl.querySelectorAll(".et-row-range-btn").forEach(function (b) {
       b.addEventListener("click", function () {
         var r = b.getAttribute("data-range");
