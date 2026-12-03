@@ -161,7 +161,7 @@ export async function channelReferrers(channelId: string): Promise<ActionReferre
 }
 
 /** The `dimensionFilter` keys that hold the id of a deletable object. */
-export type DimensionTargetField = "checkId" | "widgetId" | "stateProbeId";
+export type DimensionTargetField = "checkId" | "widgetId" | "stateProbeId" | "entityWidgetId";
 
 function namesTarget(node: unknown, fields: readonly DimensionTargetField[], ids: ReadonlySet<string>, depth = 0): boolean {
   if (!node || typeof node !== "object" || depth > 16) return false;
@@ -225,7 +225,7 @@ type BrokenRuleRow = {
 };
 
 const DIM_KINDS: Record<DimensionTargetField, "pathCheck" | "widget" | "stateProbe"> = {
-  checkId: "pathCheck", widgetId: "widget", stateProbeId: "stateProbe",
+  checkId: "pathCheck", widgetId: "widget", stateProbeId: "stateProbe", entityWidgetId: "widget",
 };
 
 /** Every id a condition is narrowed to, by field, anywhere in a stored tree. */
@@ -296,7 +296,7 @@ export async function brokenReferencesByRule(rules: readonly BrokenRuleRow[]): P
   const channelIds = all((p) => p.channels.map((c) => c.id));
   const scriptIds = all((p) => p.scripts.map((c) => c.id));
   const checkIds = all((p) => [...p.dims.get("checkId")!]);
-  const widgetIds = all((p) => [...p.dims.get("widgetId")!, ...p.dims.get("stateProbeId")!]);
+  const widgetIds = all((p) => [...p.dims.get("widgetId")!, ...p.dims.get("stateProbeId")!, ...p.dims.get("entityWidgetId")!]);
   const ids = (rows: Array<{ id: string }>) => new Set(rows.map((r) => r.id));
   const [liveChannels, liveScripts, liveChecks, liveWidgets] = await Promise.all([
     channelIds.length ? prisma.notificationChannel.findMany({ where: { id: { in: channelIds } }, select: { id: true } }).then(ids) : new Set<string>(),
@@ -314,6 +314,7 @@ export async function brokenReferencesByRule(rules: readonly BrokenRuleRow[]): P
     for (const id of p.dims.get("checkId")!) if (!liveChecks.has(id)) add({ kind: "pathCheck", message: "A condition watches a path check that was deleted, so it matches nothing." });
     for (const id of p.dims.get("widgetId")!) if (!liveWidgets.has(id)) add({ kind: "widget", message: "A condition reads a custom widget that was deleted, so it matches nothing." });
     for (const id of p.dims.get("stateProbeId")!) if (!liveWidgets.has(id)) add({ kind: "stateProbe", message: "A condition reads a state probe that was deleted, so it matches nothing." });
+    for (const id of p.dims.get("entityWidgetId")!) if (!liveWidgets.has(id)) add({ kind: "widget", message: "A condition reads a table with history that was deleted, so it matches nothing." });
     if (found.length) out.set(p.id, found);
   }
   return out;

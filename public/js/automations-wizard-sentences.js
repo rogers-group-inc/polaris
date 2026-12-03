@@ -246,6 +246,7 @@ function makeAutomationSentences(s) {
   var AGG_PHRASE = Object.assign({ latest: "", avg: "avg over", median: "median over", min: "min over", max: "max over" }, s.aggregationPhrases || {});
   var DIM_PHRASE = Object.assign({
     sensorClass: "for sensors of class {value}", sensorNamePattern: "on sensors matching {value}",
+    radioBand: "on {value} radios",
     ifNamePattern: "on interfaces matching {value}",
     ifTag: "on interfaces tagged {value}",
     hostnamePattern: "on devices whose hostname matches {value}",
@@ -262,6 +263,7 @@ function makeAutomationSentences(s) {
     // the factory reads correctly against a partial /schema payload, the same as
     // every other dimension above.
     stateProbeId: "for probe {value}", stateRowPattern: "on rows matching {value}",
+    entityWidgetId: "in table {value}", entityRowPattern: "on rows matching {value}",
     checkId: "for check {value}",
   }, s.dimensionPhrases || {});
 
@@ -279,10 +281,18 @@ function makeAutomationSentences(s) {
     for (var i = 0; i < list.length; i++) if (list[i].id === id) return "«" + list[i].name + "»";
     return id + " (not found)";
   }
+  /** A "table with history" widget's NAME for its id (business rule 202),
+   *  off /schema's `entityTables`. Same quoting as checkNameOf. */
+  function entityTableNameOf(id) {
+    var list = s.entityTables || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return "«" + list[i].name + "»";
+    return id + " (not found)";
+  }
   /** One dimension clause: the DIM_PHRASE template with its value. */
   function dimPhrase(k, value) {
     var v = k === "checkId" && value && value !== "…" ? checkNameOf(value)
       : k === "widgetId" && value && value !== "…" ? widgetNameOf(value)
+      : k === "entityWidgetId" && value && value !== "…" ? entityTableNameOf(value)
       : value;
     // A multi value reads as a list: "for health check Microsoft or Primary WAN".
     if (awDimIsMulti(k) && value && value !== "…") v = awDimTerms(value).join(" or ");
@@ -569,10 +579,11 @@ function makeAutomationSentences(s) {
   // as min()/max() of a boolean is the same unreadability the state labels fix.
   var FORMULA_STATE_AGG = { latest: "latest", max: "any", min: "all", avg: "avg", median: "median" };
   var FORMULA_DIM = Object.assign({
-    sensorClass: "class=", sensorNamePattern: "name~", ifNamePattern: "if~", ifTag: "ifTag=",
+    sensorClass: "class=", sensorNamePattern: "name~", radioBand: "band=", ifNamePattern: "if~", ifTag: "ifTag=",
     mountPathPattern: "mount~", sdwanRulePattern: "rule~", healthCheck: "health=", link: "member=",
     tunnelName: "tunnel=", widgetId: "widget=", processNamePattern: "process~",
     stateProbeId: "probe=", stateRowPattern: "row~", hostnamePattern: "host~", checkId: "check=",
+    entityWidgetId: "table=", entityRowPattern: "row~",
     ipPattern: "ip~", macPattern: "mac~", manufacturerPattern: "mfr~", modelPattern: "model~",
   }, s.formulaDimensions || {});
 
@@ -599,6 +610,7 @@ function makeAutomationSentences(s) {
       }
       if (k === "checkId") v = checkNameOf(v).replace(/[«»]/g, "");
       if (k === "widgetId") v = widgetNameOf(v).replace(/[«»]/g, "");
+      if (k === "entityWidgetId") v = entityTableNameOf(v).replace(/[«»]/g, "");
       // A comparison, already carrying its operator: memberIp != 0.0.0.0.
       if (k === "sdwanMemberIp") { parts.push("memberIp " + String(v).trim().replace(/\s+/, " ")); return; }
       parts.push((FORMULA_DIM[k] || (k + "=")) + '"' + v + '"');

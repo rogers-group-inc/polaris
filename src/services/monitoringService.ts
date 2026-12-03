@@ -73,6 +73,8 @@ import {
 } from "../metrics.js";
 import { enqueueMonitorSample, enqueueStorageSamples, enqueueProcessSamples } from "./sampleWriteBuffer.js";
 import { joinStateRows } from "../utils/stateProbes.js";
+import { ENTITY_TABLE_WIDGET_TYPE, normalizeEntityTableConfig, joinEntityRows } from "../utils/entityTable.js";
+import { persistEntityTables, type EntityTablePass } from "./entityTableService.js";
 import { enqueueProbePatch, getPendingProbePatch } from "./probePatchBuffer.js";
 import { recoveryPollsFor, resolveDownDetection } from "./downDetectionService.js";
 import {
@@ -1019,6 +1021,7 @@ async function collectManufacturerWidgetSamples(
   const stateRows: Array<{
     probeId: string; rowKey: string; rowLabel: string; value: number; rawValue: string | null;
   }> = [];
+  const entityTables: EntityTablePass[] = [];
   if (runSnmp) {
   try {
     await withSnmpSession(host as string, snmpCfg as Record<string, unknown>, async (session) => {
@@ -1028,6 +1031,64 @@ async function collectManufacturerWidgetSamples(
           if (!w.symbol) continue;
           const oid = resolveOidSync(w.symbol, scope);
           if (!oid) continue;
+          if (w.widgetType === ENTITY_TABLE_WIDGET_TYPE) {
+            // ── Table with history (business rule 202) ────────────────────
+            // The widget's own symbol is the NAME column; the definition names
+            // the state, address, port and value columns. Each is one walk,
+            // joined on the shared OID index. A column that fails to resolve
+            // or to answer costs that column, not the table.
+            const cfg = normalizeEntityTableConfig((w.displayOptions as Record<string, unknown> | null)?.entityTable);
+            const walkColumn = async (symbol: string | null): Promise<Map<string, unknown> | null> => {
+              if (!symbol) return null;
+              const colOid = resolveOidSync(symbol, scope);
+              if (!colOid) return null;
+              try {
+                return await snmpWalk(session, colOid);
+              } catch (err) {
+                logger.debug({ err, assetId, widgetId: w.id, symbol }, "Table-with-history column walk failed");
+                return null;
+              }
+            };
+            const asStrings = (m: Map<string, unknown> | null): Map<string, string> | null => {
+              if (!m) return null;
+              const out = new Map<string, string>();
+              for (const [suffix, v] of m.entries()) out.set(suffix, snmpVbToString(v));
+              return out;
+            };
+            const names = asStrings(await snmpWalk(session, oid)) ?? new Map<string, string>();
+            const columns = new Map<number, Map<string, number>>();
+            for (const col of cfg.columns) {
+              const walked = await walkColumn(col.symbol);
+              if (!walked) continue;
+              const nums = new Map<string, number>();
+              for (const [suffix, v] of walked.entries()) {
+                const n = snmpVbToNumber(v);
+                if (n != null) nums.set(suffix, n);
+              }
+              columns.set(col.slot, nums);
+            }
+            const joined = joinEntityRows({
+              names,
+              state:   asStrings(await walkColumn(cfg.stateSymbol)),
+              address: asStrings(await walkColumn(cfg.addressSymbol)),
+              port:    asStrings(await walkColumn(cfg.portSymbol)),
+              columns,
+            }, cfg);
+            if (joined.rows.length === 0) continue;
+            // Loudly truncated: a list quietly missing rows looks complete.
+            if (joined.total > joined.rows.length) {
+              logger.warn(
+                { assetId, widgetId: w.id, symbol: w.symbol, rows: joined.total, cap: cfg.maxRows },
+                "Table-with-history widget returned more rows than its cap; the rest are not stored",
+              );
+            }
+            entityTables.push({ widgetId: w.id, cfg, rows: joined.rows, total: joined.total });
+            // The row count the device returned, as the widget's own series: it
+            // is what tells the list that rows were cut, and it makes a pass
+            // that read a table count as one that read something.
+            samples.push({ widgetId: w.id, kind: "scalar", value: joined.total });
+            continue;
+          }
           if (w.widgetType === "state" && w.stateMap) {
             // ── State probe ───────────────────────────────────────────────
             // Same walk as a numeric widget; the difference is that each
@@ -1179,13 +1240,15 @@ async function collectManufacturerWidgetSamples(
     }));
   }
 
-  return { samples, stateRows };
+  return { samples, stateRows, entityTables };
 }
 
 /** One pass's widget readings: scalar / table samples, and state rows. */
 interface WidgetSampleSet {
   samples: Array<{ widgetId: string; kind: "scalar" | "table"; value: any }>;
   stateRows: Array<{ probeId: string; rowKey: string; rowLabel: string; value: number; rawValue: string | null }>;
+  /** Table-with-history readings (business rule 202); absent on a Generic API pass. */
+  entityTables?: EntityTablePass[];
 }
 const NO_WIDGET_SAMPLES: WidgetSampleSet = { samples: [], stateRows: [] };
 
@@ -1284,6 +1347,9 @@ async function recordWidgetSampleSet(assetId: string, set: WidgetSampleSet): Pro
   } catch (err) {
     logger.warn({ err, assetId }, "Custom widget sample persistence failed");
   }
+  // Table-with-history rows and samples: their own writes, after the stamp, so
+  // a failure here cannot cost the scalar and state readings above.
+  if (set.entityTables?.length) await persistEntityTables(assetId, set.entityTables);
 }
 
 /**
@@ -2784,7 +2850,13 @@ export async function runMonitorPass(opts?: { concurrency?: number; cadences?: M
     lossSample: { collected: 0, failed: 0 },
     customWidget: { collected: 0, failed: 0 },
   };
-  if (work.length === 0) {
+  // The batched ICMP probes and the loss sweep are NOT work items (they run
+  // after the per-asset workers, below), so an empty `work` is not an empty
+  // pass. Returning on `work` alone skipped them whenever nothing else was due
+  // — on a fleet whose light loop is all ICMP (a fresh cursor-mode install with
+  // only directory / hypervisor / workload integrations) no asset was ever
+  // probed and every one sat with no monitor status, silently.
+  if (work.length === 0 && probeBatch.length === 0 && lossSamples.length === 0) {
     endPassTimer();
     return stats;
   }

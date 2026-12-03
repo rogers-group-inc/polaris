@@ -507,6 +507,9 @@ export const ASSET_METRICS = [
   // device carries a live all-cores cpuPct alert (business rule 89).
   "cpuPct", "cpuCorePct", "memPct", "memUsedBytes", "memDaysUntilFull", "memForecastPct", "sessionCount", "responseTimeMs", "uptimeSec", "probeLossPct",
   "hwSensorValue", "hwSensorAlarm", "storageUsedPct", "storageUsedBytes", "storageDaysUntilFull",
+  // A controller-managed FortiAP radio's channel utilization, 0-100, one
+  // alert per radio (business rule 204, AssetApRadioSample).
+  "apChannelUtilPct",
   "ifInErrorRate", "ifOutErrorRate", "ifInBps", "ifOutBps",
   // A pinned fibre-channel port's fcIfErrorTable counters as a rate per
   // minute, one metric per counter (business rule 159a, FC_RATE_METRICS).
@@ -517,6 +520,12 @@ export const ASSET_METRICS = [
   // 2 critical, against the warningAt / criticalAt set on the widget — so one
   // automation covers every widget with levels, each at its own thresholds.
   "customWidgetLevel",
+  // A row of a "table with history" widget (business rule 202): its state as
+  // 0/1 (1 = a problem row; healthy and idle rows read 0, an unreadable state
+  // reads nothing) and its level, 0 / 1 / 2 like customWidgetLevel, against
+  // the warning / critical levels its value columns carry. One reading per
+  // row, so each virtual server / outlet / peer alerts on its own.
+  "entityRowState", "entityRowLevel",
   // Agent-run path checks — the asset is the AGENT HOST and the
   // dimension is the check (`checkId`). pathOk is the 0/1 verdict,
   // pathFailurePct the windowed ratio, the rest gauges off the same samples
@@ -537,7 +546,7 @@ export const ASSET_METRICS = [
  * chart's threshold shading, and the value/unit hints. Everything that offers
  * those checks this set rather than testing metric names inline.
  */
-export const BOOLEAN_METRICS = ["customStateValue", "hwSensorAlarm", "pathOk"] as const;
+export const BOOLEAN_METRICS = ["customStateValue", "hwSensorAlarm", "pathOk", "entityRowState"] as const;
 
 export function isBooleanMetric(metric: string | null | undefined): boolean {
   return !!metric && (BOOLEAN_METRICS as readonly string[]).includes(metric);
@@ -555,6 +564,10 @@ export const BOOLEAN_METRIC_LABELS: Record<string, { trueLabel: string; falseLab
   hwSensorAlarm: { trueLabel: "Alarm", falseLabel: "OK", trueIsProblem: true },
   // 1 = the run met every expectation (status, body, TLS, connect / echo).
   pathOk: { trueLabel: "Reachable", falseLabel: "Unreachable", trueIsProblem: false },
+  // 1 = the row's state is none of the values its definition calls healthy or
+  // idle. The words are metric-wide: each widget names its own states ("Not
+  // up"), and one automation may cover several widgets.
+  entityRowState: { trueLabel: "Problem", falseLabel: "Healthy", trueIsProblem: true },
 };
 
 // ─── Path Monitor (business rule 85, 2026-10-05 addendum) ───────────────────
@@ -805,6 +818,9 @@ const dimensionFilterSchema = z
     // not want the PHYs alerting too. Substring-matched like the other
     // *Pattern dimensions, and ANDs with sensorClass when both are set.
     sensorNamePattern: z.string().max(200).optional(),
+    // FortiAP radio band (apChannelUtilPct, business rule 204). Closed enum —
+    // the three values AssetApRadio.band / AssetApRadioSample.band hold.
+    radioBand: z.enum(["2.4GHz", "5GHz", "6GHz"]).optional(),
     mountPathPattern: z.string().max(200).optional(),
     // Which SD-WAN service RULE (sdwanRuleStatus / sdwanSelectedMember alert
     // per ruleName dimension; this narrows to the named rule[s]). Substring-
@@ -834,6 +850,12 @@ const dimensionFilterSchema = z
     // its own. Matching on the label rather than the OID index is the point of
     // resolving labels at all — an operator knows "PSU 2", not ".14".
     stateRowPattern: z.string().max(200).optional(),
+    // ── Table-with-history rows (entityRowState / entityRowLevel, rule 202) ─
+    // Which widget (a ManufacturerCustomWidget id, matched exactly) and which
+    // of its rows, substring-matched against the row's name. Blank = every
+    // such widget switched on for the device, every row, one alert each.
+    entityWidgetId: z.string().max(200).optional(),
+    entityRowPattern: z.string().max(200).optional(),
     // ── Path checks (path*) ──────────────────────────────────────
     // Which check — a PathCheck id, matched exactly (a registry key,
     // like stateProbeId). Blank = every check the host runs, one alert each.

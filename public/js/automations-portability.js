@@ -345,7 +345,7 @@
     return { scope: out, needsDevices: false };
   }
 
-  var DIMENSION_ID_FIELDS = ["stateProbeId", "widgetId", "checkId"];
+  var DIMENSION_ID_FIELDS = ["stateProbeId", "widgetId", "checkId", "entityWidgetId"];
 
   /** Blank the two id-valued dimension filters, recording each as a dependency.
    *  Collects which dimensions were blanked so the caller can mark the trigger

@@ -42,6 +42,7 @@ that, its newest reading is used. See [rule 178](Business-Rules#rule-178).
 | `probeLossPct` — Packet loss (probe) | % | — (windowed ratio — see below) |
 | `hwSensorValue` — Hardware sensor value | sensor's own | sensor class, sensor name |
 | `hwSensorAlarm` — **Hardware sensor alarm** | 0/1 | sensor class, sensor name |
+| `apChannelUtilPct` — **Wireless channel utilization** | % | radio band (2.4GHz, 5GHz or 6GHz). One alert per FortiAP radio; needs the AP's CPU & memory polled over REST API ([rule 204](Business-Rules#rule-204)). *Above 70 sustained for 10 polls* reads "busy for about ten minutes" at a 60-second CPU & memory interval |
 | `storageUsedPct` / `storageUsedBytes` — **Storage used** | % / KB, MB, GB, TB | mount path (one condition in the builder — see below) |
 | `storageDaysUntilFull` | days | mount path |
 | `ifInErrorRate` / `ifOutErrorRate` | errors/s | interface name |
@@ -52,6 +53,8 @@ that, its newest reading is used. See [rule 178](Business-Rules#rule-178).
 | `customWidgetValue` — **Custom widget value** | the widget's own | widget (a gauge, line or HTTP-check widget, picked by name) |
 | `customWidgetLevel` — **Custom widget level** | 0 normal, 1 warning, 2 critical | widget (optional — leave it empty to cover every widget whose profile sets a Warning at or Critical at level; [rule 181](Business-Rules#rule-181)). *At or above 1* alerts on warning; add a severity band at 2 for critical. The alert reads "Bank 2 Current is in critical state" |
 | `customStateValue` — Device state flag | 0/1 | state probe, row |
+| `entityRowState` — **Table row state** | 0 healthy, 1 problem | table, row (both optional). One alert per row of a *table with history* ([rule 202](Business-Rules#rule-202)): a virtual server, an outlet, a peer. A row switched off on purpose is not a problem. The alert reads "vs_reports_443 is in a problem state" |
+| `entityRowLevel` — **Table row level** | 0 normal, 1 warning, 2 critical | table, row (both optional). Each row is read against the warning and critical levels on its own value columns. *At or above 1* alerts on warning; add a severity band at 2 for critical |
 
 The path check metrics are not here — they have their own trigger type,
 [Path Monitor](#path-monitor).

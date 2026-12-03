@@ -1700,6 +1700,24 @@ matches it (see [Monitoring](Monitoring)). One card per widget,
 drawn as its type says — a gauge with its threshold ranges, a line over the
 last 60 samples, the latest value as text, a table, or a pass/fail state.
 
+A **table with history** widget is not a card. It is a list under the cards,
+one line per row of the device's table: a load balancer's virtual servers, for
+example ([rule 202](Business-Rules#rule-202)). Each line shows the row's name,
+its state, its address, the firewall that publishes it, the value columns the
+profile chose, and a small chart of recent history. Type in the box above the
+list to filter by name, state, address or firewall. Click a column heading to
+sort. Click a name to open that row's page: its current values and a chart per
+group of columns, over 1 hour to 30 days. The back arrow at the top of the
+panel returns to the list. A value at or past its warning or critical level is
+marked amber or red. A row the device no longer returns stays in the list,
+dimmed and marked *not reported*, until its history ages out.
+
+When the list has an address column, a firewall VIP that maps to a row's
+address is shown on that row, under **Published by**, and no longer on the
+**General** tab. The General tab then has one **Firewall VIPs** line saying how
+many moved, with a link to the list. A VIP that matches no row stays on the
+General tab.
+
 A gauge, line or value widget can have a **Warning at** and a **Critical at**
 level. Each is marked (a tick on the gauge, a dashed line on the chart — amber
 for warning, red for critical) and named in the caption — *Warning state at or
@@ -1765,10 +1783,18 @@ until the layout is edited again. On a phone every column is full width.
 ### Wireless (access points)
 
 Radios → the SSIDs each one broadcasts → the clients connected to each, as one
-expandable tree. A radio row carries its channel, width and transmit power;
-transmit power is shown **as the source reported it** — a percentage of the
-radio's ceiling from the controller, and the AP's own MIB integers with no unit,
-because that MIB publishes none.
+expandable tree. A radio row carries its channel, width, **channel utilization**
+and transmit power; transmit power is shown **as the source reported it** — a
+percentage of the radio's ceiling from the controller, and the AP's own MIB
+integers with no unit, because that MIB publishes none.
+
+**Channel utilization** is how much of the time the radio found its channel busy —
+its own traffic, neighbouring networks and interference together — as a bar with the
+percentage (blue, amber above 50%, red above 75%). It is the latest reading from the
+AP's CPU & memory poll through the controlling FortiGate, so it needs that stream polled
+over REST API; hover for when it was read. A dash means no reading in the last hour.
+To be told when a radio stays busy, use the **Wireless channel utilization** automation
+trigger ([rule 204](Business-Rules#rule-204)).
 
 Clients Polaris could not file under any broadcast SSID are listed at the bottom
 under *Not matched to a broadcast SSID* rather than dropped — usually radios and
