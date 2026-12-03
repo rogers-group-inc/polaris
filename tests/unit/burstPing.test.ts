@@ -9,8 +9,8 @@
  * reformatting its summary line breaks a test rather than a dashboard.
  */
 
-import { describe, it, expect } from "vitest";
-import { parseFpingOutput, suggestedSweepIntervalSec, bucketByTimeout } from "../../src/utils/burstPing.js";
+import { describe, it, expect, vi } from "vitest";
+import { parseFpingOutput, suggestedSweepIntervalSec, bucketByTimeout, resolvePingTarget } from "../../src/utils/burstPing.js";
 import { parsePingSummary } from "../../src/utils/icmpPing.js";
 
 describe("parseFpingOutput", () => {
@@ -241,5 +241,30 @@ describe("bucketByTimeout", () => {
     const out = bucketByTimeout([t("a", 1000.4), t("b", 1000.2)]);
     expect(out).toHaveLength(1);
     expect(out[0]!.timeoutMs).toBe(1000);
+  });
+});
+
+// The no-fping fallback resolves names itself so an unresolvable one is
+// "never attempted" (absent), as fping reports it — not a 100% loss reading.
+describe("resolvePingTarget", () => {
+  it("passes an IPv4 or IPv6 address through without a lookup", async () => {
+    const resolve = vi.fn();
+    expect(await resolvePingTarget("10.77.0.11", 50, resolve)).toBe("10.77.0.11");
+    expect(await resolvePingTarget("2001:db8::1", 50, resolve)).toBe("2001:db8::1");
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("returns the resolved address for a name", async () => {
+    expect(await resolvePingTarget("pve1.lab", 50, async () => ({ address: "10.77.0.11" }))).toBe("10.77.0.11");
+  });
+
+  it("returns null when the name does not resolve", async () => {
+    const enotfound = Object.assign(new Error("getaddrinfo ENOTFOUND vm-stopped"), { code: "ENOTFOUND" });
+    expect(await resolvePingTarget("vm-stopped", 50, async () => { throw enotfound; })).toBeNull();
+  });
+
+  it("returns null when the resolver is slower than the deadline", async () => {
+    const slow = () => new Promise<{ address: string }>((r) => setTimeout(() => r({ address: "10.0.0.1" }), 500));
+    expect(await resolvePingTarget("slow-name", 20, slow)).toBeNull();
   });
 });
