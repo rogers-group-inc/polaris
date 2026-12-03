@@ -1736,7 +1736,7 @@ export async function deleteWidget(widgetId: string): Promise<void> {
  */
 export async function assertWidgetsUnreferenced(widgets: ReadonlyArray<{ id: string; name: string }>): Promise<void> {
   for (const w of widgets) {
-    const namedBy = await dimensionTargetReferrers(["widgetId", "stateProbeId"], [w.id]);
+    const namedBy = await dimensionTargetReferrers(["widgetId", "stateProbeId", "entityWidgetId"], [w.id]);
     if (namedBy.length > 0) {
       throw new AppError(409, `Widget "${w.name}" is still named by ${summarizeReferrers(namedBy)}. Point ${namedBy.length === 1 ? "it" : "them"} at another widget, or remove the condition, first.`);
     }
@@ -1749,7 +1749,7 @@ export async function deleteProfile(profileId: string): Promise<void> {
     where: { profileId }, select: { id: true, name: true },
   }) as Array<{ id: string; name: string }>;
   if (widgets.length > 0) {
-    const namedBy = await dimensionTargetReferrers(["widgetId", "stateProbeId"], widgets.map((w) => w.id));
+    const namedBy = await dimensionTargetReferrers(["widgetId", "stateProbeId", "entityWidgetId"], widgets.map((w) => w.id));
     // Only when something is named at all is the per-widget pass worth its reads.
     if (namedBy.length > 0) await assertWidgetsUnreferenced(widgets);
   }

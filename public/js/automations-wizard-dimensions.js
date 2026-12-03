@@ -291,6 +291,8 @@ function awDimNarrow(dim, df, state) {
   // fan-tray probe, so offering every probe's rows would invite a combination
   // that matches nothing.
   if (dim === "stateRowPattern") return df.stateProbeId ? { stateProbeId: df.stateProbeId } : {};
+  // And a table-with-history widget's rows belong to that widget (rule 202).
+  if (dim === "entityRowPattern") return df.entityWidgetId ? { entityWidgetId: df.entityWidgetId } : {};
   // The interface list is the one that depends on the row's COMPARISON and not
   // only on its siblings: `poeStatus == fault` alerts on every PoE port while
   // every other PoE comparison stays pinned-only, so the two need different

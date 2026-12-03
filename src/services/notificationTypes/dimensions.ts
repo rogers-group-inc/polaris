@@ -28,6 +28,8 @@ export const METRIC_DIMENSIONS: Record<string, string[]> = {
   customWidgetValue: ["widgetId"],
   customWidgetLevel: ["widgetId"],
   customStateValue: ["stateProbeId", "stateRowPattern"],
+  entityRowState: ["entityWidgetId", "entityRowPattern"],
+  entityRowLevel: ["entityWidgetId", "entityRowPattern"],
   pathLatencyMs: ["checkId"],
   pathHttpStatus: ["checkId"],
   pathOk: ["checkId"],

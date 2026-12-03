@@ -569,7 +569,7 @@ Gated on `automationManagement`. Behaviours to code against:
 - **Build against `GET /automations/schema`, not a hardcoded list.** It returns
   every metric, state field, comparator, action type and severity the server
   accepts, plus the names behind ids a condition can carry (state probes, path
-  checks, custom widgets).
+  checks, custom widgets, tables with history).
 - **Preview before you create.** `POST /automations/preview` takes a partial
   draft (a scope alone, or a trigger and scope), reports which devices it covers
   and how many readings meet it right now, and writes nothing. A scope-only draft
