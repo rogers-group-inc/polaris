@@ -1271,7 +1271,7 @@ function _renderSnmpMibTree(structure, onPick, selectedName) {
 
   function section(title, inner) {
     if (!inner) return "";
-    return '<div style="margin-bottom:0.5rem">' +
+    return '<div class="snmp-mib-tree-section" style="margin-bottom:0.5rem">' +
       '<div style="font-size:0.78rem;font-weight:600;color:var(--color-text-secondary);padding:0.25rem 0.5rem">' +
         escapeHtml(title) +
       "</div>" +
@@ -1283,11 +1283,12 @@ function _renderSnmpMibTree(structure, onPick, selectedName) {
   mount.innerHTML =
     '<div style="border:1px solid var(--color-border);border-radius:6px;background:var(--color-surface-alt,rgba(127,127,127,0.04))">' +
       '<div style="padding:0.4rem 0.6rem;font-size:0.78rem;color:var(--color-text-secondary);border-bottom:1px solid var(--color-border)">' +
-        "Browse " + escapeHtml(structure.moduleName || "MIB") + " — click a symbol to load it into the Object name field." +
+        "Browse " + escapeHtml(structure.moduleName || "MIB") + " — type in the Object name field to filter, click a symbol to load it." +
       "</div>" +
       '<div style="max-height:32vh;overflow:auto;overscroll-behavior:contain;padding:0.5rem">' +
         section("Tables", tableRowsHtml) +
         section("Scalars / Other", scalarRowsHtml) +
+        '<div class="snmp-mib-tree-empty" style="display:none;padding:0.3rem 0.5rem;font-size:0.78rem;color:var(--color-text-secondary)"></div>' +
       "</div>" +
     "</div>";
 
@@ -1467,6 +1468,45 @@ function _wireSnmpWalkTab(a) {
   // the only branch that stays on numeric input + raw walk.
   function _isMibAware(mibId) { return !!mibId; }
 
+  // What the operator has TYPED into the Object name field — the browse
+  // tree shows only the symbols whose name contains it (case-blind). Set by
+  // the input event only: a click on a symbol fills the field without
+  // narrowing the tree, and a MIB change clears it, so a stored object name
+  // never collapses a freshly rendered tree to one row.
+  var treeFilter = "";
+
+  // Hides non-matching rows in place (no re-render, so the scroller keeps
+  // its position — see _applySnmpMibTreeSelection), a section with no
+  // visible rows, and shows a line when nothing matches.
+  function _applyMibTreeFilter() {
+    var mount = document.getElementById("snmp-walk-mib-tree");
+    if (!mount) return;
+    var q = treeFilter.toLowerCase();
+    var shown = 0;
+    mount.querySelectorAll(".snmp-mib-tree-section").forEach(function (sec) {
+      var inSection = 0;
+      sec.querySelectorAll(".snmp-mib-tree-row").forEach(function (el) {
+        var hit = !q || (el.getAttribute("data-name") || "").toLowerCase().indexOf(q) !== -1;
+        el.style.display = hit ? "" : "none";
+        if (hit) inSection++;
+      });
+      sec.style.display = inSection ? "" : "none";
+      shown += inSection;
+    });
+    var empty = mount.querySelector(".snmp-mib-tree-empty");
+    if (empty) {
+      var none = !!q && shown === 0;
+      empty.style.display = none ? "" : "none";
+      empty.textContent = none ? "No symbols match “" + treeFilter + "”." : "";
+    }
+  }
+
+  oidInput.addEventListener("input", function () {
+    if (!_isMibAware(mibSel.value)) return;
+    treeFilter = (oidInput.value || "").trim();
+    _applyMibTreeFilter();
+  });
+
   function _loadAndRenderMibTree(mibId) {
     if (!_isMibAware(mibId)) {
       _renderSnmpMibTree(null);
@@ -1484,6 +1524,7 @@ function _wireSnmpWalkTab(a) {
     var cached = _snmpMibStructureCache[mibId];
     if (cached) {
       _renderSnmpMibTree(cached, pick, _snmpWalkLastObjectName || null);
+      _applyMibTreeFilter();
       return;
     }
     var mount = document.getElementById("snmp-walk-mib-tree");
@@ -1498,6 +1539,8 @@ function _wireSnmpWalkTab(a) {
       _snmpMibStructureCache[mibId] = st;
       if (mibSel.value === mibId) {
         _renderSnmpMibTree(st, pick, _snmpWalkLastObjectName || null);
+        // The operator may have typed while the structure was loading.
+        _applyMibTreeFilter();
       }
     }).catch(function (err) {
       if (mibSel.value !== mibId) return;
@@ -1565,6 +1608,7 @@ function _wireSnmpWalkTab(a) {
 
   mibSel.addEventListener("change", function () {
     _snmpWalkLastMibId = mibSel.value;
+    treeFilter = "";
     _updateOidMode(mibSel.value);
     _loadAndRenderMibTree(mibSel.value);
     document.getElementById("snmp-walk-results").innerHTML = "";
