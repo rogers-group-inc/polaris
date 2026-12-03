@@ -158,6 +158,16 @@ export interface HardwareSensorSampleRow {
   ifName?: string | null;
 }
 
+/** One FortiAP radio's channel-utilization reading (business rule 204). */
+export interface ApRadioSampleRow {
+  assetId: string;
+  timestamp: Date;
+  radioIndex: number;
+  band: string | null;
+  channel: number | null;
+  channelUtilPct: number | null;
+}
+
 /** Selection cadence for system-info samples (interface / storage / ipsec).
  *  "fast" = operator-pinned entity re-walked on the response-time cadence
  *  (kept at full retention with rollups); "slow" = full system-info scrape
@@ -307,6 +317,7 @@ const buffers = {
   process:        [] as ProcessSampleRow[],
   processLog:     [] as ProcessLogRow[],
   serviceLog:     [] as ServiceLogRow[],
+  apRadio:        [] as ApRadioSampleRow[],
 };
 
 // Map each buffer key to its `polaris_sample_buffer_depth{table=...}` label
@@ -327,6 +338,7 @@ const TABLE_LABEL: Record<BufferKey, string> = {
   process:     "asset_process_samples",
   processLog:  "asset_process_log_samples",
   serviceLog:  "asset_service_log_samples",
+  apRadio:     "asset_ap_radio_samples",
 };
 
 // Flush early if any single table's depth exceeds this — keeps RSS bounded
@@ -408,6 +420,13 @@ export function enqueuePerfSlaSamples(rows: PerfSlaSampleRow[]): void {
   if (buffers.perfSla.length >= SIZE_THRESHOLD) void flushTable("perfSla");
 }
 
+export function enqueueApRadioSamples(rows: ApRadioSampleRow[]): void {
+  if (rows.length === 0) return;
+  buffers.apRadio.push(...rows);
+  setSampleBufferDepth(TABLE_LABEL.apRadio, buffers.apRadio.length);
+  if (buffers.apRadio.length >= SIZE_THRESHOLD) void flushTable("apRadio");
+}
+
 export function enqueuePathCheckSamples(rows: PathCheckSampleRow[]): void {
   if (rows.length === 0) return;
   buffers.pathCheck.push(...rows);
@@ -446,6 +465,7 @@ const flushing: Record<BufferKey, boolean> = {
   monitor: false, telemetry: false, hardware: false,
   iface: false, storage: false, ipsecTunnel: false,
   perfSla: false, pathCheck: false, process: false, processLog: false, serviceLog: false,
+  apRadio: false,
 };
 
 /** Per table: no flush before this time (ms), after a failure; and the current backoff. */
@@ -557,6 +577,9 @@ async function writeBatch(key: BufferKey, batch: unknown[]): Promise<void> {
       return;
     case "serviceLog":
       await prisma.assetServiceLogSample.createMany({ data: batch as ServiceLogRow[] });
+      return;
+    case "apRadio":
+      await prisma.assetApRadioSample.createMany({ data: batch as ApRadioSampleRow[] });
       return;
   }
 }

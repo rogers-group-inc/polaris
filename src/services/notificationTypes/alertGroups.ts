@@ -775,6 +775,7 @@ const DIMENSION_NOUNS: Record<string, string> = {
   ifNamePattern: "interface",
   sensorClass: "sensor",
   sensorNamePattern: "sensor",
+  radioBand: "radio",
   mountPathPattern: "storage mount",
   healthCheck: "SD-WAN health check",
   sdwanRulePattern: "SD-WAN rule",
@@ -1128,6 +1129,7 @@ export function buildSchemaCatalog() {
     dimensionPhrases: {
       sensorClass: "for sensors of class {value}",
       sensorNamePattern: "on sensors matching {value}",
+      radioBand: "on {value} radios",
       ifNamePattern: "on interfaces matching {value}",
       ifTag: "on interfaces tagged {value}",
       hostnamePattern: "on devices whose hostname matches {value}",

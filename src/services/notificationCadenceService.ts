@@ -86,6 +86,9 @@ export const METRIC_STREAM: Record<string, CadenceStream> = {
   memDaysUntilFull: "cpuMemory",
   memForecastPct: "cpuMemory",
   sessionCount: "cpuMemory",
+  // FortiAP radio channel utilization (business rule 204) — written by the
+  // FortiAP's CPU & memory poll off the same controller row.
+  apChannelUtilPct: "cpuMemory",
   // Hardware-sensor pass (assetHardwareSensorSample).
   hwSensorValue: "temperature",
   hwSensorAlarm: "temperature",

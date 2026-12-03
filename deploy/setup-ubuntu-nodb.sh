@@ -417,7 +417,7 @@ if command -v psql &>/dev/null; then
       info "TimescaleDB extension present ($(pg_psql -tAX -c "SELECT extversion FROM pg_extension WHERE extname='timescaledb'" 2>/dev/null | tr -d '[:space:]' || echo 'version unknown'))"
     else
       warn "TimescaleDB is NOT enabled on this database, and Polaris requires it."
-      warn "  Without it the 29 sample + rollup tables stay plain tables: retention prunes row"
+      warn "  Without it the 30 sample + rollup tables stay plain tables: retention prunes row"
       warn "  by row instead of dropping chunks, compression never runs, and the documented"
       warn "  restore procedure's pre/post gates do nothing. Expect a much larger database."
       warn "  Have your DBA run, on this database:  CREATE EXTENSION timescaledb;"

@@ -347,6 +347,9 @@ async function collectTelemetryFortiapRest(
         memPct:        null,
         memUsedBytes,
         memTotalBytes,
+        // Rule 204: each radio's channel utilization rides the same managed_ap
+        // row, so the CPU & memory poll records it at no extra controller call.
+        ...(snap.radioUtilization ? { apRadioUtilization: snap.radioUtilization } : {}),
       },
     };
   } catch (err: any) {
