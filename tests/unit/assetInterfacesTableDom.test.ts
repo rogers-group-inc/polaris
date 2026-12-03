@@ -50,6 +50,7 @@ const FN_NAMES = [
   "_fcErrorTotal",
   "_fcLoginText",
   "_fcIfaceCellsHTML",
+  "_ifaceSpeedDuplexHTML",
   "_treeElbow",
   "_distinctSorted",
   "_ifaceMonToggleHTML",
@@ -143,6 +144,8 @@ function setup(): void {
   g._fmtSpeed = (b: number) => `${b}bps`;
   g._fmtBytes = (b: number) => `${b}B`;
   g._screenshotTableEl = () => {};
+  // The table's current-state strip wires its own Refresh button (assets-system.js).
+  g._wireCurrentStateRefresh = () => {};
   g.openInterfaceDetailPanel = (_a: unknown, n: string) => { openedIface = n; };
   g.openIpsecTunnelDetailPanel = () => {};
   g.openViewModal = () => {};
