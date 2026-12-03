@@ -464,6 +464,10 @@ The rest are conditional:
     this asset: the stream's own credential, the asset's default, a class
     override, or the FortiManager / FortiGate integration's monitor
     credential, in that order. Pick another to walk with a different one.
+    Pick a **MIB** to walk by object name: a browse list of its tables and
+    scalars opens below, and clicking one fills **Object name**. Typing in
+    **Object name** filters that list to the symbols whose name contains
+    what you typed.
   - **API Query** — on a FortiGate discovered by a FortiManager or FortiGate
     integration, for a role with **Integrations** Read-Write (the same
     permission as the integration's **Query API** console). It sends a
