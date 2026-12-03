@@ -997,6 +997,12 @@ const api = {
     },
     serviceConnections:   (id, unit) => request("GET", `/assets/${id}/process-connections?unit=` + encodeURIComponent(unit)),
     customWidgets:        (id)  => request("GET", `/assets/${id}/custom-widgets`),
+    // A "table with history" widget's rows (business rule 202), and one row's page.
+    entityTable:          (id, widgetId, range) =>
+      request("GET", `/assets/${id}/entity-tables/${encodeURIComponent(widgetId)}?range=` + encodeURIComponent(range || "12h")),
+    entityTableRow:       (id, widgetId, rowKey, range) =>
+      request("GET", `/assets/${id}/entity-tables/${encodeURIComponent(widgetId)}/row?rowKey=` + encodeURIComponent(rowKey) +
+        "&range=" + encodeURIComponent(range || "12h")),
     // The Custom MIB card's switch (business rule 130).
     setCustomWidgetEnabled: (id, widgetId, enabled) =>
       request("PUT", `/assets/${id}/custom-widgets/${encodeURIComponent(widgetId)}/enabled`, { enabled: !!enabled }),
