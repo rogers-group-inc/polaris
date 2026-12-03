@@ -33,7 +33,8 @@ const profileFn = extractor(serverSettingsFileSource("server-settings-profiles.j
 const ASSET_FNS = [
   "_etFormat", "_etColLevel", "_etLevelCaption", "_etStateBadge", "_etSparkMean", "_etSparkSVG",
   "_etFilterRows", "_etSortValue", "_etSortRows", "_etCounts", "_etVipCellHTML", "_etAddressText",
-  "_etSectionsHTML", "_etTableHTML", "_etChartGroups", "_etSeriesStats",
+  "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etChartGroups", "_etSeriesStats",
+  "_decodeTextIndex",
   "_splitMovedVips", "assetVipMovedRowHTML", "_assetHistoryOpen", "_assetHistoryOpenEntity", "_assetHistoryEntryName",
 ];
 
@@ -50,7 +51,7 @@ const g = new Function(
 
 const cfg = {
   stateSymbol: "st", healthyValues: ["7"], idleValues: ["4"],
-  stateLabels: { ok: "Up", idle: "Out of service", problem: "Not up" },
+  stateLabels: { ok: "Up", idle: "Out of service", problem: "Not up", expected: "Down by design" },
   addressSymbol: "addr", portSymbol: "port", sparkChart: "Traffic", maxRows: 200,
   columns: [
     { slot: 1, label: "Health", symbol: "h", reading: "raw", unit: "%", chart: null, scale: 1, warning: { op: "below", value: 75 }, critical: { op: "below", value: 25 }, inList: true },
@@ -113,7 +114,7 @@ describe("the list", () => {
   });
 
   it("counts rows by state and by level", () => {
-    expect(g._etCounts(rows)).toEqual({ ok: 1, problem: 1, idle: 1, warning: 0, critical: 1 });
+    expect(g._etCounts(rows)).toEqual({ ok: 1, problem: 1, idle: 1, expected: 0, warning: 0, critical: 1 });
   });
 
   it("draws the columns the definition asks for, the publishing firewall, and marks a breached value", () => {
@@ -135,6 +136,55 @@ describe("the list", () => {
     expect(trs[2].textContent).toContain("Out of service");
   });
 
+  it("marks every column for the table kit: a sort key, a type, and a column id the gear can hide", () => {
+    g._et.tables.wk = { data: { widget: { id: "wk", name: "Virtual Servers", config: cfg }, rows }, range: "12h", filter: "" };
+    const host = document.createElement("div");
+    host.innerHTML = g._etTableHTML("wk");
+    expect(host.querySelector("table")!.id).toBe("et-table-wk");
+    expect(host.querySelector("tbody")!.id).toBe("et-tbody-wk");
+    const ths = Array.from(host.querySelectorAll("th"));
+    expect(ths.map((th) => th.getAttribute("data-sf-key"))).toEqual(["name", "state", "address", "vip", "v1", "v2", "spark"]);
+    expect(ths.map((th) => th.getAttribute("data-col-id"))).toEqual(["name", "state", "address", "vip", "v1", "v2", "spark"]);
+    expect(ths.map((th) => th.getAttribute("data-sf-type"))).toEqual(["natural", "string", "string", "string", "number", "number", "number"]);
+    // The name is the row's identity: the gear cannot hide it.
+    expect(ths[0]!.getAttribute("data-col-required")).toBe("true");
+    expect(ths.slice(1).every((th) => !th.hasAttribute("data-col-required"))).toBe(true);
+  });
+
+  it("hands the table kit one flat record per row, state by its label", () => {
+    const rec = g._etSfRecord(rows[1], cfg);
+    expect(rec).toMatchObject({ name: "vs_reports", state: "Not up", address: "10.20.40.10:443", v1: 0, v2: 0, spark: 0 });
+    expect(rec._row).toBe(rows[1]);
+  });
+
+  it("applies the kit's column sort and filters after the text box, and falls back to busiest first", () => {
+    const fakeSf = (sortKey: string | null, keep: (r: any) => boolean) => ({
+      getPrefs: () => ({ sortKey, sortDir: "asc", sfFilters: {} }),
+      apply: (recs: any[]) => recs.filter(keep).sort((a, b) => (sortKey ? String(a[sortKey]).localeCompare(String(b[sortKey])) : 0)),
+    });
+    g._et.tables.ws = { data: { widget: { id: "ws", name: "x", config: cfg }, rows }, range: "1h", filter: "", sf: fakeSf("name", () => true) };
+    expect(g._etRowsShown("ws").map((r: any) => r.label)).toEqual(["vs_legacy", "vs_reports", "vs_web"]);
+    // No column sorted: the kit keeps the order it is given, which is busiest first.
+    (g._et.tables.ws as any).sf = fakeSf(null, (r) => r.state !== "Out of service");
+    expect(g._etRowsShown("ws").map((r: any) => r.label)).toEqual(["vs_web", "vs_reports"]);
+    (g._et.tables.ws as any).filter = "reports";
+    expect(g._etRowsShown("ws").map((r: any) => r.label)).toEqual(["vs_reports"]);
+  });
+
+  it("shows a down-by-design row as that, unmarked and counted apart from the problems", () => {
+    const withRedirect = [...rows, row("vs_httpredir", { state: "expected", values: { "1": 0, "2": 0, "3": 0 }, spark: [] })];
+    expect(g._etCounts(withRedirect)).toMatchObject({ problem: 1, expected: 1 });
+    g._et.tables.we = { data: { widget: { id: "we", name: "x", config: cfg }, rows: withRedirect }, range: "1h", filter: "httpredir" };
+    const host = document.createElement("div");
+    host.innerHTML = g._etTableHTML("we");
+    const tr = host.querySelector("tbody tr")!;
+    expect(tr.textContent).toContain("Down by design");
+    expect(tr.querySelector(".badge-level-error")).toBeNull();
+    // Its 0 % health is past the critical level, and is not marked.
+    expect(tr.querySelector(".widget-pill")).toBeNull();
+    expect(g._etFilterRows(withRedirect, cfg, "down by design").map((r: any) => r.label)).toEqual(["vs_httpredir"]);
+  });
+
   it("leaves the Published by column out when no row has a VIP", () => {
     g._et.tables.w2 = { data: { widget: { id: "w2", name: "Outlets", config: { ...cfg, addressSymbol: null } }, rows: [row("a")] }, range: "1h", sort: { key: "name", dir: "asc" }, filter: "" };
     const host = document.createElement("div");
@@ -149,6 +199,18 @@ describe("the list", () => {
     expect(g._etTableHTML("w3")).toContain("arrive with the next poll");
     g._et.tables.w3 = { data: { widget: { id: "w3", name: "x", config: cfg }, rows }, range: "1h", sort: { key: "spark", dir: "desc" }, filter: "zzz" };
     expect(g._etTableHTML("w3")).toContain("No row matches the filter");
+  });
+
+  it("reads a name out of a text-encoded row index, and leaves a numeric index alone", () => {
+    expect(g._decodeTextIndex("6.116.115.99.116.115.116")).toBe("tsctst");
+    expect(g._decodeTextIndex(".2.66.73")).toBe("BI");
+    // The length does not match, a character is not printable, or it is one character.
+    expect(g._decodeTextIndex("3.66.73")).toBeNull();
+    expect(g._decodeTextIndex("2.66.7")).toBeNull();
+    expect(g._decodeTextIndex("1.65")).toBeNull();
+    expect(g._decodeTextIndex("12")).toBeNull();
+    expect(g._decodeTextIndex("1.3.6.1")).toBeNull();
+    expect(g._decodeTextIndex(null)).toBeNull();
   });
 
   it("draws a placeholder only for a widget switched on for the asset", () => {
@@ -258,10 +320,20 @@ describe("the definition form on the profile", () => {
     const out = p._readWidgetEntityTable(mount(cfg));
     expect(out).toEqual({
       stateSymbol: "st", healthyValues: ["7"], idleValues: ["4"],
-      stateLabels: { ok: "Up", idle: "Out of service", problem: "Not up" },
+      stateLabels: { ok: "Up", idle: "Out of service", problem: "Not up", expected: "Down by design" },
+      expectedPattern: null,
       addressSymbol: "addr", portSymbol: "port", sparkChart: "Traffic", maxRows: 200,
       columns: cfg.columns,
     });
+  });
+
+  it("round-trips the down-by-design name pattern and its label", () => {
+    const out = p._readWidgetEntityTable(mount({
+      ...cfg, expectedPattern: "httpredir|_redirect$",
+      stateLabels: { ...cfg.stateLabels, expected: "Redirect" },
+    }));
+    expect(out.expectedPattern).toBe("httpredir|_redirect$");
+    expect(out.stateLabels.expected).toBe("Redirect");
   });
 
   it("shows one row per stored column and one blank row on a new widget", () => {

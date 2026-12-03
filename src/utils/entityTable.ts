@@ -28,7 +28,13 @@ export const HARD_ENTITY_MAX_ROWS = 500;
 /** A counter delta across a gap longer than this is not turned into a rate. */
 export const MAX_RATE_GAP_SECONDS = 3600;
 
-export type EntityState = "ok" | "idle" | "problem";
+/**
+ * "expected" is a row that reads as a problem but is built to: its name matches
+ * the definition's `expectedPattern` (a load balancer's redirect virtual server
+ * is DOWN on purpose — the redirect only fires while it is). Like "idle" it is
+ * never a problem, never marked, never alerts.
+ */
+export type EntityState = "ok" | "idle" | "problem" | "expected";
 export type EntityLevelName = "none" | "warning" | "critical";
 
 interface EntityLevel {
@@ -59,7 +65,9 @@ export interface EntityTableConfig {
   healthyValues: string[];
   /** Raw readings that are neither healthy nor a problem (administratively off). */
   idleValues: string[];
-  stateLabels: { ok: string; idle: string; problem: string };
+  stateLabels: { ok: string; idle: string; problem: string; expected: string };
+  /** Case-insensitive regex on the row NAME: a matching row that is not healthy is "expected", not a problem. */
+  expectedPattern: string | null;
   addressSymbol: string | null;
   portSymbol: string | null;
   columns: EntityColumn[];
@@ -68,7 +76,24 @@ export interface EntityTableConfig {
   maxRows: number;
 }
 
-const DEFAULT_LABELS = { ok: "Up", idle: "Out of service", problem: "Not up" };
+const DEFAULT_LABELS = { ok: "Up", idle: "Out of service", problem: "Not up", expected: "Down by design" };
+
+/** Longest `expectedPattern` kept. */
+const MAX_EXPECTED_PATTERN = 200;
+
+const expectedRegexCache = new Map<string, RegExp | null>();
+
+/** The compiled name pattern, or null when there is none or it does not compile. */
+function expectedRegex(pattern: string | null): RegExp | null {
+  if (!pattern) return null;
+  const hit = expectedRegexCache.get(pattern);
+  if (hit !== undefined) return hit;
+  let re: RegExp | null = null;
+  try { re = new RegExp(pattern, "i"); } catch { re = null; }
+  if (expectedRegexCache.size > 200) expectedRegexCache.clear();
+  expectedRegexCache.set(pattern, re);
+  return re;
+}
 
 function str(v: unknown, max = 200): string {
   return typeof v === "string" ? v.trim().slice(0, max) : "";
@@ -133,7 +158,10 @@ export function normalizeEntityTableConfig(raw: unknown): EntityTableConfig {
       ok: str(labels.ok, 40) || DEFAULT_LABELS.ok,
       idle: str(labels.idle, 40) || DEFAULT_LABELS.idle,
       problem: str(labels.problem, 40) || DEFAULT_LABELS.problem,
+      expected: str(labels.expected, 40) || DEFAULT_LABELS.expected,
     },
+    // A pattern that does not compile is dropped, never thrown on a hot path.
+    expectedPattern: expectedRegex(str(o.expectedPattern, MAX_EXPECTED_PATTERN) || null) ? str(o.expectedPattern, MAX_EXPECTED_PATTERN) : null,
     addressSymbol: str(o.addressSymbol) || null,
     portSymbol: str(o.portSymbol) || null,
     columns,
@@ -174,6 +202,12 @@ export function entityTableConfigProblem(raw: unknown): string | null {
   if (o.stateSymbol !== undefined && o.stateSymbol !== null && str(o.stateSymbol) && strList(o.healthyValues).length === 0) {
     return "A state column needs at least one healthy value";
   }
+  if (typeof o.expectedPattern === "string" && o.expectedPattern.trim()) {
+    const pattern = o.expectedPattern.trim();
+    if (pattern.length > MAX_EXPECTED_PATTERN) return `The "down by design" name pattern is longer than ${MAX_EXPECTED_PATTERN} characters`;
+    if (!expectedRegex(pattern)) return `The "down by design" name pattern is not a valid regular expression`;
+    if (!str(o.stateSymbol)) return `A "down by design" name pattern needs a state column`;
+  }
   if (o.maxRows !== undefined) {
     const n = Number(o.maxRows);
     if (!Number.isInteger(n) || n < 1 || n > HARD_ENTITY_MAX_ROWS) return `Rows kept per device must be between 1 and ${HARD_ENTITY_MAX_ROWS}`;
@@ -192,23 +226,28 @@ function sameReading(a: string, b: string): boolean {
  * What a state reading means. `null` = unreadable, or the widget has no state
  * column: it is NOT collapsed into "ok" (a positive claim of health) nor into
  * "problem" (an alert about something that may not exist).
+ *
+ * `name` is the row's name: a row that would be a problem and whose name
+ * matches `expectedPattern` is "expected" instead. A HEALTHY or idle matching
+ * row keeps its own state — the pattern only excuses, it never relabels.
  */
-export function classifyEntityState(raw: string | null | undefined, cfg: EntityTableConfig): EntityState | null {
+export function classifyEntityState(raw: string | null | undefined, cfg: EntityTableConfig, name?: string | null): EntityState | null {
   if (!cfg.stateSymbol) return null;
   const v = (raw ?? "").trim();
   if (!v) return null;
   if (cfg.healthyValues.some((h) => sameReading(v, h))) return "ok";
   if (cfg.idleValues.some((h) => sameReading(v, h))) return "idle";
+  if (name && expectedRegex(cfg.expectedPattern)?.test(name)) return "expected";
   return "problem";
 }
 
-/** Stored code for a state: 1 ok, 2 idle, 0 problem, null unknown. */
+/** Stored code for a state: 1 ok, 2 idle, 3 expected, 0 problem, null unknown. */
 export function entityStateCode(state: EntityState | null): number | null {
-  return state === "ok" ? 1 : state === "idle" ? 2 : state === "problem" ? 0 : null;
+  return state === "ok" ? 1 : state === "idle" ? 2 : state === "expected" ? 3 : state === "problem" ? 0 : null;
 }
 
 export function entityStateFromCode(code: number | null | undefined): EntityState | null {
-  return code === 1 ? "ok" : code === 2 ? "idle" : code === 0 ? "problem" : null;
+  return code === 1 ? "ok" : code === 2 ? "idle" : code === 3 ? "expected" : code === 0 ? "problem" : null;
 }
 
 function past(value: number, lv: EntityLevel | null): boolean {
@@ -223,9 +262,9 @@ export function columnLevel(value: number | null | undefined, col: EntityColumn)
   return "none";
 }
 
-/** The worst level any of a row's values is at. An idle row is never marked. */
+/** The worst level any of a row's values is at. An idle or expected row is never marked. */
 export function rowLevel(values: Record<string, number | null>, cfg: EntityTableConfig, state: EntityState | null): EntityLevelName {
-  if (state === "idle") return "none";
+  if (state === "idle" || state === "expected") return "none";
   let worst: EntityLevelName = "none";
   for (const col of cfg.columns) {
     const lv = columnLevel(values[String(col.slot)], col);
@@ -297,7 +336,7 @@ export function joinEntityRows(walks: EntityWalks, cfg: EntityTableConfig): { ro
       address: canonicalIp(walks.address?.get(idx) ?? null),
       port: Number.isInteger(portNum) && portNum > 0 && portNum <= 65535 ? portNum : null,
       stateRaw,
-      state: classifyEntityState(stateRaw, cfg),
+      state: classifyEntityState(stateRaw, cfg, name || bare),
       raw,
     });
   }

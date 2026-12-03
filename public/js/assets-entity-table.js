@@ -12,7 +12,8 @@
  *        GET /assets/:id/entity-tables/:widgetId/row    (one row + series)
  */
 
-// One entry per widget on the open asset: { data, sort: { key, dir }, filter }.
+// One entry per widget on the open asset: { data, range, filter, sf } — `sf` is
+// the list's TableSF (per-column sort + filter), made new on every paint.
 var _et = { assetId: null, tables: {} };
 var ET_RANGES = [
   { value: "1h", label: "1h" }, { value: "12h", label: "12h" },
@@ -22,6 +23,27 @@ var ET_ROW_RANGES = ET_RANGES.concat([{ value: "30d", label: "30d" }]);
 var ET_SERIES_COLORS = ["var(--color-accent)", "var(--color-success)", "var(--color-sev-warning)", "var(--color-text-secondary)"];
 // Units that step in thousands with an SI prefix (38 200 000 b/s → 38.2 Mb/s).
 var ET_SI_UNITS = ["b/s", "bps", "B/s", "b", "B", "Hz", "pps"];
+
+/**
+ * An SNMP table indexed by a NAME carries it in the row's OID index as a
+ * length followed by one number per character ("6.116.115.99.116.115.116" is
+ * "tsctst"). Returns the text when the index is exactly that shape and every
+ * character is printable, otherwise null — a numeric index stays as it is.
+ */
+function _decodeTextIndex(index) {
+  var parts = String(index == null ? "" : index).replace(/^\./, "").split(".");
+  if (parts.length < 2) return null;
+  var n = Number(parts[0]);
+  if (!Number.isInteger(n) || n < 1 || n !== parts.length - 1) return null;
+  var out = "";
+  for (var i = 1; i < parts.length; i++) {
+    var c = Number(parts[i]);
+    if (!/^\d+$/.test(parts[i]) || c < 32 || c > 126) return null;
+    out += String.fromCharCode(c);
+  }
+  // One printable character is as likely a small numeric index ("1.65") as a name.
+  return out.length >= 2 ? out : null;
+}
 
 /** A value with its unit, as the list, the cards and the chart axes show it. */
 function _etFormat(v, unit) {
@@ -68,6 +90,11 @@ function _etStateBadge(cfg, state) {
   if (state === "ok") return '<span class="badge badge-active">' + escapeHtml(labels.ok || "Up") + '</span>';
   if (state === "idle") return '<span class="badge badge-readonly">' + escapeHtml(labels.idle || "Out of service") + '</span>';
   if (state === "problem") return '<span class="badge badge-level-error">' + escapeHtml(labels.problem || "Not up") + '</span>';
+  // Down, and built to be: its name matches the profile's "down by design" pattern.
+  if (state === "expected") {
+    return '<span class="badge badge-readonly" title="This row is not up, and its name matches the profile\'s \u201cdown by design\u201d pattern. It is never counted as a problem and never alerts.">' +
+      escapeHtml(labels.expected || "Down by design") + '</span>';
+  }
   return '<span style="color:var(--color-text-tertiary)" title="The device returned no state for this row">—</span>';
 }
 
@@ -113,7 +140,7 @@ function _etFilterRows(rows, cfg, text) {
 
 function _etSortValue(row, key) {
   if (key === "name") return String(row.label || "").toLowerCase();
-  if (key === "state") return row.state === "problem" ? 0 : row.state === "ok" ? 1 : row.state === "idle" ? 2 : 3;
+  if (key === "state") return row.state === "problem" ? 0 : row.state === "ok" ? 1 : row.state === "idle" ? 2 : row.state === "expected" ? 3 : 4;
   if (key === "address") return String(row.address || "");
   if (key === "vip") return String(((row.vips || [])[0] || {}).device || "").toLowerCase();
   if (key === "spark") return _etSparkMean(row);
@@ -136,7 +163,7 @@ function _etSortRows(rows, sort) {
 }
 
 function _etCounts(rows) {
-  var c = { ok: 0, problem: 0, idle: 0, warning: 0, critical: 0 };
+  var c = { ok: 0, problem: 0, idle: 0, expected: 0, warning: 0, critical: 0 };
   rows.forEach(function (r) {
     if (r.state && c[r.state] !== undefined) c[r.state]++;
     if (r.level === "warning" || r.level === "critical") c[r.level]++;
@@ -176,69 +203,157 @@ function _etSectionsHTML(payload) {
   }).join("");
 }
 
-function _etTableHTML(widgetId) {
+/** The list's value columns, and which of the optional ones this table shows. */
+function _etShape(widgetId) {
   var st = _et.tables[widgetId];
-  if (!st || !st.data) return "";
   var cfg = st.data.widget.config;
   var all = st.data.rows || [];
-  var rows = _etSortRows(_etFilterRows(all, cfg, st.filter), st.sort);
   var cols = (cfg.columns || []).filter(function (c) { return c.inList; });
-  var showAddr = !!cfg.addressSymbol;
-  var showVip = all.some(function (r) { return r.vips && r.vips.length; });
-  var sparkLabel = (cfg.sparkChart || (cols[0] && cols[0].label) || "History") + " · " + st.range;
-  function th(key, label, right, extra) {
-    var on = st.sort.key === key;
-    return '<th data-et-sort="' + key + '" style="cursor:pointer;white-space:nowrap' + (right ? ";text-align:right" : "") + (extra || "") + '"' +
-      ' title="Sort by ' + escapeHtml(label) + '"' + (on ? ' aria-sort="' + (st.sort.dir === "asc" ? "ascending" : "descending") + '"' : '') + '>' +
-      escapeHtml(label) + (on ? (st.sort.dir === "asc" ? " ▲" : " ▼") : "") + '</th>';
+  return {
+    cfg: cfg, all: all, cols: cols,
+    showState: !!cfg.stateSymbol,
+    showAddr: !!cfg.addressSymbol,
+    showVip: all.some(function (r) { return r.vips && r.vips.length; }),
+    sparkLabel: (cfg.sparkChart || (cols[0] && cols[0].label) || "History") + " \u00b7 " + st.range,
+  };
+}
+
+/** One row as the flat record TableSF sorts and filters: a key per column. */
+function _etSfRecord(row, cfg) {
+  var labels = (cfg && cfg.stateLabels) || {};
+  var rec = {
+    _row: row,
+    name: row.label || "",
+    state: row.state ? (labels[row.state] || row.state) : "",
+    address: _etAddressText(row),
+    vip: (row.vips || []).map(function (v) { return (v.device || "") + " " + (v.extip || ""); }).join(" "),
+    spark: _etSparkMean(row),
+  };
+  Object.keys(row.values || {}).forEach(function (slot) { rec["v" + slot] = row.values[slot]; });
+  return rec;
+}
+
+/**
+ * The rows the list shows, in order: the text box first, then the column
+ * filters and the clicked sort (TableSF). With no column sorted the busiest
+ * rows come first — the order an operator opens the list for.
+ */
+function _etRowsShown(widgetId) {
+  var st = _et.tables[widgetId];
+  var cfg = st.data.widget.config;
+  var rows = _etFilterRows(st.data.rows || [], cfg, st.filter);
+  if (!st.sf) return _etSortRows(rows, { key: "spark", dir: "desc" });
+  var prefs = st.sf.getPrefs() || {};
+  var base = prefs.sortKey ? rows : _etSortRows(rows, { key: "spark", dir: "desc" });
+  return st.sf.apply(base.map(function (r) { return _etSfRecord(r, cfg); })).map(function (rec) { return rec._row; });
+}
+
+function _etHeadHTML(widgetId) {
+  var sh = _etShape(widgetId);
+  function th(id, key, type, label, extra) {
+    return '<th data-col-id="' + id + '" data-sf-key="' + key + '" data-sf-type="' + type + '"' + (extra || "") + '>' + escapeHtml(label) + '</th>';
   }
-  var head = th("name", "Name") + (cfg.stateSymbol ? th("state", "State") : "") + (showAddr ? th("address", "Address") : "") +
-    (showVip ? th("vip", "Published by") : "") +
-    cols.map(function (c) { return th("v" + c.slot, c.label, true); }).join("") +
-    th("spark", sparkLabel, false, ";width:150px");
-  var body = rows.map(function (r) {
+  return th("name", "name", "natural", "Name", ' data-col-required="true" style="width:220px"') +
+    (sh.showState ? th("state", "state", "string", "State", ' style="width:120px"') : "") +
+    (sh.showAddr ? th("address", "address", "string", "Address", ' style="width:150px"') : "") +
+    (sh.showVip ? th("vip", "vip", "string", "Published by", ' style="width:190px"') : "") +
+    sh.cols.map(function (c) {
+      return th("v" + c.slot, "v" + c.slot, "number", c.label, ' data-sf-nofilter style="width:96px;text-align:right"');
+    }).join("") +
+    th("spark", "spark", "number", sh.sparkLabel, ' data-sf-nofilter style="width:160px"');
+}
+
+function _etBodyHTML(widgetId) {
+  var sh = _etShape(widgetId);
+  var cfg = sh.cfg;
+  var rows = _etRowsShown(widgetId);
+  if (!rows.length) {
+    var span = 2 + (sh.showState ? 1 : 0) + (sh.showAddr ? 1 : 0) + (sh.showVip ? 1 : 0) + sh.cols.length;
+    return '<tr><td colspan="' + span + '"><p class="empty-state" style="margin:0;padding:0.75rem 0">' +
+      (sh.all.length ? "No row matches the filter." : "No rows yet \u2014 they arrive with the next poll.") + '</p></td></tr>';
+  }
+  return rows.map(function (r) {
     var stale = !r.current;
     var cells = '<td><a href="#" class="et-open" data-row-key="' + escapeHtml(r.rowKey) + '" style="text-decoration:none;font-weight:600">' + escapeHtml(r.label) + '</a>' +
       (stale ? ' <span class="hint" title="The device did not return this row at the last poll. It is kept until its history ages out.">not reported</span>' : '') + '</td>';
-    if (cfg.stateSymbol) cells += '<td>' + _etStateBadge(cfg, r.state) + '</td>';
-    if (showAddr) cells += '<td class="mono">' + escapeHtml(_etAddressText(r) || "—") + '</td>';
-    if (showVip) cells += '<td>' + _etVipCellHTML(r.vips) + '</td>';
-    cols.forEach(function (c) {
+    if (sh.showState) cells += '<td>' + _etStateBadge(cfg, r.state) + '</td>';
+    if (sh.showAddr) cells += '<td class="mono">' + escapeHtml(_etAddressText(r) || "\u2014") + '</td>';
+    if (sh.showVip) cells += '<td>' + _etVipCellHTML(r.vips) + '</td>';
+    sh.cols.forEach(function (c) {
       var v = (r.values || {})[String(c.slot)];
       var txt = escapeHtml(_etFormat(v, c.unit));
-      // An idle row is never marked (rule 202): it is off on purpose.
-      var lvl = r.state === "idle" ? "none" : _etColLevel(c, v);
+      // An idle or down-by-design row is never marked (rule 202): it is that way on purpose.
+      var lvl = r.state === "idle" || r.state === "expected" ? "none" : _etColLevel(c, v);
       if (lvl !== "none") {
         txt = '<span class="widget-pill ' + (lvl === "critical" ? "widget-pill-red" : "widget-pill-orange") + '" title="' + escapeHtml(_etLevelCaption(c)) + '">' + txt + '</span>';
       }
       cells += '<td class="mono" style="text-align:right">' + txt + '</td>';
     });
-    cells += '<td>' + _etSparkSVG(r, sparkLabel + " for " + r.label) + '</td>';
+    cells += '<td>' + _etSparkSVG(r, sh.sparkLabel + " for " + r.label) + '</td>';
     return '<tr data-row-key="' + escapeHtml(r.rowKey) + '"' + (stale ? ' style="opacity:0.6"' : '') + '>' + cells + '</tr>';
   }).join("");
-  if (!rows.length) {
-    var span = 2 + (cfg.stateSymbol ? 1 : 0) + (showAddr ? 1 : 0) + (showVip ? 1 : 0) + cols.length;
-    body = '<tr><td colspan="' + span + '"><p class="empty-state" style="margin:0;padding:0.75rem 0">' +
-      (all.length ? "No row matches the filter." : "No rows yet — they arrive with the next poll.") + '</p></td></tr>';
+}
+
+function _etTableHTML(widgetId) {
+  var st = _et.tables[widgetId];
+  if (!st || !st.data) return "";
+  return '<div class="table-wrapper" style="overflow:auto"><table id="et-table-' + escapeHtml(widgetId) + '"><thead><tr>' + _etHeadHTML(widgetId) +
+    '</tr></thead><tbody id="et-tbody-' + escapeHtml(widgetId) + '">' + _etBodyHTML(widgetId) + '</tbody></table></div>';
+}
+
+/**
+ * Per-column sort + filter (TableSF) and the hover gear that shows, hides,
+ * resizes and reorders columns (applyTableLayout) — the same kit every other
+ * table in the asset panel uses. TableSF first, then the layout. Sort and
+ * filters are kept per user for "the virtual servers list", not per device;
+ * the column layout is kept per widget, since each widget has its own columns.
+ */
+function _etWireTable(section, widgetId) {
+  var st = _et.tables[widgetId];
+  var tbody = document.getElementById("et-tbody-" + widgetId);
+  if (!st || !tbody) return;
+  var user = typeof currentUsername !== "undefined" ? currentUsername : "";
+  var prefsKey = "asset-entity-table";
+  st.sf = null;
+  if (typeof TableSF !== "undefined") {
+    var sf = new TableSF("et-tbody-" + widgetId, function () {
+      if (typeof PolarisPrefs !== "undefined") PolarisPrefs.save(prefsKey, user, sf.getPrefs());
+      _etRepaintTable(section, widgetId);
+    });
+    var saved = typeof PolarisPrefs !== "undefined" ? PolarisPrefs.load(prefsKey, user) : null;
+    if (saved) {
+      // A saved filter or sort on a column this widget does not have is dropped.
+      var keys = {};
+      section.querySelectorAll("thead th[data-sf-key]").forEach(function (h) { keys[h.getAttribute("data-sf-key")] = true; });
+      var filters = {};
+      Object.keys(saved.sfFilters || {}).forEach(function (k) { if (keys[k]) filters[k] = saved.sfFilters[k]; });
+      sf.applyState({ sortKey: keys[saved.sortKey] ? saved.sortKey : null, sortDir: saved.sortDir, sfFilters: filters });
+    }
+    st.sf = sf;
+    // Rows and the count, now that a restored sort or filter applies.
+    _etRepaintTable(section, widgetId);
   }
-  return '<div class="table-wrapper" style="overflow:auto"><table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+  var table = document.getElementById("et-table-" + widgetId);
+  if (table && typeof applyTableLayout === "function") {
+    applyTableLayout(table, "asset-entity-" + widgetId, {
+      onScreenshot: function (el) { if (typeof _screenshotTableEl === "function") _screenshotTableEl(el, st.data.widget.name, { hiddenNoun: "row" }); },
+    });
+  }
 }
 
 function _etSummaryHTML(widgetId) {
   var st = _et.tables[widgetId];
   var cfg = st.data.widget.config;
   var all = st.data.rows || [];
-  var shown = _etFilterRows(all, cfg, st.filter);
+  var shown = _etRowsShown(widgetId).length;
   var c = _etCounts(all);
   var labels = cfg.stateLabels || {};
   function pill(n, cls, label) { return n ? '<span class="widget-pill ' + cls + '">' + n + ' ' + escapeHtml(label) + '</span>' : ''; }
-  var sortCol = st.sort.key === "spark" ? (cfg.sparkChart || "history")
-    : st.sort.key === "name" ? "name" : st.sort.key === "state" ? "state" : st.sort.key === "address" ? "address" : st.sort.key === "vip" ? "firewall"
-    : (((cfg.columns || []).filter(function (x) { return "v" + x.slot === st.sort.key; })[0] || {}).label || "value");
   return pill(c.ok, "widget-pill-ok", labels.ok || "Up") + pill(c.problem, "widget-pill-red", labels.problem || "Not up") +
     pill(c.idle, "widget-pill-neutral", labels.idle || "Out of service") +
+    pill(c.expected, "widget-pill-neutral", labels.expected || "Down by design") +
     pill(c.critical, "widget-pill-red", "Critical") + pill(c.warning, "widget-pill-orange", "Warning") +
-    '<span class="hint" style="margin-left:auto">' + shown.length + ' of ' + all.length + ' · sorted by ' + escapeHtml(String(sortCol).toLowerCase()) + '</span>';
+    '<span class="hint" style="margin-left:auto">' + shown + ' of ' + all.length + '</span>';
 }
 
 function _etPaint(section, widgetId) {
@@ -267,14 +382,19 @@ function _etPaint(section, widgetId) {
     '</div>' +
     '<div class="et-table-host">' + _etTableHTML(widgetId) + '</div>' +
     cut +
-    (current ? '<div class="hint" style="margin-top:6px">Click a name to open that row\'s page. Right-click a row for its menu.</div>' : '');
+    (current ? '<div class="hint" style="margin-top:6px">Click a name to open that row\'s page. Right-click a row for its menu. Click a column heading to sort or filter; the gear at the right of the heading row shows and hides columns.</div>' : '');
+  _etWireTable(section, widgetId);
   if (typeof _wireDependencyTreeLinks === "function") _wireDependencyTreeLinks(section.querySelector(".et-table-host"));
 }
 
 function _etRepaintTable(section, widgetId) {
   var host = section.querySelector(".et-table-host");
   var sum = section.querySelector(".et-summary");
-  if (host) host.innerHTML = _etTableHTML(widgetId);
+  var tbody = document.getElementById("et-tbody-" + widgetId);
+  // Only the rows are redrawn: the heading row carries TableSF's filter boxes
+  // and the column layout, and replacing it would drop both.
+  if (tbody) tbody.innerHTML = _etBodyHTML(widgetId);
+  else if (host) host.innerHTML = _etTableHTML(widgetId);
   if (sum) sum.innerHTML = _etSummaryHTML(widgetId);
   if (host && typeof _wireDependencyTreeLinks === "function") _wireDependencyTreeLinks(host);
 }
@@ -286,8 +406,7 @@ async function _etLoadOne(section, assetId, widgetId) {
     var data = await api.assets.entityTable(assetId, widgetId, range);
     if (!section.isConnected) return;
     _et.tables[widgetId] = {
-      data: data, range: range,
-      sort: (prev && prev.sort) || { key: "spark", dir: "desc" },
+      data: data, range: range, sf: null,
       filter: (prev && prev.filter) || "",
     };
     _etPaint(section, widgetId);
@@ -344,17 +463,6 @@ document.addEventListener("click", function (e) {
     ctx.st.range = rangeBtn.getAttribute("data-range");
     _setChartRangePref("assetEntityTable", ctx.st.range);
     _etLoadOne(ctx.section, _et.assetId, ctx.widgetId);
-    return;
-  }
-  var th = t.closest("th[data-et-sort]");
-  if (th) {
-    var key = th.getAttribute("data-et-sort");
-    // A first click on a number sorts largest first; on text, A to Z.
-    var textKey = key === "name" || key === "address" || key === "vip" || key === "state";
-    ctx.st.sort = ctx.st.sort.key === key
-      ? { key: key, dir: ctx.st.sort.dir === "asc" ? "desc" : "asc" }
-      : { key: key, dir: textKey ? "asc" : "desc" };
-    _etRepaintTable(ctx.section, ctx.widgetId);
     return;
   }
   // A click anywhere else on a row selects it (the standard row gesture).
@@ -506,7 +614,7 @@ function _etRowBodyHTML(d, range) {
   if (first && first.t < since) since = first.t;
   var kpis = (cfg.columns || []).map(function (c) {
     var v = (row.values || {})[String(c.slot)];
-    var lvl = row.state === "idle" ? "none" : _etColLevel(c, v);
+    var lvl = row.state === "idle" || row.state === "expected" ? "none" : _etColLevel(c, v);
     var cap = _etLevelCaption(c);
     var color = lvl === "critical" ? ";color:var(--color-sev-critical)" : lvl === "warning" ? ";color:var(--color-sev-warning)" : "";
     return '<div class="kpi-card"><div class="kpi-label">' + escapeHtml(c.label) + (cap ? ' · ' + escapeHtml(cap) : '') + '</div>' +

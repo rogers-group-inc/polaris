@@ -5262,7 +5262,7 @@ model AssetEntityRow {
   label      String
   address    String? // canonical IP from the definition's address column
   port       Int?
-  state      Int? // 1 ok | 2 idle | 0 problem | null unknown (utils/entityTable.ts)
+  state      Int? // 1 ok | 2 idle | 3 expected (down by design) | 0 problem | null unknown (utils/entityTable.ts)
   stateRaw   String?
   stateSince DateTime?
   level      String                   @default("none") // none | warning | critical
