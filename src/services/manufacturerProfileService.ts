@@ -31,6 +31,7 @@ import { validateHttpCheckDefinition } from "./credentialService.js";
 import { isDeviceLoginCredential, type HttpAuthConfig } from "../utils/httpCheck.js";
 import { logger } from "../utils/logger.js";
 import { widgetLevelsOf, widgetLevelsProblem } from "../utils/widgetLevel.js";
+import { ENTITY_TABLE_WIDGET_TYPE, entityTableConfigProblem } from "../utils/entityTable.js";
 import { isHardwareSensorClass, type SensorColumns } from "../utils/hardwareSensors.js";
 import {
   normalizeStateMap,
@@ -192,7 +193,7 @@ export interface CustomWidgetRow {
   /** NULL on an "http" widget — there is no MIB behind a URL. */
   mibId:          string | null;
   type:           "scalar" | "table";
-  widgetType:     "gauge" | "line" | "value" | "table" | "state" | "http";
+  widgetType:     WidgetTypeName;
   transform:      TransformKind | null;
   displayOptions: Record<string, unknown>;
   order:          number;
@@ -330,9 +331,21 @@ function asMetricRowType(value: unknown): MetricRowType {
 // "state" is the 0/1 probe (see src/utils/stateProbes.ts): same walk, but the
 // reading is mapped to a boolean at scrape time and lands in AssetStateSample
 // instead of AssetCustomWidgetSample, which is what makes it alertable per row.
-function asWidgetType(value: unknown): "gauge" | "line" | "value" | "table" | "state" | "http" {
-  if (value === "gauge" || value === "line" || value === "value" || value === "table" || value === "state" || value === "http") return value;
-  throw new AppError(400, "Invalid widgetType — expected gauge | line | value | table | state | http");
+//
+// "entityTable" is the table with history (business rule 202, utils/entityTable.ts):
+// its `symbol` is the NAME column and its column definition rides on
+// `displayOptions.entityTable`, so the profile file format carries it unchanged.
+type WidgetTypeName = "gauge" | "line" | "value" | "table" | "state" | "http" | "entityTable";
+function asWidgetType(value: unknown): WidgetTypeName {
+  if (value === "gauge" || value === "line" || value === "value" || value === "table" || value === "state" || value === "http" || value === ENTITY_TABLE_WIDGET_TYPE) return value as WidgetTypeName;
+  throw new AppError(400, "Invalid widgetType — expected gauge | line | value | table | state | http | entityTable");
+}
+
+/** Business rule 202: a table with history is saved only with a usable column definition. */
+function assertEntityTable(widgetType: WidgetTypeName, displayOptions: Record<string, unknown> | null | undefined): void {
+  if (widgetType !== ENTITY_TABLE_WIDGET_TYPE) return;
+  const problem = entityTableConfigProblem((displayOptions ?? {}).entityTable);
+  if (problem) throw new AppError(400, problem);
 }
 
 /**
@@ -393,7 +406,7 @@ function asWidgetSymbolType(value: unknown): "scalar" | "table" {
  * behind that a later type flip would resurrect.
  */
 function stateFieldsForWrite(
-  widgetType: "gauge" | "line" | "value" | "table" | "state" | "http",
+  widgetType: WidgetTypeName,
   stateMap: unknown,
   labelSymbol: unknown,
 ): { stateMap: StateMap | null; labelSymbol: string | null } {
@@ -1591,6 +1604,7 @@ export async function createWidget(
     assertValidModelPattern(input.modelPattern);
   }
   assertWidgetLevels(input.displayOptions);
+  assertEntityTable(widgetType, input.displayOptions);
   const state = stateFieldsForWrite(widgetType, input.stateMap, input.labelSymbol);
   const http = await httpFieldsForWrite(widgetType, input.httpCheck, input.credentialId);
   const created = await (prisma as any).manufacturerCustomWidget.create({
@@ -1599,7 +1613,7 @@ export async function createWidget(
       name:           input.name.trim(),
       symbol:         widgetType === "http" ? null : (input.symbol as string).trim(),
       mibId:          widgetType === "http" ? null : input.mibId,
-      type:           asWidgetSymbolType(input.type ?? "scalar"),
+      type:           widgetType === ENTITY_TABLE_WIDGET_TYPE ? "table" : asWidgetSymbolType(input.type ?? "scalar"),
       widgetType,
       transform:      asTransformForType(input.transform ?? null, "scalar") as TransformKind | null,
       displayOptions: input.displayOptions ?? {},
@@ -1676,6 +1690,9 @@ export async function updateWidget(
       );
 
   if (input.displayOptions !== undefined) assertWidgetLevels(input.displayOptions);
+  // Checked against what the row will HOLD: a type flip with no options posted
+  // must not leave a table with history that has no columns.
+  assertEntityTable(effectiveType, input.displayOptions === undefined ? (existing.displayOptions ?? {}) : input.displayOptions);
   const updated = await (prisma as any).manufacturerCustomWidget.update({
     where: { id: widgetId },
     data: {
@@ -1685,7 +1702,7 @@ export async function updateWidget(
       // resurrect (the stateMap precedent directly above).
       symbol:         effectiveType === "http" ? null : (input.symbol === undefined ? undefined : input.symbol.trim()),
       mibId:          effectiveType === "http" ? null : (input.mibId === undefined ? undefined : input.mibId),
-      type:           input.type === undefined           ? undefined : asWidgetSymbolType(input.type),
+      type:           effectiveType === ENTITY_TABLE_WIDGET_TYPE ? "table" : (input.type === undefined ? undefined : asWidgetSymbolType(input.type)),
       widgetType:     input.widgetType === undefined     ? undefined : asWidgetType(input.widgetType),
       transform:      input.transform === undefined      ? undefined : (asTransformForType(input.transform, "scalar") as TransformKind | null ?? null),
       displayOptions: input.displayOptions === undefined ? undefined : (input.displayOptions ?? {}),
