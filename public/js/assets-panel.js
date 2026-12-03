@@ -168,7 +168,7 @@ function _assetHistoryOpen(state, id, fresh) {
   var cur = state.entries[state.idx];
   // From the asset's own interface page, opening that asset is a visit (the
   // LLDP neighbour that resolves back to the device itself), not a refresh.
-  if (cur && cur.id === id && !cur.iface) return state;
+  if (cur && cur.id === id && !cur.iface && !cur.entity) return state;
   // Opening from mid-history drops whatever was ahead of it, like a browser.
   var entries = state.entries.slice(0, state.idx + 1);
   entries.push({ id: id, label: null });
@@ -200,10 +200,26 @@ function _assetHistoryOpenIface(state, id, ifName, row) {
   return { entries: entries, idx: entries.length - 1 };
 }
 
+// Pure: what the history becomes when a row of one of the CURRENT asset's
+// "table with history" widgets is opened (business rule 202). Like an
+// interface, the row's page loads inside this panel and is an entry of its
+// own. `ent` = { widgetId, rowKey, label }.
+function _assetHistoryOpenEntity(state, id, ent) {
+  var cur = state.entries[state.idx];
+  if (cur && cur.id === id && cur.entity && cur.entity.widgetId === ent.widgetId && cur.entity.rowKey === ent.rowKey) {
+    return state;
+  }
+  var entries = state.entries.slice(0, state.idx + 1);
+  entries.push({ id: id, label: cur && cur.id === id ? cur.label : null, entity: { widgetId: ent.widgetId, rowKey: ent.rowKey, label: ent.label || ent.rowKey } });
+  if (entries.length > ASSET_HISTORY_MAX) entries = entries.slice(entries.length - ASSET_HISTORY_MAX);
+  return { entries: entries, idx: entries.length - 1 };
+}
+
 // What a header tooltip calls an entry: the asset, or "port1 on <asset>".
 function _assetHistoryEntryName(entry) {
   if (!entry) return "the previous asset";
   if (entry.iface) return entry.iface.ifName + " on " + (entry.label || "this asset");
+  if (entry.entity) return entry.entity.label + " on " + (entry.label || "this asset");
   return entry.label || "the previous asset";
 }
 
@@ -266,6 +282,8 @@ function _assetPanelGo(delta) {
   if (loaded) {
     if (e.iface) {
       openInterfaceDetailPanel(loaded, e.iface.ifName, e.iface.row, { walk: delta });
+    } else if (e.entity) {
+      openEntityRowPanel(loaded, e.entity.widgetId, e.entity.rowKey, { walk: delta, label: e.entity.label });
     } else {
       _showAssetPanelView("asset");
       _renderAssetPanelNav();
@@ -275,13 +293,14 @@ function _assetPanelGo(delta) {
   }
   _assetPanelWalkDelta = delta;
   var opened = openViewModal(e.id);
-  if (!e.iface) return;
-  // A walk onto another asset's interface page loads the asset first, then
-  // its interface — unless the operator has moved on while it loaded.
+  if (!e.iface && !e.entity) return;
+  // A walk onto another asset's interface (or table-row) page loads the asset
+  // first, then that page — unless the operator has moved on while it loaded.
   Promise.resolve(opened).then(function () {
     var now = _assetPanelHistory.entries[_assetPanelHistory.idx];
     if (now !== e || !_currentAssetForRefresh || _currentAssetForRefresh.id !== e.id) return;
-    openInterfaceDetailPanel(_currentAssetForRefresh, e.iface.ifName, e.iface.row, { walk: delta });
+    if (e.entity) openEntityRowPanel(_currentAssetForRefresh, e.entity.widgetId, e.entity.rowKey, { walk: delta, label: e.entity.label });
+    else openInterfaceDetailPanel(_currentAssetForRefresh, e.iface.ifName, e.iface.row, { walk: delta });
   });
 }
 
@@ -311,7 +330,7 @@ function _isIfaceViewOpen() {
 function _assetPanelEscape() {
   var cur = _assetPanelHistory.entries[_assetPanelHistory.idx];
   var back = _assetHistoryTarget(_assetPanelHistory, -1);
-  if (_isIfaceViewOpen() && cur && cur.iface && back && back.entry.id === cur.id) {
+  if (_isIfaceViewOpen() && cur && (cur.iface || cur.entity) && back && back.entry.id === cur.id) {
     _assetPanelGo(-1);
     return;
   }
@@ -1194,6 +1213,9 @@ function _mountAssetViewAsyncSections(a, dependencies, sources, sightings, manag
         _wireDependencyTreeLinks(mclagMount);
       }).catch(function (err) { console.warn("Failed to load MCLAG peers", err); });
     }
+    // The Custom MIB tab's "table with history" lists (rule 202) load now the
+    // tab's placeholders are on the page.
+    if (typeof _loadEntityTables === "function") _loadEntityTables();
     // VIP rows (General tab) — the firewall VIPs / virtual servers that publish
     // this device, so the external address it answers on and the gate holding
     // that VIP are on the same screen as the internal address. Needs
@@ -1205,8 +1227,18 @@ function _mountAssetViewAsyncSections(a, dependencies, sources, sightings, manag
       api.assets.vips(a.id).then(function (res) {
         var vips = (res && res.vips) || [];
         if (!vips.length) return;
-        vipMount.innerHTML = assetVipRowsHTML(vips);
+        // A VIP that maps to a row of a "table with history" widget switched
+        // on here is shown on that row instead (business rule 202): the
+        // firewall and the virtual server it publishes read as one line there.
+        var split = _splitMovedVips(vips, customWidgetPayload);
+        vipMount.innerHTML = assetVipRowsHTML(split.kept) + assetVipMovedRowHTML(split.moved, split.names);
         _wireDependencyTreeLinks(vipMount);
+        var movedLink = vipMount.querySelector(".asset-vip-moved-link");
+        if (movedLink) movedLink.addEventListener("click", function (ev) {
+          ev.preventDefault();
+          var tabBtn = document.querySelector('#asset-view-tabs .page-tab[data-tab="customMib"]');
+          if (tabBtn) tabBtn.click();
+        });
       }).catch(function (err) { console.warn("Failed to load asset VIPs", err); });
     }
     // Contacts row (General tab) — the address-book entries responsible for
@@ -2633,6 +2665,36 @@ function assetVipRowsHTML(vips) {
       ' <span style="color:var(--color-text-tertiary);font-size:0.85em">(' + escapeHtml(note) + ')</span>' +
       '</span></div>';
   }).join("");
+}
+
+// Pure: which of an asset's firewall VIPs are shown on a table row instead of
+// the General tab (business rule 202). A VIP moves only when a row it maps to
+// belongs to a widget that is switched ON for this asset — a widget switched
+// off keeps its old rows for a while, and its list is not on screen to hold
+// the VIP. `names` = the widgets that took one, for the summary row.
+function _splitMovedVips(vips, widgetPayload) {
+  var on = {};
+  ((widgetPayload && widgetPayload.widgets) || []).forEach(function (w) {
+    if (w.widgetType === "entityTable" && w.enabled) on[w.id] = w.name;
+  });
+  var kept = [], moved = [], names = [];
+  (vips || []).forEach(function (v) {
+    var rows = (v.entityRows || []).filter(function (r) { return on[r.widgetId] !== undefined; });
+    if (!rows.length) { kept.push(v); return; }
+    moved.push(v);
+    rows.forEach(function (r) { if (names.indexOf(on[r.widgetId]) === -1) names.push(on[r.widgetId]); });
+  });
+  return { kept: kept, moved: moved, names: names };
+}
+
+// The one General-tab row that stands in for the VIPs _splitMovedVips moved.
+function assetVipMovedRowHTML(moved, names) {
+  if (!moved || !moved.length) return "";
+  var where = (names && names.length ? names.join(", ") : "table rows");
+  return '<div class="detail-row"><span class="detail-label">Firewall VIPs</span>' +
+    '<span class="detail-value">' + moved.length + ' shown on ' + (moved.length === 1 ? "its row" : "their rows") + ' under ' +
+    '<a href="#" class="asset-vip-moved-link" title="Open the tab that lists them">' + escapeHtml(where) + '</a>' +
+    '</span></div>';
 }
 
 function viewRow(label, value, mono, alignRight, copy) {

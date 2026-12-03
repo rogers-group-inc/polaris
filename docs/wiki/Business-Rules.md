@@ -4120,4 +4120,6 @@ tables of this kind.
 
 When the definition names an **address column**, a firewall VIP that maps to a row's address
 belongs to that row ([rule 77](Business-Rules#rule-77)), which is how a published virtual
-server is tied to the firewall in front of it. The match is by address only.
+server is tied to the firewall in front of it. The match is by address only. While the widget
+is switched on for the device, such a VIP is shown on its row and not on the asset's General
+tab. A VIP that matches no row stays on the General tab.

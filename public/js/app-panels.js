@@ -85,6 +85,7 @@ var _PANEL_SCRIPT_BUNDLES = {
     "/js/assets-sources.js",
     "/js/assets-software.js",
     "/js/assets-alerts-events.js",
+    "/js/assets-entity-table.js",
     "/js/condition-builder.js",
     "/js/scope-vocabulary.js",
     "/js/automations-address-book.js",
