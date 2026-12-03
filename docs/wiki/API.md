@@ -614,7 +614,8 @@ under that vendor's manufacturer name; Polaris bundles the standard MIBs and no
 vendor's. The upload response's `unresolvedRoots` names any module the file
 imports that is still missing: upload a vendor's core module before its leaf
 modules. A module is unique per manufacturer, model and module name (a second
-copy is a 409). `/structure` lists every symbol with its resolved OID, type and
+copy is a 409). A `DELETE` of a module a manufacturer profile's custom widget
+names is a 409 that names the profile and its widgets. `/structure` lists every symbol with its resolved OID, type and
 enum values, which is what to read when choosing a profile row's symbol.
 
 ### Manufacturer profiles

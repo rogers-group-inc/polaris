@@ -676,12 +676,52 @@ export async function deleteMib(id: string): Promise<void> {
   // clause) are retired by business rule 173, so nothing polls "with" a MIB
   // any more — a profile row that names one reads `unresolved` once it is
   // gone and says which module to upload (rule 68).
+  //
+  // A manufacturer profile's custom WIDGET is different: its `mibId` foreign
+  // key has no ON DELETE, so Postgres refuses the delete while a widget names
+  // the MIB. Say so, naming the profile and its widgets, instead of letting
+  // the refusal read as "not found" (an operator could not tell why a MIB they
+  // can see would not delete — prod 2026-12-03, NS-ROOT-MIB under Citrix).
+  const users = await prisma.manufacturerCustomWidget.findMany({
+    where: { mibId: id },
+    select: { name: true, profile: { select: { manufacturer: true } } },
+    orderBy: [{ profile: { manufacturer: "asc" } }, { order: "asc" }],
+    take: 200,
+  });
+  if (users.length > 0) {
+    const mib = await prisma.mibFile.findUnique({ where: { id }, select: { moduleName: true } });
+    throw new AppError(409, mibInUseMessage(mib?.moduleName ?? "This MIB", users.map((u) => ({ profile: u.profile.manufacturer, widget: u.name }))));
+  }
   try {
     await prisma.mibFile.delete({ where: { id } });
-  } catch {
-    throw new AppError(404, "MIB not found");
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === "P2025") throw new AppError(404, "MIB not found");
+    // A widget saved between the check and the delete: the key still refuses.
+    if (code === "P2003") throw new AppError(409, "This MIB is in use by a manufacturer profile's custom widget — delete the widget or the profile first");
+    throw err;
   }
   refreshRegistry().catch(() => {});
+}
+
+/**
+ * The refusal for a MIB that custom widgets name: each profile with up to five
+ * of its widgets, so the operator knows exactly what to delete first.
+ */
+export function mibInUseMessage(moduleName: string, uses: Array<{ profile: string; widget: string }>): string {
+  const byProfile = new Map<string, string[]>();
+  for (const u of uses) {
+    const list = byProfile.get(u.profile) ?? [];
+    list.push(u.widget);
+    byProfile.set(u.profile, list);
+  }
+  const parts = [...byProfile.entries()].map(([profile, widgets]) => {
+    const shown = widgets.slice(0, 5).join(", ");
+    const more = widgets.length > 5 ? ` and ${widgets.length - 5} more` : "";
+    return `the ${profile} manufacturer profile (widget${widgets.length === 1 ? "" : "s"}: ${shown}${more})`;
+  });
+  const profiles = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return `${moduleName} is in use by ${profiles}. Delete those widgets or the profile first.`;
 }
 
 /**
