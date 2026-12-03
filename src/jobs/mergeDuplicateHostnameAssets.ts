@@ -49,7 +49,10 @@
  *      this pass just stops waiting for someone to click it. It reuses that
  *      rule's `isUsableSerial` + `MAX_PLAUSIBLE_DUPLICATES` filtering, and
  *      skips both the `hostnameOverride` exclusion and the MAC tie-break,
- *      neither of which applies once a serial has settled identity.
+ *      neither of which applies once a serial has settled identity. One
+ *      refusal (rule 83(d)): a pair that differs in BOTH hostname and address
+ *      is two hosts reporting one serial (cloned virtual appliances), and is
+ *      left to the card.
  *   2. **Serial-as-hostname** — a "fortigate-endpoint" placeholder whose
  *      HOSTNAME is another asset's discovered SERIAL (FortiOS names a managed
  *      switch / AP's DHCP client by its serial) is absorbed into that asset
@@ -279,7 +282,12 @@ defineJob({
         serialStats.groupsScanned++;
 
         const decision = decideDuplicateSerialGroup(members);
-        if (decision.kind === "skip") continue; // not reachable today; keeps the union honest
+        if (decision.kind === "skip") {
+          // Rule 83(d): two hosts reporting one serial. The duplicate-serial
+          // card stays up for a person to decide.
+          logger.info({ serial, assetIds: members.map((m) => m.id), reason: decision.reason }, "duplicate-serial-merge: skipped");
+          continue;
+        }
         const { canonical, ghosts, tiers } = decision;
 
         if (dryRun) {
