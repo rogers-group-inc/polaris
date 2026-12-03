@@ -95,6 +95,9 @@ export const STANDALONE_SAMPLE_TABLES = [
   "asset_process_log_samples",
   "asset_service_log_samples",
   "asset_path_check_traceroutes",
+  // FortiAP per-radio channel utilization (business rule 204) — detail-only,
+  // pruned on the CPU & memory window by pruneTelemetrySamples.
+  "asset_ap_radio_samples",
 ] as const;
 
 /** Every table we manage as a hypertable — tiered source + rollup + standalone. */

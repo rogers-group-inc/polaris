@@ -404,13 +404,13 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **What it owns:** A FortiAP's radio and broadcast-SSID inventory — `AssetApRadio` and `AssetApVap`, the two levels ABOVE the wireless stations the Stations tab already showed. Together the three render as a radio -> SSID -> station tree, and `AssetApVap.ssid` is the inventory behind the "Broadcast SSID" device-filter condition field.
 
-**Public API:** `persistApRadioInventory(assetId, radios, source, now?)` -> `{ radios, vaps, removedRadios }` (write one AP's whole inventory) and `getApRadioInventory(assetId)` -> `ApRadioWithVaps[]` (the radios with their SSIDs nested, ordered radio index then SSID).
+**Public API:** `persistApRadioInventory(assetId, radios, source, now?)` -> `{ radios, vaps, removedRadios }` (write one AP's whole inventory) and `getApRadioInventory(assetId)` -> `ApRadioWithVaps[]` (the radios with their SSIDs nested, ordered radio index then SSID, each carrying its newest channel-utilization reading `channelUtilPct` / `channelUtilAt` from `AssetApRadioSample` inside `CHANNEL_UTIL_FRESH_MS`, else null — business rule 204).
 
 **Used by:** `discoveryEngine.syncDhcpSubnets`'s FortiAP loop (source `"fortios"`, gated on the AP being online AND the parsed row carrying a `radio` array), `monitoringService`'s SNMP system-info pass (source `"snmp"`, `collectApRadiosSnmp` behind the same `assetType==="access_point"` gate as the station walk), and `api/routes/assets.ts` `GET /assets/:id/system-info` (the read). `topologyGraphService` reads `AssetApRadio` directly for a mesh link's channel / width (the root AP's radio at the leaf's `radioId`).
 
 **Writes:** `AssetApRadio`, `AssetApVap` — one transaction per AP.
 
-**Reads:** the same two tables (the stored rows it merges against).
+**Reads:** the same two tables (the stored rows it merges against), and `AssetApRadioSample` (newest rows of the last hour, `take` 64) for the Wireless tab's Channel utilization column. It never WRITES utilization: that reading is a time-series written by `pollStamps.recordTelemetryResult` (rule 204), and storing it here would let the per-column merge keep a stale figure forever.
 
 **Invariants:**
 - **Written from DISCOVERY, not the monitor pass** — deliberately. System-info only runs for an AP whose interfaces stream resolves to SNMP, so hanging the REST half off that path would leave the tree empty on exactly the APs that have SNMP disabled, which is most of a real fleet. Discovery reaches every managed AP.

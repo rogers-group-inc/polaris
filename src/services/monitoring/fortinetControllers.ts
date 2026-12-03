@@ -297,7 +297,7 @@ export async function fetchFortinetControllerInventory(
           // Parse the AP-row telemetry snapshot once at fetch time so the
           // cache absorbs both probe + telemetry + temperature consumers.
           const snap = parseFortiapTelemetrySnapshot(r);
-          if (snap.cpuPct !== undefined || snap.memTotalMb !== undefined || snap.sensorTemperatures) {
+          if (snap.cpuPct !== undefined || snap.memTotalMb !== undefined || snap.sensorTemperatures || snap.radioUtilization) {
             entry.apTelemetry = snap;
           }
         }

@@ -1783,10 +1783,18 @@ until the layout is edited again. On a phone every column is full width.
 ### Wireless (access points)
 
 Radios → the SSIDs each one broadcasts → the clients connected to each, as one
-expandable tree. A radio row carries its channel, width and transmit power;
-transmit power is shown **as the source reported it** — a percentage of the
-radio's ceiling from the controller, and the AP's own MIB integers with no unit,
-because that MIB publishes none.
+expandable tree. A radio row carries its channel, width, **channel utilization**
+and transmit power; transmit power is shown **as the source reported it** — a
+percentage of the radio's ceiling from the controller, and the AP's own MIB
+integers with no unit, because that MIB publishes none.
+
+**Channel utilization** is how much of the time the radio found its channel busy —
+its own traffic, neighbouring networks and interference together — as a bar with the
+percentage (blue, amber above 50%, red above 75%). It is the latest reading from the
+AP's CPU & memory poll through the controlling FortiGate, so it needs that stream polled
+over REST API; hover for when it was read. A dash means no reading in the last hour.
+To be told when a radio stays busy, use the **Wireless channel utilization** automation
+trigger ([rule 204](Business-Rules#rule-204)).
 
 Clients Polaris could not file under any broadcast SSID are listed at the bottom
 under *Not matched to a broadcast SSID* rather than dropped — usually radios and

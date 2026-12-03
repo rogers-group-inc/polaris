@@ -134,7 +134,7 @@ async function pruneTelemetrySamples(): Promise<number> {
   const cm = ret.cpuMem;
   const hw = ret.hardware;
   const pr = ret.process;
-  const [tDetail, tHourly, tDaily, hwDetail, hwHourly, hwDaily, pDetail, pHourly, pDaily] = await Promise.all([
+  const [tDetail, tHourly, tDaily, hwDetail, hwHourly, hwDaily, pDetail, pHourly, pDaily, apRadio] = await Promise.all([
     pruneTierByDays((w) => prisma.assetTelemetrySample.deleteMany({            where: w as any }), cm.detail, "timestamp",   "asset_telemetry_samples"),
     pruneTierByDays((w) => prisma.assetTelemetrySampleHourly.deleteMany({      where: w as any }), cm.hourly, "bucketStart", "asset_telemetry_samples_hourly"),
     pruneTierByDays((w) => prisma.assetTelemetrySampleDaily.deleteMany({       where: w as any }), cm.daily,  "bucketStart", "asset_telemetry_samples_daily"),
@@ -146,8 +146,12 @@ async function pruneTelemetrySamples(): Promise<number> {
     pruneTierByDays((w) => prisma.assetProcessSample.deleteMany({       where: w as any }), pr.detail, "timestamp",   "asset_process_samples"),
     pruneTierByDays((w) => prisma.assetProcessSampleHourly.deleteMany({ where: w as any }), pr.hourly, "bucketStart", "asset_process_samples_hourly"),
     pruneTierByDays((w) => prisma.assetProcessSampleDaily.deleteMany({  where: w as any }), pr.daily,  "bucketStart", "asset_process_samples_daily"),
+    // FortiAP per-radio channel utilization (business rule 204): a standalone
+    // detail-only hypertable written by the CPU & memory poll, so it keeps
+    // that stream's detail window.
+    pruneTierByDays((w) => prisma.assetApRadioSample.deleteMany({        where: w as any }), cm.detail, "timestamp",   "asset_ap_radio_samples"),
   ]);
-  return tDetail + tHourly + tDaily + hwDetail + hwHourly + hwDaily + pDetail + pHourly + pDaily;
+  return tDetail + tHourly + tDaily + hwDetail + hwHourly + hwDaily + pDetail + pHourly + pDaily + apRadio;
 }
 
 /**

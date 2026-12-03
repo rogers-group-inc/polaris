@@ -23,7 +23,9 @@
  * some source reports a different one. That is the right trade for inventory
  * two sources describe from different angles, and the wrong one for a
  * reading, which is why nothing fluctuating (channel utilization, noise
- * floor) is stored here at all.
+ * floor) is stored here at all. Channel utilization has its own time-series,
+ * AssetApRadioSample (business rule 204); getApRadioInventory attaches each
+ * radio's latest reading from it.
  *
  * Radio IDENTITY is not merged. Both sources enumerate every radio, so a
  * radioIndex absent from a scrape is a radio that is genuinely gone and its
@@ -77,8 +79,20 @@ export interface ApRadioWithVaps {
   countryCode: string | null;
   source: string;
   lastSeen: Date;
+  /** Business rule 204: the radio's latest channel-utilization reading (0-100)
+   *  and when it was taken — null when none arrived inside
+   *  CHANNEL_UTIL_FRESH_MS (the AP's CPU & memory are not polled through the
+   *  controller, the firmware publishes no figure, or polling stopped). */
+  channelUtilPct: number | null;
+  channelUtilAt: Date | null;
   vaps: ApVapView[];
 }
+
+/** How old a channel-utilization reading may be and still be shown as the
+ *  radio's current figure. An hour covers the slowest CPU & memory cadence an
+ *  operator is likely to set; past it the column reads "—" rather than
+ *  presenting a stale number as what the radio is doing now. */
+const CHANNEL_UTIL_FRESH_MS = 60 * 60 * 1000;
 
 /** The mergeable (nullable) columns of a radio row. */
 const RADIO_MERGE_FIELDS = [
@@ -278,14 +292,28 @@ export async function persistApRadioInventory(
  * every non-AP asset, and any AP a discovery cycle has not reached yet.
  */
 export async function getApRadioInventory(assetId: string): Promise<ApRadioWithVaps[]> {
-  const [radios, vaps] = await Promise.all([
+  const [radios, vaps, utilRows] = await Promise.all([
     prisma.assetApRadio.findMany({ where: { assetId }, orderBy: { radioIndex: "asc" } }),
     prisma.assetApVap.findMany({
       where: { assetId },
       orderBy: [{ radioIndex: "asc" }, { ssid: "asc" }, { vapName: "asc" }],
     }),
+    // Newest first, bounded: an AP has two to four radios, so the first few
+    // dozen rows of the last hour always hold each radio's newest reading.
+    prisma.assetApRadioSample.findMany({
+      where: { assetId, timestamp: { gte: new Date(Date.now() - CHANNEL_UTIL_FRESH_MS) }, channelUtilPct: { not: null } },
+      orderBy: { timestamp: "desc" },
+      take: 64,
+      select: { radioIndex: true, channelUtilPct: true, timestamp: true },
+    }),
   ]);
   if (radios.length === 0) return [];
+  const latestUtil = new Map<number, { pct: number; at: Date }>();
+  for (const u of utilRows) {
+    if (!latestUtil.has(u.radioIndex) && u.channelUtilPct != null) {
+      latestUtil.set(u.radioIndex, { pct: u.channelUtilPct, at: u.timestamp });
+    }
+  }
   const byRadio = new Map<number, ApVapView[]>();
   for (const v of vaps) {
     const list = byRadio.get(v.radioIndex) ?? [];
@@ -317,6 +345,8 @@ export async function getApRadioInventory(assetId: string): Promise<ApRadioWithV
     countryCode: r.countryCode,
     source: r.source,
     lastSeen: r.lastSeen,
+    channelUtilPct: latestUtil.get(r.radioIndex)?.pct ?? null,
+    channelUtilAt: latestUtil.get(r.radioIndex)?.at ?? null,
     vaps: byRadio.get(r.radioIndex) ?? [],
   }));
 }
