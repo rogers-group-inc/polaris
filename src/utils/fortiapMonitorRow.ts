@@ -494,6 +494,11 @@ export function parseFortiapRadioUtilization(row: Record<string, unknown>): ApRa
     // A radio that is switched off has no channel to be busy.
     const mode = (inv?.mode ?? "").toLowerCase();
     if (mode === "disabled") return;
+    // Nor does one that is not on air: FortiOS reports `oper_chan: 0` with a
+    // 0% figure for a radio with no channel (seen on FP231F v7.6.5 under
+    // FortiOS 7.6.9). That 0 is not a measurement, and storing it would clear
+    // a live alert. A row with no channel field at all is still read.
+    if (inv?.channel === 0) return;
     out.push({ radioIndex, band: inv?.band ?? null, channel: inv?.channel ?? null, channelUtilPct: util });
   });
   return out.length > 0 ? out : undefined;
