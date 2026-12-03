@@ -84,6 +84,18 @@ describe("registries", () => {
   });
 });
 
+describe("vCenter source defaults", () => {
+  it("answers for CPU/memory under the dropdown's legacy stream name too", () => {
+    const scope = boot();
+    expect(scope._polarisSourceDefaultPolling("vcenter", "cpuMemory")).toBe("vcenter");
+    // The asset form's CPU/Memory select asks as "telemetry"; a null here
+    // labelled the Inherit option "not delivered" on a VM vCenter was feeding.
+    expect(scope._polarisSourceDefaultPolling("vcenter", "telemetry")).toBe("vcenter");
+    expect(scope._polarisSourceDefaultPolling("vcenter", "temperature")).toBeNull();
+    expect(scope._polarisSourceDefaultPolling("vcenter", "lldp")).toBeNull();
+  });
+});
+
 describe("Monitoring tab", () => {
   const render = (type: string) => scope.monitorSettingsFormHTML({}, { integrationId: null, integrationType: type, integrationName: "" });
 
