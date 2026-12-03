@@ -25,6 +25,7 @@ import { sdwanDimensionMatch, sdwanChildrenYielding, sdwanOutageKeys, sdwanOutag
 import { SERIES_CAP, lookbackMsFor, aggregateSinceMs, aggregateFallbackSinceMs, type DbRule, type ScopeAssetRow, type Reading, compareNum, compareValue } from "./ruleModel.js";
 import { assetIsAnsweringProbes, interfaceIsPinned, poeFaultCoversUnpinned, interfaceDimLabel, tunnelIsPinned, storageIsPinned } from "./scope.js";
 import { widgetLevel } from "../../utils/widgetLevel.js";
+import { entityStateFromCode, rowLevel } from "../../utils/entityTable.js";
 
 // ─── Reading resolvers ──────────────────────────────────────────────────────
 
@@ -72,6 +73,13 @@ interface AggregationWindow {
   sinceMs: number;
   /** Rule 178: the newest reading at or after this stands in for an empty window. -Infinity = no stand-in. */
   fallbackSinceMs?: number;
+}
+
+/** "Radio 2 (5 GHz, ch 36)" — the name a channel-utilization alert carries. */
+export function apRadioDimLabel(r: { radioIndex: number; band: string | null; channel: number | null }): string {
+  const band = r.band ? r.band.replace("GHz", " GHz") : "";
+  const bits = [band, r.channel != null ? `ch ${r.channel}` : ""].filter(Boolean);
+  return `Radio ${r.radioIndex}${bits.length ? ` (${bits.join(", ")})` : ""}`;
 }
 
 function reduceReadings(
@@ -812,6 +820,18 @@ export async function resolveAssetMetricReadings(
       const filtered = df.sensorNamePattern ? rows.filter((r) => hwSensorFilterMatches(df, r)) : rows;
       return reduceReadings(filtered, index, (r) => r.sensorName, (r) => `${r.sensorName} (${r.sensorClass})`, (r) => r.value ?? null, agg, winPolls);
     }
+    case "apChannelUtilPct": {
+      // Business rule 204: a FortiAP radio's channel utilization, one alert per
+      // RADIO (dimKey = radio index, so a channel change mid-alert keeps the
+      // same alert). Newest first so the label names the band and channel the
+      // radio is on now. radioBand narrows in SQL.
+      const rows = await prisma.assetApRadioSample.findMany({
+        where: { assetId: { in: ids }, timestamp: { gte: since }, ...(df.radioBand ? { band: df.radioBand } : {}) },
+        orderBy: { timestamp: "desc" },
+        select: { assetId: true, timestamp: true, radioIndex: true, band: true, channel: true, channelUtilPct: true },
+      });
+      return reduceReadings(rows, index, (r) => String(r.radioIndex), apRadioDimLabel, (r) => r.channelUtilPct ?? null, agg, winPolls);
+    }
     case "hwSensorAlarm": {
       // The device's OWN alarm bit, read off the column the hardware-sensor
       // collectors already populate — no extra walk, no operator configuration,
@@ -960,6 +980,45 @@ export async function resolveAssetMetricReadings(
         agg,
         winPolls,
       );
+    }
+    case "entityRowState": case "entityRowLevel": {
+      // Business rule 202: one reading per ROW of a "table with history"
+      // widget. Key = `<widgetId>|<rowKey>` (the row's name-derived identity),
+      // label = the row's name, so each virtual server / outlet / peer holds
+      // its own firing state. State reads 1 for a problem row and 0 for a
+      // healthy or idle one; a poll that could not read the state reads
+      // NOTHING (never 0 — that would clear a live alert on a guess). Level is
+      // 0 / 1 / 2 from the value columns' own levels, and only widgets that
+      // define one are read, as for customWidgetLevel.
+      const { listEntityTableCatalog } = await import("../notificationDimensionService.js");
+      const wantLevel = trigger.metric === "entityRowLevel";
+      const catalog = new Map(listEntityTableCatalog().filter((w) => (wantLevel ? w.hasLevels : !!w.config.stateSymbol)).map((w) => [w.id, w]));
+      if (catalog.size === 0) return [];
+      const widgetIds = df.entityWidgetId ? (catalog.has(df.entityWidgetId) ? [df.entityWidgetId] : []) : [...catalog.keys()];
+      if (widgetIds.length === 0) return [];
+      const [rows, named] = await Promise.all([
+        prisma.assetEntitySample.findMany({
+          where: { assetId: { in: ids }, timestamp: { gte: since }, widgetId: { in: widgetIds } },
+          select: { assetId: true, timestamp: true, widgetId: true, rowKey: true, state: true, v1: true, v2: true, v3: true, v4: true, v5: true, v6: true, v7: true, v8: true },
+        }),
+        prisma.assetEntityRow.findMany({
+          where: { assetId: { in: ids }, widgetId: { in: widgetIds } },
+          select: { assetId: true, widgetId: true, rowKey: true, label: true },
+        }),
+      ]);
+      const labels = new Map(named.map((r) => [`${r.assetId}|${r.widgetId}|${r.rowKey}`, r.label]));
+      const labelOf = (r: { assetId: string; widgetId: string; rowKey: string }) => labels.get(`${r.assetId}|${r.widgetId}|${r.rowKey}`) ?? r.rowKey;
+      const filtered = df.entityRowPattern ? rows.filter((r) => substringMatch(labelOf(r), df.entityRowPattern)) : rows;
+      return reduceReadings(filtered, index, (r) => `${r.widgetId}|${r.rowKey}`, labelOf, (r) => {
+        const state = entityStateFromCode(r.state);
+        if (!wantLevel) return state === null ? null : state === "problem" ? 1 : 0;
+        const cfg = catalog.get(r.widgetId)?.config;
+        if (!cfg) return null;
+        const values: Record<string, number | null> = {};
+        for (let s = 1; s <= 8; s++) values[String(s)] = (r as Record<string, unknown>)[`v${s}`] as number | null ?? null;
+        const lvl = rowLevel(values, cfg, state);
+        return lvl === "critical" ? 2 : lvl === "warning" ? 1 : 0;
+      }, agg, winPolls);
     }
     case "ifInBps": case "ifOutBps": case "ifInErrorRate": case "ifOutErrorRate": {
       const col = trigger.metric === "ifInBps" ? "inOctets" : trigger.metric === "ifOutBps" ? "outOctets" : trigger.metric === "ifInErrorRate" ? "inErrors" : "outErrors";
@@ -1807,9 +1866,11 @@ export async function deletedTargetGone(rule: DbRule, rows: SweepStateRow[]): Pr
   if (keyed.length === 0) return gone;
   const t = rule.trigger as { type?: string; metric?: string };
   if (t.type !== "asset_metric" || !t.metric) return gone;
-  const kind = isPathMetric(t.metric) ? "check" : (t.metric === "customWidgetValue" || t.metric === "customWidgetLevel") ? "widget" : t.metric === "customStateValue" ? "probe" : null;
+  const kind = isPathMetric(t.metric) ? "check" : (t.metric === "customWidgetValue" || t.metric === "customWidgetLevel") ? "widget"
+    : (t.metric === "customStateValue" || t.metric === "entityRowState" || t.metric === "entityRowLevel") ? "probe" : null;
   if (!kind) return gone;
-  // A state probe's key is `<probeId>|<rowKey>`; the others are the id itself.
+  // A state probe's key is `<probeId>|<rowKey>`, and a table-with-history
+  // row's is `<widgetId>|<rowKey>`; the others are the id itself.
   const idOf = (st: SweepStateRow) => (kind === "probe" ? st.dimensionKey.split("|")[0]! : st.dimensionKey);
   const ids = [...new Set(keyed.map(idOf))];
   const found = kind === "check"

@@ -111,6 +111,34 @@ is phase 2 of an APC PDU's phase table, and `rPDU2BankStatusCurrent.3` is bank 3
 Polaris reads exactly that row. Use **SNMP Walk** on the column to see which
 indexes the device has.
 
+### A table with history
+
+Choose **Table with history** as the widget type to keep every row of a table
+over time ([rule 202](Business-Rules#rule-202)): a load balancer's virtual
+servers, a PDU's outlets, a router's BGP peers. The form asks for:
+
+- **Name column**: the column that names each row. Rows are tracked by name.
+- **Address column** and **Port column** (optional): the row's own IP address
+  and port. With an address column, a firewall VIP that maps to that address is
+  shown on the row.
+- **State column** (optional): the column that says whether a row is healthy,
+  the value (or values, separated by commas) that mean healthy, and the values
+  that are not a problem, such as a row switched off on purpose. Any other value
+  is a problem. You can rename the three states.
+- **Value columns**, up to eight. Each has a label, the MIB column, how to read
+  it, a unit, and optionally a chart name and a warning and critical level.
+  **As read** stores the value. **Per second (counter)** stores how fast a
+  counter grows. **Bits per second (byte counter)** does the same for a byte
+  counter and multiplies by eight. Columns with the same chart name are drawn
+  on one chart. Untick **In list** to keep a column off the list and show it
+  only on a row's page. Clear a column's name to remove it.
+- **Sparkline chart**: which chart the list's small chart draws.
+- **Rows kept**: how many rows to store per device (200 unless changed, 500 at
+  most).
+
+Type each column's name exactly as the MIB spells it. The asset's
+**Device Query → SNMP Walk** tab shows the columns a device answers.
+
 A new widget polls **no** device until you switch it on, either from the device
 list Polaris opens when you save it or from the switch on each card of the
 asset's Custom MIB tab ([rule 130](Business-Rules#rule-130)). The tab hides a

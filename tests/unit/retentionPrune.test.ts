@@ -75,13 +75,15 @@ const TELEMETRY_MODELS = [
   "assetTelemetrySample", "assetTelemetrySampleHourly", "assetTelemetrySampleDaily",
   "assetHardwareSensorSample", "assetHardwareSensorSampleHourly", "assetHardwareSensorSampleDaily",
   "assetProcessSample", "assetProcessSampleHourly", "assetProcessSampleDaily",
+  // Business rule 204: FortiAP channel utilization, on the cpuMem window.
+  "assetApRadioSample",
 ];
 const SYSTEM_INFO_MODELS = [
   "assetInterfaceSample", "assetInterfaceSampleHourly", "assetInterfaceSampleDaily",
   "assetStorageSample", "assetStorageSampleHourly", "assetStorageSampleDaily",
   "assetIpsecTunnelSample", "assetIpsecTunnelSampleHourly", "assetIpsecTunnelSampleDaily",
   "assetPerfSlaSample", "assetPerfSlaSampleHourly", "assetPerfSlaSampleDaily",
-  "assetLldpNeighbor", "assetCustomWidgetSample", "assetStateSample",
+  "assetLldpNeighbor", "assetCustomWidgetSample", "assetStateSample", "assetEntitySample", "assetEntityRow",
   "assetProcessLogSample", "assetServiceLogSample", "assetProcessConnection", "assetArpEntry",
   "assetPathCheckSample", "assetPathCheckSampleHourly", "assetPathCheckSampleDaily",
   "assetPathCheckTraceroute",
@@ -239,7 +241,8 @@ describe("runRetentionPrune — counts", () => {
     for (const m of ALL_MODELS) del(m).mockResolvedValue({ count: 1 });
     const r = await runRetentionPrune();
     expect(r.monitor).toBe(3);
-    expect(r.telemetry).toBe(9);
+    // 3 telemetry + 3 hardware + 3 process tiers + the FortiAP radio samples (rule 204).
+    expect(r.telemetry).toBe(10);
     expect(r.skipped).toBe(false);
   });
 
@@ -255,7 +258,7 @@ describe("runRetentionPrune — counts", () => {
     for (const m of ALL_MODELS) del(m).mockResolvedValue({ count: 1 });
     del("assetPathCheckTraceroute").mockResolvedValue({ count: 1000 });
     const r = await runRetentionPrune();
-    expect(r.systemInfo).toBe(1025);
+    expect(r.systemInfo).toBe(1027);
   });
 
   it("still runs the traceroute prune on the flat pathCheckTraceroutes window", async () => {
@@ -323,6 +326,10 @@ describe("tiered prune (pruneTierByDays)", () => {
     await runRetentionPrune();
     expect(droppedAt("asset_custom_widget_samples")).toEqual([NOW - 3 * DAY]);
     expect(droppedAt("asset_state_samples")).toEqual([NOW - 3 * DAY]);
+    // Table-with-history samples ride the same window (business rule 202); the
+    // current rows are a plain table aged on lastSeen.
+    expect(droppedAt("asset_entity_samples")).toEqual([NOW - 3 * DAY]);
+    expect(whereOf("assetEntityRow")).toEqual({ lastSeen: { lt: new Date(NOW - 3 * DAY) } });
     expect(droppedAt("asset_process_log_samples")).toEqual([NOW - 2 * DAY]);
     expect(droppedAt("asset_service_log_samples")).toEqual([NOW - 2 * DAY]);
   });
@@ -446,6 +453,7 @@ describe("current-state tables (LLDP, ARP, Application Map connections)", () => 
     expect(tables.has("asset_lldp_neighbors")).toBe(false);
     expect(tables.has("asset_arp_entries")).toBe(false);
     expect(tables.has("asset_process_connections")).toBe(false);
+    expect(tables.has("asset_entity_rows")).toBe(false);
   });
 });
 
@@ -454,7 +462,9 @@ describe("hypertable coverage", () => {
     await runRetentionPrune();
     const tables = dropped().map(([t]) => t).sort();
     expect(tables).toEqual([
+      "asset_ap_radio_samples",
       "asset_custom_widget_samples",
+      "asset_entity_samples",
       "asset_hardware_sensor_samples", "asset_hardware_sensor_samples_daily", "asset_hardware_sensor_samples_hourly",
       "asset_interface_samples", "asset_interface_samples_daily", "asset_interface_samples_hourly",
       "asset_ipsec_tunnel_samples", "asset_ipsec_tunnel_samples_daily", "asset_ipsec_tunnel_samples_hourly",

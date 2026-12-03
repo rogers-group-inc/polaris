@@ -10,6 +10,7 @@ import pg from "pg";
 import { dropChunks, getEffectiveCompressAfterDays } from "../timescaleService.js";
 import { getSampleRetention, getAppMapConnectionRetentionDays, getArpEntryRetentionDays, FOREVER, unselectedSlowPruneWindow, tieredPruneWindow } from "../sampleRetentionService.js";
 import { getDirectDatabaseUrl } from "../../utils/dbConnections.js";
+import { pruneStaleEntityRows } from "../entityTableService.js";
 
 // ─── Retention prune helpers ────────────────────────────────────────────────
 //
@@ -133,7 +134,7 @@ async function pruneTelemetrySamples(): Promise<number> {
   const cm = ret.cpuMem;
   const hw = ret.hardware;
   const pr = ret.process;
-  const [tDetail, tHourly, tDaily, hwDetail, hwHourly, hwDaily, pDetail, pHourly, pDaily] = await Promise.all([
+  const [tDetail, tHourly, tDaily, hwDetail, hwHourly, hwDaily, pDetail, pHourly, pDaily, apRadio] = await Promise.all([
     pruneTierByDays((w) => prisma.assetTelemetrySample.deleteMany({            where: w as any }), cm.detail, "timestamp",   "asset_telemetry_samples"),
     pruneTierByDays((w) => prisma.assetTelemetrySampleHourly.deleteMany({      where: w as any }), cm.hourly, "bucketStart", "asset_telemetry_samples_hourly"),
     pruneTierByDays((w) => prisma.assetTelemetrySampleDaily.deleteMany({       where: w as any }), cm.daily,  "bucketStart", "asset_telemetry_samples_daily"),
@@ -145,8 +146,12 @@ async function pruneTelemetrySamples(): Promise<number> {
     pruneTierByDays((w) => prisma.assetProcessSample.deleteMany({       where: w as any }), pr.detail, "timestamp",   "asset_process_samples"),
     pruneTierByDays((w) => prisma.assetProcessSampleHourly.deleteMany({ where: w as any }), pr.hourly, "bucketStart", "asset_process_samples_hourly"),
     pruneTierByDays((w) => prisma.assetProcessSampleDaily.deleteMany({  where: w as any }), pr.daily,  "bucketStart", "asset_process_samples_daily"),
+    // FortiAP per-radio channel utilization (business rule 204): a standalone
+    // detail-only hypertable written by the CPU & memory poll, so it keeps
+    // that stream's detail window.
+    pruneTierByDays((w) => prisma.assetApRadioSample.deleteMany({        where: w as any }), cm.detail, "timestamp",   "asset_ap_radio_samples"),
   ]);
-  return tDetail + tHourly + tDaily + hwDetail + hwHourly + hwDaily + pDetail + pHourly + pDaily;
+  return tDetail + tHourly + tDaily + hwDetail + hwHourly + hwDaily + pDetail + pHourly + pDaily + apRadio;
 }
 
 /**
@@ -198,6 +203,11 @@ async function pruneSystemInfoSamples(): Promise<number> {
     // State-probe samples ride the same standalone-hypertable path and the same
     // system-info umbrella window — they're collected by the same pass.
     pruneTierByDays((w) => prisma.assetStateSample.deleteMany({ where: w as any }), r.interfaces.detail, "timestamp", "asset_state_samples"),
+    // Table-with-history samples (business rule 202): the same standalone
+    // hypertable path and umbrella window. Their CURRENT rows live in a plain
+    // table and age out on `lastSeen` over the same window.
+    pruneTierByDays((w) => prisma.assetEntitySample.deleteMany({ where: w as any }), r.interfaces.detail, "timestamp", "asset_entity_samples"),
+    r.interfaces.detail === FOREVER ? 0 : pruneStaleEntityRows(new Date(Date.now() - Math.max(1, r.interfaces.detail) * 86_400_000)),
     // Process logs are a standalone detail-only hypertable (no rollups) — prune
     // on the process entity's detail window via the same compression-safe path.
     pruneTierByDays((w) => prisma.assetProcessLogSample.deleteMany({ where: w as any }), r.process.detail, "timestamp", "asset_process_log_samples"),

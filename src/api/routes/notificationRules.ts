@@ -33,7 +33,7 @@ import { ruleInputSchema, previewInputSchema, buildSchemaCatalog, allRuleActionR
 import { listRules, createRule, updateRule, deleteRule, listScopeOptions } from "../../services/notificationRuleService.js";
 import { previewDownDetectionRemoval } from "../../services/downDetectionService.js";
 import { previewRule, previewAlertMessage } from "../../services/notificationEngine.js";
-import { listDimensionValues, dimensionPickerMeta, listCustomWidgetCatalog } from "../../services/notificationDimensionService.js";
+import { listDimensionValues, dimensionPickerMeta, listCustomWidgetCatalog, listEntityTableCatalog } from "../../services/notificationDimensionService.js";
 import { resolveScopeCadence } from "../../services/notificationCadenceService.js";
 import { listRecipientUsers } from "../../services/notificationRecipientService.js";
 import { listStateProbes } from "../../services/manufacturerProfileService.js";
@@ -75,6 +75,8 @@ notificationRulesRouter.get("/schema", requirePermission("automationManagement",
       pathChecks: await listCheckCatalog(),
       // And a customWidgetValue condition's `widgetId` — a UUID or `ga:` key.
       customWidgets: await listCustomWidgetCatalog(),
+      // And an entityRowState / entityRowLevel condition's `entityWidgetId`.
+      entityTables: listEntityTableCatalog().map((w) => ({ id: w.id, name: w.name, source: w.source, hasLevels: w.hasLevels })),
     });
   } catch (err) { next(err); }
 });
@@ -220,6 +222,8 @@ const dimensionValuesSchema = z.object({
     // State-probe rows belong to one probe (the row list for "PSU alarm" is not
     // the row list for "fan tray OK").
     stateProbeId: z.string().max(200).optional(),
+    // A table-with-history widget's rows belong to that widget.
+    entityWidgetId: z.string().max(200).optional(),
     // Not a sibling dimension: the row's own comparison. `poeStatus == fault`
     // is the one condition that reads unpinned ports (business rule 57), so its
     // interface list differs from every other PoE comparison's.

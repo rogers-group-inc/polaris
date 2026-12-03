@@ -775,6 +775,7 @@ const DIMENSION_NOUNS: Record<string, string> = {
   ifNamePattern: "interface",
   sensorClass: "sensor",
   sensorNamePattern: "sensor",
+  radioBand: "radio",
   mountPathPattern: "storage mount",
   healthCheck: "SD-WAN health check",
   sdwanRulePattern: "SD-WAN rule",
@@ -783,6 +784,8 @@ const DIMENSION_NOUNS: Record<string, string> = {
   widgetId: "custom widget",
   stateProbeId: "state probe",
   stateRowPattern: "state-probe row",
+  entityWidgetId: "table with history",
+  entityRowPattern: "table row",
   checkId: "path check",
 };
 
@@ -1126,6 +1129,7 @@ export function buildSchemaCatalog() {
     dimensionPhrases: {
       sensorClass: "for sensors of class {value}",
       sensorNamePattern: "on sensors matching {value}",
+      radioBand: "on {value} radios",
       ifNamePattern: "on interfaces matching {value}",
       ifTag: "on interfaces tagged {value}",
       hostnamePattern: "on devices whose hostname matches {value}",
@@ -1147,6 +1151,9 @@ export function buildSchemaCatalog() {
       // rendered (a UUID in a sentence is noise); this is the fallback wording.
       stateProbeId: "for probe {value}",
       stateRowPattern: "on rows matching {value}",
+      // The widget id is resolved to its NAME by the wizard, as a probe's is.
+      entityWidgetId: "in table {value}",
+      entityRowPattern: "on rows matching {value}",
     },
     // ── Scope condition-tree vocabulary (the device-filter builder) ────────
     scopeCondition: scopeConditionMeta(SCOPE_FIELD_OPS),

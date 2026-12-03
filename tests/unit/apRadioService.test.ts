@@ -59,6 +59,8 @@ function storedVap(over: Record<string, unknown> = {}) {
 function given(radios: unknown[], vaps: unknown[]): void {
   stubbed(prisma.assetApRadio.findMany).mockResolvedValue(radios);
   stubbed(prisma.assetApVap.findMany).mockResolvedValue(vaps);
+  // Business rule 204: no channel-utilization readings unless a test says so.
+  stubbed(prisma.assetApRadioSample.findMany).mockResolvedValue([]);
 }
 
 const calls = {
@@ -351,6 +353,7 @@ describe("getApRadioInventory", () => {
       radioIndex: 0, radioType: null, band: "2.4GHz", mode: null, channel: 6, bandwidthMhz: null,
       txPowerPct: null, txPowerOper: null, txPowerConfig: null, txPowerMax: null, txPowerMode: null,
       baseBssid: null, clientCount: null, countryCode: null, source: "fortios", lastSeen: EARLIER,
+      channelUtilPct: null, channelUtilAt: null,
       vaps: [{ vapName: "corp", ssid: "CORP", bssid: "AA", vlanId: 10, clientCount: 3, source: "fortios", lastSeen: EARLIER }],
     });
     expect(out[1].vaps).toEqual([]);

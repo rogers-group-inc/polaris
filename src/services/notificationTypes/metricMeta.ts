@@ -269,6 +269,10 @@ export const METRIC_META: Record<string, { label: string; unit: string }> = {
   // the device knows its own per-model limits, and for a fan tray or a PSU the
   // health is IN this bit rather than in any comparable number.
   hwSensorAlarm: { label: "Hardware sensor alarm", unit: "" },
+  // Business rule 204: the share of airtime a FortiAP radio found its channel
+  // busy, as the controller reports it — one reading per radio per CPU & memory
+  // poll. Alert with ">" and a hold, e.g. > 70% for 10 polls.
+  apChannelUtilPct: { label: "Wireless channel utilization", unit: "%" },
   storageUsedPct: { label: "Storage used", unit: "%" },
   storageUsedBytes: { label: "Storage used", unit: "bytes" },
   // Forecast metric: projected days until each growing filesystem fills
@@ -300,6 +304,9 @@ export const METRIC_META: Record<string, { label: string; unit: string }> = {
   // the builder renders the probe's own labels ("Alarm" / "OK") instead of the
   // numbers, and there's no unit because there's no magnitude.
   customStateValue: { label: "Device state flag (0/1)", unit: "" },
+  // Business rule 202: one reading per row of a "table with history" widget.
+  entityRowState: { label: "Table row state (problem / healthy)", unit: "" },
+  entityRowLevel: { label: "Table row level (1 = warning, 2 = critical)", unit: "" },
   // Agent-run path checks (asset = the agent host, dimension = check).
   pathLatencyMs: { label: "Path latency", unit: "ms" },
   pathHttpStatus: { label: "Path HTTP status", unit: "" },

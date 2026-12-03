@@ -855,7 +855,12 @@
     "_openIpsecExportOptions",
     "_runIpsecExport",
     "_sourceEntryLabel",
-    "sourcesCellHTML"
+    "sourcesCellHTML",
+    "_assetHistoryOpenEntity",
+    "_ifaceSpeedDuplexHTML",
+    "_reloadSystemCurrentState",
+    "_splitMovedVips",
+    "assetVipMovedRowHTML"
   ],
   "vars": [
     "ASSET_HISTORY_MAX",

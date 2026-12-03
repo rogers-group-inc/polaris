@@ -4095,6 +4095,41 @@ own vendor and that vendor's manufacturer profile applies. Only the manufacturer
 The model still follows discovery, or the profile's own model reading. What each source
 reports stays visible on the asset's **Sources** tab.
 
+### Rule 202
+
+**A table with history keeps every named row of a device's table over time.** A manufacturer
+profile can define a *table with history* widget: it names one column of an SNMP table as the
+row's name, one as its state, and up to eight value columns. Once the widget is switched on for
+a device, Polaris stores every row at each poll, so each row has its own state, values and
+history. A load balancer's virtual servers, a PDU's outlets and a router's BGP peers are all
+tables of this kind.
+
+- A row is tracked by its **name**, so the device reordering its table does not break a row's
+  history.
+- The state column is read with the values the profile declares: healthy, not a problem
+  (switched off on purpose), and anything else is a problem. A row whose state cannot be read
+  is shown as unknown, never as healthy.
+- A value column is stored as read, or as a **rate**: the change per second between two polls.
+  The first poll of a row, and a poll after the device's counter restarted, have no rate.
+- A value column can carry a **warning** and a **critical** level; a row at or past one is
+  marked.
+- A widget keeps at most the number of rows its definition allows (200 unless changed, never
+  more than 500). Rows past the limit are not stored.
+- History is kept as long as interface detail history
+  ([Server Settings](Server-Settings) → Maintenance → retention).
+
+When the definition names an **address column**, a firewall VIP that maps to a row's address
+belongs to that row ([rule 77](Business-Rules#rule-77)), which is how a published virtual
+server is tied to the firewall in front of it. The match is by address only. While the widget
+is switched on for the device, such a VIP is shown on its row and not on the asset's General
+tab. A VIP that matches no row stays on the General tab.
+
+An automation can alert on a row. **Table row state** fires for each row in a problem state;
+a row switched off on purpose is not a problem, and a row whose state could not be read
+neither raises nor clears an alert. **Table row level** fires for each row with a value at or
+past its warning or critical level. Each row has its own alert, named after the row. See
+[Automation Triggers](Automation-Triggers).
+
 ### Rule 203
 
 **A device placed on a map-based Topology view takes its place as its coordinates.** When
@@ -4105,6 +4140,17 @@ their own coordinates, because a firewall's position is its site's
 over a placement. Changing them on the form makes them typed; clearing both fields hands
 them back to discovery. Taking a device off the map keeps its last coordinates, and a view
 whose ground is an uploaded image writes none.
+
+### Rule 204
+
+**A FortiAP radio's channel utilization is recorded on every CPU & memory poll, shown per
+radio, and can raise an alert one radio at a time.** Channel utilization is the share of
+airtime the radio found its channel busy. Polaris reads it from the controlling FortiGate on
+the AP's CPU & memory poll, so it needs that stream polled over **REST API** (the controller);
+an AP polled over SNMP gets none. The [Wireless tab](Assets#wireless-access-points) shows each
+radio's latest figure, and the **Wireless channel utilization** trigger
+([Automation Triggers](Automation-Triggers)) alerts per radio, optionally on one band. A radio
+that reports no figure is shown as a dash and never counted as 0%, so it cannot clear an alert.
 
 ### Rule 205
 
