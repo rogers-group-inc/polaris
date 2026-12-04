@@ -26,6 +26,15 @@ Click a name to open the row's page. Click anywhere else on a row to select it. 
 - The camera at a chart's top right copies it as an image. Dragging across a chart zooms the page to that window ("Custom window: … to …" beside the last reading, no range button marked) until a range is picked.
 - Range buttons 1h / 12h / 24h / 7d / 30d, remembered per user.
 
+## Columns from other widgets
+
+- A profile widget that reads rows (a plain table widget or a state probe) can be shown as a column of a table instead of as a card. Added columns come after the table's own and behave like them: sort, per-column filter, width drag, the gear.
+- A number is right-aligned mono with its unit; a state probe shows its own word as a pill, `badge-level-error` on the side the profile calls the problem, `badge-active` on the other. No reading for a row is a dash.
+- A table can also be made of such widgets alone. It is listed like a table with history, with a Name column and no state, address or count pills.
+- On the row's page each added column is one more card and one more chart, after the table's own.
+- The Table button lives on the widget's card in the tab's edit mode: outlined when the widget is not in a table, filled when it is, beside an "In table: name" pill. Its dialog picks an existing table or names a new one, sets the column heading and previews the first rows with the new column tinted `--color-hover-tint` under an accent top rule. Remove from table is the danger button at the footer's far left.
+- Outside edit mode a widget that is in a table has no card.
+
 ## Do not
 
 - Do not draw a table with history as a card in the widget grid. Its card appears only in the tab's edit mode, where it carries the polling switch.

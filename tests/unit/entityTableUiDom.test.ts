@@ -33,7 +33,7 @@ const profileFn = extractor(serverSettingsFileSource("server-settings-profiles.j
 const ASSET_FNS = [
   "_etFormat", "_etColLevel", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
   "_etFilterRows", "_etCounts", "_etVipCellHTML", "_etAddressText",
-  "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etChartGroups", "_etSeriesStats", "_etChartWidth", "_etAxisTitle", "_etChartSVG", "_etPollingBadgeHTML", "_etRowWindow", "_etRowBodyHTML", "_etRangeMs",
+  "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etExtraText", "_etExtraCellHTML", "_etRowCharts", "_etColFormat", "_etChartGroups", "_etSeriesStats", "_etChartWidth", "_etAxisTitle", "_etChartSVG", "_etPollingBadgeHTML", "_etRowWindow", "_etRowBodyHTML", "_etRangeMs",
   "_decodeTextIndex",
   "_splitMovedVips", "assetVipMovedRowHTML", "_assetHistoryOpen", "_assetHistoryOpenEntity", "_assetHistoryEntryName",
 ];
@@ -476,5 +476,65 @@ describe("the definition form on the profile", () => {
   it("summarises the definition for the widget card", () => {
     expect(p._entityTableSummary(cfg)).toBe("state by st · address by addr · 3 value columns (Health, In, Out) · 1 with levels · 200 rows kept");
     expect(p._entityTableSummary(null)).toBe("0 value columns · 200 rows kept");
+  });
+});
+
+// Rule 202: a widget the layout shows as a column arrives as `extras`, its readings in `row.extra`.
+describe("columns other widgets add", () => {
+  const extras = [
+    { id: "w1", label: "Services up", kind: "number", unit: "", stateMap: null, enabled: true },
+    { id: "w2", label: "Backup active", kind: "state", unit: null, stateMap: { trueLabel: "Yes", falseLabel: "No", trueIsProblem: true }, enabled: false },
+  ];
+  const rows = [row("vs_a", { extra: { w1: 4, w2: 0 } }), row("vs_b", { extra: { w1: null, w2: 1 } }), row("vs_c")];
+
+  it("draws them after the table's own columns, each with a sort key and a place in the gear", () => {
+    g._et.tables.wx = { data: { widget: { id: "wx", name: "VS", config: cfg }, rows, extras }, filter: "", sf: null, page: 1 };
+    const host = document.createElement("div");
+    host.innerHTML = g._etTableHTML("wx");
+    const ths = Array.from(host.querySelectorAll("th")).slice(-2);
+    expect(ths.map((th) => [th.getAttribute("data-col-id"), th.getAttribute("data-sf-key"), th.getAttribute("data-sf-type"), th.textContent]))
+      .toEqual([["x-w1", "x_w1", "number", "Services up"], ["x-w2", "x_w2", "string", "Backup active"]]);
+    // Switched off on this asset: the column stays, and says why it is blank.
+    expect(ths[1]!.getAttribute("title")).toContain("Polling is off");
+    const cells = Array.from(host.querySelectorAll("tbody tr")).map((tr) => Array.from(tr.querySelectorAll("td")).slice(-2).map((td) => td.textContent));
+    expect(cells).toEqual([["4", "No"], ["—", "Yes"], ["—", "—"]]);
+    // The probe's problem side is the red pill.
+    expect(host.querySelector("tbody tr:nth-child(2) td:last-child .badge-level-error")).not.toBeNull();
+    expect(host.querySelector("tbody tr:nth-child(1) td:last-child .badge-active")).not.toBeNull();
+  });
+
+  it("sorts and filters on them: a state by its word, a number as a number", () => {
+    expect(g._etSfRecord(rows[1], cfg, extras)).toMatchObject({ x_w1: null, x_w2: "Yes" });
+    expect(g._etSfRecord(rows[0], cfg, extras)).toMatchObject({ x_w1: 4, x_w2: "No" });
+    expect(g._etFilterRows(rows, cfg, "yes", extras).map((r: any) => r.label)).toEqual(["vs_b"]);
+  });
+
+  it("gives each one a card and a chart on the row's page, after the table's own", () => {
+    const d = {
+      widget: { config: cfg }, row: row("vs_a", { extra: { w1: 4, w2: 0 } }), series: [],
+      extras: [{ ...extras[0], series: [{ t: Date.now() - 1000, v: 4 }] }, { ...extras[1], series: [] }],
+    };
+    expect(g._etRowCharts(d).map((c: any) => c.name)).toEqual(["Traffic", "Services up", "Backup active"]);
+    const host = document.createElement("div");
+    host.innerHTML = g._etRowBodyHTML(d, "1h", 800);
+    expect(Array.from(host.querySelectorAll(".kpi-label")).map((k) => k.textContent).slice(-2)).toEqual(["Services up", "Backup active"]);
+    expect(host.querySelectorAll(".chart-box[data-et-chart]").length).toBe(3);
+    expect(host.querySelector('.chart-box[data-et-chart="1"] svg')).not.toBeNull();
+    expect(host.querySelector('.chart-box[data-et-chart="1"] text.chart-axis-title')!.textContent).toBe("Services up");
+  });
+
+  it("lists a table made of widgets alone while one of its members polls here", () => {
+    const html = g._etSectionsHTML({
+      widgets: [{ id: "m1", enabled: true, widgetType: "table" }, { id: "m2", enabled: false, widgetType: "table" }],
+      widgetLayout: { tables: [
+        { id: "tbl-1", name: "Groups", entity: null, widgets: [{ id: "m1" }] },
+        { id: "tbl-2", name: "Off", entity: null, widgets: [{ id: "m2" }] },
+        { id: "tbl-3", name: "", entity: "e1", widgets: [{ id: "m1" }] },
+      ] },
+    });
+    expect(html).toContain('data-entity-widget="tbl-1"');
+    expect(html).toContain("Groups");
+    expect(html).not.toContain("tbl-2");
+    expect(html).not.toContain("tbl-3");
   });
 });

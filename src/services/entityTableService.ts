@@ -21,7 +21,7 @@ import { logger } from "../utils/logger.js";
 import {
   type EntityTableConfig, type EntityRowReading, type EntityLevelName, type EntityState,
   deriveEntityValues, rowLevel, entityStateCode, entityStateFromCode, MAX_ENTITY_COLUMNS,
-  ENTITY_TABLE_WIDGET_TYPE, normalizeEntityTableConfig,
+  ENTITY_TABLE_WIDGET_TYPE, normalizeEntityTableConfig, bareRowIndex, decodeTextIndex,
 } from "../utils/entityTable.js";
 
 export interface EntityTablePass {
@@ -43,6 +43,7 @@ interface ExistingRow {
 
 export interface EntityRowWrite {
   rowKey: string;
+  rowIndex: string | null;
   label: string;
   address: string | null;
   port: number | null;
@@ -81,6 +82,7 @@ export function planEntityRowWrites(
     const state = entityStateCode(r.state);
     return {
       rowKey: r.rowKey,
+      rowIndex: r.index ?? null,
       label: r.label,
       address: r.address,
       port: r.port,
@@ -108,7 +110,7 @@ export async function persistEntityTablePass(assetId: string, pass: EntityTableP
     prisma.assetEntityRow.deleteMany({ where: { assetId, widgetId: pass.widgetId, rowKey: { in: keys } } }),
     prisma.assetEntityRow.createMany({
       data: writes.map((w) => ({
-        assetId, widgetId: pass.widgetId, rowKey: w.rowKey, label: w.label, address: w.address, port: w.port,
+        assetId, widgetId: pass.widgetId, rowKey: w.rowKey, rowIndex: w.rowIndex, label: w.label, address: w.address, port: w.port,
         state: w.state, stateRaw: w.stateRaw, stateSince: w.stateSince, level: w.level,
         values: w.values as object, raw: w.raw as object, rawAt: now, firstSeen: w.firstSeen, lastSeen: now,
       })),
@@ -144,6 +146,10 @@ export async function pruneStaleEntityRows(cutoff: Date): Promise<number> {
 
 export interface EntityRowView {
   rowKey: string;
+  /** The row's OID index at the last poll; null on a row stored before it was kept. */
+  rowIndex: string | null;
+  /** member widget id → its reading for this row (a state probe's is 1 or 0); empty when no widget is added to the table. */
+  extra: Record<string, number | string | null>;
   label: string;
   address: string | null;
   port: number | null;
@@ -219,7 +225,7 @@ async function getEntityTable(assetId: string, widgetId: string): Promise<Entity
   const stored = await prisma.assetEntityRow.findMany({
     where: { assetId, widgetId },
     select: {
-      rowKey: true, label: true, address: true, port: true, state: true, stateRaw: true, stateSince: true,
+      rowKey: true, rowIndex: true, label: true, address: true, port: true, state: true, stateRaw: true, stateSince: true,
       level: true, values: true, firstSeen: true, lastSeen: true,
     },
   });
@@ -229,6 +235,8 @@ async function getEntityTable(assetId: string, widgetId: string): Promise<Entity
     r.state === 0 ? 0 : r.level === "critical" ? 1 : r.level === "warning" ? 2 : r.state === 2 ? 4 : 3;
   const rows: EntityRowView[] = stored.map((r) => ({
     rowKey: r.rowKey,
+    rowIndex: r.rowIndex,
+    extra: {},
     label: r.label,
     address: r.address,
     port: r.port,
@@ -259,12 +267,11 @@ async function getEntityRowHistory(
   const r = await prisma.assetEntityRow.findUnique({
     where: { assetId_widgetId_rowKey: { assetId, widgetId, rowKey } },
     select: {
-      rowKey: true, label: true, address: true, port: true, state: true, stateRaw: true, stateSince: true,
+      rowKey: true, rowIndex: true, label: true, address: true, port: true, state: true, stateRaw: true, stateSince: true,
       level: true, values: true, firstSeen: true, lastSeen: true,
     },
   });
-  const points = Math.max(30, Math.min(720, opts.points ?? 360));
-  const bucketSeconds = Math.max(60, Math.floor(opts.rangeSeconds / points));
+  const bucketSeconds = rowBucketSeconds(opts.rangeSeconds, opts.points);
   // The widget's latest poll, so the page can say whether this row was in it
   // (the list's `current`, computed the same way).
   const [buckets, newest] = await Promise.all([
@@ -276,7 +283,7 @@ async function getEntityRowHistory(
   const lastPoll = newest._max.lastSeen;
   return {
     row: r ? {
-      rowKey: r.rowKey, label: r.label, address: r.address, port: r.port, state: entityStateFromCode(r.state),
+      rowKey: r.rowKey, rowIndex: r.rowIndex, extra: {}, label: r.label, address: r.address, port: r.port, state: entityStateFromCode(r.state),
       stateRaw: r.stateRaw, stateSince: r.stateSince ? r.stateSince.toISOString() : null,
       level: (r.level === "warning" || r.level === "critical" ? r.level : "none") as EntityLevelName,
       values: asNumRecord(r.values), firstSeen: r.firstSeen.toISOString(), lastSeen: r.lastSeen.toISOString(),
@@ -307,6 +314,209 @@ export async function entityRowsByAddress(assetId: string): Promise<Map<string, 
   return out;
 }
 
+// ─── Widgets shown as columns (business rule 202) ───────────────────────────
+// The profile's layout can put a plain table widget or a state probe INTO a
+// table as a column: onto a table with history (matched on the row's OID
+// index), or into a table made of such widgets alone. Display only: the member
+// widget keeps its own samples, which is what these reads join on open.
+
+/** A column a member widget adds to a table. */
+export interface EntityExtraColumn {
+  /** The member widget's id. */
+  id: string;
+  label: string;
+  kind: "number" | "state";
+  unit: string | null;
+  /** A state probe's own words for 1 and 0, and which side is the problem. */
+  stateMap: { trueLabel: string; falseLabel: string; trueIsProblem: boolean } | null;
+  /** False when the widget is switched off for this asset: the column stays, blank. */
+  enabled: boolean;
+}
+
+interface ExtraReading { v: number | string | null; label: string | null; at: Date }
+
+interface LayoutTableForAsset {
+  id: string;
+  name: string;
+  extras: EntityExtraColumn[];
+}
+
+/**
+ * The layout table behind `id` on this asset: the columns added to a table with
+ * history when `id` is that widget (`isEntity`), else the table of widgets
+ * whose own id it is. Null when the asset's profile has no such table, or none
+ * of its members applies to this model.
+ */
+async function layoutTableForAsset(assetId: string, id: string, isEntity: boolean): Promise<LayoutTableForAsset | null> {
+  const asset = await prisma.asset.findUnique({
+    where: { id: assetId },
+    select: { manufacturer: true, os: true, model: true, assetType: true },
+  });
+  if (!asset) return null;
+  const { widgetProfileForAsset, widgetAppliesToModel, enabledWidgetIdsForAsset } = await import("./customWidgetEnablementService.js");
+  const profile = widgetProfileForAsset(asset);
+  const table = (profile?.widgetLayout?.tables ?? []).find((t) => (isEntity ? t.entity === id : !t.entity && t.id === id));
+  if (!profile || !table) return null;
+  const enabled = await enabledWidgetIdsForAsset(assetId);
+  const extras: EntityExtraColumn[] = [];
+  for (const m of table.widgets) {
+    const w = profile.widgets.find((x) => x.id === m.id);
+    if (!w || !widgetAppliesToModel(w.modelPattern, asset.model)) continue;
+    const unit = typeof w.displayOptions?.unit === "string" && w.displayOptions.unit ? String(w.displayOptions.unit) : null;
+    extras.push({
+      id: w.id,
+      label: m.label || w.name,
+      kind: w.widgetType === "state" ? "state" : "number",
+      unit: w.widgetType === "state" ? null : unit,
+      stateMap: w.widgetType === "state"
+        ? {
+            trueLabel: String((w.stateMap as { trueLabel?: unknown } | null)?.trueLabel || "true"),
+            falseLabel: String((w.stateMap as { falseLabel?: unknown } | null)?.falseLabel || "false"),
+            trueIsProblem: (w.stateMap as { trueIsProblem?: unknown } | null)?.trueIsProblem !== false,
+          }
+        : null,
+      enabled: enabled.has(w.id),
+    });
+  }
+  if (extras.length === 0) return null;
+  return { id: table.id, name: table.name, extras };
+}
+
+/**
+ * Each member's latest reading per row index. A table widget's newest sample is
+ * its whole row set; a state probe's rows are the newest sighting of each row.
+ * At most eight members (the layout's cap): one small read each, on open only.
+ */
+async function loadExtraReadings(assetId: string, extras: readonly EntityExtraColumn[]): Promise<Map<string, Map<string, ExtraReading>>> {
+  const out = new Map<string, Map<string, ExtraReading>>();
+  const live = extras.filter((e) => e.enabled);
+  const numeric = live.filter((e) => e.kind === "number");
+  const states = live.filter((e) => e.kind === "state");
+  const [tableSamples, stateRows] = await Promise.all([
+    Promise.all(numeric.map((e) => prisma.assetCustomWidgetSample.findFirst({
+      where: { assetId, widgetId: e.id, kind: "table" }, orderBy: { timestamp: "desc" }, select: { value: true, timestamp: true },
+    }))),
+    states.length
+      ? prisma.assetStateSample.findMany({
+          where: { assetId, probeId: { in: states.map((e) => e.id) } },
+          orderBy: { timestamp: "desc" },
+          take: 2000,
+          select: { probeId: true, rowKey: true, rowLabel: true, value: true, timestamp: true },
+        })
+      : Promise.resolve([]),
+  ]);
+  numeric.forEach((e, i) => {
+    const s = tableSamples[i];
+    const byIndex = new Map<string, ExtraReading>();
+    for (const r of Array.isArray(s?.value) ? (s!.value as unknown[]) : []) {
+      if (!r || typeof r !== "object") continue;
+      const row = r as { index?: unknown; value?: unknown };
+      const v = typeof row.value === "number" && Number.isFinite(row.value) ? row.value : typeof row.value === "string" ? row.value : null;
+      byIndex.set(bareRowIndex(String(row.index ?? "")), { v, label: null, at: s!.timestamp });
+    }
+    out.set(e.id, byIndex);
+  });
+  for (const e of states) out.set(e.id, new Map());
+  for (const r of stateRows) {
+    const byIndex = out.get(r.probeId);
+    const idx = bareRowIndex(r.rowKey);
+    if (!byIndex || byIndex.has(idx)) continue;
+    byIndex.set(idx, { v: r.value === 1 ? 1 : 0, label: r.rowLabel && r.rowLabel !== r.rowKey ? r.rowLabel : null, at: r.timestamp });
+  }
+  return out;
+}
+
+function extraValuesFor(index: string | null, extras: readonly EntityExtraColumn[], readings: Map<string, Map<string, ExtraReading>>): Record<string, number | string | null> {
+  const out: Record<string, number | string | null> = {};
+  for (const e of extras) out[e.id] = index == null ? null : (readings.get(e.id)?.get(index)?.v ?? null);
+  return out;
+}
+
+/**
+ * The rows of a table made of widgets alone: every index any member reported,
+ * named by a state probe's row label, else the name the index encodes, else the
+ * index. Pure.
+ */
+export function buildWidgetTableRows(extras: readonly EntityExtraColumn[], readings: Map<string, Map<string, ExtraReading>>): EntityRowView[] {
+  const seen = new Map<string, { label: string | null; at: Date }>();
+  for (const e of extras) {
+    for (const [idx, r] of readings.get(e.id) ?? []) {
+      const cur = seen.get(idx);
+      if (!cur) seen.set(idx, { label: r.label, at: r.at });
+      else {
+        if (!cur.label && r.label) cur.label = r.label;
+        if (r.at > cur.at) cur.at = r.at;
+      }
+    }
+  }
+  let newest: Date | null = null;
+  for (const s of seen.values()) if (!newest || s.at > newest) newest = s.at;
+  const rows: EntityRowView[] = [...seen.entries()].map(([idx, s]) => ({
+    rowKey: idx,
+    rowIndex: idx,
+    label: s.label || decodeTextIndex(idx) || idx,
+    address: null,
+    port: null,
+    state: null,
+    stateRaw: null,
+    stateSince: null,
+    level: "none" as EntityLevelName,
+    values: {},
+    extra: extraValuesFor(idx, extras, readings),
+    firstSeen: s.at.toISOString(),
+    lastSeen: s.at.toISOString(),
+    current: !newest || s.at.getTime() === newest.getTime(),
+  }));
+  rows.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+  return rows;
+}
+
+/** One member's history for one row index, bucketed: a number's average, a state's worst (max) reading. */
+async function extraSeries(
+  assetId: string,
+  extra: EntityExtraColumn,
+  index: string,
+  since: Date,
+  bucketSeconds: number,
+): Promise<Array<{ t: number; v: number | null }>> {
+  const bucket = Math.max(1, Math.floor(bucketSeconds));
+  const rows = extra.kind === "state"
+    ? await prisma.$queryRawUnsafe<Array<{ t: unknown; v: unknown }>>(
+        `SELECT (floor(extract(epoch FROM "timestamp") / $4::int) * $4::int)::bigint AS "t", max("value") AS "v"
+           FROM "asset_state_samples"
+          WHERE "assetId" = $1 AND "probeId" = $2 AND "timestamp" >= $3::timestamp
+            AND (ltrim("rowKey", '.') = $5 OR ($5 = '0' AND "rowKey" = ''))
+          GROUP BY 1 ORDER BY 1`,
+        assetId, extra.id, naiveUtc(since), bucket, index,
+      )
+    : await prisma.$queryRawUnsafe<Array<{ t: unknown; v: unknown }>>(
+        `SELECT (floor(extract(epoch FROM s."timestamp") / $4::int) * $4::int)::bigint AS "t", avg(x."v") AS "v"
+           FROM "asset_custom_widget_samples" s
+          CROSS JOIN LATERAL (
+            SELECT (e->>'value')::double precision AS "v"
+              FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s."value") = 'array' THEN s."value" ELSE '[]'::jsonb END) e
+             WHERE ltrim(e->>'index', '.') = $5 AND jsonb_typeof(e->'value') = 'number'
+             LIMIT 1
+          ) x
+          WHERE s."assetId" = $1 AND s."widgetId" = $2 AND s."timestamp" >= $3::timestamp
+          GROUP BY 1 ORDER BY 1`,
+        assetId, extra.id, naiveUtc(since), bucket, index,
+      );
+  return rows.map((r) => ({ t: Number(r.t) * 1000, v: r.v == null ? null : Number(r.v) }));
+}
+
+async function extrasWithSeries(assetId: string, extras: readonly EntityExtraColumn[], index: string | null, since: Date, bucketSeconds: number) {
+  return Promise.all(extras.map(async (e) => ({
+    ...e,
+    series: index == null || !e.enabled ? [] : await extraSeries(assetId, e, index, since, bucketSeconds),
+  })));
+}
+
+/** How the row page buckets a range (the one rule, shared by a table with history and a table of widgets). */
+function rowBucketSeconds(rangeSeconds: number, points = 360): number {
+  return Math.max(60, Math.floor(rangeSeconds / Math.max(30, Math.min(720, points))));
+}
+
 // ─── Route-facing reads ─────────────────────────────────────────────────────
 
 /** A firewall VIP shown on the row whose address it maps to. */
@@ -331,6 +541,10 @@ async function loadEntityWidget(widgetId: string): Promise<{ id: string; name: s
  * GET /assets/:id/entity-tables/:widgetId. `vips` is the asset's firewall VIP
  * list when the caller may read reservations, else null: each VIP is attached
  * to the rows whose address it maps to.
+ *
+ * `widgetId` is a table-with-history widget, or the id of a layout table made
+ * of widgets alone (`custom`). Either way `extras` are the columns member
+ * widgets add, and each row's `extra` holds their readings.
  */
 export async function getAssetEntityTable(
   assetId: string,
@@ -342,9 +556,22 @@ export async function getAssetEntityTable(
   /** Rows the device returned at the last poll; above `config.maxRows` the rest are not stored. */
   totalRows: number | null;
   rows: Array<EntityRowView & { vips: EntityRowVip[] }>;
+  extras: EntityExtraColumn[];
+  custom: boolean;
 }> {
   const widget = await loadEntityWidget(widgetId);
-  if (!widget) return null;
+  const layout = await layoutTableForAsset(assetId, widgetId, !!widget);
+  const extras = layout?.extras ?? [];
+  const readings = extras.length ? await loadExtraReadings(assetId, extras) : new Map<string, Map<string, ExtraReading>>();
+  if (!widget) {
+    if (!layout) return null;
+    const rows = buildWidgetTableRows(extras, readings);
+    const last = rows.reduce<string | null>((m, r) => (!m || r.lastSeen > m ? r.lastSeen : m), null);
+    return {
+      widget: { id: layout.id, name: layout.name, config: normalizeEntityTableConfig({}) },
+      lastPollAt: last, totalRows: null, rows: rows.map((r) => ({ ...r, vips: [] })), extras, custom: true,
+    };
+  }
   const [table, latestCount] = await Promise.all([
     getEntityTable(assetId, widgetId),
     prisma.assetCustomWidgetSample.findFirst({
@@ -361,7 +588,11 @@ export async function getAssetEntityTable(
     widget: { id: widget.id, name: widget.name, config: widget.cfg },
     lastPollAt: table.lastPollAt,
     totalRows: typeof latestCount?.value === "number" ? latestCount.value : null,
-    rows: table.rows.map((r) => ({ ...r, vips: r.address ? (byIp.get(r.address) ?? []) : [] })),
+    rows: table.rows.map((r) => ({
+      ...r, extra: extraValuesFor(r.rowIndex, extras, readings), vips: r.address ? (byIp.get(r.address) ?? []) : [],
+    })),
+    extras,
+    custom: false,
   };
 }
 
@@ -373,20 +604,37 @@ export async function getAssetEntityRow(
   opts: { rangeSeconds: number; vips: ReadonlyArray<EntityRowVip & { ip: string }> | null },
 ) {
   const widget = await loadEntityWidget(widgetId);
-  if (!widget) return null;
+  const layout = await layoutTableForAsset(assetId, widgetId, !!widget);
+  const extras = layout?.extras ?? [];
+  const since = new Date(Date.now() - opts.rangeSeconds * 1000);
+  if (!widget) {
+    if (!layout) return null;
+    const row = buildWidgetTableRows(extras, await loadExtraReadings(assetId, extras)).find((r) => r.rowKey === rowKey);
+    if (!row) return null;
+    const bucketSeconds = rowBucketSeconds(opts.rangeSeconds);
+    return {
+      widget: { id: layout.id, name: layout.name, config: normalizeEntityTableConfig({}) },
+      row, vips: [], bucketSeconds, series: [],
+      extras: await extrasWithSeries(assetId, extras, row.rowIndex, since, bucketSeconds),
+      custom: true,
+    };
+  }
   const hist = await getEntityRowHistory(assetId, widgetId, rowKey, {
     rangeSeconds: opts.rangeSeconds, slots: widget.cfg.columns.map((c) => c.slot),
   });
   if (!hist.row) return null;
   const address = hist.row.address;
+  const readings = extras.length ? await loadExtraReadings(assetId, extras) : new Map<string, Map<string, ExtraReading>>();
   return {
     widget: { id: widget.id, name: widget.name, config: widget.cfg },
-    row: hist.row,
+    row: { ...hist.row, extra: extraValuesFor(hist.row.rowIndex, extras, readings) },
     vips: address
       ? (opts.vips ?? []).filter((v) => v.ip === address)
           .map((v) => ({ name: v.name, extip: v.extip, device: v.device, isVirtualServer: v.isVirtualServer, asset: v.asset }))
       : [],
     bucketSeconds: hist.bucketSeconds,
     series: hist.series,
+    extras: await extrasWithSeries(assetId, extras, hist.row.rowIndex, since, hist.bucketSeconds),
+    custom: false,
   };
 }

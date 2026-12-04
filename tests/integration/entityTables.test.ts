@@ -181,3 +181,71 @@ d("table with history (rule 202)", () => {
     expect((await agent.get(`/api/v1/assets/${assetId}/entity-tables/${gaugeId}`)).status).toBe(404);
   });
 });
+
+// Widgets shown as table columns: the profile's layout adds a plain table
+// widget and a state probe to the table with history (matched on the row's OID
+// index) and makes a second table of a widget alone.
+d("widgets as table columns (rule 202)", () => {
+  it("joins added widgets on the row index, and lists and charts a table made of widgets alone", async () => {
+    const { refreshProfileCache, setWidgetLayout } = await import("../../src/services/manufacturerProfileService.js");
+    await prisma.asset.update({ where: { id: assetId }, data: { manufacturer: `${PFX}-vendor` } });
+    const mk = (name: string, symbol: string, widgetType: string, extra: Record<string, unknown> = {}) =>
+      prisma.manufacturerCustomWidget.create({ data: { profileId, name, symbol, type: "table", widgetType, ...extra } });
+    const num = await mk("Services up", "rowSvc", "table");
+    const probe = await mk("Backup active", "rowBackup", "state", { stateMap: { mode: "equals", values: ["1"], trueLabel: "Yes", falseLabel: "No" } });
+    const lone = await mk("Members", "grpMembers", "table");
+    await prisma.assetCustomWidgetEnable.createMany({ data: [num, probe, lone].map((w) => ({ assetId, widgetId: w.id })) });
+    await refreshProfileCache();
+    try {
+      const layout = await setWidgetLayout(profileId, { version: 1, columns: [], tables: [
+        { id: "tbl-ent", name: "", entity: widgetId, widgets: [{ id: num.id, label: "Up" }, { id: probe.id }, { id: gaugeId }] },
+        { id: "tbl-own", name: "Groups", entity: null, widgets: [{ id: lone.id }] },
+      ] });
+      // The gauge reads one value, so it is not a column.
+      expect(layout?.tables?.map((t) => t.widgets.map((w) => w.id))).toEqual([[num.id, probe.id], [lone.id]]);
+
+      const t1 = new Date(Date.now() - 60_000);
+      await persistEntityTablePass(assetId, { widgetId, cfg, rows: [row("vs_web", { index: "5" }), row("vs_api", { index: "9" })], total: 2 }, t1);
+      expect((await prisma.assetEntityRow.findMany({ where: { assetId, widgetId }, orderBy: { rowKey: "asc" } })).map((r) => r.rowIndex)).toEqual(["9", "5"]);
+      await prisma.assetCustomWidgetSample.createMany({ data: [
+        { assetId, widgetId: num.id, kind: "table", timestamp: t1, value: [{ index: ".5", value: 4 }, { index: ".9", value: 3 }] },
+        { assetId, widgetId: lone.id, kind: "table", timestamp: t1, value: [{ index: ".6.115.103.95.119.101.98", value: 2 }, { index: ".2", value: 7 }] },
+      ] });
+      await prisma.assetStateSample.create({ data: { assetId, probeId: probe.id, rowKey: ".9", rowLabel: ".9", value: 1, rawValue: "1", timestamp: t1 } });
+
+      const table = await getAssetEntityTable(assetId, widgetId, { vips: null });
+      expect(table?.custom).toBe(false);
+      expect(table?.extras.map((e) => [e.label, e.kind, e.enabled])).toEqual([["Up", "number", true], ["Backup active", "state", true]]);
+      expect(table?.extras[1].stateMap).toMatchObject({ trueLabel: "Yes", falseLabel: "No" });
+      expect(Object.fromEntries(table!.rows.map((r) => [r.rowKey, r.extra]))).toEqual({
+        vs_web: { [num.id]: 4, [probe.id]: null },
+        vs_api: { [num.id]: 3, [probe.id]: 1 },
+      });
+      const page = await getAssetEntityRow(assetId, widgetId, "vs_api", { rangeSeconds: 3600, vips: null });
+      expect(page?.row.extra).toEqual({ [num.id]: 3, [probe.id]: 1 });
+      expect(page?.extras.map((e) => e.series.map((p) => p.v))).toEqual([[3], [1]]);
+
+      const own = await getAssetEntityTable(assetId, "tbl-own", { vips: null });
+      expect(own).toMatchObject({ custom: true, widget: { id: "tbl-own", name: "Groups" } });
+      expect(own!.rows.map((r) => [r.label, r.extra[lone.id]])).toEqual([["2", 7], ["sg_web", 2]]);
+      const ownPage = await getAssetEntityRow(assetId, "tbl-own", "6.115.103.95.119.101.98", { rangeSeconds: 3600, vips: null });
+      expect(ownPage?.row.label).toBe("sg_web");
+      expect(ownPage?.extras[0].series.map((p) => p.v)).toEqual([2]);
+      expect(await getAssetEntityTable(assetId, "tbl-nope", { vips: null })).toBeNull();
+
+      const { agent } = await authedAgent(app);
+      const res = await agent.get(`/api/v1/assets/${assetId}/entity-tables/tbl-own`);
+      expect(res.status).toBe(200);
+      expect(res.body.custom).toBe(true);
+      const rowRes = await agent.get(`/api/v1/assets/${assetId}/entity-tables/tbl-own/row?range=1h&rowKey=2`);
+      expect(rowRes.status).toBe(200);
+      expect(rowRes.body.extras[0].series).toHaveLength(1);
+    } finally {
+      await prisma.assetStateSample.deleteMany({ where: { assetId } });
+      await setWidgetLayout(profileId, null);
+      await prisma.manufacturerCustomWidget.deleteMany({ where: { id: { in: [num.id, probe.id, lone.id] } } });
+      await prisma.asset.update({ where: { id: assetId }, data: { manufacturer: null } });
+      await refreshProfileCache();
+    }
+  });
+});

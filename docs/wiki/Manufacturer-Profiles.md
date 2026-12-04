@@ -165,6 +165,11 @@ asset's Manufacturer tab ([rule 130](Business-Rules#rule-130)). The tab hides a
 switched-off widget until you click its pencil. A switched-on widget
 polls on the device's hardware-sensor interval, using its first SNMP credential.
 
+This page decides what is gathered. How it is shown is decided on the asset's
+Manufacturer tab: the card layout, and whether a widget that reads rows is a
+card or a column of a table (see [Assets](Assets)). Both are saved on the
+profile and travel with its export file.
+
 ## Checking it works
 
 - **The MIB cell of every row** says which module each symbol resolved from, or

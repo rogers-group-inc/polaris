@@ -154,5 +154,28 @@
       <polyline fill="none" stroke="var(--color-accent)" stroke-width="1.6" points="540,138 590,132 640,122 690,120 750,136"/>
     </svg>
   </div>
+
+  <p class="hint demo-caption">Columns from other widgets. Services up (a table widget) and Backup active (a state probe) are added to the table from their cards' Table button; the new column is tinted in the dialog's preview.</p>
+  <div class="demo-bar">
+    <button type="button" class="cmib-tool" style="padding:1px 8px;border:1px solid var(--color-accent);color:var(--color-accent)">Table</button>
+    <span class="hint">not in a table</span>
+    <button type="button" class="cmib-tool" aria-pressed="true" style="padding:1px 8px;border:1px solid var(--color-accent);background:var(--color-accent);color:var(--color-bg-primary)">Table</button>
+    <span class="badge badge-readonly" style="text-transform:none">In table: Virtual Servers</span>
+  </div>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th><th>State</th><th>Backup active</th>
+          <th class="demo-num" style="background:var(--color-hover-tint);color:var(--color-accent);box-shadow:inset 0 2px 0 var(--color-accent)">Services up · new</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td style="font-weight:600">vs_web_prod_443</td><td><span class="badge badge-active">Up</span></td><td><span class="badge badge-active" style="text-transform:none">No</span></td><td class="mono demo-num" style="background:var(--color-hover-tint)">4</td></tr>
+        <tr><td style="font-weight:600">vs_files_443</td><td><span class="badge badge-active">Up</span></td><td><span class="badge badge-level-error" style="text-transform:none">Yes</span></td><td class="mono demo-num" style="background:var(--color-hover-tint)">2</td></tr>
+        <tr><td style="font-weight:600">vs_reports_443</td><td><span class="badge badge-level-error">Not up</span></td><td><span style="color:var(--color-text-tertiary)">—</span></td><td class="mono demo-num" style="background:var(--color-hover-tint)">0</td></tr>
+      </tbody>
+    </table>
+  </div>
 </body>
 </html>

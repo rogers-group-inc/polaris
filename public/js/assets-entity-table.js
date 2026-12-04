@@ -8,6 +8,11 @@
  * nothing here knows what a row is. Loaded after assets-snmp.js, whose
  * `_customMibTabHTML` draws the placeholders `_loadEntityTables` fills.
  *
+ * A widget the profile's layout shows as a COLUMN (a plain table widget or a
+ * state probe) arrives as `extras` on the read, its reading for each row in
+ * `row.extra`. A table made of such widgets alone is listed the same way,
+ * under its layout table's id (`custom`).
+ *
  * Data:  GET /assets/:id/entity-tables/:widgetId        (list)
  *        GET /assets/:id/entity-tables/:widgetId/row    (one row + series)
  */
@@ -117,8 +122,27 @@ function _etSetPageSize(n) {
   if (typeof PolarisPrefs !== "undefined") PolarisPrefs.save("asset-entity-table-page", user, { pageSize: _etPageSizeCache });
 }
 
-/** Rows whose name, state, address or publishing firewall contains every word typed. */
-function _etFilterRows(rows, cfg, text) {
+/** What a column added by another widget shows for one reading: a state probe's own word, else the number with its unit. */
+function _etExtraText(e, v) {
+  if (e.kind === "state") {
+    if (v !== 0 && v !== 1) return "\u2014";
+    var m = e.stateMap || {};
+    return v === 1 ? (m.trueLabel || "true") : (m.falseLabel || "false");
+  }
+  if (v === null || v === undefined || v === "") return "\u2014";
+  return typeof v === "string" ? v : _etFormat(v, e.unit);
+}
+
+function _etExtraCellHTML(e, v) {
+  var txt = escapeHtml(_etExtraText(e, v));
+  if (e.kind !== "state") return '<td class="mono" style="text-align:right">' + txt + '</td>';
+  if (v !== 0 && v !== 1) return '<td><span style="color:var(--color-text-tertiary)">' + txt + '</span></td>';
+  var problem = (v === 1) === ((e.stateMap || {}).trueIsProblem !== false);
+  return '<td><span class="badge ' + (problem ? "badge-level-error" : "badge-active") + '" style="text-transform:none">' + txt + '</span></td>';
+}
+
+/** Rows whose name, state, address, publishing firewall or added column contains every word typed. */
+function _etFilterRows(rows, cfg, text, extras) {
   var words = String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return rows;
   var labels = (cfg && cfg.stateLabels) || {};
@@ -126,6 +150,7 @@ function _etFilterRows(rows, cfg, text) {
     var hay = [r.label, r.address || "", r.port === null || r.port === undefined ? "" : String(r.port),
       r.state ? (labels[r.state] || r.state) : "", r.level === "none" ? "" : r.level]
       .concat((r.vips || []).map(function (v) { return (v.device || "") + " " + (v.extip || "") + " " + (v.name || ""); }))
+      .concat((extras || []).map(function (e) { return _etExtraText(e, (r.extra || {})[e.id]); }))
       .join(" ").toLowerCase();
     return words.every(function (w) { return hay.indexOf(w) !== -1; });
   });
@@ -162,8 +187,15 @@ function _etAddressText(row) {
 
 /** The placeholders `_loadEntityTables` fills — one per switched-on widget. */
 function _etSectionsHTML(payload) {
-  var widgets = ((payload && payload.widgets) || []).filter(function (w) { return w.widgetType === "entityTable" && w.enabled; });
-  return widgets.map(function (w) {
+  var all = (payload && payload.widgets) || [];
+  var widgets = all.filter(function (w) { return w.widgetType === "entityTable" && w.enabled; });
+  // Tables the layout makes of widgets alone: listed while any member polls here.
+  var custom = (((payload && payload.widgetLayout) || {}).tables || []).filter(function (t) {
+    return !t.entity && (t.widgets || []).some(function (m) {
+      return all.some(function (w) { return w.id === m.id && w.enabled; });
+    });
+  }).map(function (t) { return { id: t.id, name: t.name, symbol: "table-" + t.id }; });
+  return widgets.concat(custom).map(function (w) {
     return '<div class="entity-table-section" data-entity-widget="' + escapeHtml(w.id) + '" data-shot-section="mib:' + escapeHtml(w.symbol || w.id) + '"' +
       ' data-shot-label="' + escapeHtml(w.name) + '" style="margin-top:14px">' +
       '<h4 style="margin:0 0 8px;font-size:0.95rem">' + escapeHtml(w.name) + '</h4>' +
@@ -179,7 +211,7 @@ function _etShape(widgetId) {
   var all = st.data.rows || [];
   var cols = (cfg.columns || []).filter(function (c) { return c.inList; });
   return {
-    cfg: cfg, all: all, cols: cols,
+    cfg: cfg, all: all, cols: cols, extras: st.data.extras || [],
     showState: !!cfg.stateSymbol,
     showAddr: !!cfg.addressSymbol && cfg.addressRows !== "without",
     showVip: all.some(function (r) { return r.vips && r.vips.length; }),
@@ -187,7 +219,7 @@ function _etShape(widgetId) {
 }
 
 /** One row as the flat record TableSF sorts and filters: a key per column. */
-function _etSfRecord(row, cfg) {
+function _etSfRecord(row, cfg, extras) {
   var labels = (cfg && cfg.stateLabels) || {};
   var rec = {
     _row: row,
@@ -197,6 +229,10 @@ function _etSfRecord(row, cfg) {
     vip: (row.vips || []).map(function (v) { return (v.device || "") + " " + (v.extip || ""); }).join(" "),
   };
   Object.keys(row.values || {}).forEach(function (slot) { rec["v" + slot] = row.values[slot]; });
+  (extras || []).forEach(function (e) {
+    var v = (row.extra || {})[e.id];
+    rec["x_" + e.id] = e.kind === "state" ? (v === 0 || v === 1 ? _etExtraText(e, v) : "") : (v === undefined ? null : v);
+  });
   return rec;
 }
 
@@ -208,9 +244,10 @@ function _etSfRecord(row, cfg) {
 function _etRowsShown(widgetId) {
   var st = _et.tables[widgetId];
   var cfg = st.data.widget.config;
-  var rows = _etFilterRows(st.data.rows || [], cfg, st.filter);
+  var extras = st.data.extras || [];
+  var rows = _etFilterRows(st.data.rows || [], cfg, st.filter, extras);
   if (!st.sf) return rows;
-  return st.sf.apply(rows.map(function (r) { return _etSfRecord(r, cfg); })).map(function (rec) { return rec._row; });
+  return st.sf.apply(rows.map(function (r) { return _etSfRecord(r, cfg, extras); })).map(function (rec) { return rec._row; });
 }
 
 /** The page of `_etRowsShown` on screen. A page past the end (a filter shortened the list) becomes the last one. */
@@ -234,6 +271,13 @@ function _etHeadHTML(widgetId) {
     (sh.showVip ? th("vip", "vip", "string", "Published by", ' style="width:190px"') : "") +
     sh.cols.map(function (c) {
       return th("v" + c.slot, "v" + c.slot, "number", c.label, ' data-sf-nofilter style="width:96px;text-align:right"');
+    }).join("") +
+    // Columns other widgets add (the layout's tables): the same sort, filter, width and gear as the rest.
+    sh.extras.map(function (e) {
+      var off = e.enabled ? "" : ' title="Polling is off for this widget on this asset, so the column is blank."';
+      return e.kind === "state"
+        ? th("x-" + e.id, "x_" + e.id, "string", e.label, off + ' style="width:130px"')
+        : th("x-" + e.id, "x_" + e.id, "number", e.label, off + ' data-sf-nofilter style="width:110px;text-align:right"');
     }).join("");
 }
 
@@ -242,7 +286,7 @@ function _etBodyHTML(widgetId) {
   var cfg = sh.cfg;
   var rows = _etPageRows(widgetId).rows;
   if (!rows.length) {
-    var span = 1 + (sh.showState ? 1 : 0) + (sh.showAddr ? 1 : 0) + (sh.showVip ? 1 : 0) + sh.cols.length;
+    var span = 1 + (sh.showState ? 1 : 0) + (sh.showAddr ? 1 : 0) + (sh.showVip ? 1 : 0) + sh.cols.length + sh.extras.length;
     return '<tr><td colspan="' + span + '"><p class="empty-state" style="margin:0;padding:0.75rem 0">' +
       (sh.all.length ? "No row matches the filter." : "No rows yet \u2014 they arrive with the next poll.") + '</p></td></tr>';
   }
@@ -263,6 +307,7 @@ function _etBodyHTML(widgetId) {
       }
       cells += '<td class="mono" style="text-align:right">' + txt + '</td>';
     });
+    sh.extras.forEach(function (e) { cells += _etExtraCellHTML(e, (r.extra || {})[e.id]); });
     return '<tr data-row-key="' + escapeHtml(r.rowKey) + '"' + (stale ? ' style="opacity:0.6"' : '') + '>' + cells + '</tr>';
   }).join("");
 }
@@ -361,7 +406,7 @@ function _etPaint(section, widgetId) {
       '</div>' +
     '</div>' +
     '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
-      '<input type="text" class="et-filter" aria-label="Filter ' + escapeHtml(d.widget.name) + '" placeholder="Filter by name, state, address or firewall"' +
+      '<input type="text" class="et-filter" aria-label="Filter ' + escapeHtml(d.widget.name) + '" placeholder="' + (d.custom ? "Filter by name or value" : "Filter by name, state, address or firewall") + '"' +
         ' value="' + escapeHtml(st.filter || "") + '" style="flex:1 1 260px;max-width:340px">' +
       '<span class="et-summary" style="display:contents">' + _etSummaryHTML(widgetId) + '</span>' +
     '</div>' +
@@ -534,6 +579,29 @@ function _etChartGroups(cfg) {
   return groups;
 }
 
+/**
+ * Every chart on a row's page: the definition's chart groups over the row's own
+ * series, then one chart per column another widget adds, over that widget's
+ * series for this row. Each is { name, cols, series } in `_etChartSVG`'s shape.
+ */
+function _etRowCharts(d) {
+  var charts = _etChartGroups(d.widget.config).map(function (g) { return { name: g.name, cols: g.cols, series: d.series }; });
+  (d.extras || []).forEach(function (e) {
+    var state = e.kind === "state";
+    var m = e.stateMap || {};
+    charts.push({
+      name: e.label,
+      cols: [{ slot: "x", label: e.label, warning: null, critical: null,
+        unit: state ? "1 = " + (m.trueLabel || "true") + ", 0 = " + (m.falseLabel || "false") : (e.unit || ""), plain: state }],
+      series: (e.series || []).map(function (p) { return { t: p.t, v: { x: p.v } }; }),
+    });
+  });
+  return charts;
+}
+
+/** A reading on a chart: a state chart's unit is its legend, never a suffix. */
+function _etColFormat(c, v) { return _etFormat(v, c.plain ? "" : c.unit); }
+
 /** avg / max of one column over the series, ignoring polls with no reading. */
 function _etSeriesStats(series, slot) {
   var sum = 0, n = 0, max = null;
@@ -583,7 +651,7 @@ function _etChartSVG(series, cols, since, until, width, name) {
   });
   if (!any) return '<p class="empty-state" style="margin:0;padding:1.5rem 0">No readings in this range.</p>';
   var scale = _cwNiceScale(0, max);
-  var unit = cols[0].unit;
+  var unit = cols[0].plain ? "" : cols[0].unit;
   function xFor(t) { return padL + innerW * ((t - since) / Math.max(1, until - since)); }
   function yFor(v) { return padT + innerH - innerH * ((v - scale.lo) / (scale.hi - scale.lo)); }
   var grid = scale.ticks.map(function (v) {
@@ -606,7 +674,7 @@ function _etChartSVG(series, cols, since, until, width, name) {
       var x = xFor(p.t).toFixed(1), y = yFor(Number(v)).toFixed(1);
       seg.push(x + "," + y);
       hits += '<circle class="chart-hit" cx="' + x + '" cy="' + y + '" r="5" fill="transparent" style="cursor:crosshair" data-ts="' + p.t + '"' +
-        ' data-v="' + escapeHtml(c.label + ": " + _etFormat(v, c.unit)) + '"/>';
+        ' data-v="' + escapeHtml(c.label + ": " + _etColFormat(c, v)) + '"/>';
     });
     flush();
     [[c.warning, "var(--color-sev-warning)"], [c.critical, "var(--color-sev-critical)"]].forEach(function (pair) {
@@ -694,8 +762,11 @@ function _etRowBodyHTML(d, range, chartWidth, custom) {
     var color = lvl === "critical" ? ";color:var(--color-sev-critical)" : lvl === "warning" ? ";color:var(--color-sev-warning)" : "";
     return '<div class="kpi-card"><div class="kpi-label">' + escapeHtml(c.label) + (cap ? ' · ' + escapeHtml(cap) : '') + '</div>' +
       '<div class="kpi-value" style="font-size:1.25rem' + color + '">' + escapeHtml(_etFormat(v, c.unit)) + '</div></div>';
+  }).join("") + (d.extras || []).map(function (e) {
+    return '<div class="kpi-card"><div class="kpi-label">' + escapeHtml(e.label) + '</div>' +
+      '<div class="kpi-value" style="font-size:1.25rem">' + escapeHtml(_etExtraText(e, (row.extra || {})[e.id])) + '</div></div>';
   }).join("");
-  var charts = _etChartGroups(cfg).map(function (g, gi) {
+  var charts = _etRowCharts(d).map(function (g, gi) {
     var legend = g.cols.map(function (c, ci) {
       return '<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:15px;height:2px;background:' + ET_SERIES_COLORS[ci % ET_SERIES_COLORS.length] + '"></span>' + escapeHtml(c.label) + '</span>';
     }).join("");
@@ -704,7 +775,7 @@ function _etRowBodyHTML(d, range, chartWidth, custom) {
       // Filled by _etWireRowCharts (the shared stats bar: samples, then avg and max per line).
       '<div class="et-chart-stats" id="et-row-stats-' + gi + '" style="font-size:0.8rem;color:var(--color-text-secondary)"></div>' +
       '<div style="display:flex;gap:10px;font-size:0.72rem;color:var(--color-text-secondary)">' + legend + '</div>' +
-      '<div class="chart-box" data-et-chart="' + gi + '" style="position:relative">' + _etChartSVG(d.series, g.cols, since, until, chartWidth, g.name) + '</div>' +
+      '<div class="chart-box" data-et-chart="' + gi + '" style="position:relative">' + _etChartSVG(g.series, g.cols, since, until, chartWidth, g.name) + '</div>' +
     '</div>';
   }).join("");
   var ranges = ET_ROW_RANGES.map(function (r) {
@@ -734,15 +805,15 @@ function _etRowBodyHTML(d, range, chartWidth, custom) {
 function _etWireRowCharts(bodyEl, d, range, chartWidth, custom, label, zoom) {
   var win = _etRowWindow(d, range, custom);
   var W = _etChartWidth(chartWidth);
-  _etChartGroups(d.widget.config).forEach(function (g, gi) {
+  _etRowCharts(d).forEach(function (g, gi) {
     var statsId = "et-row-stats-" + gi;
     var statsEl = document.getElementById(statsId);
     var count = 0, parts = [];
     g.cols.forEach(function (c) {
-      var st = _etSeriesStats(d.series, c.slot);
+      var st = _etSeriesStats(g.series, c.slot);
       if (st.n > count) count = st.n;
-      parts.push({ label: c.label + " avg", value: _etFormat(st.avg, c.unit) });
-      parts.push({ label: c.label + " max", value: _etFormat(st.max, c.unit) });
+      parts.push({ label: c.label + " avg", value: _etColFormat(c, st.avg) });
+      parts.push({ label: c.label + " max", value: _etColFormat(c, st.max) });
     });
     if (statsEl) _renderChartStats(statsEl, count, parts);
     var box = bodyEl.querySelector('.chart-box[data-et-chart="' + gi + '"]');
