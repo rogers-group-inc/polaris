@@ -212,7 +212,7 @@ function _etShape(widgetId) {
   return {
     cfg: cfg, all: all, cols: cols,
     showState: !!cfg.stateSymbol,
-    showAddr: !!cfg.addressSymbol,
+    showAddr: !!cfg.addressSymbol && cfg.addressRows !== "without",
     showVip: all.some(function (r) { return r.vips && r.vips.length; }),
     sparkLabel: (cfg.sparkChart || (cols[0] && cols[0].label) || "History") + " \u00b7 " + st.range,
   };

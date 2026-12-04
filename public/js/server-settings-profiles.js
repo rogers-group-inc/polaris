@@ -813,8 +813,12 @@ function _widgetEntityTableForm(et) {
     '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px">' +
       _widgetFormField("Address column (optional)", txt("mfg-et-address", o.addressSymbol, "the row's own IP address", true)) +
       _widgetFormField("Port column (optional)", txt("mfg-et-port", o.portSymbol, "", true)) +
+      _widgetFormField("Rows to include", '<select class="mfg-et-addressrows" style="width:100%;font-size:0.82rem">' +
+        [["all", "Every row"], ["with", "Only rows with an address"], ["without", "Only rows with no address"]].map(function (p) {
+          return '<option value="' + p[0] + '"' + ((o.addressRows || "all") === p[0] ? ' selected' : '') + '>' + p[1] + '</option>';
+        }).join("") + '</select>') +
     '</div>' +
-    '<div class="hint" style="margin:2px 0 8px;font-size:0.74rem">A firewall VIP that maps to a row\'s address is shown on that row instead of the asset\'s General tab.</div>' +
+    '<div class="hint" style="margin:2px 0 8px;font-size:0.74rem">A firewall VIP that maps to a row\'s address is shown on that row instead of the asset\'s General tab. Rows to include splits one table between two widgets by the address column: a row whose address is empty or 0.0.0.0 has none (a load balancer\'s GSLB virtual servers, for one).</div>' +
     '<div style="font-size:0.78rem;font-weight:600;margin:8px 0 6px">State column</div>' +
     '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px">' +
       _widgetFormField("Column (optional)", txt("mfg-et-state", o.stateSymbol, "", true)) +
@@ -912,6 +916,7 @@ function _readWidgetEntityTable(scope) {
     },
     expectedPattern: val("mfg-et-expected") || null,
     addressSymbol: val("mfg-et-address") || null, portSymbol: val("mfg-et-port") || null,
+    addressRows: val("mfg-et-address") ? (val("mfg-et-addressrows") || "all") : "all",
     columns: columns, sparkChart: val("mfg-et-spark") || null,
   };
   if (maxRows !== null) out.maxRows = maxRows;
