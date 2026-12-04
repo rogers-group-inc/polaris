@@ -11,6 +11,10 @@
  * `lastAdminEquivalent` invariant: any operation that would leave Polaris
  * with zero users holding an admin-equivalent role (`users=fullwrite` AND
  * `roles=fullwrite`) is refused with 409.
+ *
+ * Business rule 207(a): the default administrator (`User.isDefaultAdmin`)
+ * keeps its role and is never deleted — both refused with 409. Disabling it
+ * is the supported way to take it out of use.
  */
 
 import { Router, type Request } from "express";
@@ -47,6 +51,10 @@ function releasedSummary(r: ReleasedOwnership): string {
 }
 
 const router = Router();
+
+// Rule 207(a). One message for both refusals: it names the way that IS open.
+const DEFAULT_ADMIN_FIXED =
+  "This is the default administrator — its role cannot be changed and it cannot be deleted. Disable it instead.";
 
 // Shape only. The complexity bar is the operator's live policy, asserted by
 // assertPasswordMeetsPolicy() inside each handler — shared with the setup
@@ -91,6 +99,7 @@ const USER_LIST_SELECT = {
   otherTags: true,
   disabledAt: true,
   disabledBy: true,
+  isDefaultAdmin: true,
   role: { select: { id: true, name: true, color: true, isProtected: true, isBuiltIn: true } },
 } as const;
 
@@ -303,6 +312,7 @@ router.put("/:id/role", requirePermission("users", "write"), async (req, res, ne
     if (req.session?.userId === user.id) {
       throw new AppError(400, "You cannot change your own role");
     }
+    if (user.isDefaultAdmin) throw new AppError(409, DEFAULT_ADMIN_FIXED);
 
     // Rule 48: the self-check above is not an escalation guard — it only stops
     // you editing your OWN row. Promoting somebody else into an
@@ -603,6 +613,7 @@ router.delete("/:id", requirePermission("users", "write"), async (req, res, next
     if (req.session?.userId === user.id) {
       throw new AppError(400, "You cannot delete your own account");
     }
+    if (user.isDefaultAdmin) throw new AppError(409, DEFAULT_ADMIN_FIXED);
     assertMayActOnAccount(req, user);
 
     // lastAdminEquivalent invariant

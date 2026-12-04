@@ -294,14 +294,19 @@ function userTagPillsHtml(u) {
  * account has no local password to reset, and 2FA is self-service for your own
  * account, an admin reset for someone else's (only when they actually have it
  * enabled), and absent entirely for Azure accounts where the IdP owns it.
- * Returning [] is impossible — Role, Tags and Delete are unconditional — so
+ *
+ * The default administrator (business rule 207(a)) has no Change Role and no
+ * Delete — the server refuses both — and always shows its Disable/Enable verb,
+ * greyed out on your own row because nobody may disable themselves.
+ * Returning [] is impossible — the disable verb or Delete is always there — so
  * the trigger never opens an empty menu.
  */
 function _userMenuItems(u) {
   var isSelf = currentUsername === u.username;
-  var items = [
-    { label: "Change Role", onSelect: function () { openChangeRoleModal(u.id, u.username, u.role ? u.role.id : ""); } },
-  ];
+  var items = [];
+  if (!u.isDefaultAdmin) {
+    items.push({ label: "Change Role", onSelect: function () { openChangeRoleModal(u.id, u.username, u.role ? u.role.id : ""); } });
+  }
   // A user's tags are their write reach (business rule 141): the Tags key's
   // grant, so the verb is offered only to a caller who holds it.
   if (_mayEditTagScope()) {
@@ -327,7 +332,7 @@ function _userMenuItems(u) {
       items.push({ label: "Revoke passkeys", title: "Remove every passkey on this account (e.g. lost device)", onSelect: function () { confirmPasskeyRevoke(u.id, u.username, u.passkeyCount); } });
     }
   }
-  items.push({ separator: true });
+  if (items.length) items.push({ separator: true });
   // Business rule 140. Never on yourself — the server refuses that too.
   if (!isSelf) {
     if (u.disabledAt) {
@@ -335,8 +340,13 @@ function _userMenuItems(u) {
     } else {
       items.push({ label: "Disable account", danger: true, title: "Sign them out everywhere and block every sign-in", onSelect: function () { confirmDisableUser(u.id, u.username); } });
     }
+  } else if (u.isDefaultAdmin) {
+    // Disabling is the only way to retire this account, so say how to reach it.
+    items.push({ label: "Disable account", danger: true, disabled: true, title: "Sign in as another administrator to disable this account" });
   }
-  items.push({ label: "Delete", danger: true, onSelect: function () { confirmDeleteUser(u.id, u.username); } });
+  if (!u.isDefaultAdmin) {
+    items.push({ label: "Delete", danger: true, onSelect: function () { confirmDeleteUser(u.id, u.username); } });
+  }
   return items;
 }
 
