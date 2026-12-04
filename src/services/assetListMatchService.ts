@@ -642,9 +642,12 @@ export async function sheetDownload(userId: string, conversationId: string, shee
     ...extra.map((c) => r[c.key]),
     ...(base ? [r.assetId ? `${base}/assets.html#view=asset:${r.assetId}` : ""] : []),
   ].map((v) => (v == null ? "" : String(v))));
-  // A workbook's worksheets download separately, so the sheet's name keeps them apart.
+  // A workbook's worksheets download separately, so when the upload held
+  // several, the worksheet's name keeps their files apart; a one-sheet upload
+  // keeps the plain name.
   const fileStem = header.fileName.replace(/\.(xlsx|xlsm|csv|txt)$/i, "") || "assets";
-  const stem = header.sheetName ? `${fileStem} - ${header.sheetName.replace(/[\\/:*?"<>|]/g, "_")}` : fileStem;
+  const siblings = header.sheetName ? await prisma.assistantSheet.count({ where: { messageId: header.messageId } }) : 1;
+  const stem = siblings > 1 ? `${fileStem} - ${header.sheetName!.replace(/[\\/:*?"<>|]/g, "_")}` : fileStem;
   if (format === "csv") {
     const text = [headRow, ...body].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
     return { fileName: `${stem} - Polaris match.csv`, contentType: "text/csv; charset=utf-8", body: Buffer.from("﻿" + text, "utf-8") };
