@@ -7,7 +7,7 @@
  *    its row id, and is NOT bundled (a vendor MIB is the vendor's file, often
  *    megabytes, and the importing install may already have its own copy);
  *  - an HTTP check's credential is named by its `name` only;
- *  - the Custom MIB layout names widgets by the file's own `key`, not their id.
+ *  - the Manufacturer layout names widgets by the file's own `key`, not their id.
  *
  * Import is two calls. `previewProfileImport` validates the file and lists
  * every importable item with what it would do — create, or REPLACE an existing
@@ -390,7 +390,7 @@ export async function previewProfileImport(raw: unknown): Promise<ImportPreview>
 
   if (file.layout && file.layout.columns.length) {
     items.push({
-      ...base, id: "layout", kind: "layout", label: "Custom MIB tab layout",
+      ...base, id: "layout", kind: "layout", label: "Manufacturer tab layout",
       action: existing?.widgetLayout ? "replace" : "create",
     });
   }

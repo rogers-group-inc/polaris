@@ -9,7 +9,7 @@
  * model pattern. It
  * POLLS only the assets it is switched on for: one AssetCustomWidgetEnable row
  * per (asset, widget). Applying is a matter of definition; polling is the
- * operator's decision, made per asset from the Custom MIB tab or in bulk from
+ * operator's decision, made per asset from the Manufacturer tab or in bulk from
  * the Manufacturer Profiles card.
  *
  * Every write is audited per ASSET (the switch changes what Polaris asks that
@@ -34,7 +34,7 @@ export interface WidgetAssetIdentity {
 
 /**
  * The profile whose custom widgets apply to this asset (business rule 131):
- * the one `findDbProfile` picks for telemetry, so the Custom MIB tab, the
+ * the one `findDbProfile` picks for telemetry, so the Manufacturer tab, the
  * enable switch and the collector can never disagree with the System tab
  * about which profile a device is. Reads the warm profile cache — null before
  * it loads, the same "no opinion" every other profile reader reports. No MIB
@@ -52,7 +52,7 @@ export function widgetProfileForAsset(asset: WidgetAssetIdentity): ProfileFull |
 
 /** True when a widget's optional model pattern admits this model. RE2
  *  (business rule 116); a pattern RE2 cannot compile matches nothing — the
- *  same test the Custom MIB tab and the collector apply. */
+ *  same test the Manufacturer tab and the collector apply. */
 export function widgetAppliesToModel(modelPattern: string | null | undefined, model: string | null | undefined): boolean {
   if (!modelPattern) return true;
   return tryCompileSafeRegex(modelPattern, { ignoreCase: true })?.test(model ?? "") ?? false;
@@ -217,7 +217,7 @@ export async function setWidgetAssets(
   return { enabled: created.count, disabled: removed.count };
 }
 
-/** The Custom MIB tab's per-card switch. */
+/** The Manufacturer tab's per-card switch. */
 export async function setWidgetEnabledForAsset(
   assetId: string,
   widgetId: string,

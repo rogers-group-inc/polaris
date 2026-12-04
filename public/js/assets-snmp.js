@@ -1,5 +1,5 @@
 /**
- * public/js/assets-snmp.js — SNMP-facing tabs: the Custom MIB tab (widgets, layout, drag), the SNMP
+ * public/js/assets-snmp.js — SNMP-facing tabs: the Manufacturer tab (widgets, layout, drag), the SNMP
  * Walk tab and Device Query → API Query.
  *
  * Part of the Assets page script (CQ-F050): plain browser scripts sharing
@@ -8,7 +8,7 @@
  * runs at load beyond listener wiring. See tests/unit/assetsSplit.test.ts.
  */
 
-// ─── Custom MIB tab (Slice 7) ────────────────────────────────────────────
+// ─── Manufacturer tab (Slice 7) ────────────────────────────────────────────
 // One tab per asset whose manufacturer has at least one
 // ManufacturerCustomWidget defined under its ManufacturerProfile. Widgets
 // are rendered per `widgetType`:
@@ -477,7 +477,7 @@ document.addEventListener("change", function (e) {
   _cmibRerender();
 });
 
-// The Custom MIB card switch (business rule 130). Delegated at the document so
+// The Manufacturer card switch (business rule 130). Delegated at the document so
 // the panel can re-render freely; on success the panel is redrawn from a fresh
 // payload, on failure the switch snaps back and the error is toasted.
 document.addEventListener("change", async function (e) {
@@ -930,7 +930,7 @@ function _formatNumber(n) {
 // this asset. `eff` is the /effective-monitor-settings payload (walks all
 // four tiers, so class overrides and integration baselines count, not just
 // per-asset picks — and source defaults are already baked into `resolved`,
-// though none of them is ever "snmp"). Custom MIB widget probes ride
+// though none of them is ever "snmp"). Manufacturer widget probes ride
 // `Asset.customWidgetPolling` (falling back to the cpuMemory method, which
 // the resolved check already covers), so the per-asset field counts too.
 // Fail-open: when the effective-settings fetch failed the tab stays

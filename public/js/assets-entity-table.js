@@ -1,7 +1,7 @@
 /**
  * public/js/assets-entity-table.js — a "table with history" profile widget on
  * the asset panel (business rule 202): the list of a device's named rows on
- * the Custom MIB tab (a load balancer's virtual servers, a PDU's outlets), and
+ * the Manufacturer tab (a load balancer's virtual servers, a PDU's outlets), and
  * one row's page with its charts.
  *
  * The profile says which columns exist (`config`, from the read endpoint), so
@@ -417,7 +417,7 @@ async function _etLoadOne(section, assetId, widgetId) {
   }
 }
 
-/** Fill every placeholder on the open Custom MIB tab. Safe to call after any re-render of it. */
+/** Fill every placeholder on the open Manufacturer tab. Safe to call after any re-render of it. */
 function _loadEntityTables() {
   var tab = document.querySelector("#asset-view-tab-customMib .custom-mib-tab");
   if (!tab) return;

@@ -1,5 +1,5 @@
 /**
- * tests/unit/cmibCardPollingOffDom.test.ts — a Custom MIB widget switched off
+ * tests/unit/cmibCardPollingOffDom.test.ts — a Manufacturer widget switched off
  * for an asset (`_cmibCardHTML` in public/js/assets-snmp.js).
  *
  * The card used to draw the last reading dimmed under "Polling is off …

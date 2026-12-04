@@ -1006,7 +1006,7 @@ const api = {
         (custom && custom.from && custom.to
           ? "&from=" + encodeURIComponent(custom.from) + "&to=" + encodeURIComponent(custom.to)
           : "&range=" + encodeURIComponent(range || "12h"))),
-    // The Custom MIB card's switch (business rule 130).
+    // The Manufacturer card's switch (business rule 130).
     setCustomWidgetEnabled: (id, widgetId, enabled) =>
       request("PUT", `/assets/${id}/custom-widgets/${encodeURIComponent(widgetId)}/enabled`, { enabled: !!enabled }),
     telemetryHistory:     (id, opts) => {
@@ -1834,7 +1834,7 @@ const api = {
       request("POST", "/server-settings/manufacturer-profiles/import/preview", { file: file }),
     applyManufacturerProfileImport:   (file, items) =>
       request("POST", "/server-settings/manufacturer-profiles/import", { file: file, items: items }),
-    // The Custom MIB tab's widget arrangement for a profile (null = default grid).
+    // The Manufacturer tab's widget arrangement for a profile (null = default grid).
     setProfileWidgetLayout:      (id, layout) =>
       request("PUT", `/server-settings/manufacturer-profiles/${encodeURIComponent(id)}/widget-layout`, { layout: layout }),
     setProfileWidgetAssets:      (id, widgetId, body) =>

@@ -1,5 +1,5 @@
 /**
- * src/services/assetTelemetryService.ts — The asset details telemetry family: the Custom MIB widgets, interface history
+ * src/services/assetTelemetryService.ts — The asset details telemetry family: the Manufacturer widgets, interface history
  * and the operator's interface comment (with Description Sync), the port tags'
  * manual read, the SD-WAN Performance SLA links and rules, path-check
  * traceroutes, MCLAG peers, virtualization, process / service logs and the
@@ -75,7 +75,7 @@ export async function getCustomWidgetPolling(id: string): Promise<CustomWidgetPo
   };
 }
 
-/** GET /assets/:id/custom-widgets — the Custom MIB tab: the profile's widgets for this model with their latest samples. */
+/** GET /assets/:id/custom-widgets — the Manufacturer tab: the profile's widgets for this model with their latest samples. */
 export async function getAssetCustomWidgets(id: string) {
   const asset = await prisma.asset.findUnique({
     where:  { id },

@@ -233,7 +233,7 @@ export interface ProfileFull {
   manufacturer: string;
   /** "Also applies when" regex over `manufacturer os mibModuleName`, used only when no profile is keyed by the canonical manufacturer. */
   matchPattern: string | null;
-  /** The Custom MIB tab's arrangement of `widgets`; null = default grid. */
+  /** The Manufacturer tab's arrangement of `widgets`; null = default grid. */
   widgetLayout: WidgetLayout | null;
   createdBy:    string | null;
   createdAt:    string;
@@ -242,10 +242,10 @@ export interface ProfileFull {
   widgets:      CustomWidgetRow[];
 }
 
-// ─── Custom MIB tab layout ────────────────────────────────────────────────
+// ─── Manufacturer tab layout ────────────────────────────────────────────────
 // The dashboard's column model (public/js/dashboard.js), per profile: an
 // ordered list of columns on a 12-wide grid, each a vertical stack of widgets.
-// Edited with the Custom MIB tab's pencil button and shared by every asset
+// Edited with the Manufacturer tab's pencil button and shared by every asset
 // under the profile.
 
 const LAYOUT_WIDTHS = [3, 4, 6, 12] as const;
@@ -1341,7 +1341,7 @@ export async function updateMetricRow(
  * manufacturer. Null clears it.
  */
 /**
- * Save (or clear, with null) the Custom MIB tab's layout for a profile. The
+ * Save (or clear, with null) the Manufacturer tab's layout for a profile. The
  * layout is sanitized against the profile's own widgets, so a stale editor
  * can neither smuggle in another profile's widget nor keep a deleted one.
  */
