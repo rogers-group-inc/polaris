@@ -94,6 +94,8 @@ const DEFAULT_LABELS = { ok: "Up", idle: "Out of service", problem: "Not up", ex
 
 /** Longest `expectedPattern` kept. */
 const MAX_EXPECTED_PATTERN = 200;
+/** Longest row name the pattern is run against. */
+const MAX_EXPECTED_SUBJECT = 256;
 
 const expectedRegexCache = new Map<string, RegExp | null>();
 
@@ -257,7 +259,10 @@ export function classifyEntityState(raw: string | null | undefined, cfg: EntityT
   if (!v) return null;
   if (cfg.healthyValues.some((h) => sameReading(v, h))) return "ok";
   if (cfg.idleValues.some((h) => sameReading(v, h))) return "idle";
-  if (name && expectedRegex(cfg.expectedPattern)?.test(name)) return "expected";
+  // The pattern is an administrator's own regex (manufacturer profiles), by
+  // design; the device-supplied name is capped so a pathological pattern
+  // cannot be driven by an arbitrarily long SNMP string.
+  if (name && expectedRegex(cfg.expectedPattern)?.test(name.slice(0, MAX_EXPECTED_SUBJECT))) return "expected";
   return "problem";
 }
 

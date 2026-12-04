@@ -102,6 +102,15 @@ Three things that cost time if you don't know them:
   through `utils/guardedFetch`, and the alert is dismissed on that basis. Don't try to make CodeQL
   accept these with a fake allow-list.
 
+- **`js/unvalidated-dynamic-method-call`: replace the table, don't guard it.** A
+  `TABLE[trigger.field](row)` lookup dispatches on a stored (user) value even when the type
+  system narrows it. 2026-12-04 (#145) turned `STREAM_FAILED_POLLS` in `notifications/readings.ts`
+  into a `switch` function, which needs no `hasOwnProperty` guard and keeps exhaustiveness.
+- **`js/regex-injection` on an operator-authored pattern is the feature.** The entity-table
+  "down by design" pattern (#147) is an administrator's regex in a manufacturer profile; escaping
+  it would delete the feature. Cap the device-supplied SUBJECT at the sink
+  (`MAX_EXPECTED_SUBJECT`) and dismiss with that reason.
+
 ## The quarterly pass
 
 ```
