@@ -35,6 +35,7 @@ import type { WinRmConnection } from "../utils/winrm.js";
 import { withSshClient, sshExec, winrmRunPowershell } from "../utils/remoteExec.js";
 import { pickInterfaceAddresses } from "../utils/interfaceAddress.js";
 import { toFiniteOrNull } from "../utils/num.js";
+import { WINDOWS_POWER_EVENT_IDS } from "../utils/osPowerEvents.js";
 
 export interface AgentlessTelemetry {
   cpuPct: number | null;
@@ -458,31 +459,59 @@ export function parseWindowsEventLog(stdout: string, maxEntries: number): Agentl
  * syslog / SFTP archivers ship off-host — so over-collecting here is not merely
  * noisy, it is someone else's disk.
  */
-export function buildJournalctlCommand(sinceMinutes: number, maxEntries: number): string {
+//
+// `powerEvents` (rule 208) widens the query by exactly the fixed power-event
+// set in utils/osPowerEvents.ts — shutdown / restart / power button — whatever
+// its level. The sink's `isPowerEvent` re-checks each entry, so the widening
+// may be a little loose (a logind session line) without anything extra landing.
+export function buildJournalctlCommand(sinceMinutes: number, maxEntries: number, powerEvents = false): string {
   const mins = Math.max(1, Math.floor(sinceMinutes));
   const n = Math.max(1, Math.floor(maxEntries));
-  return `LC_ALL=C journalctl --no-pager -o json -p warning --since "-${mins}min" -n ${n} 2>/dev/null`;
+  // journalctl ORs repeated matches on one field, and `+` ORs two groups; `-p`
+  // would AND with the logind group, so the priorities are spelled out instead.
+  const filter = powerEvents
+    ? "PRIORITY=0 PRIORITY=1 PRIORITY=2 PRIORITY=3 PRIORITY=4 + SYSLOG_IDENTIFIER=systemd-logind"
+    : "-p warning";
+  return `LC_ALL=C journalctl --no-pager -o json ${filter} --since "-${mins}min" -n ${n} 2>/dev/null`;
 }
 
-export function buildWindowsEventLogScript(sinceMinutes: number, maxEntries: number): string {
+export function buildWindowsEventLogScript(sinceMinutes: number, maxEntries: number, powerEvents = false): string {
   const mins = Math.max(1, Math.floor(sinceMinutes));
   const n = Math.max(1, Math.floor(maxEntries));
-  return [
+  const lines = [
     "$ErrorActionPreference='SilentlyContinue'",
     `$since=(Get-Date).AddMinutes(-${mins})`,
     // Level 1-3 = critical/error/warning. -ErrorAction keeps an empty channel
     // (no matching events) from writing to stderr and looking like a failure.
     "$f=@{LogName=@('System','Application');Level=@(1,2,3);StartTime=$since}",
-    `@(Get-WinEvent -FilterHashtable $f -MaxEvents ${n} -ErrorAction SilentlyContinue|%{[pscustomobject]@{` +
+    `$e=@(Get-WinEvent -FilterHashtable $f -MaxEvents ${n} -ErrorAction SilentlyContinue)`,
+  ];
+  if (powerEvents) {
+    // The power set's informational members only (level 0/4/5): its critical
+    // and error members (41, 6008) already came with the query above, and a
+    // second copy would dedupe into a "(×2)" row. FilterHashtable ANDs its
+    // keys, so provider × id may over-match; the sink's isPowerEvent trims it.
+    const providers = Object.keys(WINDOWS_POWER_EVENT_IDS).map((p) => `'${p}'`).join(",");
+    const ids = Array.from(new Set(Object.values(WINDOWS_POWER_EVENT_IDS).flat())).join(",");
+    lines.push(
+      `$p=@{LogName='System';ProviderName=@(${providers});Id=@(${ids});Level=@(0,4,5);StartTime=$since}`,
+      `$e+=@(Get-WinEvent -FilterHashtable $p -MaxEvents ${n} -ErrorAction SilentlyContinue)`,
+    );
+  }
+  lines.push(
+    "@($e|%{[pscustomobject]@{" +
       "t=$_.TimeCreated.ToUniversalTime().ToString('o');ch=$_.LogName;prov=$_.ProviderName;" +
       "id=$_.Id;lvl=$_.Level;msg=$_.Message}})|ConvertTo-Json -Depth 3 -Compress",
-  ].join(";");
+  );
+  return lines.join(";");
 }
 
 export interface AgentlessEventLogOpts {
   sinceMinutes: number;
   maxEntries: number;
   timeoutMs: number;
+  /** Also fetch the fixed power-event set at any level (rule 208). */
+  powerEvents?: boolean;
 }
 
 export async function collectEventLogSsh(
@@ -491,7 +520,7 @@ export async function collectEventLogSsh(
   opts: AgentlessEventLogOpts,
 ): Promise<AgentlessEventLogEntry[] | undefined> {
   return withSshClient(host, credConfig, async (client) => {
-    const r = await sshExec(client, buildJournalctlCommand(opts.sinceMinutes, opts.maxEntries), opts.timeoutMs);
+    const r = await sshExec(client, buildJournalctlCommand(opts.sinceMinutes, opts.maxEntries, opts.powerEvents === true), opts.timeoutMs);
     // journalctl exits 1 when the window matched nothing — a successful empty
     // scrape, not a failure.
     if (r.exitCode !== 0 && r.exitCode !== 1 && !r.stdout.trim()) return undefined;
@@ -503,7 +532,7 @@ export async function collectEventLogWinrm(
   conn: WinRmConnection,
   opts: AgentlessEventLogOpts,
 ): Promise<AgentlessEventLogEntry[] | undefined> {
-  const r = await winrmRunPowershell(conn, buildWindowsEventLogScript(opts.sinceMinutes, opts.maxEntries));
+  const r = await winrmRunPowershell(conn, buildWindowsEventLogScript(opts.sinceMinutes, opts.maxEntries, opts.powerEvents === true));
   if (r.exitCode !== 0 && !r.stdout.trim()) return undefined;
   return parseWindowsEventLog(r.stdout, opts.maxEntries);
 }
