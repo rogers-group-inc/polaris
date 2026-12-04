@@ -4185,3 +4185,11 @@ creates the administrator `admin` with a long random password, and writes that p
 the password. Sign in, change it, and the file is deleted at the next start. An install that
 already has any account — local, SSO or LDAP — is left alone. See
 [Installation](Installation#after-the-install).
+
+**207(a) The default administrator keeps its role and cannot be deleted.** The account the
+install was created with — `admin` from the step above, or the one you named in the first-run
+wizard — is your local way in when single sign-on is down. Its row menu on the Users page has no
+**Change Role** and no **Delete**, and the API refuses both. If you don't want it usable,
+**Disable account** it from another administrator's session; you can enable it again later.
+On an install that predates this rule, a local account named `admin` with the built-in admin
+role is treated as the default administrator.
