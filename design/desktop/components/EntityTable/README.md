@@ -4,17 +4,18 @@ A manufacturer-profile widget that keeps every named row of a device's table ove
 
 ## The list
 
-- **Heading row** — the widget's name as an `h4`, a `.hint` with the age of the last poll, and the sparkline range as `.btn.btn-sm` buttons on the right (the chosen one `.btn-primary`).
+- **Heading row** — the widget's name as an `h4`, a `.hint` with the age of the last poll, and on the right the standard list controls: **Clear Filters** (`.btn.btn-sm.btn-secondary`, empties the column filters and the text box) then the **N / page** select (15, 25, 50, 100; one choice per user for every such list).
 - **Filter row** — one text box (no dropdown pickers: name, state, address and firewall all go in it), then a `.widget-pill` per state and per level with its count, then a `.hint` on the right with "shown of total".
-- **Table** — a `.table-wrapper > table` on the standard table kit: every heading sorts on click, the text columns carry a filter box under the heading, and the hover gear at the right of the heading row shows, hides, resizes and reorders columns (Name cannot be hidden). Columns: Name, State, Address, Published by, each value column the profile marks "in list" (right-aligned, `.mono`), and the sparkline. Address and Published by are left out when the definition has no address column or no row has a firewall VIP.
+- **Table** — a `.table-wrapper > table` on the standard table kit: every heading sorts on click, the text columns carry a filter box under the heading, and the hover gear at the right of the heading row shows, hides, resizes and reorders columns (Name cannot be hidden). Columns: Name, State, Address, Published by, and each value column the profile marks "in list" (right-aligned, `.mono`). There is no chart in the list: history is the row page's. Address and Published by are left out when the definition has no address column or no row has a firewall VIP.
 - **State** is a badge: `.badge-active` healthy, `.badge-level-error` problem, `.badge-readonly` idle (switched off on purpose, so grey, never red), `.badge-readonly` again for a row that is down by design (its name matches the profile's pattern), and a grey dash when the device returned no state.
 - **A value at or past its level** wears `.widget-pill-orange` (warning) or `.widget-pill-red` (critical). An idle or down-by-design row is never marked.
 - **A row the last poll did not return** stays, dimmed to 0.6, with "not reported" beside its name, until its history ages out.
 - **Published by** is the firewall that holds a VIP on the row's address: its name (a link to that asset) and the outside address in `.mono`; "+N" when several.
+- **Pages** — the shared page navigation (Prev, page numbers, Next, "N rows") centred under the table, and nothing at all when the list fits on one page. A new filter, sort or page size returns to the first page.
 
 ## Gestures
 
-Click a name to open the row's page. Click anywhere else on a row to select it. Click a column heading to sort (a second click reverses; with nothing sorted the busiest rows are first). Type under a heading to filter that column. Right-click a row for its menu: Open, and Open firewall when one publishes it.
+Click a name to open the row's page. Click anywhere else on a row to select it. Click a column heading to sort (a second click reverses; with nothing sorted the rows with a problem are first). Type under a heading to filter that column. Right-click a row for its menu: Open, and Open firewall when one publishes it.
 
 ## The row page
 

@@ -844,7 +844,6 @@ function _widgetEntityTableForm(et) {
     '<div class="hint" style="margin:6px 0 8px;font-size:0.74rem">Columns that share a Chart name are drawn on one chart on a row\'s page; a column with no chart is a number only. ' +
       'A value at or past its Warning or Critical level marks the row. Clear a column\'s name to remove it.</div>' +
     '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px">' +
-      _widgetFormField("Sparkline chart", txt("mfg-et-spark", o.sparkChart, "the first chart")) +
       _widgetFormField("Rows kept (up to 500)", '<input type="number" class="mfg-et-maxrows" min="1" max="500" step="1" value="' +
         escapeHtml(o.maxRows === null || o.maxRows === undefined ? "" : String(o.maxRows)) + '" placeholder="200" style="width:100%;font-size:0.82rem">') +
     '</div>';
@@ -917,7 +916,7 @@ function _readWidgetEntityTable(scope) {
     expectedPattern: val("mfg-et-expected") || null,
     addressSymbol: val("mfg-et-address") || null, portSymbol: val("mfg-et-port") || null,
     addressRows: val("mfg-et-address") ? (val("mfg-et-addressrows") || "all") : "all",
-    columns: columns, sparkChart: val("mfg-et-spark") || null,
+    columns: columns,
   };
   if (maxRows !== null) out.maxRows = maxRows;
   return out;

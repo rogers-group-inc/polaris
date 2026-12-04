@@ -76,19 +76,16 @@ router.put("/:id/custom-widgets/:widgetId/enabled", requirePermission("assets", 
   } catch (err) { next(err); }
 });
 
-// GET /assets/:id/entity-tables/:widgetId?range=... — a "table with history"
-// widget's rows on this asset (business rule 202): current values, state,
-// level and a sparkline over the range. The firewall VIPs that map to a row's
+// GET /assets/:id/entity-tables/:widgetId — a "table with history" widget's
+// rows on this asset (business rule 202): current values, state and level.
+// History is the row page's (/row). The firewall VIPs that map to a row's
 // address ride on the row, but only for a caller who may read reservations —
 // the facts come off the Reservations discovery stamps, as on /:id/vips.
 router.get("/:id/entity-tables/:widgetId", requirePermission("assets", "read"), async (req, res, next) => {
   try {
     const id = req.params.id as string;
-    const { since } = resolveRange(req);
     const vips = hasPermission(req, "reservations", "read") ? (await resolveAssetVips(id))?.vips ?? [] : null;
-    const result = await getAssetEntityTable(id, req.params.widgetId as string, {
-      rangeSeconds: Math.max(60, Math.round((Date.now() - since.getTime()) / 1000)), vips,
-    });
+    const result = await getAssetEntityTable(id, req.params.widgetId as string, { vips });
     if (!result) throw new AppError(404, "Widget not found");
     res.json(result);
   } catch (err) { next(err); }

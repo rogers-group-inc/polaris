@@ -9,7 +9,7 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 
-import { planEntityRowWrites, sparkSlotsFor } from "../../src/services/entityTableService.js";
+import { planEntityRowWrites } from "../../src/services/entityTableService.js";
 import { normalizeEntityTableConfig, type EntityRowReading } from "../../src/utils/entityTable.js";
 
 const cfg = normalizeEntityTableConfig({
@@ -60,12 +60,3 @@ describe("planEntityRowWrites", () => {
   });
 });
 
-describe("sparkSlotsFor", () => {
-  it("sums the named sparkline chart, else the first charted column's chart, else the first column", () => {
-    expect(sparkSlotsFor({ ...cfg, sparkChart: "Connections" })).toEqual([4]);
-    expect(sparkSlotsFor(cfg)).toEqual([2, 3]);
-    const plain = normalizeEntityTableConfig({ columns: [{ label: "A", symbol: "a" }, { label: "B", symbol: "b" }] });
-    expect(sparkSlotsFor(plain)).toEqual([1]);
-    expect(sparkSlotsFor(normalizeEntityTableConfig({}))).toEqual([]);
-  });
-});

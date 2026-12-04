@@ -12,7 +12,7 @@
  *        GET /assets/:id/entity-tables/:widgetId/row    (one row + series)
  */
 
-// One entry per widget on the open asset: { data, range, filter, sf } — `sf` is
+// One entry per widget on the open asset: { data, filter, page, sf } — `sf` is
 // the list's TableSF (per-column sort + filter), made new on every paint.
 var _et = { assetId: null, tables: {} };
 var ET_RANGES = [
@@ -98,30 +98,23 @@ function _etStateBadge(cfg, state) {
   return '<span style="color:var(--color-text-tertiary)" title="The device returned no state for this row">—</span>';
 }
 
-/** The mean of a row's sparkline points: what "sorted by traffic" sorts by. */
-function _etSparkMean(row) {
-  var sum = 0, n = 0;
-  (row.spark || []).forEach(function (p) {
-    if (p && p.v !== null && p.v !== undefined && Number.isFinite(Number(p.v))) { sum += Number(p.v); n++; }
-  });
-  return n ? sum / n : null;
+var ET_PAGE_SIZES = [15, 25, 50, 100];
+var _etPageSizeCache = null;
+
+/** Rows per page: one choice per user for every table with history, like the Events tab's. */
+function _etPageSize() {
+  if (_etPageSizeCache) return _etPageSizeCache;
+  var user = typeof currentUsername !== "undefined" ? currentUsername : "";
+  var saved = typeof PolarisPrefs !== "undefined" ? PolarisPrefs.load("asset-entity-table-page", user) : null;
+  var n = saved ? Number(saved.pageSize) : 0;
+  _etPageSizeCache = ET_PAGE_SIZES.indexOf(n) !== -1 ? n : ET_PAGE_SIZES[0];
+  return _etPageSizeCache;
 }
 
-function _etSparkSVG(row, label) {
-  var pts = (row.spark || []).filter(function (p) { return p && p.v !== null && p.v !== undefined && Number.isFinite(Number(p.v)); });
-  if (pts.length < 2) return '<span style="color:var(--color-text-tertiary)">—</span>';
-  var W = 140, H = 24, pad = 2;
-  var t0 = pts[0].t, t1 = pts[pts.length - 1].t;
-  var max = 0;
-  pts.forEach(function (p) { if (p.v > max) max = p.v; });
-  if (t1 <= t0) t1 = t0 + 1;
-  var coords = pts.map(function (p) {
-    var x = pad + (W - 2 * pad) * ((p.t - t0) / (t1 - t0));
-    var y = H - pad - (max > 0 ? (H - 2 * pad) * (p.v / max) : 0);
-    return x.toFixed(1) + "," + y.toFixed(1);
-  });
-  return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="' + escapeHtml(label) + '" style="display:block">' +
-    '<polyline fill="none" stroke="var(--color-accent)" stroke-width="1.4" points="' + coords.join(" ") + '"/></svg>';
+function _etSetPageSize(n) {
+  _etPageSizeCache = ET_PAGE_SIZES.indexOf(n) !== -1 ? n : ET_PAGE_SIZES[0];
+  var user = typeof currentUsername !== "undefined" ? currentUsername : "";
+  if (typeof PolarisPrefs !== "undefined") PolarisPrefs.save("asset-entity-table-page", user, { pageSize: _etPageSizeCache });
 }
 
 /** Rows whose name, state, address or publishing firewall contains every word typed. */
@@ -135,30 +128,6 @@ function _etFilterRows(rows, cfg, text) {
       .concat((r.vips || []).map(function (v) { return (v.device || "") + " " + (v.extip || "") + " " + (v.name || ""); }))
       .join(" ").toLowerCase();
     return words.every(function (w) { return hay.indexOf(w) !== -1; });
-  });
-}
-
-function _etSortValue(row, key) {
-  if (key === "name") return String(row.label || "").toLowerCase();
-  if (key === "state") return row.state === "problem" ? 0 : row.state === "ok" ? 1 : row.state === "idle" ? 2 : row.state === "expected" ? 3 : 4;
-  if (key === "address") return String(row.address || "");
-  if (key === "vip") return String(((row.vips || [])[0] || {}).device || "").toLowerCase();
-  if (key === "spark") return _etSparkMean(row);
-  if (key.indexOf("v") === 0) { var v = (row.values || {})[key.slice(1)]; return v === undefined ? null : v; }
-  return null;
-}
-
-/** A sorted copy; rows with nothing to sort by go last whichever the direction. */
-function _etSortRows(rows, sort) {
-  var key = (sort && sort.key) || "spark";
-  var dir = sort && sort.dir === "asc" ? 1 : -1;
-  return rows.slice().sort(function (a, b) {
-    var x = _etSortValue(a, key), y = _etSortValue(b, key);
-    var xn = x === null || x === "", yn = y === null || y === "";
-    if (xn || yn) return xn && yn ? String(a.label).localeCompare(String(b.label)) : xn ? 1 : -1;
-    if (x < y) return -dir;
-    if (x > y) return dir;
-    return String(a.label).localeCompare(String(b.label));
   });
 }
 
@@ -214,7 +183,6 @@ function _etShape(widgetId) {
     showState: !!cfg.stateSymbol,
     showAddr: !!cfg.addressSymbol && cfg.addressRows !== "without",
     showVip: all.some(function (r) { return r.vips && r.vips.length; }),
-    sparkLabel: (cfg.sparkChart || (cols[0] && cols[0].label) || "History") + " \u00b7 " + st.range,
   };
 }
 
@@ -227,25 +195,32 @@ function _etSfRecord(row, cfg) {
     state: row.state ? (labels[row.state] || row.state) : "",
     address: _etAddressText(row),
     vip: (row.vips || []).map(function (v) { return (v.device || "") + " " + (v.extip || ""); }).join(" "),
-    spark: _etSparkMean(row),
   };
   Object.keys(row.values || {}).forEach(function (slot) { rec["v" + slot] = row.values[slot]; });
   return rec;
 }
 
 /**
- * The rows the list shows, in order: the text box first, then the column
- * filters and the clicked sort (TableSF). With no column sorted the busiest
- * rows come first — the order an operator opens the list for.
+ * Every row the list holds after the text box, the column filters and the
+ * clicked sort (TableSF), in order. With no column sorted it is the order the
+ * server sends: problem rows first, then by name.
  */
 function _etRowsShown(widgetId) {
   var st = _et.tables[widgetId];
   var cfg = st.data.widget.config;
   var rows = _etFilterRows(st.data.rows || [], cfg, st.filter);
-  if (!st.sf) return _etSortRows(rows, { key: "spark", dir: "desc" });
-  var prefs = st.sf.getPrefs() || {};
-  var base = prefs.sortKey ? rows : _etSortRows(rows, { key: "spark", dir: "desc" });
-  return st.sf.apply(base.map(function (r) { return _etSfRecord(r, cfg); })).map(function (rec) { return rec._row; });
+  if (!st.sf) return rows;
+  return st.sf.apply(rows.map(function (r) { return _etSfRecord(r, cfg); })).map(function (rec) { return rec._row; });
+}
+
+/** The page of `_etRowsShown` on screen. A page past the end (a filter shortened the list) becomes the last one. */
+function _etPageRows(widgetId) {
+  var st = _et.tables[widgetId];
+  var rows = _etRowsShown(widgetId);
+  var size = _etPageSize();
+  var pages = Math.max(1, Math.ceil(rows.length / size));
+  st.page = Math.min(Math.max(1, st.page || 1), pages);
+  return { rows: rows.slice((st.page - 1) * size, st.page * size), total: rows.length, page: st.page, size: size };
 }
 
 function _etHeadHTML(widgetId) {
@@ -259,16 +234,15 @@ function _etHeadHTML(widgetId) {
     (sh.showVip ? th("vip", "vip", "string", "Published by", ' style="width:190px"') : "") +
     sh.cols.map(function (c) {
       return th("v" + c.slot, "v" + c.slot, "number", c.label, ' data-sf-nofilter style="width:96px;text-align:right"');
-    }).join("") +
-    th("spark", "spark", "number", sh.sparkLabel, ' data-sf-nofilter style="width:160px"');
+    }).join("");
 }
 
 function _etBodyHTML(widgetId) {
   var sh = _etShape(widgetId);
   var cfg = sh.cfg;
-  var rows = _etRowsShown(widgetId);
+  var rows = _etPageRows(widgetId).rows;
   if (!rows.length) {
-    var span = 2 + (sh.showState ? 1 : 0) + (sh.showAddr ? 1 : 0) + (sh.showVip ? 1 : 0) + sh.cols.length;
+    var span = 1 + (sh.showState ? 1 : 0) + (sh.showAddr ? 1 : 0) + (sh.showVip ? 1 : 0) + sh.cols.length;
     return '<tr><td colspan="' + span + '"><p class="empty-state" style="margin:0;padding:0.75rem 0">' +
       (sh.all.length ? "No row matches the filter." : "No rows yet \u2014 they arrive with the next poll.") + '</p></td></tr>';
   }
@@ -289,7 +263,6 @@ function _etBodyHTML(widgetId) {
       }
       cells += '<td class="mono" style="text-align:right">' + txt + '</td>';
     });
-    cells += '<td>' + _etSparkSVG(r, sh.sparkLabel + " for " + r.label) + '</td>';
     return '<tr data-row-key="' + escapeHtml(r.rowKey) + '"' + (stale ? ' style="opacity:0.6"' : '') + '>' + cells + '</tr>';
   }).join("");
 }
@@ -318,6 +291,8 @@ function _etWireTable(section, widgetId) {
   if (typeof TableSF !== "undefined") {
     var sf = new TableSF("et-tbody-" + widgetId, function () {
       if (typeof PolarisPrefs !== "undefined") PolarisPrefs.save(prefsKey, user, sf.getPrefs());
+      // A new sort or filter is a new list: back to its first page.
+      st.page = 1;
       _etRepaintTable(section, widgetId);
     });
     var saved = typeof PolarisPrefs !== "undefined" ? PolarisPrefs.load(prefsKey, user) : null;
@@ -330,9 +305,15 @@ function _etWireTable(section, widgetId) {
       sf.applyState({ sortKey: keys[saved.sortKey] ? saved.sortKey : null, sortDir: saved.sortDir, sfFilters: filters });
     }
     st.sf = sf;
-    // Rows and the count, now that a restored sort or filter applies.
-    _etRepaintTable(section, widgetId);
+    var right = section.querySelector(".et-toolbar-right");
+    var clear = right ? sf.addClearButton(right) : null;
+    if (clear) right.insertBefore(clear, right.firstChild);
   }
+  // An `<option selected>` in markup is not enough everywhere: set the value.
+  var sizeSel = section.querySelector(".et-page-size");
+  if (sizeSel) sizeSel.value = String(_etPageSize());
+  // Rows, the count and the pages, now that a restored sort or filter applies.
+  _etRepaintTable(section, widgetId);
   var table = document.getElementById("et-table-" + widgetId);
   if (table && typeof applyTableLayout === "function") {
     applyTableLayout(table, "asset-entity-" + widgetId, {
@@ -365,15 +346,19 @@ function _etPaint(section, widgetId) {
     ? '<div class="hint" style="color:var(--color-warning)">The device returned ' + d.totalRows + ' rows; the first ' + cfg.maxRows +
       ' are kept. Raise "Rows kept" on the profile widget to keep more (up to 500).</div>'
     : '';
-  var ranges = ET_RANGES.map(function (r) {
-    return '<button type="button" class="btn btn-sm ' + (r.value === st.range ? "btn-primary" : "btn-secondary") + ' et-range-btn" data-range="' + r.value + '">' + r.label + '</button>';
+  var size = _etPageSize();
+  var sizes = ET_PAGE_SIZES.map(function (n) {
+    return '<option value="' + n + '"' + (n === size ? ' selected' : '') + '>' + n + ' / page</option>';
   }).join("");
   section.innerHTML =
     '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">' +
       '<h4 style="margin:0;font-size:0.95rem">' + escapeHtml(d.widget.name) + '</h4>' +
       (d.lastPollAt ? '<span class="hint">updated ' + escapeHtml(timeAgo(d.lastPollAt)) + '</span>'
         : '<span class="hint">no poll yet</span>') +
-      '<div style="margin-left:auto;display:flex;gap:4px">' + ranges + '</div>' +
+      // Right cluster, in the standard order: Clear Filters (moved in by _etWireTable), N / page.
+      '<div class="et-toolbar-right" style="margin-left:auto;display:flex;align-items:center;gap:8px">' +
+        '<select class="et-page-size" style="width:auto" aria-label="Rows per page">' + sizes + '</select>' +
+      '</div>' +
     '</div>' +
     '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
       '<input type="text" class="et-filter" aria-label="Filter ' + escapeHtml(d.widget.name) + '" placeholder="Filter by name, state, address or firewall"' +
@@ -381,10 +366,23 @@ function _etPaint(section, widgetId) {
       '<span class="et-summary" style="display:contents">' + _etSummaryHTML(widgetId) + '</span>' +
     '</div>' +
     '<div class="et-table-host">' + _etTableHTML(widgetId) + '</div>' +
+    '<div id="et-pages-' + escapeHtml(widgetId) + '"></div>' +
     cut +
     (current ? '<div class="hint" style="margin-top:6px">Click a name to open that row\'s page. Right-click a row for its menu. Click a column heading to sort or filter; the gear at the right of the heading row shows and hides columns.</div>' : '');
   _etWireTable(section, widgetId);
   if (typeof _wireDependencyTreeLinks === "function") _wireDependencyTreeLinks(section.querySelector(".et-table-host"));
+}
+
+/** Page navigation under the list (the shared pager); none when everything fits on one page. */
+function _etRenderPages(section, widgetId) {
+  var id = "et-pages-" + widgetId;
+  if (!document.getElementById(id) || typeof renderPageControls !== "function") return;
+  var pg = _etPageRows(widgetId);
+  if (pg.total <= pg.size) { clearPageControls(id); return; }
+  renderPageControls(id, pg.total, pg.size, pg.page, function (page) {
+    _et.tables[widgetId].page = page;
+    _etRepaintTable(section, widgetId);
+  }, null, { itemLabel: "rows" });
 }
 
 function _etRepaintTable(section, widgetId) {
@@ -396,18 +394,19 @@ function _etRepaintTable(section, widgetId) {
   if (tbody) tbody.innerHTML = _etBodyHTML(widgetId);
   else if (host) host.innerHTML = _etTableHTML(widgetId);
   if (sum) sum.innerHTML = _etSummaryHTML(widgetId);
+  _etRenderPages(section, widgetId);
   if (host && typeof _wireDependencyTreeLinks === "function") _wireDependencyTreeLinks(host);
 }
 
 async function _etLoadOne(section, assetId, widgetId) {
   var prev = _et.tables[widgetId];
-  var range = (prev && prev.range) || _getChartRangePref("assetEntityTable", "12h");
   try {
-    var data = await api.assets.entityTable(assetId, widgetId, range);
+    var data = await api.assets.entityTable(assetId, widgetId);
     if (!section.isConnected) return;
     _et.tables[widgetId] = {
-      data: data, range: range, sf: null,
+      data: data, sf: null,
       filter: (prev && prev.filter) || "",
+      page: (prev && prev.page) || 1,
     };
     _etPaint(section, widgetId);
   } catch (err) {
@@ -458,11 +457,15 @@ document.addEventListener("click", function (e) {
     _etOpenRow(ctx.widgetId, open.getAttribute("data-row-key"));
     return;
   }
-  var rangeBtn = t.closest(".et-range-btn");
-  if (rangeBtn) {
-    ctx.st.range = rangeBtn.getAttribute("data-range");
-    _setChartRangePref("assetEntityTable", ctx.st.range);
-    _etLoadOne(ctx.section, _et.assetId, ctx.widgetId);
+  if (t.closest(".sf-clear-btn")) {
+    // The button clears the column filters itself; the text box is this list's own.
+    var box = ctx.section.querySelector(".et-filter");
+    if (box && box.value) {
+      box.value = "";
+      ctx.st.filter = "";
+      ctx.st.page = 1;
+      _etRepaintTable(ctx.section, ctx.widgetId);
+    }
     return;
   }
   // A click anywhere else on a row selects it (the standard row gesture).
@@ -480,7 +483,23 @@ document.addEventListener("input", function (e) {
   var ctx = _etSectionOf(t);
   if (!ctx) return;
   ctx.st.filter = t.value;
+  ctx.st.page = 1;
   _etRepaintTable(ctx.section, ctx.widgetId);
+});
+
+document.addEventListener("change", function (e) {
+  var t = e.target;
+  if (!t || !t.classList || !t.classList.contains("et-page-size")) return;
+  _etSetPageSize(parseInt(t.value, 10));
+  // One choice for every list on the tab.
+  document.querySelectorAll(".entity-table-section[data-entity-widget]").forEach(function (section) {
+    var id = section.getAttribute("data-entity-widget");
+    if (!_et.tables[id]) return;
+    _et.tables[id].page = 1;
+    var sel = section.querySelector(".et-page-size");
+    if (sel) sel.value = String(_etPageSize());
+    _etRepaintTable(section, id);
+  });
 });
 
 document.addEventListener("contextmenu", function (e) {

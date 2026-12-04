@@ -85,8 +85,6 @@ export interface EntityTableConfig {
   addressRows: EntityAddressRows;
   portSymbol: string | null;
   columns: EntityColumn[];
-  /** Chart name the list's sparkline draws; null = the first charted column. */
-  sparkChart: string | null;
   maxRows: number;
 }
 
@@ -181,7 +179,6 @@ export function normalizeEntityTableConfig(raw: unknown): EntityTableConfig {
     addressRows: str(o.addressSymbol) && (o.addressRows === "with" || o.addressRows === "without") ? o.addressRows : "all",
     portSymbol: str(o.portSymbol) || null,
     columns,
-    sparkChart: str(o.sparkChart, 60) || null,
     maxRows: Number.isInteger(maxRows) && maxRows >= 1 ? Math.min(maxRows, HARD_ENTITY_MAX_ROWS) : DEFAULT_ENTITY_MAX_ROWS,
   };
 }

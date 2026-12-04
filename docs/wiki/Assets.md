@@ -1707,11 +1707,14 @@ last 60 samples, the latest value as text, a table, or a pass/fail state.
 A **table with history** widget is not a card. It is a list under the cards,
 one line per row of the device's table: a load balancer's virtual servers, for
 example ([rule 202](Business-Rules#rule-202)). Each line shows the row's name,
-its state, its address, the firewall that publishes it, the value columns the
-profile chose, and a small chart of recent history. Type in the box above the
+its state, its address, the firewall that publishes it, and the value
+columns the profile chose. The list shows 15 rows a page: choose 25, 50 or 100
+at its top right (the choice is kept for you, for every such list), and move
+between pages under the table. Type in the box above the
 list to filter by name, state, address or firewall. Click a column heading to
 sort by it, or type in the box under a heading to filter on that column. With
-no column sorted the busiest rows are first. Hover the heading row and click
+no column sorted the rows with a problem are first. **Clear Filters** at the
+top right empties every filter. Hover the heading row and click
 the gear at its right to show, hide, resize or reorder columns. A row shown as
 *Down by design* is not up on purpose (the profile names such rows by a
 pattern) and is never counted as a problem. Click a name to open that row's page: its current values and a chart per
