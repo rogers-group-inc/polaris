@@ -1179,14 +1179,23 @@
   function renderAttach() {
     var box = S.els.attach;
     box.hidden = !S.pendingImages.length && !S.pendingSheet;
+    // The file name and the blob URLs come from the browser, so they are set as
+    // properties after the markup lands — never spliced into it (CodeQL #146).
     box.innerHTML = (S.pendingSheet
-      ? '<div class="asst-attach-sheet" title="' + esc(S.pendingSheet.name) + '">' + ICON_SHEET + '<span>' + esc(S.pendingSheet.name) + '</span>' +
+      ? '<div class="asst-attach-sheet">' + ICON_SHEET + '<span></span>' +
         '<button type="button" class="asst-attach-remove" data-unattach="sheet" title="Remove" aria-label="Remove the spreadsheet">×</button></div>'
       : "") +
       S.pendingImages.map(function (p, i) {
-        return '<div class="asst-attach-item"><img src="' + esc(p.url) + '" alt="Screenshot ' + (i + 1) + '">' +
+        return '<div class="asst-attach-item"><img alt="Screenshot ' + (i + 1) + '">' +
           '<button type="button" class="asst-attach-remove" data-unattach="' + i + '" title="Remove" aria-label="Remove screenshot ' + (i + 1) + '">×</button></div>';
       }).join("");
+    var sheet = box.querySelector(".asst-attach-sheet");
+    if (sheet) {
+      sheet.title = S.pendingSheet.name;
+      sheet.querySelector("span").textContent = S.pendingSheet.name;
+    }
+    var imgs = box.querySelectorAll(".asst-attach-item img");
+    for (var k = 0; k < imgs.length; k++) imgs[k].src = S.pendingImages[k].url;
   }
 
   function clearAttach(revoke) {
