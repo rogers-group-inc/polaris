@@ -1048,6 +1048,9 @@ agentsRouter.get("/config", async (req, res, next) => {
           windowsChannels: eventLogConfig?.windowsChannels ?? ["System", "Application"],
           linuxMinPriority: eventLogConfig?.linuxMinPriority ?? 3,
           maxPerPush:      eventLogConfig?.maxPerPush ?? 100,
+          // Rule 208: shutdown / restart / power-button entries at any level.
+          // Agents before 0.31.0 ignore the field and keep the level filter.
+          powerEvents:     eventLogConfig?.powerEvents ?? true,
         },
         processes: {
           // Process inventory + (Feature C) pinned-process telemetry. Enabled

@@ -541,6 +541,9 @@ type StreamConfig struct {
 	WindowsChannels  []string `json:"windowsChannels,omitempty"`
 	LinuxMinPriority int      `json:"linuxMinPriority,omitempty"`
 	MaxPerPush       int      `json:"maxPerPush,omitempty"`
+	// PowerEvents: also collect shutdown / restart / power-button entries at
+	// any level (rule 208). Absent from an older server = off.
+	PowerEvents bool `json:"powerEvents,omitempty"`
 }
 
 // PinnedProcess is one operator-pinned program the agent should collect

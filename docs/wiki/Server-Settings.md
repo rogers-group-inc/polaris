@@ -774,7 +774,10 @@ Windows Event Log / Linux journald entries into the audit log, filtered by a
 minimum severity, a journald priority and a list of Windows channels, and
 bounded per push and per asset per hour (overflow is summarised into one
 event). Event messages can carry hostnames or sensitive text, so keep the
-filter tight.
+filter tight. **Also collect power events at any severity** (on by default)
+lets shutdown, restart and power-button entries past the severity and priority
+filters, so a clean shutdown is recorded without lowering the filter to Info
+([rule 208](Business-Rules#rule-208); agents 0.31.0 and later).
 
 Audit-event retention (7 days by default, [rule 8](Business-Rules#rule-8)) and
 syslog / SFTP archival are set on the [Events](Events#retention-and-archival)
