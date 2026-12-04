@@ -59,6 +59,13 @@ export interface EntityColumn {
   inList: boolean;
 }
 
+type EntityAddressRows = "all" | "with" | "without";
+
+/** A row's address reading that is no address: nothing, or the unspecified address. */
+function entityRowHasAddress(address: string | null): boolean {
+  return !!address && address !== "0.0.0.0" && address !== "::";
+}
+
 export interface EntityTableConfig {
   stateSymbol: string | null;
   /** Raw readings that mean the row is healthy. */
@@ -69,6 +76,13 @@ export interface EntityTableConfig {
   /** Case-insensitive regex on the row NAME: a matching row that is not healthy is "expected", not a problem. */
   expectedPattern: string | null;
   addressSymbol: string | null;
+  /**
+   * Which rows of the table this widget keeps, by the address column:
+   * every row, only rows that have an address, or only rows that have none.
+   * One SNMP table often holds two kinds of row told apart only by that
+   * (a NetScaler's GSLB virtual servers have no address or port).
+   */
+  addressRows: EntityAddressRows;
   portSymbol: string | null;
   columns: EntityColumn[];
   /** Chart name the list's sparkline draws; null = the first charted column. */
@@ -163,6 +177,8 @@ export function normalizeEntityTableConfig(raw: unknown): EntityTableConfig {
     // A pattern that does not compile is dropped, never thrown on a hot path.
     expectedPattern: expectedRegex(str(o.expectedPattern, MAX_EXPECTED_PATTERN) || null) ? str(o.expectedPattern, MAX_EXPECTED_PATTERN) : null,
     addressSymbol: str(o.addressSymbol) || null,
+    // Meaningless without an address column, so it falls back to every row.
+    addressRows: str(o.addressSymbol) && (o.addressRows === "with" || o.addressRows === "without") ? o.addressRows : "all",
     portSymbol: str(o.portSymbol) || null,
     columns,
     sparkChart: str(o.sparkChart, 60) || null,
@@ -207,6 +223,10 @@ export function entityTableConfigProblem(raw: unknown): string | null {
     if (pattern.length > MAX_EXPECTED_PATTERN) return `The "down by design" name pattern is longer than ${MAX_EXPECTED_PATTERN} characters`;
     if (!expectedRegex(pattern)) return `The "down by design" name pattern is not a valid regular expression`;
     if (!str(o.stateSymbol)) return `A "down by design" name pattern needs a state column`;
+  }
+  if (o.addressRows !== undefined && o.addressRows !== null && o.addressRows !== "all") {
+    if (o.addressRows !== "with" && o.addressRows !== "without") return "Rows to include must be all, with or without";
+    if (!str(o.addressSymbol)) return "Including rows by address needs an address column";
   }
   if (o.maxRows !== undefined) {
     const n = Number(o.maxRows);
@@ -316,7 +336,14 @@ export function joinEntityRows(walks: EntityWalks, cfg: EntityTableConfig): { ro
   }
   const rows: EntityRowReading[] = [];
   const usedKeys = new Set<string>();
-  for (const idx of order) {
+  // Rows the widget does not keep are dropped before the cap and the count,
+  // so neither is spent on them.
+  let kept = order;
+  if (cfg.addressRows !== "all") {
+    const want = cfg.addressRows === "with";
+    kept = order.filter((idx) => entityRowHasAddress(canonicalIp(walks.address?.get(idx) ?? null)) === want);
+  }
+  for (const idx of kept) {
     if (rows.length >= cfg.maxRows) break;
     const name = (walks.names.get(idx) ?? "").trim();
     const bare = idx.replace(/^\./, "") || "0";
@@ -340,7 +367,7 @@ export function joinEntityRows(walks: EntityWalks, cfg: EntityTableConfig): { ro
       raw,
     });
   }
-  return { rows, total: order.length };
+  return { rows, total: kept.length };
 }
 
 /**
