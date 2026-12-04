@@ -980,7 +980,7 @@ function _blocksToPlaintext(blocks) {
 // when they're unreachable the capture still completes, just with fallback
 // system fonts. Inner scrollable regions render scrolled-to-top in the clone
 // (scroll offsets don't survive cloneNode); a fixed-height region that marks
-// itself `data-shot-expand` (the Custom MIB cards) is grown to its full
+// itself `data-shot-expand` (the Manufacturer cards) is grown to its full
 // content for the capture instead, so nothing below its fold is lost.
 //
 // `opts.filter` (optional) is forwarded to html-to-image — return false for a
@@ -1049,7 +1049,7 @@ function _runScreenshotCapture(asset, opts) {
   // classic-scrollbar platforms (Windows) this also widens scroll containers
   // by the bar width — another reflow the settle delay absorbs.
   panel.classList.add("screenshot-hide-scrollbars");
-  // Fixed-height scroll regions (a Custom MIB card is its layout's height with
+  // Fixed-height scroll regions (a Manufacturer card is its layout's height with
   // its own scrollbar) are captured at their visible size, clipping every row
   // below the fold. The ones that opt in grow to their content for the length
   // of the capture — the settle delay absorbs the reflow — and are restored.

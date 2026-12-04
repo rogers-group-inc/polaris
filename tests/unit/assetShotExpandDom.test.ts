@@ -3,7 +3,7 @@
  * capture lets fixed-height scroll regions grow to their content
  * (`_expandShotRegions` in public/js/assets-storage.js).
  *
- * A Custom MIB card is its layout's height with its own scrollbar, and the
+ * A Manufacturer card is its layout's height with its own scrollbar, and the
  * capture froze it at that height, so a table widget longer than the card was
  * cut off at whatever was visible (reported 2026-11-11). Pinned:
  *
@@ -11,7 +11,7 @@
  *    clipping for the capture;
  *  - the restore puts each inline style back exactly, including an empty one;
  *  - regions that did not opt in are not touched;
- *  - a Custom MIB card with a layout height opts in, one without does not.
+ *  - a Manufacturer card with a layout height opts in, one without does not.
  *
  * @vitest-environment happy-dom
  */
@@ -57,7 +57,7 @@ describe("_expandShotRegions", () => {
   });
 });
 
-describe("Custom MIB card", () => {
+describe("Manufacturer card", () => {
   it("opts in to expansion only when it has a layout height", () => {
     const src = fnSrc("_cmibCardHTML");
     expect(src).toContain("(height ? ' data-shot-expand' : '')");

@@ -28,7 +28,7 @@ import { readIpsecHistory, readPerfSlaHistory, readPathCheckHistory, readSdwanMe
 import { readProbeOutages, serializeOutages } from "../../../services/probeOutageService.js";
 import { resolveCurrentStateIntervalSec } from "../../../services/monitoring/monitorSettings.js";
 
-import { getAssetCustomWidgets, getInterfaceHistory, setInterfaceComment, getPerfSlaLinks, getPathCheckTraceroutes, getSdwanRules, getMclagPeers, getAssetVirtualization, getProcessLogs, getServiceLogs, requestServiceLogCollect, setProcessLogConfig, listManualInterfaceTags } from "../../../services/assetTelemetryService.js";
+import { getAssetCustomWidgets, getCustomWidgetPolling, getInterfaceHistory, setInterfaceComment, getPerfSlaLinks, getPathCheckTraceroutes, getSdwanRules, getMclagPeers, getAssetVirtualization, getProcessLogs, getServiceLogs, requestServiceLogCollect, setProcessLogConfig, listManualInterfaceTags } from "../../../services/assetTelemetryService.js";
 
 
 const router = Router();
@@ -45,7 +45,7 @@ const ProcessConfigSchema = z.object({
   notes:       z.string().max(255).nullable().optional(),
 });
 
-// GET /assets/:id/custom-widgets — Custom MIB tab data (Slice 7). Resolves
+// GET /assets/:id/custom-widgets — Manufacturer tab data (Slice 7). Resolves
 // the asset's manufacturer profile, filters widgets by optional modelPattern,
 // and returns each widget's definition plus its latest sample (kind = "scalar"
 // returns the most recent point; kind = "line" / "table" returns a window of
@@ -60,7 +60,7 @@ router.get("/:id/custom-widgets", requirePermission("assets", "read"), async (re
 });
 
 // PUT /assets/:id/custom-widgets/:widgetId/enabled — the per-card switch on the
-// Custom MIB tab (business rule 130). Writes an asset.custom_widget.* Event.
+// Manufacturer tab (business rule 130). Writes an asset.custom_widget.* Event.
 router.put("/:id/custom-widgets/:widgetId/enabled", requirePermission("assets", "write"), scopeAssetParam("assets", "edit assets"), async (req, res, next) => {
   try {
     const parsed = CustomWidgetEnabledSchema.safeParse(req.body);
@@ -76,19 +76,16 @@ router.put("/:id/custom-widgets/:widgetId/enabled", requirePermission("assets", 
   } catch (err) { next(err); }
 });
 
-// GET /assets/:id/entity-tables/:widgetId?range=... — a "table with history"
-// widget's rows on this asset (business rule 202): current values, state,
-// level and a sparkline over the range. The firewall VIPs that map to a row's
+// GET /assets/:id/entity-tables/:widgetId — a "table with history" widget's
+// rows on this asset (business rule 202): current values, state and level.
+// History is the row page's (/row). The firewall VIPs that map to a row's
 // address ride on the row, but only for a caller who may read reservations —
 // the facts come off the Reservations discovery stamps, as on /:id/vips.
 router.get("/:id/entity-tables/:widgetId", requirePermission("assets", "read"), async (req, res, next) => {
   try {
     const id = req.params.id as string;
-    const { since } = resolveRange(req);
     const vips = hasPermission(req, "reservations", "read") ? (await resolveAssetVips(id))?.vips ?? [] : null;
-    const result = await getAssetEntityTable(id, req.params.widgetId as string, {
-      rangeSeconds: Math.max(60, Math.round((Date.now() - since.getTime()) / 1000)), vips,
-    });
+    const result = await getAssetEntityTable(id, req.params.widgetId as string, { vips });
     if (!result) throw new AppError(404, "Widget not found");
     res.json(result);
   } catch (err) { next(err); }
@@ -104,11 +101,16 @@ router.get("/:id/entity-tables/:widgetId/row", requirePermission("assets", "read
     if (!rowKey) throw new AppError(400, "rowKey query parameter is required");
     const { since } = resolveRange(req);
     const vips = hasPermission(req, "reservations", "read") ? (await resolveAssetVips(id))?.vips ?? [] : null;
-    const result = await getAssetEntityRow(id, req.params.widgetId as string, rowKey, {
-      rangeSeconds: Math.max(60, Math.round((Date.now() - since.getTime()) / 1000)), vips,
-    });
+    // `polling`: how the widget pass reaches this device (method, credential
+    // name, cadence) — the badge beside each chart on the row page.
+    const [result, polling] = await Promise.all([
+      getAssetEntityRow(id, req.params.widgetId as string, rowKey, {
+        rangeSeconds: Math.max(60, Math.round((Date.now() - since.getTime()) / 1000)), vips,
+      }),
+      getCustomWidgetPolling(id),
+    ]);
     if (!result) throw new AppError(404, "Row not found");
-    res.json(result);
+    res.json({ ...result, polling });
   } catch (err) { next(err); }
 });
 

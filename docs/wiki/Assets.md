@@ -426,7 +426,7 @@ switch and FortiGate above it are skipped.
 
 Click a row. Tabs, in order, each shown only where it applies: **General ·
 System · SD-WAN · IPsec · ARP Table · MAC Table · Wireless · Paths · Services ·
-Software · Quarantine · Events · Alerts · Custom MIB · Device Query · Sources**.
+Software · Quarantine · Events · Alerts · Manufacturer · Device Query · Sources**.
 General, System and Sources are always there.
 
 Three are device-type specific: **Wireless** on a monitored access point, **MAC
@@ -453,7 +453,7 @@ The rest are conditional:
   [Still blocked on a FortiGate](#still-blocked-on-a-fortigate) for what the tab
   shows when a release could not reach every gate.
 - **Events** — with `events:read`. **Alerts** — with `alerts:read`.
-- **Custom MIB** — when the asset's manufacturer profile defines custom widgets
+- **Manufacturer** — when the asset's manufacturer profile defines custom widgets
   (Server Settings → Credentials → Manufacturer Profiles).
 - **Device Query** — ask the device a question directly. It holds two
   sub-tabs, each shown only where it applies, and the tab appears when at
@@ -511,7 +511,7 @@ Interfaces section can be told to include the interfaces it is hiding. On
 **Capture**, Polaris renders the tab at a fixed width — so the image looks the
 same whether your window is wide or narrow, or the panel has been dragged to a
 new size — and copies it to the clipboard as a PNG. Charts, badges, colours and
-your theme all come across as they appear on screen. On the **Custom MIB** tab,
+your theme all come across as they appear on screen. On the **Manufacturer** tab,
 each widget card is captured with all of its content, not just the part that
 fits the card's height on screen. The same goes for Export PDF.
 
@@ -1706,7 +1706,7 @@ automation's plain-English sentence — every severity tier included. With
 opens the automation in the wizard in place, and a right click shows its
 menu (**Edit**).
 
-### Custom MIB
+### Manufacturer
 
 Shown when the asset's manufacturer profile defines **custom widgets**
 (Server Settings → Credentials → Manufacturer Profiles). That is the profile
@@ -1718,15 +1718,22 @@ last 60 samples, the latest value as text, a table, or a pass/fail state.
 A **table with history** widget is not a card. It is a list under the cards,
 one line per row of the device's table: a load balancer's virtual servers, for
 example ([rule 202](Business-Rules#rule-202)). Each line shows the row's name,
-its state, its address, the firewall that publishes it, the value columns the
-profile chose, and a small chart of recent history. Type in the box above the
+its state, its address, the firewall that publishes it, and the value
+columns the profile chose. The list shows 15 rows a page: choose 25, 50 or 100
+at its top right (the choice is kept for you, for every such list), and move
+between pages under the table. Type in the box above the
 list to filter by name, state, address or firewall. Click a column heading to
 sort by it, or type in the box under a heading to filter on that column. With
-no column sorted the busiest rows are first. Hover the heading row and click
+no column sorted the rows with a problem are first. **Clear Filters** at the
+top right empties every filter. Hover the heading row and click
 the gear at its right to show, hide, resize or reorder columns. A row shown as
 *Down by design* is not up on purpose (the profile names such rows by a
 pattern) and is never counted as a problem. Click a name to open that row's page: its current values and a chart per
-group of columns, over 1 hour to 30 days. The back arrow at the top of the
+group of columns, over 1 hour to 30 days. Each chart names its axes and, beside
+its title, how the row is polled: the method, the credential's name, how often,
+and where that interval is set. Drag across a chart to zoom to that window;
+pick a range to return. The camera at a chart's top right copies it as an
+image. The back arrow at the top of the
 panel returns to the list. A value at or past its warning or critical level is
 marked amber or red. A row the device no longer returns stays in the list,
 dimmed and marked *not reported*, until its history ages out.
@@ -1793,8 +1800,29 @@ Dashboard's **Customize Page** works:
   (it reads "No rows.") can be switched to Value here. State probes, HTTP
   checks and real tables keep their type; change those on the profile.
 
+**Showing a widget as a table column.** A widget that reads rows (a table
+widget, or a state probe over a table) has a **Table** button on its card in
+edit mode. Click it to put the widget into a table instead of showing it as a
+card:
+- Pick an existing table (a table with history such as Virtual Servers, or a
+  table made earlier) or **Create a new table** and name it.
+- Set the **Column heading**. It starts as the widget's name.
+- The preview shows the first rows of that table with the new column, from
+  this device's last poll. Rows are matched by the device's own row index.
+- **Remove from table** takes it back out and returns its card.
+
+The change is saved with the layout when you click ✓. Outside edit mode the
+widget then has no card: it is a column of the table, with the same sorting,
+column filter, width and gear as the table's other columns, and each row's
+page gains a chart for it. Its card returns in edit mode, marked **In table**.
+The widget keeps polling, its history and its automations; only where it is
+shown changes. A table holds up to 8 added widgets, and a widget is in one
+table at a time. A single-value widget (a gauge) has no rows, so it has no
+Table button. A row read before the update shows the new columns blank until
+the device is next polled.
+
 Click the pencil again (now a ✓) to save, **Cancel** to discard, or **Reset**
-then ✓ to go back to the default grid. The arrangement is saved on the
+then ✓ to go back to the default grid (the tables stay). The arrangement is saved on the
 **manufacturer profile**, so every asset of that manufacturer shows the same
 layout. A widget added to the profile later appears after the arranged ones
 until the layout is edited again. On a phone every column is full width.

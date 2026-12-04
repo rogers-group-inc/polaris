@@ -193,7 +193,7 @@ have.
 
 **Profiles can be edited as code, exported and imported.** **View Code** on a
 profile's header opens the whole profile as JSON: its settings, metric rows,
-per-type and per-model rows, custom widgets and Custom MIB layout.
+per-type and per-model rows, custom widgets and Manufacturer tab layout.
 - **Save changes** makes the profile match the JSON. A row you remove is
   deleted (a metric row goes back to the built-in default), and Polaris lists
   those deletions for you to confirm first. Keep each row's `id` when editing it,
@@ -218,7 +218,7 @@ a new widget, Polaris lists every device it applies to (every device the
 profile covers, including through **Also applies when**, narrowed by the
 widget's model pattern if it has one) with a
 checkbox each. Tick the devices to start polling it on and press **Enable**,
-or **Skip for now**. Until then the widget shows on those devices' Custom MIB
+or **Skip for now**. Until then the widget shows on those devices' Manufacturer
 tab but collects nothing. The widget's **Devices…** button reopens the same
 list later, with the current choices ticked; unticking a device stops polling
 it and keeps what was already collected. Both need `assets:write` as well as
