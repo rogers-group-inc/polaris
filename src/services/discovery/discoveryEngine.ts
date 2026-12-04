@@ -54,6 +54,7 @@ import { refreshIpHistoryLastSeen } from "../assetIpHistoryService.js";
 import { withoutIpv6 } from "../../utils/fortiosIpv6.js";
 import { ipv6Enabled } from "../ipv6GateService.js";
 import { macHexKeyOrNull, normalizeMacOrNull } from "../../utils/mac.js";
+import { InterfaceMacRangeIndex, interfaceRangesOf } from "../../utils/interfaceMacRanges.js";
 import { isFortinetIntegrationType } from "../../utils/pollingCompatibility.js";
 import { ENTRA_ASSET_TAG_PREFIX, AD_ASSET_TAG_PREFIX, AD_GUID_TAG_PREFIX, SID_TAG_PREFIX } from "../../utils/assetSourceTags.js";
 import type { DiscoveryResult, DiscoveryProgressCallback } from "../fortimanagerService.js";
@@ -1816,8 +1817,11 @@ export async function upsertFortinetInfraAssetSource(
 }
 
 // ─── Asset index — multi-key lookup for MAC, serial, hostname, IP ───────────
-/** Which `AssetIndex.findByEntryWithRung` key matched; "serial" is rule 91(c). */
-export type AssetIndexRung = "mac" | "serial" | "hostname" | "ip";
+/**
+ * Which `AssetIndex.findByEntryWithRung` key matched; "serial" is rule 91(c),
+ * "interface" rule 207 (the MAC sits inside a device's own interface MAC range).
+ */
+export type AssetIndexRung = "mac" | "interface" | "serial" | "hostname" | "ip";
 
 // Exported for tests: the normalization each key applies is what decides
 // whether discovery RE-USES an existing asset or mints a second one for the
@@ -1851,6 +1855,9 @@ export const DISCOVERY_ASSET_OMIT = {
 export class AssetIndex {
   private byId = new Map<string, any>();
   private byMac = new Map<string, any>();       // normalized MAC → asset
+  // Business rule 207: a device's interface-fold RANGE rows ([mac, macEnd],
+  // source monitor-interface). byMac holds only each range's first MAC.
+  private byIfaceRange = new InterfaceMacRangeIndex<any>();
   private bySerial = new Map<string, any>();
   private byHostname = new Map<string, any>();   // lowercase hostname → asset
   private byIp = new Map<string, any>();
@@ -1889,6 +1896,7 @@ export class AssetIndex {
     if (a.serialNumber) this.bySerial.set(normalizeSerialKey(a.serialNumber), a);
     if (a.hostname) this.byHostname.set(a.hostname.toLowerCase(), a);
     if (a.ipAddress) this.byIp.set(a.ipAddress, a);
+    if (a.id) this.byIfaceRange.set(a.id, a, interfaceRangesOf(a.macAddresses));
   }
 
   /** Update indexes after modifying an asset in-place */
@@ -1913,11 +1921,19 @@ export class AssetIndex {
     drop(this.bySerial, a.serialNumber ? normalizeSerialKey(a.serialNumber) : null);
     drop(this.byHostname, a.hostname ? String(a.hostname).toLowerCase() : null);
     drop(this.byIp, a.ipAddress);
+    if (a.id) this.byIfaceRange.remove(a.id);
   }
 
   findBySerial(serial: string) { return this.bySerial.get(normalizeSerialKey(serial)); }
 
   findByMac(mac: string) { return this.byMac.get(mac.toUpperCase()); }
+
+  /**
+   * The asset whose own interface MAC range holds `mac` (business rule 207),
+   * when exactly one does. Not identity for adoption: Phases 6 and 7 skip a
+   * row it resolves rather than writing it onto the device.
+   */
+  findByInterfaceMac(mac: string) { return this.byIfaceRange.find(mac); }
 
   findById(id: string) { return this.byId.get(id); }
 
@@ -1959,6 +1975,8 @@ export class AssetIndex {
       const norm = mac.toUpperCase().replace(/-/g, ":");
       const hit = this.byMac.get(norm);
       if (hit) return { asset: hit, rung: "mac" };
+      const own = this.byIfaceRange.find(norm);
+      if (own) return { asset: own, rung: "interface" };
     }
     if (serialHostname && hostname) {
       const hit = this.bySerial.get(normalizeSerialKey(hostname));

@@ -4173,3 +4173,16 @@ The same rule holds for the API: a request that maps a service without monitorin
 refused. Services that were mapped but not monitored before this rule were switched to
 monitored when Polaris was updated. Processes are not affected. See
 [Assets](Assets).
+
+### Rule 207
+
+**A device's own interface MAC is the device, not a new endpoint.** When Polaris polls a switch
+(or any device) and reads its interfaces, it keeps a run of sequential port MACs as one range on
+the asset. If the FortiGate later sees one of those ports as a DHCP client or a detected device,
+discovery recognises it as that device talking to its gate: it no longer creates a separate
+"other" asset for the port, and it changes nothing on the device. Assets already created that way
+are merged into the device by the 30-minute duplicate clean-up, which records an
+`asset.duplicate_merged` event; the port's MAC stays on the device, so a DHCP reservation for it
+keeps pointing at the device. Shared virtual-router MACs (VRRP, HSRP, GLBP) and a MAC that two
+devices both report are never used this way. See [Conflict Resolution](Conflict-Resolution) and
+[Discovery](Discovery).
