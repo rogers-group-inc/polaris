@@ -559,7 +559,7 @@ async function openViewModal(id, opts) {
       return _effP;
     }
 
-    // Custom MIB widgets — manufacturer-scoped (no manufacturer means no
+    // Manufacturer widgets — manufacturer-scoped (no manufacturer means no
     // ManufacturerProfile and therefore no widgets). Prefetched so the tab is
     // present + pre-populated on first paint and never flashes-then-vanishes.
     // A Generic API integration can define widgets for the assets it lists
@@ -832,7 +832,7 @@ async function openViewModal(id, opts) {
     if (permAtLeast("alerts", "read")) {
       tabs.push({ key: "notifications", label: "Alerts", html: _assetNotificationsTabHTML() });
     }
-    // Custom MIB tab — shown only when the asset's manufacturer actually has
+    // Manufacturer tab — shown only when the asset's manufacturer actually has
     // at least one ManufacturerCustomWidget defined under its
     // ManufacturerProfile. The widget payload is fetched up front in the
     // parallel fetch wave (above), so the tab is present + pre-populated
@@ -840,10 +840,10 @@ async function openViewModal(id, opts) {
     // no custom widgets. Mirrors the SD-WAN tab's prefetch-then-conditional
     // pattern.
     if (customWidgetPayload && customWidgetPayload.widgets && customWidgetPayload.widgets.length) {
-      // "Custom MIB" while every widget is a manufacturer's; "Widgets" once a
+      // "Manufacturer" while every widget is a manufacturer's; "Widgets" once a
       // Generic API integration contributes one (its values are not MIB reads).
       var anyFeedWidget = customWidgetPayload.widgets.some(function (w) { return w.source && w.source.kind === "genericapi"; });
-      tabs.push({ key: "customMib", label: anyFeedWidget ? "Widgets" : "Custom MIB", html: _customMibTabHTML(customWidgetPayload) });
+      tabs.push({ key: "customMib", label: anyFeedWidget ? "Widgets" : "Manufacturer", html: _customMibTabHTML(customWidgetPayload) });
     }
     // SNMP Walk tab — `assetsProbe=read`, mirrors the backend gate (that key
     // is read-only by nature since 2026-09-04, business rule 43; it was
@@ -851,7 +851,7 @@ async function openViewModal(id, opts) {
     // grant). Additionally
     // hidden when no monitoring stream resolves to SNMP for this asset
     // (effective settings prefetched in the wave above, so the tab never
-    // flashes-then-vanishes — same idiom as Custom MIB). Credentials for the
+    // flashes-then-vanishes — same idiom as Manufacturer). Credentials for the
     // picker rode the same wave, so the cache is warm here — do NOT re-add an
     // await, it was the fourth serial barrier in front of first paint.
     var showSnmpWalkTab = canProbeAssets() && _assetUsesSnmpPolling(a, effMonitorSettings);
@@ -1213,7 +1213,7 @@ function _mountAssetViewAsyncSections(a, dependencies, sources, sightings, manag
         _wireDependencyTreeLinks(mclagMount);
       }).catch(function (err) { console.warn("Failed to load MCLAG peers", err); });
     }
-    // The Custom MIB tab's "table with history" lists (rule 202) load now the
+    // The Manufacturer tab's "table with history" lists (rule 202) load now the
     // tab's placeholders are on the page.
     if (typeof _loadEntityTables === "function") _loadEntityTables();
     // VIP rows (General tab) — the firewall VIPs / virtual servers that publish

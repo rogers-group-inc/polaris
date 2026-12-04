@@ -1,5 +1,5 @@
 /**
- * tests/unit/cmibCardPollingOffDom.test.ts — a Custom MIB widget switched off
+ * tests/unit/cmibCardPollingOffDom.test.ts — a Manufacturer widget switched off
  * for an asset (`_cmibCardHTML` in public/js/assets-snmp.js).
  *
  * The card used to draw the last reading dimmed under "Polling is off …
@@ -25,7 +25,9 @@ function fnSrc(name: string): string {
 
 const card = new Function(
   "escapeHtml", "canManageAssets", "_cmibIsMfr", "_renderCustomWidgetBody", "CMIB_ROW_PX", "CMIB_GAP_PX",
-  `${fnSrc("_cmibCardHTML")}; return _cmibCardHTML;`,
+  // The card asks whether its widget is a table column (rule 202): none is, here.
+  "var _cmib = { payload: null, editing: false, working: null };\n" +
+  `${["_cmibTables", "_cmibTableOf", "_cmibCanTable", "_cmibTableName", "_cmibShownInTable", "_cmibCardHTML"].map(fnSrc).join("\n")}; return _cmibCardHTML;`,
 )(
   (s: unknown) => String(s ?? ""),
   () => true,

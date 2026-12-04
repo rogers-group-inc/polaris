@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { bareRowIndex as bri, decodeTextIndex as dti, joinEntityRows as jer, normalizeEntityTableConfig as nec } from "../../src/utils/entityTable.js";
 import {
   normalizeEntityTableConfig, entityTableConfigProblem, classifyEntityState, columnLevel, rowLevel,
   joinEntityRows, deriveEntityValues, entityStateCode, entityStateFromCode, entityTableSymbols,
@@ -258,5 +259,24 @@ describe("deriveEntityValues", () => {
 describe("entityTableSymbols", () => {
   it("lists every symbol the definition reads", () => {
     expect(entityTableSymbols(cfg).sort()).toEqual(["rowAddress", "rowHealth", "rowInBytes", "rowOutBytes", "rowPort", "rowState"]);
+  });
+});
+
+// Widgets as table columns (rule 202): another widget's rows are matched on the row's OID index.
+describe("row index", () => {
+  it("bares an OID index and reads a name out of one that encodes it", () => {
+    expect(bri(".3.1")).toBe("3.1");
+    expect(bri("")).toBe("0");
+    expect(bri(null)).toBe("0");
+    expect(dti(".6.116.115.99.116.115.116")).toBe("tsctst");
+    expect(dti("7")).toBeNull();
+    expect(dti("1.65")).toBeNull();
+  });
+
+  it("keeps each joined row's index beside its name", () => {
+    const { rows } = jer({
+      names: new Map([[".5", "vs_a"], [".9", "vs_b"]]), state: null, address: null, port: null, columns: new Map(),
+    }, nec({}));
+    expect(rows.map((r) => [r.rowKey, r.index])).toEqual([["vs_a", "5"], ["vs_b", "9"]]);
   });
 });

@@ -22,7 +22,7 @@ The stream's MIB box said "Automatic (SNMPv2-MIB)"; the SNMP Walk list called th
 
 Elsewhere the pin only decorated the monitoring chip ("· MIB: <module>"). So on most streams the
 control was a placebo, and on two it was a hidden second way to choose a manufacturer profile,
-one that nothing else in the product (the Custom MIB tab, the widget switch, the System tab) knew
+one that nothing else in the product (the Manufacturer tab, the widget switch, the System tab) knew
 about: rule 131 says one answer decides which profile covers a device, and the pin made a second.
 
 The operator's decision: no MIB dropdown under an SNMP stream; say what is used instead, "either
