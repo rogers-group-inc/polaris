@@ -23,7 +23,8 @@
  *
  *   { "type": "<verb>", "id": "<request-id-or-empty>", "payload": {...} }
  *
- * Every frame is one-way (hello / refresh-config / commands-pending), so the
+ * Every frame is one-way (hello / refresh-config / commands-pending /
+ * collect-service-log), so the
  * id is empty. The probe-now request/response pair that used it was removed
  * 2026-11-06 with agent 0.28.3: it had no caller, and the agent half only
  * answered `responseTime` with a check-in round trip.
@@ -42,7 +43,7 @@ import { logger } from "../utils/logger.js";
 import { logEvent } from "./eventLogService.js";
 import { releaseMaintenanceHold } from "./maintenanceScheduleService.js";
 import { getDirectDatabaseUrl } from "../utils/dbConnections.js";
-import { CMD_WAKE_CHANNEL, CFG_REFRESH_CHANNEL } from "./agentCommandWake.js";
+import { CMD_WAKE_CHANNEL, CFG_REFRESH_CHANNEL, SVCLOG_COLLECT_CHANNEL } from "./agentCommandWake.js";
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
@@ -293,6 +294,17 @@ function wakeCommands(managedAgentId: string): void {
   safeSend(session.ws, { type: "commands-pending", id: "", payload: {} });
 }
 
+// Ask an attached agent (0.30.0+) to run one service-log pass now — the
+// operator pressed Refresh on a monitored unit's log panel. The frame carries
+// nothing: the agent reads only the units already in monitoredServices. An
+// older agent logs it as unrecognized and carries on. Fed by the cross-process
+// listener below (SVCLOG_COLLECT_CHANNEL).
+function collectServiceLog(managedAgentId: string): void {
+  const session = sessions.get(managedAgentId);
+  if (!session) return;
+  safeSend(session.ws, { type: "collect-service-log", id: "", payload: {} });
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────
 
 function safeSend(ws: WebSocket, frame: unknown): void {
@@ -332,6 +344,10 @@ async function connectWakeListener(): Promise<void> {
       for (const id of msg.payload.split(",")) if (id) refreshConfig(id);
       return;
     }
+    if (msg.channel === SVCLOG_COLLECT_CHANNEL) {
+      collectServiceLog(msg.payload);
+      return;
+    }
     wakeCommands(msg.payload);
   });
   client.on("error", (err) => {
@@ -342,6 +358,7 @@ async function connectWakeListener(): Promise<void> {
     await client.connect();
     await client.query(`LISTEN ${CMD_WAKE_CHANNEL}`);
     await client.query(`LISTEN ${CFG_REFRESH_CHANNEL}`);
+    await client.query(`LISTEN ${SVCLOG_COLLECT_CHANNEL}`);
     wakeClient = client;
     logger.info("Agent command-wake listener attached");
   } catch (err) {

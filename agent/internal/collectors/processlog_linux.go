@@ -41,22 +41,32 @@ func readJournaldComm(name, afterCursor string, maxLines int, firstRun bool) ([]
 
 // readJournaldUnit reads journal entries for a systemd UNIT (journalctl -u
 // <unit>) since afterCursor — the service-dimension counterpart of
-// readJournaldComm. Same cursor + first-run-seeds-at-tail semantics.
-func readJournaldUnit(unit, afterCursor string, maxLines int, firstRun bool) ([]rawLogLine, string) {
+// readJournaldComm. Unlike it, the first run BACKFILLS the newest
+// `backfill` entries rather than seeding at the tail, so a newly monitored
+// unit's log panel fills at once. A unit with no
+// entries yet returns no cursor, so the next pass backfills again — its
+// first line is kept, not swallowed by a tail seed.
+func readJournaldUnit(unit, afterCursor string, maxLines, backfill int, firstRun bool) ([]rawLogLine, string) {
 	if _, err := exec.LookPath("journalctl"); err != nil {
 		return nil, "" // non-systemd host
 	}
+	args := []string{"-u", unit, "-o", "json", "--no-pager"}
 	if firstRun {
-		return nil, journalTailCursor("-u", unit)
+		n := maxLines
+		if backfill > 0 && n > backfill {
+			n = backfill
+		}
+		args = append(args, "-n", strconv.Itoa(n))
+	} else {
+		args = append(args, "--after-cursor="+afterCursor, "-n", strconv.Itoa(maxLines))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "journalctl",
-		"-u", unit,
-		"--after-cursor="+afterCursor,
-		"-o", "json", "--no-pager", "-n", strconv.Itoa(maxLines),
-	)
+	cmd := exec.CommandContext(ctx, "journalctl", args...)
 	out, err := cmd.Output()
+	if err != nil && firstRun {
+		return nil, ""
+	}
 	if err != nil {
 		return nil, journalTailCursor("-u", unit) // cursor aged out — reseed at tail
 	}

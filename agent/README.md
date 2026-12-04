@@ -179,7 +179,8 @@ last attempt. The readers are in `internal/collectors/software*.go`.
 | Phase | Adds |
 |---|---|
 | 3a | HTTP push: enroll, samples (responseTime), heartbeat, config-fetch |
-| 3b (current) | WebSocket pull side: outbound dial w/ pinned TLS, reconnect-with-backoff, refresh-config, commands-pending (the probe-now request/response pair was removed in 0.28.3 — never sent by the server, and it only answered the response-time stream) |
+| 3b (current) | WebSocket pull side: outbound dial w/ pinned TLS, reconnect-with-backoff, refresh-config, commands-pending, collect-service-log (0.30.0: one service-log pass now, for the log panel's Refresh; the payload is ignored and only monitored units are read) (the probe-now request/response pair was removed in 0.28.3 — never sent by the server, and it only answered the response-time stream) |
+| 7e (0.30.0) | Per-monitored-unit log (`serviceLog` stream): the first read of a Linux unit's journal backfills the newest 50 entries (`serviceLogBackfill`, as Windows already did) instead of seeding at the tail; a pass runs on the 60 s timer or on a `collect-service-log` frame, serialised so two never push the same lines |
 | 4 | Remote install via SSH/WinRM from the Polaris UI |
 | 5 | Telemetry / interfaces / storage / LLDP collectors |
 | 6 | OS event-log collector (opt-in `eventLog` stream): wevtutil (Windows) / journalctl (Linux), per-channel cursor in `eventlog-cursors.json`, server-pushed enable flag + curation filter honored via `applyServerStreams`. Server curates entries into the audit Events tab. |
