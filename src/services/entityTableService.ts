@@ -281,7 +281,7 @@ async function getEntityRowHistory(
   widgetId: string,
   rowKey: string,
   opts: { rangeSeconds: number; slots: readonly number[]; points?: number },
-): Promise<{ row: Omit<EntityRowView, "spark" | "current"> | null; bucketSeconds: number; series: Array<{ t: number; state: number | null; v: Record<string, number | null> }> }> {
+): Promise<{ row: Omit<EntityRowView, "spark"> | null; bucketSeconds: number; series: Array<{ t: number; state: number | null; v: Record<string, number | null> }> }> {
   const r = await prisma.assetEntityRow.findUnique({
     where: { assetId_widgetId_rowKey: { assetId, widgetId, rowKey } },
     select: {
@@ -291,15 +291,22 @@ async function getEntityRowHistory(
   });
   const points = Math.max(30, Math.min(720, opts.points ?? 360));
   const bucketSeconds = Math.max(60, Math.floor(opts.rangeSeconds / points));
-  const buckets = await entityHistoryBuckets(assetId, widgetId, {
-    since: new Date(Date.now() - opts.rangeSeconds * 1000), bucketSeconds, slots: opts.slots, rowKey,
-  });
+  // The widget's latest poll, so the page can say whether this row was in it
+  // (the list's `current`, computed the same way).
+  const [buckets, newest] = await Promise.all([
+    entityHistoryBuckets(assetId, widgetId, {
+      since: new Date(Date.now() - opts.rangeSeconds * 1000), bucketSeconds, slots: opts.slots, rowKey,
+    }),
+    prisma.assetEntityRow.aggregate({ where: { assetId, widgetId }, _max: { lastSeen: true } }),
+  ]);
+  const lastPoll = newest._max.lastSeen;
   return {
     row: r ? {
       rowKey: r.rowKey, label: r.label, address: r.address, port: r.port, state: entityStateFromCode(r.state),
       stateRaw: r.stateRaw, stateSince: r.stateSince ? r.stateSince.toISOString() : null,
       level: (r.level === "warning" || r.level === "critical" ? r.level : "none") as EntityLevelName,
       values: asNumRecord(r.values), firstSeen: r.firstSeen.toISOString(), lastSeen: r.lastSeen.toISOString(),
+      current: !lastPoll || r.lastSeen.getTime() === lastPoll.getTime(),
     } : null,
     bucketSeconds,
     series: buckets.get(rowKey) ?? [],

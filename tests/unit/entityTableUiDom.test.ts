@@ -33,7 +33,7 @@ const profileFn = extractor(serverSettingsFileSource("server-settings-profiles.j
 const ASSET_FNS = [
   "_etFormat", "_etColLevel", "_etLevelCaption", "_etStateBadge", "_etSparkMean", "_etSparkSVG",
   "_etFilterRows", "_etSortValue", "_etSortRows", "_etCounts", "_etVipCellHTML", "_etAddressText",
-  "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etChartGroups", "_etSeriesStats",
+  "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etChartGroups", "_etSeriesStats", "_etChartSVG", "_etRowBodyHTML", "_etRangeMs",
   "_decodeTextIndex",
   "_splitMovedVips", "assetVipMovedRowHTML", "_assetHistoryOpen", "_assetHistoryOpenEntity", "_assetHistoryEntryName",
 ];
@@ -43,6 +43,11 @@ type G = Record<string, (...a: unknown[]) => any> & { _et: { tables: Record<stri
 const g = new Function(
   "var _et = { assetId: 'a1', tables: {} };\n" +
   "var ASSET_HISTORY_MAX = 50;\n" +
+  // The row page's chart helpers live in other files; stand-ins are enough to read its markup.
+  "var ET_ROW_RANGES = [{ value: '1h', label: '1h' }], CHART_TOOLTIP_HTML = '', ET_SERIES_COLORS = ['#4fc3f7', '#66bb6a'];\n" +
+  "function _cwNiceScale(lo, hi) { return { lo: lo, hi: hi || 1, ticks: [lo, hi || 1] }; }\n" +
+  "function _chartXTicksSVG() { return ''; }\n" +
+  "function timeAgo() { return 'just now'; }\n" +
   "var ET_SI_UNITS = ['b/s', 'bps', 'B/s', 'b', 'B', 'Hz', 'pps'];\n" +
   "function escapeHtml(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\"/g,'&quot;'); }\n" +
   ASSET_FNS.map(assetFn).join("\n") +
@@ -234,6 +239,23 @@ describe("the row page's charts", () => {
     const s = g._etSeriesStats([{ t: 1, v: { "2": 10 } }, { t: 2, v: { "2": null } }, { t: 3, v: { "2": 30 } }], 2);
     expect(s).toEqual({ n: 2, avg: 20, max: 30 });
     expect(g._etSeriesStats([], 2)).toEqual({ n: 0, avg: null, max: null });
+  });
+
+  it("draws a chart one unit per pixel at the box's width and the standard 200px height", () => {
+    const series = [{ t: 1000, v: { "2": 10 } }, { t: 2000, v: { "2": 30 } }];
+    const wide = g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 1300);
+    expect(wide).toContain('width="1300" height="200" viewBox="0 0 1300 200"');
+    // A stretched fixed viewBox is what scaled the chart and its text with the panel.
+    expect(wide).not.toContain('width="100%"');
+    expect(g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 0)).toContain('viewBox="0 0 760 200"');
+    expect(g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 90)).toContain('viewBox="0 0 320 200"');
+  });
+
+  it("says a row was not in the last poll only when the server says so", () => {
+    const d = (current: unknown) => ({ widget: { config: cfg }, row: { ...row("vs_web"), current }, series: [] });
+    expect(g._etRowBodyHTML(d(false), "1h", 800)).toContain("Not reported at the last poll");
+    expect(g._etRowBodyHTML(d(true), "1h", 800)).not.toContain("Not reported at the last poll");
+    expect(g._etRowBodyHTML(d(undefined), "1h", 800)).not.toContain("Not reported at the last poll");
   });
 });
 
