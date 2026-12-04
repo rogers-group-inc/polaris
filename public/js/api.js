@@ -998,8 +998,8 @@ const api = {
     serviceConnections:   (id, unit) => request("GET", `/assets/${id}/process-connections?unit=` + encodeURIComponent(unit)),
     customWidgets:        (id)  => request("GET", `/assets/${id}/custom-widgets`),
     // A "table with history" widget's rows (business rule 202), and one row's page.
-    entityTable:          (id, widgetId, range) =>
-      request("GET", `/assets/${id}/entity-tables/${encodeURIComponent(widgetId)}?range=` + encodeURIComponent(range || "12h")),
+    entityTable:          (id, widgetId) =>
+      request("GET", `/assets/${id}/entity-tables/${encodeURIComponent(widgetId)}`),
     entityTableRow:       (id, widgetId, rowKey, range) =>
       request("GET", `/assets/${id}/entity-tables/${encodeURIComponent(widgetId)}/row?rowKey=` + encodeURIComponent(rowKey) +
         "&range=" + encodeURIComponent(range || "12h")),

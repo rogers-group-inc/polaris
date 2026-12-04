@@ -156,8 +156,6 @@ export interface EntityRowView {
   lastSeen: string;
   /** False when the latest poll did not report this row. */
   current: boolean;
-  /** Sparkline points for the requested slots, oldest first. */
-  spark: Array<{ t: number; v: number | null }>;
 }
 
 interface EntityTableView {
@@ -216,15 +214,8 @@ async function entityHistoryBuckets(
   return out;
 }
 
-/**
- * The list for one widget: every stored row, problem rows first, with a
- * sparkline summed over `sparkSlots` across `rangeSeconds`.
- */
-async function getEntityTable(
-  assetId: string,
-  widgetId: string,
-  opts: { rangeSeconds: number; sparkSlots: readonly number[]; sparkPoints?: number },
-): Promise<EntityTableView> {
+/** The list for one widget: every stored row, problem rows first. Current values only; history is the row page's. */
+async function getEntityTable(assetId: string, widgetId: string): Promise<EntityTableView> {
   const stored = await prisma.assetEntityRow.findMany({
     where: { assetId, widgetId },
     select: {
@@ -234,15 +225,6 @@ async function getEntityTable(
   });
   if (stored.length === 0) return { widgetId, lastPollAt: null, rows: [] };
   const lastPoll = stored.reduce((m, r) => (r.lastSeen > m ? r.lastSeen : m), stored[0].lastSeen);
-  const points = Math.max(4, Math.min(120, opts.sparkPoints ?? 30));
-  const slots = slotColumns(opts.sparkSlots);
-  const buckets = slots.length
-    ? await entityHistoryBuckets(assetId, widgetId, {
-        since: new Date(Date.now() - opts.rangeSeconds * 1000),
-        bucketSeconds: Math.max(60, Math.floor(opts.rangeSeconds / points)),
-        slots,
-      })
-    : new Map<string, Array<{ t: number; state: number | null; v: Record<string, number | null> }>>();
   const rank = (r: { state: number | null; level: string }) =>
     r.state === 0 ? 0 : r.level === "critical" ? 1 : r.level === "warning" ? 2 : r.state === 2 ? 4 : 3;
   const rows: EntityRowView[] = stored.map((r) => ({
@@ -258,14 +240,6 @@ async function getEntityTable(
     firstSeen: r.firstSeen.toISOString(),
     lastSeen: r.lastSeen.toISOString(),
     current: r.lastSeen.getTime() === lastPoll.getTime(),
-    spark: (buckets.get(r.rowKey) ?? []).map((b) => {
-      let sum: number | null = null;
-      for (const s of slots) {
-        const n = b.v[String(s)];
-        if (n != null) sum = (sum ?? 0) + n;
-      }
-      return { t: b.t, v: sum };
-    }),
   }));
   rows.sort((a, b) => {
     const ra = rank({ state: entityStateCode(a.state), level: a.level });
@@ -281,7 +255,7 @@ async function getEntityRowHistory(
   widgetId: string,
   rowKey: string,
   opts: { rangeSeconds: number; slots: readonly number[]; points?: number },
-): Promise<{ row: Omit<EntityRowView, "spark"> | null; bucketSeconds: number; series: Array<{ t: number; state: number | null; v: Record<string, number | null> }> }> {
+): Promise<{ row: EntityRowView | null; bucketSeconds: number; series: Array<{ t: number; state: number | null; v: Record<string, number | null> }> }> {
   const r = await prisma.assetEntityRow.findUnique({
     where: { assetId_widgetId_rowKey: { assetId, widgetId, rowKey } },
     select: {
@@ -353,13 +327,6 @@ async function loadEntityWidget(widgetId: string): Promise<{ id: string; name: s
   return { id: w.id, name: w.name, cfg: normalizeEntityTableConfig((w.displayOptions as Record<string, unknown> | null)?.entityTable) };
 }
 
-/** Slots the list's sparkline sums: the definition's sparkline chart, else the first charted column. */
-export function sparkSlotsFor(cfg: EntityTableConfig): number[] {
-  const chart = cfg.sparkChart ?? cfg.columns.find((c) => c.chart)?.chart ?? null;
-  if (chart) return cfg.columns.filter((c) => c.chart === chart).map((c) => c.slot);
-  return cfg.columns.slice(0, 1).map((c) => c.slot);
-}
-
 /**
  * GET /assets/:id/entity-tables/:widgetId. `vips` is the asset's firewall VIP
  * list when the caller may read reservations, else null: each VIP is attached
@@ -368,7 +335,7 @@ export function sparkSlotsFor(cfg: EntityTableConfig): number[] {
 export async function getAssetEntityTable(
   assetId: string,
   widgetId: string,
-  opts: { rangeSeconds: number; vips: ReadonlyArray<EntityRowVip & { ip: string }> | null },
+  opts: { vips: ReadonlyArray<EntityRowVip & { ip: string }> | null },
 ): Promise<null | {
   widget: { id: string; name: string; config: EntityTableConfig };
   lastPollAt: string | null;
@@ -379,7 +346,7 @@ export async function getAssetEntityTable(
   const widget = await loadEntityWidget(widgetId);
   if (!widget) return null;
   const [table, latestCount] = await Promise.all([
-    getEntityTable(assetId, widgetId, { rangeSeconds: opts.rangeSeconds, sparkSlots: sparkSlotsFor(widget.cfg) }),
+    getEntityTable(assetId, widgetId),
     prisma.assetCustomWidgetSample.findFirst({
       where: { assetId, widgetId }, orderBy: { timestamp: "desc" }, select: { value: true },
     }),

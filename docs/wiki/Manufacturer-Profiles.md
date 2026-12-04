@@ -153,7 +153,6 @@ servers, a PDU's outlets, a router's BGP peers. The form asks for:
   counter and multiplies by eight. Columns with the same chart name are drawn
   on one chart. Untick **In list** to keep a column off the list and show it
   only on a row's page. Clear a column's name to remove it.
-- **Sparkline chart**: which chart the list's small chart draws.
 - **Rows kept**: how many rows to store per device (200 unless changed, 500 at
   most).
 

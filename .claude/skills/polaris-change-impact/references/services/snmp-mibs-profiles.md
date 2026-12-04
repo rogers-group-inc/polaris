@@ -56,7 +56,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **What it owns:** The two tables behind a table-with-history custom widget (business rule 202) — `asset_entity_rows` (current rows) and `asset_entity_samples` (history) — and every read of them. The rules of a reading are NOT here: `utils/entityTable.ts` decides state, level, rate and row identity.
 
-**Public API:** `planEntityRowWrites` (pure), `persistEntityTablePass`, `persistEntityTables`, `pruneStaleEntityRows`, `getAssetEntityTable`, `getAssetEntityRow`, `entityRowsByAddress`, `sparkSlotsFor`.
+**Public API:** `planEntityRowWrites` (pure), `persistEntityTablePass`, `persistEntityTables`, `pruneStaleEntityRows`, `getAssetEntityTable`, `getAssetEntityRow`, `entityRowsByAddress`.
 
 **Cross-service deps:** `db.ts` only. The caller supplies the VIP list (`assetVipService → resolveAssetVips`), so this service never reads reservations.
 
