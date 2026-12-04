@@ -174,6 +174,9 @@ d("table with history (rule 202)", () => {
     expect(page.body.row.rowKey).toBe("vs web/1");
     // The page is told the row was in the latest poll, as the list is.
     expect(page.body.row.current).toBe(true);
+    // How the row is polled, for the badge beside its charts: no credential on this asset.
+    expect(page.body.polling).toMatchObject({ method: "snmp", credentialName: null, credentialFrom: null });
+    expect(page.body.polling.intervalSec).toBeGreaterThan(0);
     expect((await agent.get(`/api/v1/assets/${assetId}/entity-tables/${widgetId}/row`)).status).toBe(400);
     expect((await agent.get(`/api/v1/assets/${assetId}/entity-tables/${gaugeId}`)).status).toBe(404);
   });

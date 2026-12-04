@@ -33,7 +33,7 @@ const profileFn = extractor(serverSettingsFileSource("server-settings-profiles.j
 const ASSET_FNS = [
   "_etFormat", "_etColLevel", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
   "_etFilterRows", "_etCounts", "_etVipCellHTML", "_etAddressText",
-  "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etChartGroups", "_etSeriesStats", "_etChartSVG", "_etRowBodyHTML", "_etRangeMs",
+  "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etChartGroups", "_etSeriesStats", "_etChartWidth", "_etAxisTitle", "_etChartSVG", "_etPollingBadgeHTML", "_etRowWindow", "_etRowBodyHTML", "_etRangeMs",
   "_decodeTextIndex",
   "_splitMovedVips", "assetVipMovedRowHTML", "_assetHistoryOpen", "_assetHistoryOpenEntity", "_assetHistoryEntryName",
 ];
@@ -50,7 +50,14 @@ const g = new Function(
   "var ET_ROW_RANGES = [{ value: '1h', label: '1h' }], CHART_TOOLTIP_HTML = '', ET_SERIES_COLORS = ['#4fc3f7', '#66bb6a'];\n" +
   "function _cwNiceScale(lo, hi) { return { lo: lo, hi: hi || 1, ticks: [lo, hi || 1] }; }\n" +
   "function _chartXTicksSVG() { return ''; }\n" +
+  "var ET_CHART = { H: 240, padL: 64, padR: 14, padT: 12, padB: 46 };\n" +
+  "function _chartClipId(p) { return p + '-clip'; }\n" +
+  "function _chartClipDefs(id) { return '<defs><clipPath id=\"' + id + '\"></clipPath></defs>'; }\n" +
+  "function _chartClipAttr(id) { return 'clip-path=\"url(#' + id + ')\"'; }\n" +
+  "var _POLLING_LABELS = { snmp: 'SNMP', disabled: 'Disabled' }, _TIER_LABELS = { asset: 'Asset override', class: 'Class override', integration: 'Integration', manual: 'Manual', default: 'Source default' };\n" +
+  "function _formatPollingInterval(s) { return s % 60 === 0 ? (s / 60) + 'm' : s + 's'; }\n" +
   "function timeAgo() { return 'just now'; }\n" +
+  "function _fmtTooltipTs(t) { return new Date(t).toISOString(); }\n" +
   "var ET_SI_UNITS = ['b/s', 'bps', 'B/s', 'b', 'B', 'Hz', 'pps'];\n" +
   "function escapeHtml(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\"/g,'&quot;'); }\n" +
   ASSET_FNS.map(assetFn).join("\n") +
@@ -261,14 +268,58 @@ describe("the row page's charts", () => {
     expect(g._etSeriesStats([], 2)).toEqual({ n: 0, avg: null, max: null });
   });
 
-  it("draws a chart one unit per pixel at the box's width and the standard 200px height", () => {
+  it("draws a chart one unit per pixel at the box's width and a fixed height", () => {
     const series = [{ t: 1000, v: { "2": 10 } }, { t: 2000, v: { "2": 30 } }];
     const wide = g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 1300);
-    expect(wide).toContain('width="1300" height="200" viewBox="0 0 1300 200"');
+    expect(wide).toContain('width="1300" height="240" viewBox="0 0 1300 240"');
     // A stretched fixed viewBox is what scaled the chart and its text with the panel.
     expect(wide).not.toContain('width="100%"');
-    expect(g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 0)).toContain('viewBox="0 0 760 200"');
-    expect(g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 90)).toContain('viewBox="0 0 320 200"');
+    expect(g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 0)).toContain('viewBox="0 0 760 240"');
+    expect(g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 90)).toContain('viewBox="0 0 320 240"');
+  });
+
+  it("titles both axes and clips the lines to the plot, as every other chart in the panel does", () => {
+    const series = [{ t: 1000, v: { "2": 10 } }, { t: 2000, v: { "2": 30 } }];
+    const host = document.createElement("div");
+    host.innerHTML = g._etChartSVG(series, [cfg.columns[1], cfg.columns[2]], 0, 3000, 800, "Traffic");
+    const titles = Array.from(host.querySelectorAll("text.chart-axis-title")).map((t) => t.textContent);
+    expect(titles).toEqual(["Traffic (" + cfg.columns[1].unit + ")", "Time"]);
+    expect(host.querySelector("clipPath")).not.toBeNull();
+    expect(host.querySelector("g[clip-path] polyline")).not.toBeNull();
+    expect(host.querySelectorAll("g[clip-path] .chart-hit").length).toBe(2);
+    // No unit: the chart's name alone.
+    expect(g._etAxisTitle("Sessions", [{ unit: "" }])).toBe("Sessions");
+  });
+
+  it("says how the row is polled beside each chart: method, credential, interval, where it is set", () => {
+    const badge = (p: unknown) => { const h = document.createElement("div"); h.innerHTML = g._etPollingBadgeHTML(p); return h.textContent; };
+    expect(badge({ method: "snmp", credentialName: "core-v3", credentialFrom: "asset", intervalSec: 300, tier: "class" }))
+      .toBe("SNMP (core-v3) \u00b7 every 5m \u00b7 Class override");
+    expect(badge({ method: "snmp", credentialName: "FMG-East", credentialFrom: "integration", intervalSec: 90, tier: "integration-class" }))
+      .toBe("SNMP (FMG-East integration) \u00b7 every 90s \u00b7 Integration");
+    expect(badge({ method: "snmp", credentialName: null, credentialFrom: null, intervalSec: 60, tier: "default" }))
+      .toBe("SNMP (no SNMP credential) \u00b7 every 1m \u00b7 Source default");
+    expect(badge(null)).toBe("");
+    const d = { widget: { config: cfg }, row: row("vs_web"), series: [{ t: Date.now() - 1000, v: { "2": 10, "3": 5 } }],
+      polling: { method: "snmp", credentialName: "core-v3", credentialFrom: "asset", intervalSec: 300, tier: "manual" } };
+    const host = document.createElement("div");
+    host.innerHTML = g._etRowBodyHTML(d, "1h", 800);
+    expect(host.querySelector(".et-polling-badge")!.textContent).toBe("SNMP (core-v3) \u00b7 every 5m \u00b7 Manual");
+    expect(host.querySelector('.chart-box[data-et-chart="0"]')).not.toBeNull();
+    expect(host.querySelector("#et-row-stats-0")).not.toBeNull();
+  });
+
+  it("draws a dragged window in place of the preset range, with no range button marked", () => {
+    const custom = { from: "2026-12-01T10:00:00.000Z", to: "2026-12-01T11:00:00.000Z" };
+    expect(g._etRowWindow({ series: [] }, "1h", custom)).toEqual({ since: Date.parse(custom.from), until: Date.parse(custom.to) });
+    const d = { widget: { config: cfg }, row: row("vs_web"), series: [] };
+    const host = document.createElement("div");
+    host.innerHTML = g._etRowBodyHTML(d, "1h", 800, custom);
+    expect(host.textContent).toContain("Custom window:");
+    expect(host.querySelector(".et-row-range-btn.btn-primary")).toBeNull();
+    host.innerHTML = g._etRowBodyHTML(d, "1h", 800);
+    expect(host.textContent).not.toContain("Custom window:");
+    expect(host.querySelector(".et-row-range-btn.btn-primary")!.getAttribute("data-range")).toBe("1h");
   });
 
   it("says a row was not in the last poll only when the server says so", () => {
