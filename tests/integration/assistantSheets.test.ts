@@ -140,6 +140,25 @@ d("rule 205 — a spreadsheet of assets", () => {
     expect(res.headers["content-disposition"]).toMatch(/attachment; filename="assets - Polaris match\.csv"/);
   });
 
+  it("stores every worksheet of a workbook in order, and names each download after its worksheet", async () => {
+    const xlsx = await writeXlsxFile([
+      { sheet: "Switches", data: [[{ value: "Hostname" }], [{ value: `${PFX}-sw01` }]] },
+      { sheet: "Read me", data: [[{ value: "Exported from the CMDB" }]] },
+      { sheet: "Ghosts", data: [[{ value: "Hostname" }], [{ value: `${PFX}-ghost` }], [{ value: `${PFX}-ghost2` }]] },
+    ] as never).toBuffer();
+    const parsed = await parseSpreadsheet(xlsx);
+    const turn = await beginTurn(ownerId, convId, { content: "", integrationId, sheets: parsed.map((t) => ({ ...t, fileName: "multi.xlsx" })) });
+    expect(turn.sheets.map((s) => [s.sheetName, s.rowCount])).toEqual([["Switches", 1], ["Ghosts", 2]]);
+    const [sw, ghosts] = turn.sheets;
+    const a = await matchSheet(ownerId, convId, sw.id);
+    const b = await matchSheet(ownerId, convId, ghosts.id);
+    expect(a.summary.counts.found).toBe(1);
+    expect(b.summary.counts.not_found).toBe(2);
+    // Read back in workbook order, after the first upload's sheet.
+    expect((await conversationSheets(convId)).slice(-2).map((s) => s.sheetName)).toEqual(["Switches", "Ghosts"]);
+    expect((await sheetDownload(ownerId, convId, ghosts.id, "csv")).fileName).toBe("multi - Ghosts - Polaris match.csv");
+  });
+
   it("is owner-only, and goes with its conversation", async () => {
     await expect(querySheetRows(otherId, convId, {}, 10)).rejects.toMatchObject({ httpStatus: 404 });
     await expect(sheetDownload(otherId, convId, sheetId, "csv")).rejects.toMatchObject({ httpStatus: 404 });
