@@ -1563,9 +1563,13 @@ Two pin columns:
   **Event Log** entries (agent 0.22.0+): the Service Control Manager entries
   that name it in System (started, stopped, crashed, failed to start, startup
   type changed), plus anything it logs under its own name in System or
-  Application. Ticking it on Windows brings in the newest 50 entries from each
-  log, then new ones as they happen.
-- **Map** — include it on the [Application Map](Application-Map).
+  Application. Ticking it brings in the newest 50 entries (from each log on
+  Windows; from the journal on Linux with agent 0.30.0+), then new ones as
+  they happen. An older Linux agent shows only lines written after you tick it.
+- **Map** — include it on the [Application Map](Application-Map). A
+  **service's** Map box stays greyed out until its Monitor box is ticked, and
+  unticking Monitor on a mapped service unmaps it too
+  ([rule 206](Business-Rules#rule-206)).
 
 A pinned process can also be given a **log path** — a glob such as
 `/var/log/app/*.log` — for agent log collection. It must be an absolute local
@@ -1586,6 +1590,13 @@ the **description** (Windows), state, **startup type** in the Services
 console's wording (*Automatic (Delayed Start)*, *Manual*, …; the enablement
 state on Linux), main process, CPU, memory, the other services sharing its
 process, its ports and connections, and its log.
+
+The log's **Refresh** button asks the host's agent for the service's newest
+lines straight away instead of waiting for its next one-minute pass; the panel
+reloads a few seconds later. This needs agent 0.30.0 or later. With an older
+agent, Refresh only reloads what has already arrived and says the agent needs
+an upgrade. An empty log says whether the service is **Not monitored** or
+monitored with nothing collected yet.
 
 Mapping implies monitoring, one way. Alerting on a service belongs to
 [Automations](Automations).

@@ -55,7 +55,7 @@ import {
   type AssistantReportPayload,
   type ReportFormat,
 } from "./assistantToolService.js";
-import { conversationSheets, matchSheet, sheetPromptNote, type SheetHeader } from "./assetListMatchService.js";
+import { conversationSheets, loadAssetIndex, matchSheet, sheetPromptNote, type SheetHeader } from "./assetListMatchService.js";
 import {
   beginTurn,
   finishTurn,
@@ -726,7 +726,7 @@ export function pickResentImages(turns: Array<{ imageIds?: string[] }>, max: num
 /** The text a user turn carries to the model: its words, or a stand-in, plus a note for images not resent. Exported for tests. */
 export function userTurnText(content: string, imageCount: number, resentCount: number, canRead: boolean, hasSheet = false): string {
   const lines = [content.trim()
-    || (hasSheet ? "(Spreadsheet sent without a question — say whether its assets are in Polaris: the totals from the spreadsheet note, and what stands out.)" : "")
+    || (hasSheet ? "(Spreadsheet sent without a question — say whether its assets are in Polaris: the totals from the spreadsheet note (one per worksheet), and what stands out.)" : "")
     || (imageCount ? "(Screenshot sent without a question — say what it shows.)" : "")];
   const notSent = imageCount - resentCount;
   if (notSent > 0) {
@@ -785,7 +785,9 @@ const SHEET_GUIDANCE =
   "no column was recognized, call rematch_sheet. The full sheet with every row's result downloads from the spreadsheet " +
   "card under their message — say so rather than listing hundreds of rows. Found = one asset matched; Partial = only a " +
   "short name or a former address matched; Ambiguous = several assets fit; Conflict = its identifiers point at " +
-  "different assets; No identifier = the row had no hostname, IP, MAC, serial or asset tag.";
+  "different assets; No identifier = the row had no hostname, IP, MAC, serial or asset tag. A workbook with several " +
+  "worksheets arrives as one sheet per worksheet, each with its own note and sheetId: answer for each worksheet (and " +
+  "the total when asked), and pass the sheetId to sheet_matches and rematch_sheet whenever more than one sheet is listed.";
 
 /** The share of the prompt budget every tool definition together may take before the optional ones are held back. */
 const TOOL_DEFS_SHARE = 0.45;
@@ -845,8 +847,8 @@ export async function streamAssistantTurn(input: {
   regenerate?: boolean;
   /** Pasted screenshots (rule 95(l)); the route has already checked the model accepts them. */
   images?: Buffer[];
-  /** An attached spreadsheet of assets (rule 205), parsed by the route, which checked `assets` read. */
-  sheet?: TurnSheet;
+  /** An attached spreadsheet of assets (rule 205) — one table per worksheet with data — parsed by the route, which checked `assets` read. */
+  sheets?: TurnSheet[];
   emit: AssistantEmit;
   signal: AbortSignal;
 }): Promise<void> {
@@ -856,34 +858,39 @@ export async function streamAssistantTurn(input: {
   // server that cannot be listed fails here, before the question is stored.
   const config: LlmConfig = { ...integration.config, model: await resolveChatModel(integration.id, integration.config) };
 
-  const { question, images: storedImages, sheet: storedSheet } = await beginTurn(input.userId, input.conversationId, {
+  const { question, images: storedImages, sheets: storedSheets = [] } = await beginTurn(input.userId, input.conversationId, {
     content: input.content,
     regenerate: input.regenerate,
     integrationId: integration.id,
     images: input.images,
-    sheet: input.sheet,
+    sheets: input.sheets,
   });
   // Ownership passed and the question is stored: the route opens the stream
   // on this event, so its keep-alive covers a slow first token. `images` are
   // the stored ids, so the widget can swap its local previews for them.
-  emit("start", { question, images: storedImages, ...(storedSheet ? { sheet: storedSheet } : {}) });
+  emit("start", { question, images: storedImages, ...(storedSheets.length ? { sheets: storedSheets } : {}) });
 
   // Rule 205: an attached spreadsheet is matched by Polaris before the model
-  // runs, and the match counts as this turn's lookup — its totals are facts
-  // the answer may quote (rule 95(m) would otherwise retract them).
+  // runs — each worksheet on its own, in workbook order — and the match counts
+  // as this turn's lookup: its totals are facts the answer may quote (rule
+  // 95(m) would otherwise retract them).
   const uploadUses: ToolUseRecord[] = [];
-  if (storedSheet) {
-    const label = "matched the spreadsheet";
+  // One inventory read for every worksheet of the upload.
+  let assetIndex: ReturnType<typeof loadAssetIndex> | undefined;
+  for (const stored of storedSheets) {
+    const label = storedSheets.length > 1 && stored.sheetName ? `matched sheet "${stored.sheetName}"` : "matched the spreadsheet";
     emit("tool", { name: "match_sheet", label, status: "running" });
+    let ok = true;
     try {
-      const matched = await matchSheet(input.userId, input.conversationId, storedSheet.id);
+      assetIndex ??= loadAssetIndex();
+      const matched = await matchSheet(input.userId, input.conversationId, stored.id, undefined, assetIndex);
       emit("sheet", sheetEvent(matched));
-      uploadUses.push({ name: "match_sheet", label, ok: true });
     } catch (err) {
       logger.warn({ err }, "assistant: spreadsheet match failed");
-      uploadUses.push({ name: "match_sheet", label, ok: false });
+      ok = false;
     }
-    emit("tool", { name: "match_sheet", label, status: "done", ok: uploadUses[0].ok });
+    uploadUses.push({ name: "match_sheet", label, ok });
+    emit("tool", { name: "match_sheet", label, status: "done", ok });
   }
 
   const [allTurns, advisor, memoryOn, scope, sheets] = await Promise.all([
@@ -946,7 +953,7 @@ export async function streamAssistantTurn(input: {
   // tools are the only ones offered on round 0. A report request or a how-to
   // keeps priority (they steer round 0 themselves, below).
   // A turn that attached a spreadsheet is about that sheet: no playbook, no how-to steering.
-  const playbook = !storedSheet && !asksForReport(question) && !asksHowTo(question) ? pickPlaybook(question) : null;
+  const playbook = !storedSheets.length && !asksForReport(question) && !asksHowTo(question) ? pickPlaybook(question) : null;
   const tools = toolsForWindow(allTools, budget.promptTokens, new Set(playbook?.firstRoundTools ?? []));
   // Rule 95(l): the newest screenshots ride along, costed into the history budget.
   const canReadImages = acceptsImages(config);
@@ -1001,7 +1008,7 @@ export async function streamAssistantTurn(input: {
     : [];
   const wantsReport = asksForReport(question);
   const reportOnlyTools = tools.filter((t) => t.function.name === "create_report");
-  const wantsHowTo = !wantsReport && !storedSheet && asksHowTo(question);
+  const wantsHowTo = !wantsReport && !storedSheets.length && asksHowTo(question);
   // A how-to opens on the help, but keeps the two lookups that say whether
   // the thing asked about exists — help ALONE made a small model answer data
   // questions from the documentation (rule 95(o)).

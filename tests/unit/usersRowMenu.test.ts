@@ -40,6 +40,8 @@ interface UserRow {
   authProvider?: string;
   totpEnabled?: boolean;
   role?: { id: string };
+  isDefaultAdmin?: boolean;
+  disabledAt?: string;
 }
 interface RoleRow { id: string; name: string; isBuiltIn?: boolean; userCount: number }
 
@@ -78,9 +80,9 @@ describe("_userMenuItems", () => {
   const local = (over: Partial<UserRow> = {}): UserRow =>
     ({ id: "u1", username: "bob", authProvider: "local", totpEnabled: false, role: { id: "r1" }, ...over });
 
-  it("always offers role, tags and delete", () => {
-    // These three are unconditional, which is what guarantees the trigger can
-    // never open an empty menu.
+  it("offers role, tags and delete on an ordinary account", () => {
+    // Delete (or, on the default admin, the disable verb) is always present,
+    // which is what guarantees the trigger can never open an empty menu.
     const l = labels(userMenuItems(local()));
     expect(l).toContain("Change Role");
     expect(l).toContain("Assign Tags");
@@ -127,6 +129,28 @@ describe("_userMenuItems", () => {
     expect(items[items.length - 2]!.label).toBe("Disable account");
     expect(items[items.length - 2]!.danger).toBe(true);
     expect(items[items.length - 3]!.separator).toBe(true);
+  });
+
+  it("offers no Change Role and no Delete on the default administrator, but Disable (rule 207(a))", () => {
+    const items = userMenuItems(local({ username: "admin", isDefaultAdmin: true }));
+    const l = labels(items);
+    expect(l).not.toContain("Change Role");
+    expect(l).not.toContain("Delete");
+    const last = items[items.length - 1]!;
+    expect(last.label).toBe("Disable account");
+    expect(last.disabled).toBeFalsy();
+    expect(items[items.length - 2]!.separator).toBe(true);
+    // A disabled default admin comes back the same way any account does.
+    expect(labels(userMenuItems(local({ isDefaultAdmin: true, disabledAt: "2026-12-04T00:00:00Z" })))).toContain("Enable account");
+  });
+
+  it("shows the default administrator's Disable greyed out on its own row", () => {
+    const items = userMenuItems(local({ username: "alice", isDefaultAdmin: true }));
+    const dis = items.find((i) => i.label === "Disable account")!;
+    expect(dis.disabled).toBe(true);
+    expect(dis.onSelect).toBeUndefined();
+    expect(dis.title).toMatch(/another administrator/);
+    expect(labels(items)).not.toContain("Delete");
   });
 
   it("offers Enable account on a disabled account, and neither on yourself (rule 140)", () => {

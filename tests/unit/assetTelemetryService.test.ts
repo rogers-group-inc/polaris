@@ -16,8 +16,11 @@ vi.mock("../../src/services/eventLogService.js", (orig) => import("./_eventLogSt
 import { eventLog, resetEventLogStub } from "./_eventLogStub.js";
 beforeEach(() => resetEventLogStub());
 vi.mock("../../src/services/descriptionSyncService.js", () => ({ syncDescriptionsOnSave: m.sync }));
+const w = vi.hoisted(() => ({ publish: vi.fn(async (_id: string) => undefined) }));
+vi.mock("../../src/services/agentCommandWake.js", () => ({ publishServiceLogCollect: w.publish }));
+vi.mock("../../src/services/logFlagRuleService.js", () => ({ evaluateLogFlags: async (_a: string, _u: string, rows: unknown[]) => rows }));
 
-import { setProcessLogConfig, setInterfaceComment, getCustomWidgetPolling } from "../../src/services/assetTelemetryService.js";
+import { setProcessLogConfig, setInterfaceComment, getCustomWidgetPolling, requestServiceLogCollect, getServiceLogs } from "../../src/services/assetTelemetryService.js";
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
 
@@ -33,6 +36,50 @@ beforeEach(() => {
   resetDbStub();
   for (const f of Object.values(m)) f.mockReset();
   db.cfgUpsert.mockImplementation(async ({ update }: any) => ({ name: "nginx", detectedUnit: null, ...update }));
+});
+
+describe("requestServiceLogCollect", () => {
+  const agentAsset = (version: string | null, units = ["sshd.service"]) =>
+    ({ monitoredServices: units, managedAgent: { id: "ma-1", agentVersion: version } });
+  beforeEach(() => w.publish.mockClear());
+
+  it("nudges a 0.30.0+ agent for a monitored unit", async () => {
+    db.assetFindUnique.mockResolvedValue(agentAsset("0.30.0"));
+    await expect(requestServiceLogCollect("as-1", "sshd.service", 1_000_000)).resolves.toEqual({ requested: true });
+    expect(w.publish).toHaveBeenCalledWith("ma-1");
+  });
+  it("refuses an unmonitored unit without nudging", async () => {
+    db.assetFindUnique.mockResolvedValue(agentAsset("0.30.0"));
+    await expect(requestServiceLogCollect("as-2", "crond.service", 1_000_000)).resolves.toEqual({ requested: false, reason: "not-monitored" });
+    expect(w.publish).not.toHaveBeenCalled();
+  });
+  it("names an agent too old to answer, and a host with none", async () => {
+    db.assetFindUnique.mockResolvedValue(agentAsset("0.29.3"));
+    await expect(requestServiceLogCollect("as-3", "sshd.service", 1_000_000)).resolves.toEqual({ requested: false, reason: "agent-too-old", agentVersion: "0.29.3" });
+    db.assetFindUnique.mockResolvedValue({ monitoredServices: ["sshd.service"], managedAgent: null });
+    await expect(requestServiceLogCollect("as-3", "sshd.service", 1_000_000)).resolves.toEqual({ requested: false, reason: "no-agent" });
+    expect(w.publish).not.toHaveBeenCalled();
+  });
+  it("holds a second press on the same asset for 5 s", async () => {
+    db.assetFindUnique.mockResolvedValue(agentAsset("0.30.1"));
+    await requestServiceLogCollect("as-4", "sshd.service", 2_000_000);
+    await expect(requestServiceLogCollect("as-4", "sshd.service", 2_004_999)).resolves.toEqual({ requested: false, reason: "cooldown" });
+    await expect(requestServiceLogCollect("as-4", "sshd.service", 2_005_000)).resolves.toEqual({ requested: true });
+    expect(w.publish).toHaveBeenCalledTimes(2);
+  });
+  it("404s an unknown asset", async () => {
+    db.assetFindUnique.mockResolvedValue(null);
+    await expect(requestServiceLogCollect("nope", "sshd.service")).rejects.toMatchObject({ httpStatus: 404 });
+  });
+});
+
+describe("getServiceLogs", () => {
+  it("says whether the unit is monitored now", async () => {
+    stubbed(prisma.assetServiceLogSample.findMany).mockResolvedValue([]);
+    db.assetFindUnique.mockResolvedValue({ monitoredServices: ["sshd.service"] });
+    await expect(getServiceLogs("a", "sshd.service", 10, null, false)).resolves.toMatchObject({ monitored: true, logs: [] });
+    await expect(getServiceLogs("a", "crond.service", 10, null, false)).resolves.toMatchObject({ monitored: false });
+  });
 });
 
 describe("setProcessLogConfig", () => {

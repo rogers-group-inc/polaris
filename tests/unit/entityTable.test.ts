@@ -124,6 +124,10 @@ describe("classifyEntityState", () => {
     // No name, or no pattern: nothing is excused.
     expect(classifyEntityState("1", c)).toBe("problem");
     expect(classifyEntityState("1", cfg, "vs_app_httpredir")).toBe("problem");
+    // The pattern runs on the first 256 characters of a name only (CodeQL #147):
+    // a device-supplied name cannot be made arbitrarily long to drive the regex.
+    expect(classifyEntityState("1", c, "x".repeat(250) + "httpredir")).toBe("problem");
+    expect(classifyEntityState("1", c, "x".repeat(240) + "httpredir")).toBe("expected");
   });
 
   it("drops a pattern that does not compile, and refuses to save one", () => {

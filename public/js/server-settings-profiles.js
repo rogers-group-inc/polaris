@@ -181,7 +181,7 @@ function renderProfileDetail(detail) {
     '<th style="width:9%">Type</th>' +
     '<th>Symbol</th>' +
     '<th style="width:11%">Transform</th>' +
-    '<th style="width:140px">Action</th>' +
+    '<th style="width:190px">Action</th>' +
   '</tr></thead><tbody>';
 
   detail.metrics.forEach(function (m) {
@@ -236,6 +236,8 @@ function renderProfileDetail(detail) {
         '<td>' + defaultDisplay + _mfgExtraViewHTML(m.metricKey, { aggregate: m.defaultAggregate, label: m.defaultLabel, parsePattern: m.defaultParsePattern, parseTemplate: m.defaultParseTemplate, sensorColumns: m.defaultSensorColumns }) + '</td>' +
         '<td><span style="font-size:0.78rem;color:var(--color-text-secondary)">' + (m.defaultTransform ? escapeHtml(transformLabel(m.defaultTransform)) : "—") + '</span></td>' +
         '<td style="white-space:nowrap"><button class="btn btn-sm btn-secondary mfg-metric-edit">Edit</button> ' +
+          // Only a row that holds something can be cleared.
+          (_mfgMetricRowIsSet(m) ? '<button class="btn btn-sm btn-secondary mfg-metric-clear" title="Empty this row, so the metric goes back to its standard reading">Clear</button> ' : '') +
           '<button class="btn btn-sm btn-primary mfg-override-add-open" title="Add a device-type default or model exception for this metric">Add</button></td>';
     }
     html += '</tr>';
@@ -1906,6 +1908,9 @@ function wireManufacturerProfileControls() {
     var saveBtn = target.closest(".mfg-metric-save");
     if (saveBtn) return saveMetricEdit(saveBtn.closest("tr"));
 
+    var clearBtn = target.closest(".mfg-metric-clear");
+    if (clearBtn) return clearMetricRow(clearBtn.closest("tr"));
+
     var cancelBtn = target.closest(".mfg-metric-cancel");
     if (cancelBtn) return cancelMetricEdit(cancelBtn.closest("tr"));
 
@@ -2900,6 +2905,39 @@ async function saveMetricEdit(tr) {
     renderIdentificationTab();
   } catch (err) {
     showToast(err.message || "Save failed", "error");
+  }
+}
+
+/** True when a profile's own row for a metric holds anything: a symbol, a pinned MIB, a transform or an extra. */
+function _mfgMetricRowIsSet(m) {
+  return !!(m && (m.defaultSymbol || m.defaultSymbolB || m.defaultMibId || m.defaultMibStdKey || m.defaultTransform ||
+    m.defaultLabel || m.defaultParsePattern || m.defaultParseTemplate || m.defaultSensorColumns ||
+    (m.defaultAggregate && m.defaultAggregate !== "none")));
+}
+
+/**
+ * Empty a metric's profile-wide row after a confirm, so the metric reads the
+ * standard way again. The row's device-type and model rows are left alone.
+ */
+async function clearMetricRow(tr) {
+  if (!tr) return;
+  var profileId = tr.getAttribute("data-profile-id");
+  var metricKey = tr.getAttribute("data-metric-key");
+  var label = METRIC_KEY_LABELS[metricKey] || metricKey;
+  var ok = await showConfirm('Clear the "' + label + '" row?\n\nIts MIB, symbol and transform are removed and the metric goes back to its standard reading. ' +
+    'Device-type and model rows under it are kept.');
+  if (!ok) return;
+  try {
+    var resp = await api.serverSettings.updateProfileMetric(profileId, metricKey, {
+      defaultSymbol: null, defaultSymbolB: null, defaultMibId: null, defaultMibStdKey: null,
+      defaultType: "scalar", defaultTransform: null, defaultAggregate: null, defaultLabel: null,
+      defaultParsePattern: null, defaultParseTemplate: null, defaultSensorColumns: null,
+    });
+    if (resp && resp.metric) updateMetricInDetail(profileId, resp.metric);
+    showToast("Cleared");
+    renderIdentificationTab();
+  } catch (err) {
+    showToast(err.message || "Clear failed", "error");
   }
 }
 

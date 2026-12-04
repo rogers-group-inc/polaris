@@ -20,6 +20,8 @@ import { pickSampleTierForAsset } from "./sampleQueryRouter.js";
 import { extendSinceForLookback } from "../utils/chartRange.js";
 import { readInterfaceHistory } from "./sampleHistoryService.js";
 import { evaluateLogFlags } from "./logFlagRuleService.js";
+import { publishServiceLogCollect } from "./agentCommandWake.js";
+import { versionAtLeast } from "../utils/version.js";
 import { readProbeOutages, serializeOutages } from "./probeOutageService.js";
 import { isFortinetIntegrationType } from "../utils/pollingCompatibility.js";
 import { isWorkloadPlatform } from "../utils/workloadSources.js";
@@ -596,18 +598,68 @@ export async function getProcessLogs(id: string, name: string, limit: number, si
 
 /** GET /assets/:id/service-logs — a service unit's log lines (optionally flagged only / since a time). */
 export async function getServiceLogs(id: string, unit: string, limit: number, since: Date | null, onlyFlagged: boolean) {
-  const rows = await prisma.assetServiceLogSample.findMany({
-    where: { assetId: id, unit, ...(since && !isNaN(since.getTime()) ? { timestamp: { gte: since } } : {}) },
-    orderBy: { timestamp: "desc" },
-    take: limit,
-  });
+  const [rows, pins] = await Promise.all([
+    prisma.assetServiceLogSample.findMany({
+      where: { assetId: id, unit, ...(since && !isNaN(since.getTime()) ? { timestamp: { gte: since } } : {}) },
+      orderBy: { timestamp: "desc" },
+      take: limit,
+    }),
+    prisma.asset.findUnique({ where: { id }, select: { monitoredServices: true } }),
+  ]);
+  // Whether the unit is monitored now, so an empty panel can say which of
+  // "not monitored" and "monitored, nothing yet" it is.
+  const monitored = !!pins?.monitoredServices.includes(unit);
   const logs = await evaluateLogFlags(
     id,
     unit,
     rows.map((r) => ({ timestamp: r.timestamp, level: r.level, message: r.message, source: r.source })),
     onlyFlagged,
   );
-  return { unit, logs };
+  return { unit, monitored, logs };
+}
+
+/** The first agent that answers a `collect-service-log` frame. */
+const SERVICE_LOG_COLLECT_MIN_AGENT = "0.30.0";
+
+/** Per-asset floor between two on-demand collections (each is a journalctl /
+ *  wevtutil run per monitored unit on the host). In-process only: a second
+ *  web process may let one more through, which the agent's own pass lock
+ *  absorbs. */
+const SERVICE_LOG_COLLECT_COOLDOWN_MS = 5_000;
+const lastCollectAt = new Map<string, number>();
+
+export type ServiceLogCollectResult =
+  | { requested: true }
+  | { requested: false; reason: "not-monitored" | "no-agent" | "agent-too-old" | "cooldown"; agentVersion?: string | null };
+
+/**
+ * POST /assets/:id/service-logs/collect — ask the host's agent to read its
+ * monitored units' logs now instead of on its 60 s timer. Never reads a unit
+ * that is not monitored: the agent ignores the frame's contents and reads only
+ * `monitoredServices`, and this refuses an unmonitored unit up front so the
+ * panel can say why. Best-effort — `requested: true` means the nudge was sent,
+ * not that lines arrived.
+ */
+export async function requestServiceLogCollect(id: string, unit: string, now = Date.now()): Promise<ServiceLogCollectResult> {
+  const asset = await prisma.asset.findUnique({
+    where: { id },
+    select: { monitoredServices: true, managedAgent: { select: { id: true, agentVersion: true } } },
+  });
+  if (!asset) throw new AppError(404, "Asset not found");
+  if (!asset.monitoredServices.includes(unit)) return { requested: false, reason: "not-monitored" };
+  const agent = asset.managedAgent;
+  if (!agent) return { requested: false, reason: "no-agent" };
+  if (!versionAtLeast(agent.agentVersion, SERVICE_LOG_COLLECT_MIN_AGENT)) {
+    return { requested: false, reason: "agent-too-old", agentVersion: agent.agentVersion };
+  }
+  const last = lastCollectAt.get(id);
+  if (last !== undefined && now - last < SERVICE_LOG_COLLECT_COOLDOWN_MS) return { requested: false, reason: "cooldown" };
+  lastCollectAt.set(id, now);
+  if (lastCollectAt.size > 5000) {
+    for (const [k, t] of lastCollectAt) if (now - t >= SERVICE_LOG_COLLECT_COOLDOWN_MS) lastCollectAt.delete(k);
+  }
+  await publishServiceLogCollect(agent.id);
+  return { requested: true };
 }
 
 /**
