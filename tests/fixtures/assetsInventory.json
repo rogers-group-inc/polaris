@@ -478,6 +478,7 @@
     "_rebootNotifyHTML",
     "_rebootScheduleFieldsHTML",
     "_refreshIntervalMs",
+    "_refreshServiceLogsFor",
     "_reloadAssetIpsec",
     "_reloadWirelessStations",
     "_renderAllPerfSlaCharts",

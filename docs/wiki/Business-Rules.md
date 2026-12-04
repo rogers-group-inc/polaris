@@ -4163,3 +4163,13 @@ when nothing matched exactly. The assistant answers from Polaris's totals and re
 through its own lookups. The whole sheet downloads with each row's result added. Checking
 needs read access to Assets, and the spreadsheet is private to its conversation. See
 [Checking a spreadsheet of assets](AI-Assistant#checking-a-spreadsheet-of-assets).
+
+### Rule 206
+
+**A service is mapped only while it is monitored.** On an asset's Services tab, a service's
+**Map** box stays greyed out until its **Monitor** box is ticked. Unticking Monitor on a mapped
+service also removes it from the Application Map, and its collected connections go with it.
+The same rule holds for the API: a request that maps a service without monitoring it is
+refused. Services that were mapped but not monitored before this rule were switched to
+monitored when Polaris was updated. Processes are not affected. See
+[Assets](Assets).

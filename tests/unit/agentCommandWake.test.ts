@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 
-import { publishCommandWake, publishConfigRefresh, CMD_WAKE_CHANNEL, CFG_REFRESH_CHANNEL } from "../../src/services/agentCommandWake.js";
+import { publishCommandWake, publishConfigRefresh, publishServiceLogCollect, CMD_WAKE_CHANNEL, CFG_REFRESH_CHANNEL, SVCLOG_COLLECT_CHANNEL } from "../../src/services/agentCommandWake.js";
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
 
@@ -25,6 +25,20 @@ describe("channel names", () => {
   it("are lowercase literals (unquoted identifiers fold, and LISTEN must match)", () => {
     expect(CMD_WAKE_CHANNEL).toBe("polaris_agent_cmd_wake");
     expect(CFG_REFRESH_CHANNEL).toBe("polaris_agent_cfg_refresh");
+    expect(SVCLOG_COLLECT_CHANNEL).toBe("polaris_agent_svclog_collect");
+  });
+});
+
+describe("publishServiceLogCollect", () => {
+  it("notifies the service-log channel with the agent id as a bound parameter", async () => {
+    await publishServiceLogCollect("agent-1");
+    expect(values(0)).toEqual([SVCLOG_COLLECT_CHANNEL, "agent-1"]);
+  });
+  it("does nothing for an empty id and swallows a NOTIFY failure", async () => {
+    await publishServiceLogCollect("");
+    expect(executeRaw()).not.toHaveBeenCalled();
+    executeRaw().mockRejectedValue(new Error("db down"));
+    await expect(publishServiceLogCollect("agent-1")).resolves.toBeUndefined();
   });
 });
 

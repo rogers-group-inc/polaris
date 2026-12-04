@@ -28,7 +28,7 @@ import { readIpsecHistory, readPerfSlaHistory, readPathCheckHistory, readSdwanMe
 import { readProbeOutages, serializeOutages } from "../../../services/probeOutageService.js";
 import { resolveCurrentStateIntervalSec } from "../../../services/monitoring/monitorSettings.js";
 
-import { getAssetCustomWidgets, getInterfaceHistory, setInterfaceComment, getPerfSlaLinks, getPathCheckTraceroutes, getSdwanRules, getMclagPeers, getAssetVirtualization, getProcessLogs, getServiceLogs, setProcessLogConfig, listManualInterfaceTags } from "../../../services/assetTelemetryService.js";
+import { getAssetCustomWidgets, getInterfaceHistory, setInterfaceComment, getPerfSlaLinks, getPathCheckTraceroutes, getSdwanRules, getMclagPeers, getAssetVirtualization, getProcessLogs, getServiceLogs, requestServiceLogCollect, setProcessLogConfig, listManualInterfaceTags } from "../../../services/assetTelemetryService.js";
 
 
 const router = Router();
@@ -522,6 +522,18 @@ router.get("/:id/service-logs", requirePermission("assets", "read"), async (req,
     const since = req.query.since ? new Date(String(req.query.since)) : null;
     const onlyFlagged = boolQuery(req.query.flagged);
     res.json(await getServiceLogs(id, unit, limit, since, onlyFlagged));
+  } catch (err) { next(err); }
+});
+
+// POST /assets/:id/service-logs/collect { unit } — the log panel's Refresh:
+// ask the host's agent (0.30.0+) to read its MONITORED units' logs now rather
+// than on its 60 s timer. assets:read, like the read it speeds up: it reaches
+// nothing the panel cannot already show. Answers whether the nudge was sent.
+const ServiceLogCollectSchema = z.object({ unit: z.string().min(1).max(256) });
+router.post("/:id/service-logs/collect", requirePermission("assets", "read"), async (req, res, next) => {
+  try {
+    const { unit } = ServiceLogCollectSchema.parse(req.body);
+    res.json(await requestServiceLogCollect(req.params.id as string, unit));
   } catch (err) { next(err); }
 });
 

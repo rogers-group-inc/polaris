@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -1012,7 +1013,17 @@ func serviceLogLoop(ctx context.Context, cfg *config.Config, client *transport.C
 	})
 }
 
+// serviceLogPassMu serialises service-log passes: the timer loop and the
+// on-demand `collect-service-log` frame both run one, and two at once would
+// read the same cursor file and push the same lines twice. A pass that finds
+// another in flight is skipped — the running one delivers the same lines.
+var serviceLogPassMu sync.Mutex
+
 func pushServiceLogOne(client *transport.Client, stateDir string) {
+	if !serviceLogPassMu.TryLock() {
+		return
+	}
+	defer serviceLogPassMu.Unlock()
 	sc := loadServicesCfg()
 	if !sc.enabled || len(sc.monitored) == 0 {
 		return
@@ -1277,6 +1288,13 @@ func wsLoop(ctx context.Context, cfg *config.Config, client *transport.Client) {
 					os.Exit(0)
 				}
 			}
+			return nil
+		case "collect-service-log":
+			// An operator pressed Refresh on a monitored unit's log panel:
+			// run one service-log pass now instead of waiting up to a minute.
+			// The payload is ignored — the pass reads only the units already
+			// in monitoredServices, so the frame cannot widen what is read.
+			go pushServiceLogOne(client, filepath.Dir(cfg.Path()))
 			return nil
 		default:
 			log.Printf("ws: unrecognized frame type %q", f.Type)
