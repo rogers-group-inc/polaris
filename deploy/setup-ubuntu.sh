@@ -664,8 +664,12 @@ sudo -u "$APP_USER" npm run build
 info "Running database migrations..."
 sudo -u "$APP_USER" npx prisma migrate deploy
 
-# Only seed on first deploy (skip if users table already has rows)
-HAS_USERS=$(sudo -u postgres psql -tc "SELECT count(*) FROM ${DB_NAME}.public.users" 2>/dev/null | tr -d ' ')
+# Only seed on first deploy (skip if users table already has rows). Connect
+# to the polaris database itself: `FROM polaris.public.users` from the default
+# `postgres` database is a cross-database reference PostgreSQL rejects, and
+# under `set -euo pipefail` that failed substitution aborted every fresh
+# Ubuntu install right after its migrations — no units, no nginx.
+HAS_USERS=$(sudo -u postgres psql -d "$DB_NAME" -tAc "SELECT count(*) FROM public.users" 2>/dev/null) || HAS_USERS=""
 if [[ "$HAS_USERS" == "" || "$HAS_USERS" == "0" ]]; then
   info "Seeding default admin (skipped in production â€” use the first-run wizard or restore from backup)..."
   sudo -u "$APP_USER" node --env-file=.env --import tsx/esm prisma/seed.ts || true

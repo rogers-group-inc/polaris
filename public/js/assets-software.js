@@ -425,9 +425,16 @@ function _wireAssetServicesTab(asset) {
         var mem = (s.memBytes != null) ? _fmtBytes(Number(s.memBytes)) + shared : "—";
         var cpu = (s.cpuPct != null) ? fmtPct(s.cpuPct) + shared : "—";
         var logsTitle = s.platform === "windows" ? "Collect this service\'s Event Log entries" : "Tail this unit\'s journal";
+        // Business rule 206: Map needs Monitor. Until the unit is monitored its
+        // Map box is greyed out — unless it is already mapped (a pin from before
+        // the rule), which stays clearable.
+        var monitored = svcMonitored.has(s.unit);
+        var mapNeedsMonitor = !monitored && !svcMapped.has(s.unit);
+        var rowMapDisabled = svcMapDisabled || (mapNeedsMonitor ? " disabled" : "");
+        var rowMapTitle = (mapNeedsMonitor && svcUnitAttribution) ? "Tick Monitor first — a service is mapped only while it is monitored" : svcMapTitle;
         return '<tr>' +
           '<td class="svc-pin-col"><input type="checkbox" class="asset-svc-logs-toggle" data-svc-unit="' + u + '" title="' + logsTitle + '"' + logsChecked + disabled + '></td>' +
-          '<td class="svc-pin-col"><input type="checkbox" class="asset-svc-map-toggle" data-svc-unit="' + u + '" title="' + escapeHtml(svcMapTitle) + '"' + mapChecked + svcMapDisabled + '></td>' +
+          '<td class="svc-pin-col"><input type="checkbox" class="asset-svc-map-toggle" data-svc-unit="' + u + '" title="' + escapeHtml(rowMapTitle) + '" aria-label="Map ' + u + '"' + mapChecked + rowMapDisabled + '></td>' +
           '<td title="' + escapeHtml(s.displayName || "") + '"><a href="#" class="asset-svc-unit-link" data-svc-unit="' + u + '">' + u + '</a></td>' +
           '<td>Service</td>' +
           '<td>' + _svcStatePill(s.activeState) + '</td>' +
@@ -478,15 +485,26 @@ function _wireAssetServicesTab(asset) {
     var field = which === "logs" ? "monitoredServices" : "mappedServices";
     var next = new Set(set);
     if (on) next.add(unit); else next.delete(unit);
+    // Business rule 206: un-monitoring a mapped unit un-maps it as well. The
+    // server applies the same cascade; sending both keeps the two in step.
+    var alsoUnmap = which === "logs" && !on && svcMapped.has(unit);
+    var nextMapped = null;
     try {
       var body = {};
       body[field] = Array.from(next);
+      if (alsoUnmap) {
+        nextMapped = new Set(svcMapped);
+        nextMapped.delete(unit);
+        body.mappedServices = Array.from(nextMapped);
+      }
       await api.assets.update(assetId, body);
       if (which === "logs") svcMonitored = next; else svcMapped = next;
+      if (nextMapped) svcMapped = nextMapped;
       var msg = which === "logs"
-        ? (on ? ("Tailing journal for " + unit) : ("Stopped tailing " + unit))
+        ? (on ? ("Tailing journal for " + unit) : ("Stopped tailing " + unit + (alsoUnmap ? " and removed it from the Application Map" : "")))
         : (on ? ("Mapping " + unit + " on the Application Map") : ("Unmapped " + unit));
       showToast(msg, "success");
+      if (which === "logs") apply(); // the Map box's enabled state follows Monitor
     } catch (err) {
       showToast(err && err.message ? err.message : "Failed to update", "error");
       apply(); // revert the checkbox to the persisted state
@@ -718,14 +736,14 @@ function openServiceDetailPanel(asset, svc, sharedUnits) {
           '</div>' +
         '</div>' +
         (isWin
-          ? '<p class="hint" style="font-size:0.76rem">Tick this service\'s <strong>Monitor</strong> box in the Services tab to collect its Event Log entries: the Service Control Manager\'s entries naming it in System (start, stop, crash, failed start, startup-type change) and whatever it logs under its own name in System or Application. The newest 50 from each log arrive within a minute or two, then new ones as they happen. Needs agent 0.22.0 or later.</p>'
-          : '<p class="hint" style="font-size:0.76rem">Tick this unit\'s <strong>Monitor</strong> box in the Services tab to start tailing its journal — lines appear within a minute or two.</p>') +
+          ? '<p class="hint" style="font-size:0.76rem">Tick this service\'s <strong>Monitor</strong> box in the Services tab to collect its Event Log entries: the Service Control Manager\'s entries naming it in System (start, stop, crash, failed start, startup-type change) and whatever it logs under its own name in System or Application. The newest 50 from each log arrive within a minute or two, then new ones as they happen. Needs agent 0.22.0 or later; <strong>Refresh</strong> asks the agent for them at once on 0.30.0 or later.</p>'
+          : '<p class="hint" style="font-size:0.76rem">Tick this unit\'s <strong>Monitor</strong> box in the Services tab to collect its journal: the newest 50 entries arrive within a minute, then new ones as they happen. <strong>Refresh</strong> asks the agent for them at once (agent 0.30.0 or later).</p>') +
         '<div id="svc-logs-view" style="max-height:300px;overflow:auto;background:var(--color-bg-primary);border:1px solid var(--color-border);border-radius:6px;padding:0.5rem;font-family:var(--font-mono);font-size:0.78rem;white-space:pre-wrap;color:var(--color-text-secondary)">Loading…</div>' +
       '</div>' +
     '</div>';
 
   var refreshLogs = document.getElementById("btn-svc-logs-refresh");
-  if (refreshLogs) refreshLogs.addEventListener("click", function () { _loadServiceLogsFor(asset.id, svc.unit, svc.platform); });
+  if (refreshLogs) refreshLogs.addEventListener("click", function () { _refreshServiceLogsFor(asset.id, svc.unit, svc.platform, refreshLogs); });
   var flaggedOnly = document.getElementById("svc-logs-flagged-only");
   if (flaggedOnly) flaggedOnly.addEventListener("change", function () { _loadServiceLogsFor(asset.id, svc.unit, svc.platform); });
   var exportLogs = document.getElementById("btn-svc-logs-export");
@@ -737,6 +755,33 @@ function openServiceDetailPanel(asset, svc, sharedUnits) {
   _loadServiceLogsFor(asset.id, svc.unit, svc.platform);
 }
 
+// The log panel's Refresh: ask the host's agent to read its monitored units'
+// logs now (POST …/service-logs/collect), then re-read what arrived. The agent
+// pushes within a few seconds, so the panel reloads twice — at ~3 s and ~8 s.
+// When the nudge cannot be sent (not monitored, no agent, an agent older than
+// 0.30.0, a press inside the 5 s cooldown) it is a plain reload, and an old
+// agent is named so the operator knows why Refresh did not hurry it.
+async function _refreshServiceLogsFor(assetId, unit, platform, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    var r = null;
+    try { r = await api.assets.serviceLogsCollect(assetId, unit); } catch (_) { r = null; }
+    if (r && r.requested) {
+      var el = document.getElementById("svc-logs-view");
+      if (el && !el.querySelector("div")) el.textContent = "Asking the agent for this unit's latest log lines…";
+      await new Promise(function (res) { setTimeout(res, 3000); });
+      await _loadServiceLogsFor(assetId, unit, platform);
+      await new Promise(function (res) { setTimeout(res, 5000); });
+    } else if (r && r.reason === "agent-too-old") {
+      showToast("This host's agent" + (r.agentVersion ? " (" + r.agentVersion + ")" : "") +
+        " reads logs on its own one-minute timer. Upgrade it to 0.30.0 or later for Refresh to ask it directly.", "info");
+    }
+    await _loadServiceLogsFor(assetId, unit, platform);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function _loadServiceLogsFor(assetId, unit, platform) {
   var el = document.getElementById("svc-logs-view");
   if (!el) return;
@@ -746,11 +791,16 @@ async function _loadServiceLogsFor(assetId, unit, platform) {
     var data = await api.assets.serviceLogs(assetId, unit, { limit: 300, flagged: flaggedOnly ? 1 : undefined });
     var logs = data.logs || [];
     if (!logs.length) {
+      var isWin = platform === "windows";
       el.textContent = flaggedOnly
         ? "No flagged log lines in this window."
-        : (platform === "windows"
-          ? "No Event Log entries collected yet. Tick this service's Monitor box (Services tab); entries arrive within a minute or two. A service that has never started, stopped or failed may have none."
-          : "No log lines collected yet. Tick this unit's Monitor box (Services tab) — journald tailing starts within a minute or two.");
+        : data.monitored === false
+          ? (isWin
+            ? "Not monitored. Tick this service's Monitor box on the Services tab to collect its Event Log entries."
+            : "Not monitored. Tick this unit's Monitor box on the Services tab to collect its journal.")
+          : (isWin
+            ? "Monitored, but no Event Log entries collected yet. Press Refresh to ask the agent now; a service that has never started, stopped or failed may have none."
+            : "Monitored, but no journal lines collected yet. Press Refresh to ask the agent now; a unit that has never logged has none.");
       return;
     }
     // Server returns newest-first; keep that order (newest at the top).

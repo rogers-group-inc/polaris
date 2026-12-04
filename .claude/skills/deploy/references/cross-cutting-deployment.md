@@ -124,6 +124,11 @@ one of these passed every unit test and `bash -n`, and each one stopped a stock 
 
 The lab: `/opt/rhel-lab` inside Ubuntu WSL, KVM on the Proxmox lab bridge, an unattended kickstart install, and the branch shipped as a `git bundle` (nothing is pushed to test it).
 
+**What the first Ubuntu VM install found (Ubuntu 26.04.1, 2026-12-04)** — the Ubuntu script had never run end to end on a real host:
+
+- **A failing `$(…)` in an assignment kills the script silently under `set -euo pipefail`.** The seed check counted users with `FROM polaris.public.users` from the default `postgres` database — a cross-database reference PostgreSQL rejects — so every fresh Ubuntu install exited 1 right after its migrations with no message, before units and nginx. The RHEL copy had the same query behind `|| HAS_USERS=""` and so always read an empty count. Query a database with `psql -d "$DB_NAME"`, and give every probing substitution an `|| VAR=""` fallback.
+- A re-run after such an abort takes the existing-install path (`FRESH_TREE=0`), which checks the new nginx config with the installed `polaris-nginx-apply` — absent, because the aborted run never got that far — and keeps the stock config; only a further run installs it.
+
 ## How the container image is published, and what guards it
 
 The image half of "how Polaris gets onto a host" is built by

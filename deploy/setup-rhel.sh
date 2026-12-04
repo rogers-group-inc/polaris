@@ -783,8 +783,11 @@ sudo -u "$APP_USER" npm run build
 info "Running database migrations..."
 sudo -u "$APP_USER" npx prisma migrate deploy
 
-# Only seed on first deploy (skip if users table already has rows)
-HAS_USERS=$(cd /tmp && sudo -u postgres "$PG_BINDIR/psql" -tc "SELECT count(*) FROM ${DB_NAME}.public.users" 2>/dev/null | tr -d ' ') || HAS_USERS=""
+# Only seed on first deploy (skip if users table already has rows). Connect
+# to the polaris database itself: `FROM polaris.public.users` from the default
+# `postgres` database is a cross-database reference PostgreSQL rejects, so the
+# count was always empty and a re-run re-seeded (setup-ubuntu.sh aborted on it).
+HAS_USERS=$(cd /tmp && sudo -u postgres "$PG_BINDIR/psql" -d "$DB_NAME" -tAc "SELECT count(*) FROM public.users" 2>/dev/null) || HAS_USERS=""
 if [[ "$HAS_USERS" == "" || "$HAS_USERS" == "0" ]]; then
   info "Seeding default admin (skipped in production — use the first-run wizard or restore from backup)..."
   sudo -u "$APP_USER" node --env-file=.env --import tsx/esm prisma/seed.ts || true
