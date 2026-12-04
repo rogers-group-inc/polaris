@@ -25,7 +25,7 @@ import { logEvent } from "./eventLogService.js";
 import type { AssistantReportPayload } from "./assistantToolService.js";
 import type { ParsedSheet } from "../utils/spreadsheetParse.js";
 
-/** A spreadsheet attached to a turn (rule 205): what the route parsed, plus the file's name. */
+/** One table of a spreadsheet attached to a turn (rule 205): what the route parsed, plus the file's name. A workbook gives one per worksheet with data. */
 export type TurnSheet = ParsedSheet & { fileName: string };
 
 const SETTINGS_KEY = "assistant";
@@ -294,8 +294,8 @@ export async function recentTurns(conversationId: string, n: number): Promise<Ar
 export async function beginTurn(
   userId: string,
   conversationId: string,
-  input: { content?: string; regenerate?: boolean; integrationId: string; images?: Buffer[]; sheet?: TurnSheet },
-): Promise<{ question: string; images: Array<{ id: string; mimeType: string }>; sheet: { id: string; fileName: string; rowCount: number } | null }> {
+  input: { content?: string; regenerate?: boolean; integrationId: string; images?: Buffer[]; sheets?: TurnSheet[] },
+): Promise<{ question: string; images: Array<{ id: string; mimeType: string }>; sheets: Array<{ id: string; fileName: string; sheetName: string | null; rowCount: number }> }> {
   const conv = await ownedOrThrow(userId, conversationId);
   if (input.regenerate) {
     const last = await prisma.assistantMessage.findMany({
@@ -310,16 +310,17 @@ export async function beginTurn(
     if (lastAssistant) await prisma.assistantMessage.delete({ where: { id: lastAssistant.id } });
     await prisma.assistantConversation.update({ where: { id: conversationId }, data: { integrationId: input.integrationId } });
     // Its images are already stored on it; recentTurns brings them back.
-    return { question: lastUser.content, images: [], sheet: null };
+    return { question: lastUser.content, images: [], sheets: [] };
   }
   const content = (input.content ?? "").trim();
   const images = checkedImages(input.images ?? []);
-  const sheet = input.sheet;
-  if (!content && !images.length && !sheet) throw new AppError(400, "Message is empty");
+  const sheets = input.sheets ?? [];
+  if (!content && !images.length && !sheets.length) throw new AppError(400, "Message is empty");
   const isFirst = (await prisma.assistantMessage.count({ where: { conversationId } })) === 0;
   const title = content ? titleFromQuestion(content)
-    : sheet ? titleFromQuestion(`Spreadsheet: ${sheet.fileName}`)
+    : sheets.length ? titleFromQuestion(`Spreadsheet: ${sheets[0].fileName}`)
     : images.length === 1 ? "Screenshot" : "Screenshots";
+  const turnAt = Date.now();
   const [message] = await prisma.$transaction([
     prisma.assistantMessage.create({
       data: {
@@ -329,23 +330,27 @@ export async function beginTurn(
         ...(images.length
           ? { images: { create: images.map((img, i) => ({ mimeType: img.mimeType, bytes: new Uint8Array(img.bytes), sizeBytes: img.bytes.length, position: i })) } }
           : {}),
-        ...(sheet
+        // One row per worksheet. createdAt is stepped a millisecond apart:
+        // every reader orders sheets by it, and now() is one value for the
+        // whole transaction, which would leave workbook order to chance.
+        ...(sheets.length
           ? {
             sheets: {
-              create: {
+              create: sheets.map((sheet, i) => ({
                 fileName: sheet.fileName.slice(0, 200),
                 sheetName: sheet.sheetName,
                 columns: sheet.columns as never,
                 rows: sheet.rows as never,
                 rowCount: sheet.rows.length,
-              },
+                createdAt: new Date(turnAt + i),
+              })),
             },
           }
           : {}),
       },
       select: {
         images: { orderBy: { position: "asc" }, select: { id: true, mimeType: true } },
-        sheets: { select: { id: true, fileName: true, rowCount: true } },
+        sheets: { orderBy: { createdAt: "asc" }, select: { id: true, fileName: true, sheetName: true, rowCount: true } },
       },
     }),
     prisma.assistantConversation.update({
@@ -356,7 +361,7 @@ export async function beginTurn(
       },
     }),
   ]);
-  return { question: content, images: message.images ?? [], sheet: message.sheets?.[0] ?? null };
+  return { question: content, images: message.images ?? [], sheets: message.sheets ?? [] };
 }
 
 /** Store the assistant's answer (whole, or partial with stopped=true), its Efficiency Advisor lines and its reports. */

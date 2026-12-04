@@ -2,12 +2,15 @@
 // dimension; Asset.monitoredServices). The service-tab counterpart of
 // processlog.go. The platform reader (readServiceUnitLog) decides what a
 // unit's log is:
-//   - Linux: the unit's journal (journalctl -u <unit>). First run seeds at the
-//     tail cursor — no historical dump.
+//   - Linux: the unit's journal (journalctl -u <unit>). First run backfills
+//     the newest serviceLogBackfill entries (agent 0.30.0; it used to seed at
+//     the tail and emit nothing, so a newly monitored unit's panel stayed empty
+//     until the unit next logged — and a unit with no entries yet never got a
+//     cursor, so its first line was always swallowed).
 //   - Windows: the Event Log entries about the service — Service Control
 //     Manager entries naming it in System, plus whatever it wrote under its own
 //     event source in System or Application. First run backfills the most
-//     recent few (winServiceLogBackfill): SCM entries are sparse, so seeding at
+//     recent few (serviceLogBackfill): SCM entries are sparse, so seeding at
 //     the tail would leave a healthy service's panel empty for weeks.
 //
 // Cursors live in servicelog-cursors.json next to agent.conf — a SEPARATE file
@@ -23,9 +26,9 @@ import (
 	"github.com/polaris/agent/internal/transport"
 )
 
-// winServiceLogBackfill is how many recent Event Log entries per channel a
-// newly pinned Windows service starts with.
-const winServiceLogBackfill = 50
+// serviceLogBackfill is how many recent entries a newly monitored unit starts
+// with: journal entries on Linux, Event Log entries per channel on Windows.
+const serviceLogBackfill = 50
 
 // xpathLiteral quotes s for an Event Log XPath predicate. XPath 1.0 has no
 // escape inside a literal, so a value holding both quote kinds cannot be

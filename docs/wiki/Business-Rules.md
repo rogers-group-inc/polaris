@@ -4160,6 +4160,37 @@ against the whole inventory, never by the model.** Each row is Found, Partial ma
 Ambiguous, Conflict, Not found or No identifier, judged by its hostname or DNS name, IP, MAC,
 serial and asset tag together. A short name or an address an asset held before counts only
 when nothing matched exactly. The assistant answers from Polaris's totals and reads rows
-through its own lookups. The whole sheet downloads with each row's result added. Checking
+through its own lookups. Every worksheet of a workbook is checked as its own list. The whole
+sheet downloads with each row's result added. Checking
 needs read access to Assets, and the spreadsheet is private to its conversation. See
 [Checking a spreadsheet of assets](AI-Assistant#checking-a-spreadsheet-of-assets).
+
+### Rule 206
+
+**A service is mapped only while it is monitored.** On an asset's Services tab, a service's
+**Map** box stays greyed out until its **Monitor** box is ticked. Unticking Monitor on a mapped
+service also removes it from the Application Map, and its collected connections go with it.
+The same rule holds for the API: a request that maps a service without monitoring it is
+refused. Services that were mapped but not monitored before this rule were switched to
+monitored when Polaris was updated. Processes are not affected. See
+[Assets](Assets).
+
+### Rule 207
+
+**An install with no accounts gets one administrator, and its password is handed to whoever
+can read the host.** An install made by a setup script or the compose stack never runs the
+[first-run wizard](First-Run-Setup), so when Polaris starts and finds no accounts at all it
+creates the administrator `admin` with a long random password, and writes that password to
+`initial-admin-password` in the state directory (`/opt/polaris` on a script install,
+`./state` for compose), readable only on the host. The log names the file but never prints
+the password. Sign in, change it, and the file is deleted at the next start. An install that
+already has any account — local, SSO or LDAP — is left alone. See
+[Installation](Installation#after-the-install).
+
+**207(a) The default administrator keeps its role and cannot be deleted.** The account the
+install was created with — `admin` from the step above, or the one you named in the first-run
+wizard — is your local way in when single sign-on is down. Its row menu on the Users page has no
+**Change Role** and no **Delete**, and the API refuses both. If you don't want it usable,
+**Disable account** it from another administrator's session; you can enable it again later.
+On an install that predates this rule, a local account named `admin` with the built-in admin
+role is treated as the default administrator.

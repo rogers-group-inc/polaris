@@ -4,6 +4,7 @@ dist
 .env.*
 !.env.example
 .setup-complete
+initial-admin-password
 data
 public/uploads
 .git

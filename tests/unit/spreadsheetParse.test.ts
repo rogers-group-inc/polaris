@@ -11,7 +11,7 @@
 import { describe, it, expect } from "vitest";
 import writeXlsxFile from "write-excel-file/node";
 import {
-  parseSpreadsheet, parseCsv, cellText, findHeaderRow, uniqueColumns, tabulate, zipInflatedSize, SHEET_LIMITS,
+  parseSpreadsheet, parseCsv, cellText, findHeaderRow, uniqueColumns, tabulate, tabulateWorkbook, zipInflatedSize, SHEET_LIMITS,
 } from "../../src/utils/spreadsheetParse.js";
 
 describe("parseCsv", () => {
@@ -66,22 +66,40 @@ describe("header row + columns", () => {
 describe("parseSpreadsheet", () => {
   it("reads a CSV (with a BOM) and a Windows-1252 one", async () => {
     const utf8 = await parseSpreadsheet(Buffer.from("﻿Host,IP\nsw1,10.0.0.1\n", "utf-8"));
-    expect(utf8).toMatchObject({ sheetName: null, columns: ["Host", "IP"], rows: [["sw1", "10.0.0.1"]] });
+    expect(utf8).toEqual([{ sheetName: null, columns: ["Host", "IP"], rows: [["sw1", "10.0.0.1"]] }]);
     const cp1252 = await parseSpreadsheet(Buffer.from([...Buffer.from("Host,Site\nsw1,Caf"), 0xe9, 0x0a]));
-    expect(cp1252.rows[0][1]).toBe("Café");
+    expect(cp1252[0].rows[0][1]).toBe("Café");
   });
 
-  it("reads the first non-empty sheet of a workbook and names the others", async () => {
+  it("reads every worksheet with data, in workbook order, passing over empty and note-only sheets", async () => {
     const buf = await writeXlsxFile([
       { sheet: "Empty", data: [[null]] },
       { sheet: "Assets", data: [[{ value: "Hostname" }, { value: "Serial" }], [{ value: "sw01" }, { value: 123456789012 }]] },
       { sheet: "Notes", data: [[{ value: "x" }]] },
+      { sheet: "Servers", data: [[{ value: "Name" }, { value: "IP" }], [{ value: "srv1" }, { value: "10.0.0.5" }], [{ value: "srv2" }, { value: "10.0.0.6" }]] },
     ] as never).toBuffer();
     const t = await parseSpreadsheet(buf);
-    expect(t.sheetName).toBe("Assets");
-    expect(t.otherSheets).toEqual(["Notes"]);
-    expect(t.columns).toEqual(["Hostname", "Serial"]);
-    expect(t.rows).toEqual([["sw01", "123456789012"]]);
+    expect(t.map((s) => s.sheetName)).toEqual(["Assets", "Servers"]);
+    expect(t[0]).toEqual({ sheetName: "Assets", columns: ["Hostname", "Serial"], rows: [["sw01", "123456789012"]] });
+    expect(t[1].rows).toEqual([["srv1", "10.0.0.5"], ["srv2", "10.0.0.6"]]);
+  });
+
+  it("refuses a workbook over the row cap across its sheets, and names the sheet a fault is in", () => {
+    const half = Math.ceil(SHEET_LIMITS.maxRows / 2) + 1;
+    const big = (n: number) => [["Host"], ...Array.from({ length: n }, (_, i) => [`h${i}`])];
+    expect(() => tabulateWorkbook([{ sheet: "A", cells: big(half) }, { sheet: "B", cells: big(half) }])).toThrow(/across its sheets/);
+    const wide = [Array.from({ length: SHEET_LIMITS.maxColumns + 1 }, (_, i) => `c${i}`), Array.from({ length: SHEET_LIMITS.maxColumns + 1 }, () => "x")];
+    expect(() => tabulateWorkbook([{ sheet: "A", cells: big(1) }, { sheet: "Wide", cells: wide }])).toThrow(/^Sheet "Wide": The spreadsheet has 101 columns/);
+  });
+
+  it("refuses a workbook with more worksheets of data than it reads", () => {
+    const sheets = Array.from({ length: SHEET_LIMITS.maxSheets + 1 }, (_, i) => ({ sheet: `S${i}`, cells: [["Host"], ["a"]] }));
+    expect(() => tabulateWorkbook(sheets)).toThrow(/at most 10 can be read/);
+  });
+
+  it("a workbook of header-only sheets still says it has no data rows", () => {
+    expect(() => tabulateWorkbook([{ sheet: "A", cells: [["Host", "IP"]] }])).toThrow(/no data rows/);
+    expect(() => tabulateWorkbook([{ sheet: "A", cells: [[""]] }])).toThrow(/is empty/);
   });
 
   it("refuses an old binary .xls", async () => {

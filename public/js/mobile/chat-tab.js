@@ -85,7 +85,8 @@
     };
     return ''
       + '<div class="chat-report chat-sheet">'
-      + '  <div class="chat-report-title">' + escapeHtml(sh.fileName || 'Spreadsheet') + '</div>'
+      // A workbook is one card per worksheet, so the card names its worksheet.
+      + '  <div class="chat-report-title">' + escapeHtml((sh.fileName || 'Spreadsheet') + (sh.sheetName ? ' · ' + sh.sheetName : '')) + '</div>'
       + '  <div class="chat-report-meta">' + Number(sh.rowCount || 0).toLocaleString() + ' rows · ' + escapeHtml(counts) + '</div>'
       + (sm && sh.id
         ? '  <div class="chat-report-actions"><a class="btn-tonal" href="' + escapeHtml(url('xlsx')) + '" download>Excel</a><a class="btn-tonal" href="' + escapeHtml(url('csv')) + '" download>CSV</a></div>'

@@ -514,10 +514,12 @@ router.post("/finalize", setupActionLimiter, requireSetupToken, async (req, res)
     // snake_case; createdAt has @default(now()) at the DB level so it's
     // optional; updatedAt is Prisma-managed (@updatedAt) with no DB default,
     // so raw SQL must supply NOW() explicitly here.
+    // is_default_admin: business rule 207(a) — the account the install was
+    // created with keeps the admin role and cannot be deleted, only disabled.
     await appClient.query(
-      `INSERT INTO users (id, username, password_hash, role_id, auth_provider, "updatedAt")
-       VALUES (gen_random_uuid(), $1, $2, $3, 'local', NOW())
-       ON CONFLICT (username) DO UPDATE SET password_hash = $2, role_id = $3, "updatedAt" = NOW()`,
+      `INSERT INTO users (id, username, password_hash, role_id, auth_provider, is_default_admin, "updatedAt")
+       VALUES (gen_random_uuid(), $1, $2, $3, 'local', true, NOW())
+       ON CONFLICT (username) DO UPDATE SET password_hash = $2, role_id = $3, is_default_admin = true, "updatedAt" = NOW()`,
       [admin.username, passwordHash, adminRoleId],
     );
     await appClient.end();

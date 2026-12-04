@@ -88,6 +88,10 @@ FortiGate's table is the worked example: value `fgHwSensorEntValue`, name
 `fgHwSensorEntName`, alarm `fgHwSensorEntAlarmStatus`, alarm when *not 0*. See
 [Business Rules](Business-Rules#rule-132).
 
+A metric row that has anything set also has a **Clear** button. It asks first,
+then empties the row, so the metric goes back to its standard reading. Scoped
+rows under it are kept.
+
 ## One vendor, several device families
 
 A metric row's **Add** button, beside **Edit**, opens a form under it for a scoped

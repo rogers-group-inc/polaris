@@ -109,7 +109,7 @@ git clone https://github.com/rogers-group-inc/polaris.git && cd polaris
 bash deploy/setup-rhel.sh        # or: bash deploy/setup-ubuntu.sh
 ```
 
-When the script finishes, log in with `admin` / `admin` and change the password. Update from **Server Settings → Maintenance → Update** afterwards.
+When the script finishes it prints the first sign-in: the administrator `admin` and a random password, kept in `/opt/polaris/initial-admin-password` until you change it. That account is the install's default administrator — it keeps the admin role and cannot be deleted, only disabled. Update from **Server Settings → Maintenance → Update** afterwards.
 
 **Docker / Unraid:**
 

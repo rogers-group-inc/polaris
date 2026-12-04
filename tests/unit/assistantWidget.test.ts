@@ -330,6 +330,17 @@ describe("assistant widget — a spreadsheet of assets (rule 205)", () => {
     expect(html).toContain("tell the assistant which column to use");
   });
 
+  it("a workbook's worksheets each get a card naming the worksheet", () => {
+    const html = A._messageHTML({ role: "user", content: "", sheets: [
+      { id: "s1", fileName: "list.xlsx", sheetName: "Assets", rowCount: 2 },
+      { id: "s2", fileName: "list.xlsx", sheetName: "Servers <b>", rowCount: 1 },
+    ] }, 0, false);
+    expect(html.match(/class="asst-report asst-sheet"/g)).toHaveLength(2);
+    expect(html).toContain('<span class="asst-sheet-tab">· Assets</span>');
+    expect(html).toContain("· Servers &lt;b&gt;");
+    expect(A._sheetHTML({ id: "s3", fileName: "list.csv", sheetName: null, rowCount: 1 })).not.toContain("asst-sheet-tab");
+  });
+
   it("a user message draws its sheet card above the text", () => {
     const html = A._messageHTML({ role: "user", content: "are these ours?", sheets: [{ fileName: "list.xlsx" }] }, 0, false);
     expect(html.indexOf("asst-sheet")).toBeLessThan(html.indexOf("asst-bubble"));

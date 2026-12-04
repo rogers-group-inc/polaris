@@ -24,6 +24,7 @@ data/backups/
 
 # First-run setup marker — written per-host after setup finalizes
 .setup-complete
+initial-admin-password
 
 # This install's identity for the active-instance heartbeat (docs/HA.md §5).
 # Generated per host on first production boot; committing one would hand every
