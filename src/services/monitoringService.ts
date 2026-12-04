@@ -1781,7 +1781,7 @@ export async function runEventLogFor(assetId: string, labels: WorkItemLabels): P
     // 1.5× the interval: enough overlap that a slow tick cannot open a hole,
     // small enough that the duplicate load stays trivial. The sink dedupes.
     const sinceMinutes = Math.max(1, Math.ceil((intervalSec * 1.5) / 60));
-    const opts = { sinceMinutes, maxEntries: EVENT_LOG_MAX_ENTRIES_PER_POLL, timeoutMs: Math.max(effective.eventLogTimeoutMs ?? 15_000, 30_000) };
+    const opts = { sinceMinutes, maxEntries: EVENT_LOG_MAX_ENTRIES_PER_POLL, timeoutMs: Math.max(effective.eventLogTimeoutMs ?? 15_000, 30_000), powerEvents: cfg.powerEvents };
 
     let entries: AgentlessEventLogEntry[] | undefined;
     try {
