@@ -344,7 +344,7 @@ describe("the definition form on the profile", () => {
       stateSymbol: "st", healthyValues: ["7"], idleValues: ["4"],
       stateLabels: { ok: "Up", idle: "Out of service", problem: "Not up", expected: "Down by design" },
       expectedPattern: null,
-      addressSymbol: "addr", portSymbol: "port", sparkChart: "Traffic", maxRows: 200,
+      addressSymbol: "addr", portSymbol: "port", addressRows: "all", sparkChart: "Traffic", maxRows: 200,
       columns: cfg.columns,
     });
   });
@@ -355,6 +355,9 @@ describe("the definition form on the profile", () => {
       stateLabels: { ...cfg.stateLabels, expected: "Redirect" },
     }));
     expect(out.expectedPattern).toBe("httpredir|_redirect$");
+    expect(p._readWidgetEntityTable(mount({ ...cfg, addressRows: "without" })).addressRows).toBe("without");
+    // No address column: the rule has nothing to read, so it is every row.
+    expect(p._readWidgetEntityTable(mount({ ...cfg, addressSymbol: null, addressRows: "without" })).addressRows).toBe("all");
     expect(out.stateLabels.expected).toBe("Redirect");
   });
 

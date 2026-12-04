@@ -128,6 +128,13 @@ servers, a PDU's outlets, a router's BGP peers. The form asks for:
 - **Address column** and **Port column** (optional): the row's own IP address
   and port. With an address column, a firewall VIP that maps to that address is
   shown on the row.
+- **Rows to include**: every row, only rows with an address, or only rows with
+  no address (empty or `0.0.0.0`). Use it to split one table between two
+  widgets. A NetScaler lists its GSLB virtual servers in the same table as the
+  load-balancing ones, and only the missing address tells them apart: give one
+  widget *Only rows with an address* and a second, on the same table, *Only
+  rows with no address*. It needs an address column. Rows a widget no longer
+  includes stay listed as not reported until they age out.
 - **State column** (optional): the column that says whether a row is healthy,
   the value (or values, separated by commas) that mean healthy, and the values
   that are not a problem, such as a row switched off on purpose. Any other value
