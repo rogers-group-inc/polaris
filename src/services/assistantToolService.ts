@@ -3225,12 +3225,13 @@ const sheetMatchesTool: ListToolDef = {
     "the matched asset's hostname, IP, type, status and assetId, and a note (what differs from Polaris, or which assets " +
     "an ambiguous / conflicting row points at). Filter by result (found, partial, ambiguous, conflict, not_found, " +
     "no_identifier), matchedOn (hostname, ip, mac, serial, assetTag), assetStatus (e.g. decommissioned), and a column " +
-    "containing text. Omit sheetId for the newest sheet. The match totals are in the spreadsheet note on the user's " +
+    "containing text. Omit sheetId only when the conversation holds one sheet (each worksheet of a workbook is its own " +
+    "sheet); omitted, the newest is read. The match totals are in the spreadsheet note on the user's " +
     "turn — use this for the rows themselves, and create_report with source sheet_matches for a download of a filtered set.",
   parameters: {
     type: "object",
     properties: {
-      sheetId: { type: "string", description: "The sheetId from the spreadsheet note; omit for the newest" },
+      sheetId: { type: "string", description: "The sheetId from the spreadsheet note; required when there is more than one sheet (omitted = the newest)" },
       result: { type: "array", items: { type: "string", enum: [...MATCH_RESULTS] } },
       matchedOn: { type: "array", items: { type: "string", enum: [...IDENTIFIER_KINDS] } },
       assetStatus: { type: "array", items: { type: "string" }, description: "The matched asset's status, e.g. [\"decommissioned\"]" },
@@ -3283,7 +3284,7 @@ const rematchSheetTool: ToolDef = {
   parameters: {
     type: "object",
     properties: {
-      sheetId: { type: "string", description: "Omit for the newest sheet" },
+      sheetId: { type: "string", description: "The sheetId from the spreadsheet note; required when there is more than one sheet (omitted = the newest)" },
       columns: {
         type: "object",
         description: "e.g. {\"Device\": \"hostname\", \"S/N\": \"serial\", \"Owner\": \"none\"}",

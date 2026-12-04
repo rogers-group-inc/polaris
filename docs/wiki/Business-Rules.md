@@ -4160,6 +4160,7 @@ against the whole inventory, never by the model.** Each row is Found, Partial ma
 Ambiguous, Conflict, Not found or No identifier, judged by its hostname or DNS name, IP, MAC,
 serial and asset tag together. A short name or an address an asset held before counts only
 when nothing matched exactly. The assistant answers from Polaris's totals and reads rows
-through its own lookups. The whole sheet downloads with each row's result added. Checking
+through its own lookups. Every worksheet of a workbook is checked as its own list. The whole
+sheet downloads with each row's result added. Checking
 needs read access to Assets, and the spreadsheet is private to its conversation. See
 [Checking a spreadsheet of assets](AI-Assistant#checking-a-spreadsheet-of-assets).

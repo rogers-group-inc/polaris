@@ -83,9 +83,10 @@ d("rule 205 — a spreadsheet of assets", () => {
       [null, null, null, null, { value: "Sam" }], // no identifier
     ] as never).toBuffer();
     const parsed = await parseSpreadsheet(xlsx);
-    const turn = await beginTurn(ownerId, convId, { content: "are these in Polaris?", integrationId, sheet: { ...parsed, fileName: "assets.xlsx" } });
-    expect(turn.sheet).toMatchObject({ fileName: "assets.xlsx", rowCount: 7 });
-    sheetId = turn.sheet!.id;
+    const turn = await beginTurn(ownerId, convId, { content: "are these in Polaris?", integrationId, sheets: parsed.map((t) => ({ ...t, fileName: "assets.xlsx" })) });
+    expect(turn.sheets).toHaveLength(1);
+    expect(turn.sheets[0]).toMatchObject({ fileName: "assets.xlsx", rowCount: 7 });
+    sheetId = turn.sheets[0].id;
 
     const matched = await matchSheet(ownerId, convId, sheetId);
     expect(matched.summary.mapping).toEqual({ "Device Name": "hostname", "Mgmt IP": "ip", NIC: "mac", "Serial #": "serial" });
