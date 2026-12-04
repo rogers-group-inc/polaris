@@ -55,7 +55,260 @@ function _cmibCompleteLayout(saved, widgets) {
   ids.forEach(function (id) {
     if (!seen[id]) columns.push({ id: "col-" + id, width: 3, widgets: [{ id: id, height: 1 }] });
   });
-  return { version: 1, columns: columns };
+  var out = { version: 1, columns: columns };
+  // The widgets shown as table columns ride on the same layout (rule 202).
+  var tables = _cmibCleanTables(saved && saved.tables, widgets);
+  if (tables.length) out.tables = tables;
+  return out;
+}
+
+// ─── Widgets as table columns (business rule 202) ───────────────────────────
+// The layout's `tables` put a widget that reads rows (a plain table widget or a
+// state probe over a table) INTO a table as a column: onto a table with history
+// (`entity`), or into a table made of such widgets alone. Display only — the
+// widget keeps polling, its history and its automations. Edited from the Table
+// button on its card in edit mode, saved with the layout.
+var CMIB_MAX_TABLE_WIDGETS = 8;
+var CMIB_MAX_TABLES = 24;
+
+/** The tables in force: the editor's working copy while editing, else the saved layout's. */
+function _cmibTables() {
+  var src = _cmib.editing && _cmib.working ? _cmib.working : (_cmib.payload && _cmib.payload.widgetLayout);
+  return (src && src.tables) || [];
+}
+
+/** The table a widget is a column of, or null. */
+function _cmibTableOf(widgetId) {
+  var found = null;
+  _cmibTables().forEach(function (t) {
+    if (!found && (t.widgets || []).some(function (m) { return m.id === widgetId; })) found = t;
+  });
+  return found;
+}
+
+/** Only a widget that reads rows can be a column: a single value has none to match. */
+function _cmibCanTable(w) {
+  return _cmibIsMfr(w) && w.type === "table" && (w.widgetType === "table" || w.widgetType === "state");
+}
+
+function _cmibTableName(t) {
+  if (!t.entity) return t.name || "Table";
+  var w = ((_cmib.payload && _cmib.payload.widgets) || []).filter(function (x) { return x.id === t.entity; })[0];
+  return w ? w.name : "Table";
+}
+
+/**
+ * Is this widget drawn as a column on THIS asset (so its card is hidden outside
+ * edit mode)? A table with history that is switched off here lists nothing, so
+ * a widget added to it keeps its card rather than vanishing.
+ */
+function _cmibShownInTable(w) {
+  var t = _cmibTableOf(w.id);
+  if (!t) return false;
+  if (!t.entity) return true;
+  return ((_cmib.payload && _cmib.payload.widgets) || []).some(function (x) { return x.id === t.entity && x.enabled; });
+}
+
+/** A saved layout's tables, copied, without widgets this asset's profile no longer has. */
+function _cmibCleanTables(tables, widgets) {
+  var ids = {};
+  widgets.forEach(function (w) { ids[w.id] = w; });
+  var out = [];
+  (tables || []).forEach(function (t) {
+    if (t.entity && !ids[t.entity]) return;
+    var ws = (t.widgets || []).filter(function (m) { return ids[m.id] && _cmibCanTable(ids[m.id]); })
+      .map(function (m) { return { id: m.id, label: m.label || null }; });
+    if (ws.length) out.push({ id: t.id, name: t.name || "", entity: t.entity || null, widgets: ws });
+  });
+  return out;
+}
+
+function _cmibBareIndex(i) { return String(i === null || i === undefined ? "" : i).replace(/^\./, "") || "0"; }
+
+/** A row-reading widget's latest readings by row index: { label, html } — what the Table dialog previews. */
+function _cmibWidgetReadings(w) {
+  var out = {};
+  if (w.widgetType === "state") {
+    (w.stateRows || []).forEach(function (r) {
+      var problem = _stateProbeIsProblem(r.value, w.stateMap);
+      out[_cmibBareIndex(r.rowKey)] = {
+        label: r.rowLabel,
+        html: '<span class="badge ' + (problem ? "badge-level-error" : "badge-active") + '" style="text-transform:none">' + escapeHtml(_stateProbeLabel(r.value, w.stateMap)) + '</span>',
+      };
+    });
+    return out;
+  }
+  var unit = (w.displayOptions && w.displayOptions.unit) || "";
+  (Array.isArray(w.latest && w.latest.value) ? w.latest.value : []).forEach(function (r) {
+    var idx = _cmibBareIndex(r && r.index);
+    var v = r ? r.value : null;
+    var name = typeof _decodeTextIndex === "function" ? _decodeTextIndex(idx) : null;
+    out[idx] = {
+      label: name || idx,
+      html: escapeHtml(typeof v === "number" && typeof _etFormat === "function" ? _etFormat(v, unit) : (v === null || v === undefined ? "\u2014" : String(v))),
+    };
+  });
+  return out;
+}
+
+/**
+ * The preview in the Table dialog: the chosen table as it will read with this
+ * widget added, from this device's last poll. `choice` is { kind: "entity" |
+ * "table" | "new", id, members } and `heading` the new column's heading.
+ */
+function _cmibTablePreviewHTML(w, choice, heading) {
+  var widgets = (_cmib.payload && _cmib.payload.widgets) || [];
+  var others = (choice.members || []).filter(function (m) { return m.id !== w.id; }).map(function (m) {
+    var mw = widgets.filter(function (x) { return x.id === m.id; })[0];
+    return mw ? { label: m.label || mw.name, readings: _cmibWidgetReadings(mw) } : null;
+  }).filter(Boolean);
+  var mine = _cmibWidgetReadings(w);
+  var rows = [], stateCfg = null, note = "";
+  if (choice.kind === "entity") {
+    var st = typeof _et !== "undefined" && _et.tables ? _et.tables[choice.id] : null;
+    if (!st || !st.data) {
+      return '<p class="hint" style="margin:0">This table is not polled on this asset, so there is nothing to preview here. The column is still added for every asset that polls it.</p>';
+    }
+    if (st.data.widget.config.stateSymbol) stateCfg = st.data.widget.config;
+    rows = (st.data.rows || []).map(function (r) { return { label: r.label, index: r.rowIndex, state: r.state }; });
+    var matched = rows.filter(function (r) { return r.index !== null && r.index !== undefined && mine[r.index]; }).length;
+    note = "Rows are matched by the device's row index: " + matched + " of " + rows.length + " matched." +
+      (rows.some(function (r) { return r.index === null || r.index === undefined; }) ? " Rows read before this update match after the next poll." : "") +
+      " The table's own value columns are left out of this preview.";
+  } else {
+    var seen = {};
+    [mine].concat(others.map(function (o) { return o.readings; })).forEach(function (map) {
+      Object.keys(map).forEach(function (idx) { if (!seen[idx]) seen[idx] = map[idx].label; });
+    });
+    rows = Object.keys(seen).map(function (idx) { return { label: seen[idx], index: idx }; })
+      .sort(function (a, b) { return String(a.label).localeCompare(String(b.label), undefined, { numeric: true }); });
+    note = "The Name column is the widget's own row label.";
+  }
+  if (!rows.length) return '<p class="hint" style="margin:0">No rows at the last poll, so there is nothing to preview yet.</p>';
+  var mark = 'background:var(--color-hover-tint)';
+  var head = '<th>Name</th>' + (stateCfg ? '<th>State</th>' : '') +
+    others.map(function (o) { return '<th>' + escapeHtml(o.label) + '</th>'; }).join("") +
+    '<th style="' + mark + ';color:var(--color-accent);box-shadow:inset 0 2px 0 var(--color-accent)">' + escapeHtml(heading || w.name) + ' \u00b7 new</th>';
+  var dash = '<span style="color:var(--color-text-tertiary)">\u2014</span>';
+  var body = rows.slice(0, 5).map(function (r) {
+    var at = function (map) { return r.index !== null && r.index !== undefined && map[r.index] ? map[r.index].html : dash; };
+    return '<tr><td style="font-weight:600">' + escapeHtml(r.label) + '</td>' +
+      (stateCfg ? '<td>' + _etStateBadge(stateCfg, r.state) + '</td>' : '') +
+      others.map(function (o) { return '<td>' + at(o.readings) + '</td>'; }).join("") +
+      '<td style="' + mark + '">' + at(mine) + '</td></tr>';
+  }).join("");
+  return '<div class="table-wrapper" style="overflow:auto"><table style="width:100%"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+    '<p class="hint" style="margin:6px 0 0">First ' + Math.min(5, rows.length) + ' of ' + rows.length + ' rows, from this device\'s last poll. ' + escapeHtml(note) + '</p>';
+}
+
+/** Take a widget out of every working table; a table left with no widget goes. */
+function _cmibTableRemove(widgetId) {
+  _cmib.working.tables = (_cmib.working.tables || []).map(function (t) {
+    return { id: t.id, name: t.name, entity: t.entity, widgets: t.widgets.filter(function (m) { return m.id !== widgetId; }) };
+  }).filter(function (t) { return t.widgets.length > 0; });
+}
+
+/**
+ * The Table button's dialog: add this widget to a table with history or to a
+ * table of widgets, or start a new one; name its column; preview the result.
+ * Changes the editor's working copy only — the tick saves it with the layout.
+ */
+function _cmibOpenTableModal(widgetId) {
+  var payload = _cmib.payload;
+  var w = payload ? payload.widgets.filter(function (x) { return x.id === widgetId; })[0] : null;
+  if (!w || !_cmib.working || typeof buildOverlay !== "function") return;
+  var tables = _cmib.working.tables || [];
+  var current = _cmibTableOf(widgetId);
+  var curEntry = current ? current.widgets.filter(function (m) { return m.id === widgetId; })[0] : null;
+  var choices = [];
+  payload.widgets.filter(function (x) { return x.widgetType === "entityTable" && _cmibIsMfr(x); }).forEach(function (e) {
+    var t = tables.filter(function (x) { return x.entity === e.id; })[0];
+    var n = t ? t.widgets.filter(function (m) { return m.id !== widgetId; }).length : 0;
+    choices.push({ kind: "entity", id: e.id, key: "e:" + e.id, name: e.name, members: t ? t.widgets : [], count: n,
+      note: "Table with history" + (n ? " \u00b7 " + n + " added column" + (n === 1 ? "" : "s") : "") });
+  });
+  tables.filter(function (t) { return !t.entity; }).forEach(function (t) {
+    var n = t.widgets.filter(function (m) { return m.id !== widgetId; }).length;
+    choices.push({ kind: "table", id: t.id, key: "t:" + t.id, name: t.name, members: t.widgets, count: n,
+      note: n + " widget" + (n === 1 ? "" : "s") });
+  });
+  var currentKey = current ? (current.entity ? "e:" + current.entity : "t:" + current.id) : null;
+  var firstOpen = choices.filter(function (c) { return c.count < CMIB_MAX_TABLE_WIDGETS; })[0];
+  var picked = currentKey || (firstOpen ? firstOpen.key : "new");
+  var row = function (key, title, note, disabled, extra) {
+    return '<label class="cmib-tm-choice" style="display:flex;gap:8px;align-items:flex-start;border:1px solid var(--color-border);border-radius:8px;padding:8px 10px">' +
+      '<input type="radio" name="cmib-tm-which" value="' + escapeHtml(key) + '"' + (key === picked ? " checked" : "") + (disabled ? " disabled" : "") + ' style="width:auto;margin-top:3px">' +
+      '<span style="display:flex;flex-direction:column;gap:4px;flex:1"><span><strong>' + escapeHtml(title) + '</strong>' +
+        (key === currentKey ? ' <span class="hint">current</span>' : '') + '</span>' +
+      '<span class="hint" style="margin:0">' + escapeHtml(note) + '</span>' + (extra || "") + '</span></label>';
+  };
+  var body =
+    (current ? '<p class="hint" style="margin:0 0 12px"><span class="badge badge-readonly" style="text-transform:none">In table: ' + escapeHtml(_cmibTableName(current)) +
+      '</span> Pick another table to move it, or remove it to get its card back.</p>' : '') +
+    '<fieldset style="margin:0 0 14px;padding:0;border:0;display:flex;flex-direction:column;gap:8px"><legend style="font-weight:600;margin-bottom:6px">Which table</legend>' +
+      choices.map(function (c) {
+        var full = c.count >= CMIB_MAX_TABLE_WIDGETS;
+        return row(c.key, c.name, c.note + (full ? " \u00b7 full (" + CMIB_MAX_TABLE_WIDGETS + " added columns)" : ""), full);
+      }).join("") +
+      row("new", "Create a new table", "Starts with this widget as its only column.", false,
+        '<input id="cmib-tm-name" type="text" maxlength="80" placeholder="Table name" aria-label="New table name">') +
+    '</fieldset>' +
+    '<div class="form-group"><label for="cmib-tm-col">Column heading</label>' +
+      '<input id="cmib-tm-col" type="text" maxlength="60" value="' + escapeHtml((curEntry && curEntry.label) || w.name) + '">' +
+      '<div class="hint">Starts as the widget\'s name.</div></div>' +
+    '<div style="font-weight:600;margin-bottom:6px">Preview</div>' +
+    '<div id="cmib-tm-preview"></div>' +
+    '<p class="hint" style="margin:12px 0 0">Saved with the layout when you click the tick, for every ' + escapeHtml(payload.manufacturer || "") +
+      ' asset. The widget keeps polling, its history and its automations; only where it is shown changes.</p>';
+  var footer =
+    (current ? '<button type="button" class="btn btn-danger" data-tm="remove" style="margin-right:auto">Remove from table</button>' : '') +
+    '<button type="button" class="btn btn-secondary" data-tm="cancel">Cancel</button>' +
+    '<button type="button" class="btn btn-primary" data-tm="ok">' + (current ? "Apply" : "Add to table") + '</button>';
+  var dlg = buildOverlay(1300, 'Show "' + w.name + '" in a table', body, footer);
+  var q = function (sel) { return dlg.overlay.querySelector(sel); };
+  var choiceNow = function () {
+    var key = (q('input[name="cmib-tm-which"]:checked') || {}).value || "new";
+    return choices.filter(function (c) { return c.key === key; })[0] || { kind: "new", id: null, key: "new", members: [] };
+  };
+  var repaint = function () {
+    var c = choiceNow();
+    dlg.overlay.querySelectorAll(".cmib-tm-choice").forEach(function (l) {
+      l.style.borderColor = l.querySelector("input").checked ? "var(--color-accent)" : "var(--color-border)";
+    });
+    q("#cmib-tm-name").disabled = c.kind !== "new";
+    q("#cmib-tm-preview").innerHTML = _cmibTablePreviewHTML(w, c, q("#cmib-tm-col").value.trim());
+  };
+  dlg.overlay.addEventListener("change", function (e) { if (e.target && e.target.name === "cmib-tm-which") repaint(); });
+  q("#cmib-tm-col").addEventListener("input", repaint);
+  q('[data-tm="cancel"]').addEventListener("click", dlg.close);
+  if (current) {
+    q('[data-tm="remove"]').addEventListener("click", function () {
+      _cmibTableRemove(widgetId);
+      dlg.close();
+      _cmibRerender();
+    });
+  }
+  q('[data-tm="ok"]').addEventListener("click", function () {
+    var c = choiceNow();
+    var name = q("#cmib-tm-name").value.trim();
+    if (c.kind === "new" && !name) { showToast("Name the new table", "error"); return; }
+    var heading = q("#cmib-tm-col").value.trim();
+    _cmibTableRemove(widgetId);
+    var list = _cmib.working.tables;
+    var target = c.kind === "entity" ? list.filter(function (t) { return t.entity === c.id; })[0]
+      : c.kind === "table" ? list.filter(function (t) { return !t.entity && t.id === c.id; })[0] : null;
+    if (!target) {
+      if (list.length >= CMIB_MAX_TABLES) { showToast("A profile holds at most " + CMIB_MAX_TABLES + " tables", "error"); return; }
+      // A table of widgets the move just emptied is made again under its own name.
+      target = { id: "tbl-" + Date.now().toString(36), name: c.kind === "entity" ? "" : (c.kind === "table" ? c.name : name),
+        entity: c.kind === "entity" ? c.id : null, widgets: [] };
+      list.push(target);
+    }
+    target.widgets.push({ id: widgetId, label: heading && heading !== w.name ? heading : null });
+    dlg.close();
+    _cmibRerender();
+  });
+  repaint();
 }
 
 // How a single-value widget is drawn — switchable from the layout editor, and
@@ -99,6 +352,15 @@ function _cmibCardHTML(w, opts) {
         (w.enabled ? " checked" : "") + (canManageAssets() ? "" : " disabled") + '>' +
       '<span class="toggle-slider"></span>' +
     '</label>';
+  var inTable = _cmibCanTable(w) ? _cmibTableOf(w.id) : null;
+  var tableBtn = !(opts.arrange && _cmibCanTable(w)) ? "" :
+    '<button type="button" class="cmib-tool cmib-table" data-widget-id="' + escapeHtml(w.id) + '" aria-pressed="' + (inTable ? "true" : "false") + '"' +
+      ' title="' + (inTable ? "In table: " + escapeHtml(_cmibTableName(inTable)) + " \u2014 click to move it, rename its column or remove it" : "Show this widget as a column of a table") + '"' +
+      ' style="padding:1px 8px;border:1px solid var(--color-accent);' + (inTable ? "background:var(--color-accent);color:var(--color-bg-primary)" : "color:var(--color-accent)") + '">Table</button>';
+  var tableNote = !(inTable && opts.editing) ? "" :
+    '<div style="margin-bottom:6px"><span class="badge badge-readonly" style="text-transform:none">In table: ' + escapeHtml(_cmibTableName(inTable)) + '</span>' +
+      (_cmibShownInTable(w) ? ' <span class="hint">This card is hidden outside edit mode.</span>'
+        : ' <span class="hint">That table is not polled on this asset, so this card stays.</span>') + '</div>';
   var height = opts.height
     ? ';height:' + (opts.height * CMIB_ROW_PX + (opts.height - 1) * CMIB_GAP_PX) + 'px;overflow:auto;box-sizing:border-box'
     : '';
@@ -113,10 +375,12 @@ function _cmibCardHTML(w, opts) {
       '</span>' +
       '<span style="display:flex;align-items:center;gap:8px;min-width:0">' +
         '<span style="font-size:0.72rem;color:var(--color-text-tertiary);font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis">' + escapeHtml(w.symbol) + '</span>' +
+        tableBtn +
         (opts.arrange ? _cmibTypePickerHTML(w) + '<button type="button" class="cmib-tool cmib-height" data-widget-id="' + escapeHtml(w.id) + '" title="Height (click to cycle 1×/2×/3×)">' + opts.height + '×</button>' : '') +
         toggle +
       '</span>' +
     '</div>' +
+    tableNote +
     // Switched off for this asset: the notice alone. The last reading used to
     // be drawn dimmed beneath it, which on a widget switched off because it
     // reads nothing useful here (a PDU with no temperature probe) kept
@@ -142,7 +406,7 @@ function _cmibLayoutHTML(layout, byId, editing, arrange) {
     // (assets-entity-table.js), so outside edit mode it takes no card.
     var shown = c.widgets.filter(function (x) {
       var w = byId[x.id];
-      return w && (editing || (!_cmibHiddenOff(w) && w.widgetType !== "entityTable"));
+      return w && (editing || (!_cmibHiddenOff(w) && w.widgetType !== "entityTable" && !_cmibShownInTable(w)));
     });
     if (!shown.length && !arrange) return;
     html += '<div class="cmib-col" data-col-id="' + escapeHtml(c.id) + '" style="grid-column:span ' + c.width + '">';
@@ -207,7 +471,7 @@ function _customMibTabHTML(payload) {
   if (_cmib.editing) {
     hint = canLayout
       ? '<b>Editing the layout for every ' + escapeHtml(payload.manufacturer || "") + ' asset.</b> ' +
-        'Drag a card by ⠿ into any column, set each column\'s width and each card\'s height, and switch a single-value widget between Gauge, Line and Value, then click ✓ to save. Display changes are saved to the widget on the profile.' + switchNote
+        'Drag a card by ⠿ into any column, set each column\'s width and each card\'s height, and switch a single-value widget between Gauge, Line and Value, then click ✓ to save. Display changes are saved to the widget on the profile. <b>Table</b> on a card that reads rows shows it as a column of a table instead; its card then appears only here.' + switchNote
       : '<b>Showing every widget, including those switched off for this asset.</b>' + switchNote + ' Click ✓ when done.';
   } else if (mfrWidgets.length && !anyOn) {
     hint += ' <span style="color:var(--color-warning)">Polling is off for every widget — ' +
@@ -250,7 +514,7 @@ function _customMibTabHTML(payload) {
     html += _cmibLayoutHTML(_cmibCompleteLayout(payload.widgetLayout, payload.widgets), byId, false, false);
   } else {
     html += '<div class="custom-mib-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px">' +
-      mfrWidgets.filter(function (w) { return !_cmibHiddenOff(w) && w.widgetType !== "entityTable"; })
+      mfrWidgets.filter(function (w) { return !_cmibHiddenOff(w) && w.widgetType !== "entityTable" && !_cmibShownInTable(w); })
         .map(function (w) { return _cmibCardHTML(w); }).join("") + '</div>';
   }
   // Generic API widgets are an integration's, not the profile's: never part of
@@ -349,7 +613,10 @@ document.addEventListener("click", async function (e) {
         await api.serverSettings.updateProfileWidget(_cmib.payload.profileId, wid, { widgetType: _cmib.typeChanges[wid] });
         _cmib.payload.widgets.forEach(function (w) { if (w.id === wid) w.widgetType = _cmib.typeChanges[wid]; });
       }
-      var resp = await api.serverSettings.setProfileWidgetLayout(_cmib.payload.profileId, _cmib.reset ? null : _cmib.working);
+      // Reset returns the CARDS to the default grid; the tables are not part of the grid and stay.
+      var keptTables = _cmib.working.tables || [];
+      var toSave = !_cmib.reset ? _cmib.working : (keptTables.length ? { version: 1, columns: [], tables: keptTables } : null);
+      var resp = await api.serverSettings.setProfileWidgetLayout(_cmib.payload.profileId, toSave);
       _cmib.payload.widgetLayout = resp ? resp.layout : null;
       _cmib.editing = false;
       _cmib.working = null;
@@ -371,9 +638,17 @@ document.addEventListener("click", async function (e) {
     return;
   }
   if (t.closest(".cmib-reset")) {
+    var tablesKept = _cmib.working.tables || [];
     _cmib.working = _cmibCompleteLayout(null, _cmib.payload.widgets);
+    if (tablesKept.length) _cmib.working.tables = tablesKept;
     _cmib.reset = true;
     _cmibRerender();
+    return;
+  }
+  var tableBtn = t.closest(".cmib-table");
+  if (tableBtn) {
+    if (!_cmib.working.tables) _cmib.working.tables = [];
+    _cmibOpenTableModal(tableBtn.getAttribute("data-widget-id"));
     return;
   }
   var widthBtn = t.closest(".cmib-width");

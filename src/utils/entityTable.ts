@@ -291,6 +291,31 @@ export function rowLevel(values: Record<string, number | null>, cfg: EntityTable
   return worst;
 }
 
+/** An OID index as rows are matched on it: no leading dot, "0" for a scalar's empty one. */
+export function bareRowIndex(index: string | null | undefined): string {
+  return String(index ?? "").replace(/^\./, "") || "0";
+}
+
+/**
+ * A table indexed by a NAME carries it in the OID index as a length followed by
+ * one number per character ("6.116.115.99.116.115.116" is "tsctst"). The text
+ * when the index is exactly that shape and printable, else null. The browser's
+ * `_decodeTextIndex` is the same rule.
+ */
+export function decodeTextIndex(index: string): string | null {
+  const parts = bareRowIndex(index).split(".");
+  if (parts.length < 3) return null;
+  const n = Number(parts[0]);
+  if (!Number.isInteger(n) || n < 1 || n !== parts.length - 1) return null;
+  let text = "";
+  for (let i = 1; i < parts.length; i++) {
+    const c = Number(parts[i]);
+    if (!/^\d+$/.test(parts[i]) || c < 32 || c > 126) return null;
+    text += String.fromCharCode(c);
+  }
+  return text;
+}
+
 export interface EntityWalks {
   /** OID index suffix → the row's name (the widget's own symbol). */
   names: Map<string, string>;
@@ -309,6 +334,8 @@ export interface EntityRowReading {
   port: number | null;
   stateRaw: string | null;
   state: EntityState | null;
+  /** The row's OID index, bare (no leading dot): what another widget's rows are matched on. */
+  index?: string | null;
   /** slot → raw reading, before rate / scale. */
   raw: Record<string, number | null>;
 }
@@ -361,6 +388,7 @@ export function joinEntityRows(walks: EntityWalks, cfg: EntityTableConfig): { ro
       port: Number.isInteger(portNum) && portNum > 0 && portNum <= 65535 ? portNum : null,
       stateRaw,
       state: classifyEntityState(stateRaw, cfg, name || bare),
+      index: bare,
       raw,
     });
   }

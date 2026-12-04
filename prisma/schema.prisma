@@ -5259,6 +5259,7 @@ model AssetEntityRow {
   widgetId   String
   widget     ManufacturerCustomWidget @relation(fields: [widgetId], references: [id], onDelete: Cascade)
   rowKey     String // the row's NAME (stable across an index reorder)
+  rowIndex   String? // the row's OID index at the last poll, bare: what a widget added as a column is matched on
   label      String
   address    String? // canonical IP from the definition's address column
   port       Int?

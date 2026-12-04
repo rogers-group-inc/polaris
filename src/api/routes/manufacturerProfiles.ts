@@ -65,6 +65,16 @@ const WidgetLayoutSchema = z.object({
         height: z.union([z.literal(1), z.literal(2), z.literal(3)]),
       })).max(500),
     })).max(48),
+    // Widgets shown as table columns (business rule 202); sanitized in the service.
+    tables: z.array(z.object({
+      id:      z.string().min(1).max(64),
+      name:    z.string().max(80),
+      entity:  z.string().min(1).max(64).nullable(),
+      widgets: z.array(z.object({
+        id:    z.string().min(1).max(64),
+        label: z.string().max(60).nullable().optional(),
+      })).max(8),
+    })).max(24).optional(),
   }).nullable(),
 });
 
@@ -347,7 +357,7 @@ router.put("/:id/widget-layout", requirePermission("manufacturerProfiles", "writ
     resourceId: String(req.params.id),
     actor: requestActor(req),
     message: layout
-      ? `Manufacturer tab widget layout saved (${layout.columns.length} column(s))`
+      ? `Manufacturer tab widget layout saved (${layout.columns.length} column(s)${layout.tables?.length ? `, ${layout.tables.length} table(s)` : ""})`
       : "Manufacturer tab widget layout reset to the default grid",
   });
   send(res, { layout });

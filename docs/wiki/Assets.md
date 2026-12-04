@@ -1789,8 +1789,29 @@ Dashboard's **Customize Page** works:
   (it reads "No rows.") can be switched to Value here. State probes, HTTP
   checks and real tables keep their type; change those on the profile.
 
+**Showing a widget as a table column.** A widget that reads rows (a table
+widget, or a state probe over a table) has a **Table** button on its card in
+edit mode. Click it to put the widget into a table instead of showing it as a
+card:
+- Pick an existing table (a table with history such as Virtual Servers, or a
+  table made earlier) or **Create a new table** and name it.
+- Set the **Column heading**. It starts as the widget's name.
+- The preview shows the first rows of that table with the new column, from
+  this device's last poll. Rows are matched by the device's own row index.
+- **Remove from table** takes it back out and returns its card.
+
+The change is saved with the layout when you click ✓. Outside edit mode the
+widget then has no card: it is a column of the table, with the same sorting,
+column filter, width and gear as the table's other columns, and each row's
+page gains a chart for it. Its card returns in edit mode, marked **In table**.
+The widget keeps polling, its history and its automations; only where it is
+shown changes. A table holds up to 8 added widgets, and a widget is in one
+table at a time. A single-value widget (a gauge) has no rows, so it has no
+Table button. A row read before the update shows the new columns blank until
+the device is next polled.
+
 Click the pencil again (now a ✓) to save, **Cancel** to discard, or **Reset**
-then ✓ to go back to the default grid. The arrangement is saved on the
+then ✓ to go back to the default grid (the tables stay). The arrangement is saved on the
 **manufacturer profile**, so every asset of that manufacturer shows the same
 layout. A widget added to the profile later appears after the arranged ones
 until the layout is edited again. On a phone every column is full width.
