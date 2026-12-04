@@ -1404,12 +1404,20 @@ export function streamFailedPolls(lastAttemptAt: Date | null | undefined, failed
 
 /** Each stream-failing field's columns on the scope row: its attempt stamp
  *  (the reading's time) and its counter. */
-const STREAM_FAILED_POLLS: Record<string, (a: ScopeAssetRow) => [Date | null | undefined, number | null | undefined]> = {
-  telemetryFailedPolls:  (a) => [a.lastTelemetryAttemptAt, a.telemetryFailedPolls],
-  systemInfoFailedPolls: (a) => [a.lastSystemInfoAttemptAt, a.systemInfoFailedPolls],
-  sensorFailedPolls:     (a) => [a.lastSensorAttemptAt, a.sensorFailedPolls],
-  storageFailedPolls:    (a) => [a.lastStorageAttemptAt, a.storageFailedPolls],
-};
+// A switch, not a lookup table indexed by the trigger's field: a stored
+// trigger's field is user data, and a `table[field](row)` call dispatches on it
+// (CodeQL #145, js/unvalidated-dynamic-method-call).
+function streamFailedPollsColumns(
+  field: "telemetryFailedPolls" | "systemInfoFailedPolls" | "sensorFailedPolls" | "storageFailedPolls",
+  a: ScopeAssetRow,
+): [Date | null | undefined, number | null | undefined] {
+  switch (field) {
+    case "telemetryFailedPolls":  return [a.lastTelemetryAttemptAt, a.telemetryFailedPolls];
+    case "systemInfoFailedPolls": return [a.lastSystemInfoAttemptAt, a.systemInfoFailedPolls];
+    case "sensorFailedPolls":     return [a.lastSensorAttemptAt, a.sensorFailedPolls];
+    case "storageFailedPolls":    return [a.lastStorageAttemptAt, a.storageFailedPolls];
+  }
+}
 
 export async function resolveAssetStateReadings(
   trigger: Extract<Trigger, { type: "asset_state" }>,
@@ -1515,9 +1523,9 @@ export async function resolveAssetStateReadings(
     case "systemInfoFailedPolls":
     case "sensorFailedPolls":
     case "storageFailedPolls": {
-      const cols = STREAM_FAILED_POLLS[trigger.field]!;
+      const field = trigger.field;
       return assets.flatMap((a) => {
-        const [attemptAt, count] = cols(a);
+        const [attemptAt, count] = streamFailedPollsColumns(field, a);
         const v = streamFailedPolls(attemptAt, count);
         return v === null ? [] : [{ ...mk(a, "", "", v), readingAt: attemptAt ?? null }];
       });
