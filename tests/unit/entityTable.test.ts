@@ -169,6 +169,35 @@ describe("joinEntityRows", () => {
     columns: new Map([[1, new Map([[".1", 100], [".2", 50]])], [2, new Map([[".1", 1000]])]]),
   });
 
+  it("keeps only the rows with an address, or only those without, when the widget says so", () => {
+    const w = () => ({
+      names: new Map([[".1", "vs_web"], [".2", "gslb_site"], [".3", "vs_api"], [".4", "gslb_blank"], [".5", "gslb_v6"]]),
+      state: new Map<string, string>(),
+      address: new Map([[".1", "10.20.40.10"], [".2", "0.0.0.0"], [".3", "10.20.40.11"], [".5", "::"]]),
+      port: new Map<string, string>(),
+      columns: new Map<number, Map<string, number>>(),
+    });
+    const withAddr = joinEntityRows(w(), normalizeEntityTableConfig({ ...RAW, addressRows: "with" }));
+    expect(withAddr.rows.map((r) => r.rowKey)).toEqual(["vs_web", "vs_api"]);
+    expect(withAddr.total).toBe(2);
+    const without = joinEntityRows(w(), normalizeEntityTableConfig({ ...RAW, addressRows: "without" }));
+    expect(without.rows.map((r) => r.rowKey)).toEqual(["gslb_site", "gslb_blank", "gslb_v6"]);
+    expect(joinEntityRows(w(), cfg).total).toBe(5);
+    // The cap is spent only on rows the widget keeps.
+    const capped = joinEntityRows(w(), normalizeEntityTableConfig({ ...RAW, addressRows: "without", maxRows: 2 }));
+    expect(capped.rows.map((r) => r.rowKey)).toEqual(["gslb_site", "gslb_blank"]);
+    expect(capped.total).toBe(3);
+  });
+
+  it("includes every row by default, and refuses an address rule with no address column", () => {
+    expect(cfg.addressRows).toBe("all");
+    expect(normalizeEntityTableConfig({ ...RAW, addressRows: "junk" }).addressRows).toBe("all");
+    expect(normalizeEntityTableConfig({ ...RAW, addressSymbol: null, addressRows: "with" }).addressRows).toBe("all");
+    expect(entityTableConfigProblem({ ...RAW, addressRows: "without" })).toBeNull();
+    expect(entityTableConfigProblem({ ...RAW, addressRows: "junk" })).toMatch(/all, with or without/);
+    expect(entityTableConfigProblem({ ...RAW, addressSymbol: null, addressRows: "with" })).toMatch(/needs an address column/);
+  });
+
   it("names rows, tells duplicates apart by index, and falls back to the index for a blank name", () => {
     const { rows, total } = joinEntityRows(walks(), cfg);
     expect(total).toBe(4);
