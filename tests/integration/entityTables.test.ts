@@ -172,6 +172,8 @@ d("table with history (rule 202)", () => {
     const page = await agent.get(`/api/v1/assets/${assetId}/entity-tables/${widgetId}/row?range=1h&rowKey=${encodeURIComponent("vs web/1")}`);
     expect(page.status).toBe(200);
     expect(page.body.row.rowKey).toBe("vs web/1");
+    // The page is told the row was in the latest poll, as the list is.
+    expect(page.body.row.current).toBe(true);
     expect((await agent.get(`/api/v1/assets/${assetId}/entity-tables/${widgetId}/row`)).status).toBe(400);
     expect((await agent.get(`/api/v1/assets/${assetId}/entity-tables/${gaugeId}`)).status).toBe(404);
   });
