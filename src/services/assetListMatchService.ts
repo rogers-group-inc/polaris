@@ -259,9 +259,10 @@ export function buildAssetIndex(
 /**
  * Every asset, every MAC it has been seen with and every address it has held —
  * four narrow reads, run together. At 2000 assets this is a few thousand small
- * rows; it runs once per upload or re-match, never on a tick.
+ * rows; it runs once per upload (shared by every worksheet of a workbook) or
+ * re-match, never on a tick.
  */
-async function loadAssetIndex(): Promise<AssetIndex> {
+export async function loadAssetIndex(): Promise<AssetIndex> {
   const [assets, macs, ipHistory] = await Promise.all([
     prisma.asset.findMany({
       select: {
@@ -475,9 +476,12 @@ async function ownedSheet(userId: string, conversationId: string, sheetId?: stri
  * Match (or re-match) a stored sheet and save the result. `mapping` replaces
  * the detected columns; without one the sheet's stored mapping is kept, or —
  * on the first match — detected. A column the sheet lacks is a 400 naming the
- * sheet's columns.
+ * sheet's columns. `index` lets the worksheets of one upload share a single
+ * inventory read; without it the inventory is read now.
  */
-export async function matchSheet(userId: string, conversationId: string, sheetId: string | undefined, mapping?: ColumnMapping): Promise<SheetHeader & { summary: SheetSummary }> {
+export async function matchSheet(
+  userId: string, conversationId: string, sheetId: string | undefined, mapping?: ColumnMapping, index?: Promise<AssetIndex>,
+): Promise<SheetHeader & { summary: SheetSummary }> {
   const sheet = await ownedSheet(userId, conversationId, sheetId);
   const columns = sheet.header.columns;
   if (mapping) {
@@ -485,7 +489,7 @@ export async function matchSheet(userId: string, conversationId: string, sheetId
     if (bad.length) throw new AppError(400, `The spreadsheet has no column ${bad.map((b) => `"${b}"`).join(", ")}. Its columns: ${columns.join(", ")}`);
   }
   const use = mapping ?? (sheet.header.summary ? sheet.mapping : detectIdentifierColumns(columns, sheet.rows));
-  const idx = await loadAssetIndex();
+  const idx = await (index ?? loadAssetIndex());
   const { results, summary } = matchRows(columns, sheet.rows, use, idx);
   await prisma.assistantSheet.update({
     where: { id: sheet.header.id },
@@ -638,7 +642,9 @@ export async function sheetDownload(userId: string, conversationId: string, shee
     ...extra.map((c) => r[c.key]),
     ...(base ? [r.assetId ? `${base}/assets.html#view=asset:${r.assetId}` : ""] : []),
   ].map((v) => (v == null ? "" : String(v))));
-  const stem = header.fileName.replace(/\.(xlsx|xlsm|csv|txt)$/i, "") || "assets";
+  // A workbook's worksheets download separately, so the sheet's name keeps them apart.
+  const fileStem = header.fileName.replace(/\.(xlsx|xlsm|csv|txt)$/i, "") || "assets";
+  const stem = header.sheetName ? `${fileStem} - ${header.sheetName.replace(/[\\/:*?"<>|]/g, "_")}` : fileStem;
   if (format === "csv") {
     const text = [headRow, ...body].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
     return { fileName: `${stem} - Polaris match.csv`, contentType: "text/csv; charset=utf-8", body: Buffer.from("﻿" + text, "utf-8") };

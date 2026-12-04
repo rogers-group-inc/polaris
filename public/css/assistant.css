@@ -365,6 +365,7 @@ body.asst-mounted .toast-container { bottom: 5.25rem; }
 .asst-msg.user .asst-sheet { align-self: stretch; text-align: left; margin-top: 0; margin-bottom: 6px; }
 .asst-sheet-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
 .asst-sheet-name svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--color-accent); }
+.asst-sheet-tab { font-weight: 400; color: var(--color-text-secondary); }
 .asst-sheet-counts { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 0.76rem; color: var(--color-text-secondary); }
 .asst-sheet-count b { color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
 .asst-sheet-count.is-found b { color: var(--color-success); }

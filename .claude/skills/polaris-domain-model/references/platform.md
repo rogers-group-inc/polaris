@@ -137,7 +137,7 @@ AssistantSheet                  -- A spreadsheet of assets attached to a user tu
   id          UUID PK
   messageId   String FK->AssistantMessage (Cascade)
   fileName    String            -- the upload's base name, control characters removed, ≤ 200
-  sheetName   String?           -- the workbook sheet read (the first non-empty one); null for a CSV
+  sheetName   String?           -- the workbook worksheet this row holds (one row per worksheet with data, createdAt stepped 1 ms in workbook order); null for a CSV
   columns     Json              -- string[]: the header row, made unique and non-empty
   rows        Json              -- string[][]: every data row as text (≤ 25 000; ~1.2 MB at 10 000 × 8)
   rowCount    Int
