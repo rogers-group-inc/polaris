@@ -181,6 +181,13 @@ claimant set** never re-raises, while a **changed** one does.
 Auto-resolved as rejected by the system. Nothing may leave a resolved collision
 sitting in the queue.
 
+One common case resolves without anyone clicking. A device Polaris polls, such as a switch,
+reports its port MACs, and the gate sees one of those ports as a DHCP client or a detected
+device. Polaris used to record that port as a separate "other" asset on the device's address,
+which raised a card. Discovery now recognises the port as the device's own, and the 30-minute
+duplicate clean-up merges any port asset already created into the device
+([rule 207](Business-Rules#rule-207)). The card then closes itself.
+
 ### (g) One claimant has to be equipment somebody addressed on purpose
 
 Eligible types: **switch · access point · firewall · server** (the last covering

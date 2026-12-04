@@ -38,10 +38,10 @@
  * acceptAssetConflict's ghost-absorption block) but leaves the OTHER ghosts
  * untouched, so the queue refills on the next discovery cycle.
  *
- * This job runs THREE passes. Passes 1 and 3 walk groups of ≥2 Asset rows,
+ * This job runs FOUR passes. Passes 1 and 3 walk groups of ≥2 Asset rows,
  * pick the canonical by source-kind priority and merge every sibling into it
- * inside a single transaction per sibling; pass 2 pairs one placeholder with
- * one device.
+ * inside a single transaction per sibling; passes 2 and 2b pair one
+ * placeholder with one device.
  *
  *   1. **Serial** (`normalizeSerialKey`) — the stronger identity, so it goes
  *      first. Two rows carrying one real serial are one device, which is the
@@ -60,6 +60,14 @@
  *      discovery-time sweep. Policy: `decideSerialHostnameGhost`. Needed
  *      because the sweep runs only when a later discovery re-processes the
  *      switch, and the hostname pass can't group the pair (different names).
+ *   2b. **Interface MAC** (business rule 207) — a "fortigate-endpoint"
+ *      placeholder whose primary MAC lies inside another asset's own
+ *      interface MAC range (the interface-scrape fold's `monitor-interface`
+ *      range rows) is one of that device's ports, seen by the gate as a DHCP
+ *      client or detected device. Absorbed through `mergeEndpointGhostIntoAsset`.
+ *      Policy: `decideInterfaceMacGhost`. Needed because rule 91(i) names
+ *      such ghosts `<name>-<mac suffix>`, so the hostname pass can't group
+ *      them, and the switch sweep only looks at the base MAC.
  *   3. **Hostname** (`lower(hostname)`) — re-queried after the serial pass,
  *      so anything it already merged is gone. Endpoint assets never get a
  *      serial, so this remains the ONLY pass that can reach a MAC-less
@@ -156,6 +164,7 @@ import { prisma } from "../db.js";
 import { logEvent } from "../services/eventLogService.js";
 import { defineJob } from "./_defineJob.js";
 import {
+  mergeInterfaceMacGhosts,
   decideDuplicateHostnameGroup,
   decideDuplicateSerialGroup,
   mergeDuplicateHostnameGhost,
@@ -223,7 +232,7 @@ defineJob({
   run: async () => {
     const dryRun = process.env.POLARIS_GHOST_MERGE_DRY_RUN === "1";
 
-    // ── Pass 1 of 3: SERIAL ────────────────────────────────────────────
+    // ── Pass 1: SERIAL ────────────────────────────────────────────
     // Runs first because a serial is the stronger identity. Two rows
     // carrying one real serial are one device, full stop — so this pass
     // needs neither the hostname pass's `hostnameOverride` exclusion (that
@@ -344,7 +353,7 @@ defineJob({
       }
     }
 
-    // ── Pass 2 of 3: SERIAL-AS-HOSTNAME ────────────────────────────────
+    // ── Pass 2: SERIAL-AS-HOSTNAME ────────────────────────────────
     // An endpoint placeholder whose hostname is another asset's discovered
     // serial is that device: FortiOS reports a managed switch / AP's DHCP
     // client under its serial. The discovery-time sweep only absorbs it on a
@@ -359,7 +368,16 @@ defineJob({
       logger.info(serialHostStats, dryRun ? "serial-hostname-merge dry-run complete" : "serial-hostname-merge complete");
     }
 
-    // ── Pass 3 of 3: HOSTNAME ──────────────────────────────────────────
+    // ── Pass 2b: INTERFACE MAC (business rule 207) ─────────────────────
+    // An endpoint placeholder whose MAC is one of another device's own
+    // interface ports. Before the hostname pass so a ghost whose suffixed
+    // name still matches nothing is gone before names are grouped.
+    const ifaceMacStats = await mergeInterfaceMacGhosts({ dryRun });
+    if (ifaceMacStats.scanned > 0) {
+      logger.info(ifaceMacStats, dryRun ? "interface-mac-merge dry-run complete" : "interface-mac-merge complete");
+    }
+
+    // ── Pass 3: HOSTNAME ──────────────────────────────────────────
     // Re-queried from scratch below, so rows the serial pass just deleted
     // are already gone. This pass still earns its place: endpoint assets
     // carry no serial at all, so MAC-less workstation ghosts — the case
