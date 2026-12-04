@@ -53,7 +53,7 @@ import * as svc from "../../src/services/agentChannelService.js";
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
 import { eventLog, resetEventLogStub } from "./_eventLogStub.js";
-import { CMD_WAKE_CHANNEL as CMD, CFG_REFRESH_CHANNEL as CFG } from "../../src/services/agentCommandWake.js";
+import { CMD_WAKE_CHANNEL as CMD, CFG_REFRESH_CHANNEL as CFG, SVCLOG_COLLECT_CHANNEL as SVC } from "../../src/services/agentCommandWake.js";
 
 function fakeWs() {
   const handlers = new Map<string, (...args: unknown[]) => void>();
@@ -248,14 +248,14 @@ describe("startCommandWakeListener", () => {
     expect(h.logger.warn).toHaveBeenCalled();
   });
 
-  it("LISTENs on both channels over the DIRECT url", async () => {
+  it("LISTENs on all three channels over the DIRECT url", async () => {
     h.directUrl.value = "postgres://direct/polaris";
     await svc.startCommandWakeListener();
     expect(h.clients).toHaveLength(1);
     const c = h.clients[0];
     expect(c.opts).toEqual({ connectionString: "postgres://direct/polaris" });
     expect(c.connect).toHaveBeenCalled();
-    expect(c.query.mock.calls.map((q) => q[0])).toEqual([`LISTEN ${CMD}`, `LISTEN ${CFG}`]);
+    expect(c.query.mock.calls.map((q) => q[0])).toEqual([`LISTEN ${CMD}`, `LISTEN ${CFG}`, `LISTEN ${SVC}`]);
   });
 
   it("a command-wake NOTIFY pushes commands-pending to that agent when it is attached here", async () => {
@@ -287,6 +287,21 @@ describe("startCommandWakeListener", () => {
     h.clients[0].emit("notification", { channel: CFG, payload: "ma-a,,ma-b,ma-gone" });
     expect(frames(a).map((f) => f.type)).toEqual(["hello", "refresh-config"]);
     expect(frames(b).map((f) => f.type)).toEqual(["hello", "refresh-config"]);
+    svc.detach("ma-a", "test");
+    svc.detach("ma-b", "test");
+  });
+
+  it("a service-log NOTIFY sends collect-service-log, with an empty payload, to that agent only", async () => {
+    h.directUrl.value = "postgres://direct/polaris";
+    await svc.startCommandWakeListener();
+    const a = fakeWs();
+    const b = fakeWs();
+    svc.attach("ma-a", "asset-a", a as never);
+    svc.attach("ma-b", "asset-b", b as never);
+    h.clients[0].emit("notification", { channel: SVC, payload: "ma-a" });
+    h.clients[0].emit("notification", { channel: SVC, payload: "ma-elsewhere" });
+    expect(frames(a).slice(1)).toEqual([{ type: "collect-service-log", id: "", payload: {} }]);
+    expect(frames(b).map((f) => f.type)).toEqual(["hello"]);
     svc.detach("ma-a", "test");
     svc.detach("ma-b", "test");
   });

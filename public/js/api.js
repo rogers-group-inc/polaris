@@ -995,6 +995,7 @@ const api = {
       if (opts.flagged) qs.push("flagged=1");
       return request("GET", `/assets/${id}/service-logs?` + qs.join("&"));
     },
+    serviceLogsCollect:   (id, unit) => request("POST", `/assets/${id}/service-logs/collect`, { unit: unit }),
     serviceConnections:   (id, unit) => request("GET", `/assets/${id}/process-connections?unit=` + encodeURIComponent(unit)),
     customWidgets:        (id)  => request("GET", `/assets/${id}/custom-widgets`),
     // A "table with history" widget's rows (business rule 202), and one row's page.
