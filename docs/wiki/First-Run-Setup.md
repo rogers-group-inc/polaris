@@ -4,6 +4,12 @@ The first time you browse to a freshly installed Polaris, it serves a four-step
 setup wizard instead of the login page. The wizard writes `.env`, provisions the
 database schema, and creates the first administrator.
 
+The wizard runs only on an install that has no database connection configured yet — the
+Unraid single container, or a hand-built install. A setup script or the compose stack
+writes that connection itself, so there is no wizard: Polaris creates the `admin` account
+on its first start and leaves the password in the state directory
+([rule 207](Business-Rules#rule-207), [Installation](Installation#after-the-install)).
+
 It runs on its own small HTTP server with its own rate limits (600 requests /
 5 min for the server, 30 / 15 min for the routes that touch the database). Once
 setup completes, the main application takes over and the wizard is gone.

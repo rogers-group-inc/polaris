@@ -627,6 +627,29 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 ---
 
+## services/firstAdminService.ts
+
+**What it owns:** The first administrator of an install that has no accounts (business rule 207). `ensureFirstAdmin` — when `prisma.user.count()` is 0, under `pg_advisory_xact_lock` with a re-count, creates `admin` (local, built-in admin role) with `generateInitialAdminPassword` and writes the password to `INITIAL_ADMIN_PASSWORD_FILE` (`<state dir>/initial-admin-password`, mode 0600). `retireInitialAdminPasswordFile` deletes that file once its password no longer signs `admin` in.
+
+**Why it exists:** The wizard runs only while `DATABASE_URL` is unset; every setup script and the compose stack write it first, and `prisma/seed.ts` refuses production — so those installs had no account and no way to sign in.
+
+**Public API:** `ensureFirstAdmin`, `retireInitialAdminPasswordFile`, `generateInitialAdminPassword`, `INITIAL_ADMIN_PASSWORD_FILE`
+
+**Cross-service deps:** `passwordPolicyService.getPasswordPolicy`, `utils/passwordPolicy.passwordPolicyError`, `utils/password` (`hashPassword`, `verifyPassword`), `utils/paths.STATE_DIR`, `eventLogService.logEvent` (`user.initial_admin_created` warning, `user.initial_admin_password_retired`).
+
+**Used by:** `jobs/ensureFirstAdmin.ts` (migrations role, every boot). The four `deploy/setup-*.sh` read the file it writes and print it.
+
+**Invariants:**
+- The condition is an EMPTY users table, never "no admin": an install whose accounts all come from SSO / LDAP is never given a local one.
+- The password never reaches the log or an Event — only the file's path. The console gets it only when the file could not be written (the setup-token fallback, rule 108).
+- The generated password is checked against the configured policy; a policy it cannot meet is a 500, not a weaker password.
+
+**When changing this:**
+- The file name is read by `deploy/setup-*.sh` (`$APP_DIR/initial-admin-password`) and named in `docs/INSTALL.md`, the wiki Installation / First-Run-Setup pages and `.gitignore` / `.dockerignore` — move them together.
+- Coverage: `tests/unit/firstAdminService.test.ts`.
+
+---
+
 ## services/passkeyService.ts
 
 **What it owns:** WebAuthn passkeys for LOCAL accounts, end to end — the `passkeyConfig` Setting row `{ mode ("off"|"login"|"second-factor"|"both", default "both"), rpId ("" = derive from the request), requireUserVerification (default true) }` with a ~10s TTL cache; the four ceremonies (register, passwordless login, second-factor step, verification); and CRUD over `UserPasskey` rows.

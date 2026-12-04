@@ -789,10 +789,13 @@ sudo -u "$APP_USER" npx prisma migrate deploy
 # count was always empty and a re-run re-seeded (setup-ubuntu.sh aborted on it).
 HAS_USERS=$(cd /tmp && sudo -u postgres "$PG_BINDIR/psql" -d "$DB_NAME" -tAc "SELECT count(*) FROM public.users" 2>/dev/null) || HAS_USERS=""
 if [[ "$HAS_USERS" == "" || "$HAS_USERS" == "0" ]]; then
-  info "Seeding default admin (skipped in production — use the first-run wizard or restore from backup)..."
-  sudo -u "$APP_USER" node --env-file=.env --import tsx/esm prisma/seed.ts || true
+  # Business rule 207: Polaris itself creates the first administrator when it
+  # starts with no accounts (prisma/seed.ts refuses NODE_ENV=production, and
+  # the first-run wizard never runs once .env holds DATABASE_URL). Its
+  # password is shown at the end of this script.
+  info "No accounts yet — Polaris creates the first administrator when it starts"
 else
-  info "Database already seeded ($HAS_USERS users) — skipping"
+  info "Database already has $HAS_USERS user(s) — no first administrator needed"
 fi
 
 # ─── 9. Install split-role systemd units + nginx-dependency drop-in ─────────
@@ -986,3 +989,20 @@ warn "  2. chown root:nginx + chmod 0640 on both files"
 warn "  3. Stage the new pin in Server Settings → Maintenance → Polaris Agent → Cert pin rotation"
 warn "  4. systemctl reload nginx"
 warn "  5. Wait for agents to heartbeat, then retire the old pin"
+
+# ─── First sign-in (business rule 207) ──────────────────────────────────────
+# polaris-web created the first administrator if the database had no accounts,
+# and left its password in the state directory (mode 0600). Show it once here;
+# Polaris deletes the file after the password is changed.
+INITIAL_ADMIN_FILE="$APP_DIR/initial-admin-password"
+if [[ ! -s "$INITIAL_ADMIN_FILE" && ( "$HAS_USERS" == "" || "$HAS_USERS" == "0" ) ]]; then
+  for _ in $(seq 1 60); do [[ -s "$INITIAL_ADMIN_FILE" ]] && break; sleep 2; done
+fi
+if [[ -s "$INITIAL_ADMIN_FILE" ]]; then
+  echo ""
+  info "First sign-in:  username admin, password $(head -n 1 "$INITIAL_ADMIN_FILE")"
+  info "  (kept in $INITIAL_ADMIN_FILE until you change it — change it after signing in)"
+elif [[ "$HAS_USERS" == "" || "$HAS_USERS" == "0" ]]; then
+  echo ""
+  warn "No first-administrator password appeared in $INITIAL_ADMIN_FILE — check: journalctl -u polaris-web | grep -i administrator"
+fi

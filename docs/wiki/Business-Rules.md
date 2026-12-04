@@ -4173,3 +4173,15 @@ The same rule holds for the API: a request that maps a service without monitorin
 refused. Services that were mapped but not monitored before this rule were switched to
 monitored when Polaris was updated. Processes are not affected. See
 [Assets](Assets).
+
+### Rule 207
+
+**An install with no accounts gets one administrator, and its password is handed to whoever
+can read the host.** An install made by a setup script or the compose stack never runs the
+[first-run wizard](First-Run-Setup), so when Polaris starts and finds no accounts at all it
+creates the administrator `admin` with a long random password, and writes that password to
+`initial-admin-password` in the state directory (`/opt/polaris` on a script install,
+`./state` for compose), readable only on the host. The log names the file but never prints
+the password. Sign in, change it, and the file is deleted at the next start. An install that
+already has any account — local, SSO or LDAP — is left alone. See
+[Installation](Installation#after-the-install).

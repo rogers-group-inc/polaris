@@ -679,7 +679,7 @@ answer yes without asking (configuration management); without a terminal and
 without it, changed helpers are left as they are and listed on the
 Maintenance tab.
 
-Browse to `https://<your-hostname>/` to run the first-run setup wizard. It asks for a one-time **setup token**, printed in the journal (`journalctl -u polaris-web`) and saved as `.setup-token` in the state directory; `POLARIS_SETUP_TOKEN` pre-sets it.
+The script ends by printing the **first sign-in**. The setup script has already written `.env`, so the first-run wizard does not run: instead Polaris, starting with no accounts, creates the administrator `admin` with a random password and keeps it in `/opt/polaris/initial-admin-password` (mode 0600, readable only by the service account and root) until you change it; the file is deleted at the next start after that (business rule 207). Browse to `https://<your-hostname>/`, sign in as `admin` with that password, and change it.
 Self-signed cert in use; replace `/etc/polaris-nginx/{cert,key}.pem` with
 your real cert + `systemctl reload nginx` whenever you're ready.
 
@@ -822,8 +822,11 @@ it fails), generates a self-signed cert, drops
 the split-role units (with a `20-postgres.conf` drop-in pointing at
 Ubuntu/Debian's `postgresql.service` meta-service rather than the versioned
 unit RHEL/PGDG uses — see *The PostgreSQL dependency*),
-opens TCP+UDP/443 in ufw, and starts `polaris.target`. Browse to
-`https://<your-hostname>/` to run the first-run setup wizard. It asks for a one-time **setup token**, printed in the journal (`journalctl -u polaris-web`) and saved as `.setup-token` in the state directory; `POLARIS_SETUP_TOKEN` pre-sets it.
+opens TCP+UDP/443 in ufw, and starts `polaris.target`. It ends by printing the
+**first sign-in** — the `admin` account Polaris creates when it starts with no
+accounts, its random password kept in `/opt/polaris/initial-admin-password` until
+you change it (business rule 207; the RHEL section above has the detail). The
+first-run wizard does not run on a scripted install.
 
 The same `--public-url` / `--monitor-replicas` / `--prometheus-ip` flags
 documented above for setup-rhel.sh apply here too.
@@ -1082,6 +1085,15 @@ mkdir -p ./state
 } >> ./state/.env
 chmod 600 ./state/.env
 ```
+
+**First sign-in.** With `DATABASE_URL` supplied the first-run wizard does not
+run, so nothing creates an account for you either — Polaris does it itself: the
+first time the `web` service starts with no accounts in the database it creates
+the administrator `admin` with a random password and writes it to
+`./state/initial-admin-password` (mode 0600). `cat` it, sign in, and change the
+password; the file is deleted at the next start after the change (business
+rule 207). The container log names the file but never prints the password,
+unless `./state` was not writable.
 
 `POLARIS_SECRET_KEY` encrypts the credentials Polaris uses to reach your
 infrastructure — see [Secrets at rest](#secrets-at-rest) for the full list and

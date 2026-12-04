@@ -1264,6 +1264,11 @@ async function startBackgroundJobs(cfg: RoleConfig): Promise<void> {
       // routable IPv6). The Setting row is its own marker; an operator's
       // choice is never overwritten.
       "./jobs/initIpv6Setting.js",
+      // Rule 207: an install with no accounts (every scripted install — the
+      // wizard runs only without DATABASE_URL) gets one administrator, its
+      // password in <state dir>/initial-admin-password. Not marker-guarded:
+      // an empty users table is the condition.
+      "./jobs/ensureFirstAdmin.js",
       "./jobs/migrateAutomationRuleShape.js",
       "./jobs/migrateContactFilterShape.js",
       "./jobs/migrateTagFilterShape.js",
