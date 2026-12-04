@@ -426,7 +426,7 @@ switch and FortiGate above it are skipped.
 
 Click a row. Tabs, in order, each shown only where it applies: **General ·
 System · SD-WAN · IPsec · ARP Table · MAC Table · Wireless · Paths · Services ·
-Software · Quarantine · Events · Alerts · Custom MIB · Device Query · Sources**.
+Software · Quarantine · Events · Alerts · Manufacturer · Device Query · Sources**.
 General, System and Sources are always there.
 
 Three are device-type specific: **Wireless** on a monitored access point, **MAC
@@ -453,7 +453,7 @@ The rest are conditional:
   [Still blocked on a FortiGate](#still-blocked-on-a-fortigate) for what the tab
   shows when a release could not reach every gate.
 - **Events** — with `events:read`. **Alerts** — with `alerts:read`.
-- **Custom MIB** — when the asset's manufacturer profile defines custom widgets
+- **Manufacturer** — when the asset's manufacturer profile defines custom widgets
   (Server Settings → Credentials → Manufacturer Profiles).
 - **Device Query** — ask the device a question directly. It holds two
   sub-tabs, each shown only where it applies, and the tab appears when at
@@ -511,7 +511,7 @@ Interfaces section can be told to include the interfaces it is hiding. On
 **Capture**, Polaris renders the tab at a fixed width — so the image looks the
 same whether your window is wide or narrow, or the panel has been dragged to a
 new size — and copies it to the clipboard as a PNG. Charts, badges, colours and
-your theme all come across as they appear on screen. On the **Custom MIB** tab,
+your theme all come across as they appear on screen. On the **Manufacturer** tab,
 each widget card is captured with all of its content, not just the part that
 fits the card's height on screen. The same goes for Export PDF.
 
@@ -1695,7 +1695,7 @@ automation's plain-English sentence — every severity tier included. With
 opens the automation in the wizard in place, and a right click shows its
 menu (**Edit**).
 
-### Custom MIB
+### Manufacturer
 
 Shown when the asset's manufacturer profile defines **custom widgets**
 (Server Settings → Credentials → Manufacturer Profiles). That is the profile

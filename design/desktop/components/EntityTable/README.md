@@ -1,6 +1,6 @@
 # EntityTable (table with history)
 
-A manufacturer-profile widget that keeps every named row of a device's table over time (business rule 202). It has two screens, both inside the asset slide-over: a full-width list under the cards of the Custom MIB tab, and a page per row that replaces the tabs the way an interface's page does.
+A manufacturer-profile widget that keeps every named row of a device's table over time (business rule 202). It has two screens, both inside the asset slide-over: a full-width list under the cards of the Manufacturer tab, and a page per row that replaces the tabs the way an interface's page does.
 
 ## The list
 

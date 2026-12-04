@@ -2,7 +2,7 @@
  * tests/unit/customWidgetWarningDom.test.ts — a gauge / line custom widget's
  * warning threshold, end to end through the browser half: the Manufacturer
  * Profiles editor that stores it (public/js/server-settings.js) and the asset
- * Custom MIB tab that paints it (public/js/assets.js).
+ * Manufacturer tab that paints it (public/js/assets.js).
  *
  * `warningAt` was stored for months and drawn by nothing, and it had no
  * direction — a battery warns LOW and a load warns HIGH, so a bare number

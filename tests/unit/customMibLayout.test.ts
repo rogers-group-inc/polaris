@@ -1,5 +1,5 @@
 /**
- * tests/unit/customMibLayout.test.ts — the Custom MIB tab's per-profile widget
+ * tests/unit/customMibLayout.test.ts — the Manufacturer tab's per-profile widget
  * layout (the dashboard's column model, edited with the tab's pencil).
  *
  * Server half: `sanitizeWidgetLayout` is what makes a stored layout safe to

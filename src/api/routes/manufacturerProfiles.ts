@@ -334,7 +334,7 @@ router.post("/import", requirePermission("manufacturerProfiles", "write"), handl
   send(res, await applyProfileImport(parsed.data.file, parsed.data.items, requestActor(req)));
 }));
 
-// PUT /:id/widget-layout — the Custom MIB tab's arrangement of this profile's
+// PUT /:id/widget-layout — the Manufacturer tab's arrangement of this profile's
 // widgets (the pencil button's save). Shared by every asset under the profile,
 // so it is a profile write. `layout: null` restores the default grid.
 router.put("/:id/widget-layout", requirePermission("manufacturerProfiles", "write"), handle(async (req, res) => {
@@ -347,8 +347,8 @@ router.put("/:id/widget-layout", requirePermission("manufacturerProfiles", "writ
     resourceId: String(req.params.id),
     actor: requestActor(req),
     message: layout
-      ? `Custom MIB widget layout saved (${layout.columns.length} column(s))`
-      : "Custom MIB widget layout reset to the default grid",
+      ? `Manufacturer tab widget layout saved (${layout.columns.length} column(s))`
+      : "Manufacturer tab widget layout reset to the default grid",
   });
   send(res, { layout });
 }));

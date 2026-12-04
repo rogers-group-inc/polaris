@@ -1,5 +1,5 @@
 /**
- * tests/unit/cmibHideOffDom.test.ts — the Custom MIB tab hides a widget
+ * tests/unit/cmibHideOffDom.test.ts — the Manufacturer tab hides a widget
  * switched off for the asset until edit mode (`_customMibTabHTML`,
  * `_cmibLayoutHTML` in public/js/assets-snmp.js).
  *
