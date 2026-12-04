@@ -156,9 +156,15 @@ looks for the tracer once per process, so restart after installing it.
 
 ## After the install
 
-1. Browse to the host. The [first-run setup wizard](First-Run-Setup) runs; it asks for
-   the [setup token](First-Run-Setup#the-setup-token) Polaris printed when it started.
-2. Create the first admin account.
+1. **Installed with a setup script or compose?** Sign in as `admin`. Polaris created that
+   account when it first started with no accounts, and put its random password in
+   `initial-admin-password` in the state directory — `/opt/polaris/initial-admin-password`
+   on a script install (the script also prints it at the end), `./state/initial-admin-password`
+   for compose. Change the password once you are in; the file is deleted at the next start
+   ([rule 207](Business-Rules#rule-207)).
+2. **The Unraid single container** runs the [first-run setup wizard](First-Run-Setup)
+   instead: browse to the host, give it the [setup token](First-Run-Setup#the-setup-token)
+   Polaris printed when it started, and create the first admin account there.
 3. Add your first [integration](Integrations), or start entering
    [address space](IPAM) by hand.
 
