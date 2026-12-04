@@ -87,7 +87,8 @@ export async function ensureFirstAdmin(): Promise<FirstAdminResult> {
     const role = await tx.role.findFirst({ where: { name: "admin" }, select: { id: true } });
     if (!role) return "no-admin-role" as const;
     await tx.user.create({
-      data: { username: INITIAL_ADMIN_USERNAME, passwordHash, roleId: role.id, authProvider: "local" },
+      // Rule 207(a): the default administrator — role fixed, never deleted.
+      data: { username: INITIAL_ADMIN_USERNAME, passwordHash, roleId: role.id, authProvider: "local", isDefaultAdmin: true },
     });
     return "created" as const;
   });

@@ -410,7 +410,9 @@ map colour, then tags in their registry colour.
 
 A user's row menu on the Users page has **Disable account** (and, on a disabled
 account, **Enable account**). It needs `users:write`, and you cannot disable
-yourself. Disabling:
+yourself. Disabling is also the only way to take the **default administrator** out of
+use — the account the install was created with keeps the admin role and cannot be deleted
+(business rule 207(a)), so its menu has no Change Role or Delete. Disabling:
 
 - signs the user out everywhere at once;
 - refuses every way of signing in — password, passkey, SAML, OIDC, LDAP and

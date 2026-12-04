@@ -71,7 +71,7 @@ describe("ensureFirstAdmin", () => {
     expect(result).toMatchObject({ created: true, username: "admin", passwordFile: svc.INITIAL_ADMIN_PASSWORD_FILE, password: null });
     const written = readFileSync(svc.INITIAL_ADMIN_PASSWORD_FILE, "utf8").trim();
     expect(tx.user.create).toHaveBeenCalledWith({
-      data: { username: "admin", passwordHash: `hash(${written})`, roleId: "role-admin", authProvider: "local" },
+      data: { username: "admin", passwordHash: `hash(${written})`, roleId: "role-admin", authProvider: "local", isDefaultAdmin: true },
     });
     if (process.platform !== "win32") expect(statSync(svc.INITIAL_ADMIN_PASSWORD_FILE).mode & 0o777).toBe(0o600);
     expect(tx.$executeRaw).toHaveBeenCalled();
