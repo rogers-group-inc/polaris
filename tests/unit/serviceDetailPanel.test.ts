@@ -151,3 +151,68 @@ describe("openServiceDetailPanel", () => {
     expect(t).toMatch(/CPU\s*—/);
   });
 });
+
+// The log panel's Refresh (agent 0.30.0+) and its empty states. The real
+// _refreshServiceLogsFor / _loadServiceLogsFor run in their own scope with a
+// stub api, an instant setTimeout and a toast recorder.
+describe("service log Refresh", () => {
+  let calls: string[];
+  let toasts: Array<[string, string]>;
+  let collectAnswer: unknown;
+  let logsAnswer: { monitored?: boolean; logs: unknown[] };
+  let refresh: (assetId: string, unit: string, platform: string, btn: unknown) => Promise<void>;
+  let load: (assetId: string, unit: string, platform: string) => Promise<void>;
+
+  beforeAll(() => {
+    const code = [extractFunction("_refreshServiceLogsFor"), extractFunction("_loadServiceLogsFor")].join("\n");
+    const api = {
+      assets: {
+        serviceLogsCollect: async (_id: string, unit: string) => { calls.push("collect:" + unit); return collectAnswer; },
+        serviceLogs: async (_id: string, unit: string) => { calls.push("logs:" + unit); return logsAnswer; },
+      },
+    };
+    const fns = new Function("api", "showToast", "setTimeout", "timeZoneOpts",
+      code + "\nreturn { _refreshServiceLogsFor, _loadServiceLogsFor };",
+    )(api, (m: string, k: string) => toasts.push([m, k]), (fn: () => void) => fn(), () => ({}));
+    refresh = fns._refreshServiceLogsFor;
+    load = fns._loadServiceLogsFor;
+  });
+
+  const view = () => win.document.getElementById("svc-logs-view")!.textContent ?? "";
+  const setup = () => {
+    calls = []; toasts = [];
+    win.document.body.innerHTML = '<input type="checkbox" id="svc-logs-flagged-only"><div id="svc-logs-view"></div>';
+  };
+
+  it("asks the agent, then re-reads the panel twice while the lines land", async () => {
+    setup();
+    collectAnswer = { requested: true };
+    logsAnswer = { monitored: true, logs: [] };
+    const btn = { disabled: false };
+    await refresh("a1", "sshd.service", "systemd", btn);
+    expect(calls).toEqual(["collect:sshd.service", "logs:sshd.service", "logs:sshd.service"]);
+    expect(btn.disabled).toBe(false);
+  });
+
+  it("names an agent too old to be asked, and still re-reads once", async () => {
+    setup();
+    collectAnswer = { requested: false, reason: "agent-too-old", agentVersion: "0.29.3" };
+    logsAnswer = { monitored: true, logs: [] };
+    await refresh("a1", "sshd.service", "systemd", null);
+    expect(calls).toEqual(["collect:sshd.service", "logs:sshd.service"]);
+    expect(toasts[0]![0]).toContain("0.29.3");
+    expect(toasts[0]![0]).toContain("0.30.0");
+  });
+
+  it("an empty panel says whether the unit is monitored", async () => {
+    setup();
+    logsAnswer = { monitored: false, logs: [] };
+    await load("a1", "sshd.service", "systemd");
+    expect(view()).toContain("Not monitored");
+    logsAnswer = { monitored: true, logs: [] };
+    await load("a1", "sshd.service", "systemd");
+    expect(view()).toContain("Monitored, but no journal lines");
+    await load("a1", "BITS", "windows");
+    expect(view()).toContain("no Event Log entries");
+  });
+});

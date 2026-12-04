@@ -35,6 +35,24 @@ export const CMD_WAKE_CHANNEL = "polaris_agent_cmd_wake";
  */
 export const CFG_REFRESH_CHANNEL = "polaris_agent_cfg_refresh";
 
+/**
+ * Sibling channel: "run a service-log pass now". The operator's Refresh on a
+ * monitored unit's log panel lands in whichever web process served it; the
+ * agent's WS session may be in another. Payload: one managedAgentId. The
+ * agent's 60 s service-log timer stays the guaranteed floor.
+ */
+export const SVCLOG_COLLECT_CHANNEL = "polaris_agent_svclog_collect";
+
+/** Best-effort, never throws. */
+export async function publishServiceLogCollect(managedAgentId: string): Promise<void> {
+  if (!managedAgentId) return;
+  try {
+    await prisma.$executeRaw`SELECT pg_notify(${SVCLOG_COLLECT_CHANNEL}, ${managedAgentId})`;
+  } catch (err) {
+    logger.debug({ err, managedAgentId }, "publishServiceLogCollect NOTIFY failed (agent collects on its timer)");
+  }
+}
+
 /** pg_notify payloads are capped at 8000 bytes; a uuid plus comma is 37. */
 const REFRESH_IDS_PER_NOTIFY = 150;
 
