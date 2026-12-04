@@ -643,10 +643,11 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - The condition is an EMPTY users table, never "no admin": an install whose accounts all come from SSO / LDAP is never given a local one.
 - The password never reaches the log or an Event — only the file's path. The console gets it only when the file could not be written (the setup-token fallback, rule 108).
 - The generated password is checked against the configured policy; a policy it cannot meet is a 500, not a weaker password.
+- The account it creates carries `isDefaultAdmin: true` (rule 207(a)), as does the first-run wizard's raw INSERT in `setup/setupRoutes.ts`: `routes/users.ts` then refuses its role change and delete (409); disable stays open. Both creation sites set the flag — a third creator must too.
 
 **When changing this:**
 - The file name is read by `deploy/setup-*.sh` (`$APP_DIR/initial-admin-password`) and named in `docs/INSTALL.md`, the wiki Installation / First-Run-Setup pages and `.gitignore` / `.dockerignore` — move them together.
-- Coverage: `tests/unit/firstAdminService.test.ts`.
+- Coverage: `tests/unit/firstAdminService.test.ts`, `tests/integration/defaultAdminGuard.test.ts` (rule 207(a)).
 
 ---
 
