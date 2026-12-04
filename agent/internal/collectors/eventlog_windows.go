@@ -30,7 +30,7 @@ func readPlatformEvents(cursors map[string]string, filter EventLogFilter) ([]raw
 	if maxN <= 0 {
 		maxN = defaultMaxPerPush
 	}
-	pred := winLevelPredicate(filter.MinLevel)
+	pred := winEventPredicate(filter.MinLevel, filter.PowerEvents)
 
 	out := map[string]string{}
 	for k, v := range cursors {
@@ -63,22 +63,6 @@ func readPlatformEvents(cursors map[string]string, filter EventLogFilter) ([]raw
 		out[ch] = strconv.FormatInt(maxSeen, 10)
 	}
 	return events, out, nil
-}
-
-// winLevelPredicate builds the XPath System-level predicate for a min severity.
-// Empty string = no level filter (info and up). Windows levels: 1 Critical,
-// 2 Error, 3 Warning, 4 Information.
-func winLevelPredicate(minLevel string) string {
-	switch minLevel {
-	case "critical":
-		return "Level=1"
-	case "warning":
-		return "Level=1 or Level=2 or Level=3"
-	case "info":
-		return ""
-	default: // "error"
-		return "Level=1 or Level=2"
-	}
 }
 
 func winQuery(channel, pred string, maxN int) []byte {

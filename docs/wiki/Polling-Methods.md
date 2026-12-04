@@ -167,7 +167,7 @@ eventLog**.
 | Interfaces | `/sys/class/net/*`, plus `ip -o addr` for each interface's IPv4 and IPv6 address | `Get-NetAdapter` + `Get-NetAdapterStatistics`, plus `Get-NetIPAddress` for both address families |
 | Storage | `df -PkT` | `Get-Volume` |
 | Processes | inventory + a 60 s pinned/mapped sub-pass | same |
-| Event log | `journalctl -o json -p warning` | `Get-WinEvent` levels 1–3 |
+| Event log | `journalctl -o json -p warning`, plus systemd-logind's lines when power events are on | `Get-WinEvent` levels 1–3, plus the informational power events from the System log when power events are on ([rule 208](Business-Rules#rule-208)) |
 
 Interfaces and storage ride **one connection per host per tick** when both are
 on the same transport.

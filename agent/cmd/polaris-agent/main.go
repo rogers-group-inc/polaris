@@ -295,6 +295,7 @@ type eventLogRuntimeCfg struct {
 	channels         []string
 	linuxMinPriority int
 	maxPerPush       int
+	powerEvents      bool
 }
 
 // processesRuntimeCfg holds the resolved processes-stream state from /config.
@@ -374,6 +375,7 @@ func applyServerStreams(resp *transport.ConfigResponse) {
 			channels:         s.WindowsChannels,
 			linuxMinPriority: s.LinuxMinPriority,
 			maxPerPush:       s.MaxPerPush,
+			powerEvents:      s.PowerEvents,
 		})
 	} else {
 		eventLogCfg.Store(eventLogRuntimeCfg{})
@@ -774,6 +776,7 @@ func pushEventLogOne(client *transport.Client, stateDir string) {
 		Channels:         ec.channels,
 		LinuxMinPriority: ec.linuxMinPriority,
 		MaxPerPush:       ec.maxPerPush,
+		PowerEvents:      ec.powerEvents,
 	}
 	// Guard the OS collector with the shared 30 s timeout — wevtutil /
 	// journalctl can stall on a wedged subsystem; the spawned goroutine leaks

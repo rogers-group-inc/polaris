@@ -4194,3 +4194,23 @@ wizard — is your local way in when single sign-on is down. Its row menu on the
 **Disable account** it from another administrator's session; you can enable it again later.
 On an install that predates this rule, a local account named `admin` with the built-in admin
 role is treated as the default administrator.
+
+### Rule 208
+
+**Shutdown, restart and power-button entries are collected whatever their severity.** Most
+of what a host writes when it is shut down or restarted, or when someone presses its power
+button, is informational, so the OS event log's default **Error + Critical** filter would drop
+it. With **Also collect power events at any severity** ticked on the
+[Agent OS Event Log](Server-Settings#retention) card (it is on by default), these entries come
+through at any level:
+
+- **Windows** (System log): Kernel-Power 41 (restarted without a clean shutdown; a held power
+  button shows in its PowerButtonTimestamp) and 109 (shutdown begun), User32 1074 (who started
+  a shutdown or restart, and why) and 1076, and EventLog 6005 (started), 6006 (stopped cleanly)
+  and 6008 (the previous shutdown was unexpected).
+- **Linux**: systemd-logind's "Power key pressed" and "System is powering down / rebooting".
+
+Nothing else about the stream changes: it still needs the card's master switch and an asset
+whose Event Log stream is set to Agent, SSH or WinRM, and the hourly cap still applies. Agents
+need version 0.31.0 or later. A Linux host that loses power, or whose button is held down,
+writes nothing. The entries appear on the asset's [Events tab](Assets#events).
