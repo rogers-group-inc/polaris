@@ -15,7 +15,7 @@ var winServiceLogChannels = []string{"System", "Application"}
 // readServiceUnitLog (Windows) reads the Event Log entries about one service
 // (see winServiceLogQuery) newer than its per-channel cursor — the highest
 // EventRecordID already emitted, like the Event Log stream's. The first read of
-// a channel backfills the newest winServiceLogBackfill entries instead of
+// a channel backfills the newest serviceLogBackfill entries instead of
 // seeding at the tail. Rendered XML, so the message is the publisher's own text
 // ("The Print Spooler service entered the stopped state."), not the raw data.
 // Advances cursors in place; returns oldest-first lines and the source label.
@@ -29,8 +29,8 @@ func readServiceUnitLog(unit string, cursors map[string]string, maxLines int) ([
 		key := "wevt-unit:" + unit + "|" + ch
 		saved, _ := strconv.ParseInt(cursors[key], 10, 64) // 0 when absent/garbage
 		n := maxLines
-		if saved == 0 && n > winServiceLogBackfill {
-			n = winServiceLogBackfill
+		if saved == 0 && n > serviceLogBackfill {
+			n = serviceLogBackfill
 		}
 		q := winServiceLogQuery(ch, names, saved)
 		if q == "" {

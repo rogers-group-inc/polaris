@@ -35,6 +35,7 @@ import { resolvePendingIpOverrideConflicts } from "./ipOverrideService.js";
 import { archiveAgentHostPins, reinstateAgentHostPins, resolvePendingCheckinConflicts } from "./agentHostPinService.js";
 import { dropDecommissionedPathCheckSources } from "./pathCheckService.js";
 import { isAllZeroMac } from "../utils/mac.js";
+import { resolveServiceMapPins } from "../utils/serviceMapPins.js";
 import { operatorReleaseAsset } from "./maintenanceScheduleService.js";
 import { releaseInfraReservationsForAssets } from "./reservationService.js";
 import { recordOperatorPinChanges, type OperatorPinChange } from "./appMapDiscoveryService.js";
@@ -909,6 +910,21 @@ async function auditAssetCredentialUse(
 }
 
 /**
+ * Business rule 206: a service is mapped only while it is monitored. Folds the
+ * cascade (un-monitoring un-maps) into the input — so the connection-row purge
+ * and the auto-rule bookkeeping below see the unmap as if it had been posted —
+ * and refuses a unit mapped without its Monitor pin.
+ */
+function applyServiceMapRequiresMonitor(existing: ExistingAssetForUpdate, input: UpdateAssetInput): UpdateAssetInput {
+  if (input.monitoredServices === undefined && input.mappedServices === undefined) return input;
+  const r = resolveServiceMapPins(existing, input);
+  if (r.unmonitoredMapped.length > 0) {
+    throw new AppError(400, `Monitor a service before mapping it (rule 206): ${r.unmonitoredMapped.join(", ")}`);
+  }
+  return r.mappedServices ? { ...input, mappedServices: r.mappedServices } : input;
+}
+
+/**
  * PUT /assets/:id after the route's request-bound checks (integration-token
  * retarget, Tags permission): validate, build the patch, write, run the side
  * effects, record the credential use (rule 112), and re-evaluate both ends of
@@ -921,6 +937,7 @@ export async function updateAsset(
   actor: string | undefined,
   credentialActor: CredentialUseActor,
 ): Promise<Record<string, unknown> & { ipConflict: WriteTimeIpConflict | null }> {
+  input = applyServiceMapRequiresMonitor(existing, input);
   await validateAssetUpdate(id, existing, input);
   const { data, ipOverrideTouched, coordChanged } = await buildAssetUpdatePatch(id, existing, input, actor);
   const asset = await prisma.asset.update({ where: { id }, data: data as any });
