@@ -8,15 +8,16 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const m = vi.hoisted(() => ({ sync: vi.fn(),
+const m = vi.hoisted(() => ({ sync: vi.fn(), eff: vi.fn(),
 }));
+vi.mock("../../src/services/assetDetailReadService.js", () => ({ getEffectiveMonitorSettings: m.eff }));
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 vi.mock("../../src/services/eventLogService.js", (orig) => import("./_eventLogStub.js").then((s) => s.withEventLogStubs(orig)));
 import { eventLog, resetEventLogStub } from "./_eventLogStub.js";
 beforeEach(() => resetEventLogStub());
 vi.mock("../../src/services/descriptionSyncService.js", () => ({ syncDescriptionsOnSave: m.sync }));
 
-import { setProcessLogConfig, setInterfaceComment } from "../../src/services/assetTelemetryService.js";
+import { setProcessLogConfig, setInterfaceComment, getCustomWidgetPolling } from "../../src/services/assetTelemetryService.js";
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
 
@@ -54,6 +55,36 @@ describe("setProcessLogConfig", () => {
     await setProcessLogConfig("a", "nginx", { logPathGlob: null }, false, "op");
     expect(db.cfgFindUnique).not.toHaveBeenCalled();
     expect(db.cfgUpsert).toHaveBeenCalled();
+  });
+});
+
+describe("getCustomWidgetPolling", () => {
+  const eff = (sec: number, tier: string) => ({ resolved: { temperatureIntervalSeconds: sec }, provenance: { temperatureIntervalSeconds: tier } });
+  const snmp = (name: string) => ({ name, type: "snmp" });
+  const base = { customWidgetPolling: null, customWidgetCredential: null, temperatureCredential: null, cpuMemoryCredential: null, monitorCredential: null, discoveredByIntegration: null };
+
+  it("names the first SNMP credential in the collector's order, on the hardware-sensor interval", async () => {
+    m.eff.mockResolvedValue(eff(300, "class"));
+    db.assetFindUnique.mockResolvedValue({ ...base, temperatureCredential: { name: "ssh-ops", type: "ssh" }, cpuMemoryCredential: snmp("core-v3"), monitorCredential: snmp("fallback") });
+    expect(await getCustomWidgetPolling("a")).toEqual({ method: "snmp", credentialName: "core-v3", credentialFrom: "asset", intervalSec: 300, tier: "class" });
+    db.assetFindUnique.mockResolvedValue({ ...base, customWidgetCredential: snmp("widgets"), cpuMemoryCredential: snmp("core-v3") });
+    expect((await getCustomWidgetPolling("a"))!.credentialName).toBe("widgets");
+  });
+
+  it("falls back to a Fortinet integration's SNMP settings, and to nothing elsewhere", async () => {
+    m.eff.mockResolvedValue(eff(60, "integration"));
+    db.assetFindUnique.mockResolvedValue({ ...base, discoveredByIntegration: { name: "FMG-East", type: "fortimanager" } });
+    expect(await getCustomWidgetPolling("a")).toMatchObject({ credentialName: "FMG-East", credentialFrom: "integration" });
+    db.assetFindUnique.mockResolvedValue({ ...base, discoveredByIntegration: { name: "vc", type: "vcenter" } });
+    expect(await getCustomWidgetPolling("a")).toMatchObject({ credentialName: null, credentialFrom: null });
+  });
+
+  it("reports the legacy per-asset off switch, and nothing for an unknown asset", async () => {
+    m.eff.mockResolvedValue(eff(60, "default"));
+    db.assetFindUnique.mockResolvedValue({ ...base, customWidgetPolling: "disabled", monitorCredential: snmp("x") });
+    expect((await getCustomWidgetPolling("a"))!.method).toBe("disabled");
+    db.assetFindUnique.mockResolvedValue(null);
+    expect(await getCustomWidgetPolling("nope")).toBeNull();
   });
 });
 

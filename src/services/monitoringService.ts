@@ -602,6 +602,16 @@ export function customWidgetIntervalSec(eff: Pick<MonitorTierSettings, "temperat
 }
 
 /**
+ * The SNMP credential a device's manufacturer widgets authenticate with: the
+ * first SNMP one among custom widget, hardware sensors, CPU/memory and the
+ * generic monitor credential, in that order. One function so the collector
+ * and the badge that names the credential on a chart cannot drift.
+ */
+export function pickWidgetSnmpCredential<T extends { type: string }>(candidates: ReadonlyArray<T | null | undefined>): T | null {
+  return candidates.find((c): c is T => c?.type === "snmp") ?? null;
+}
+
+/**
  * Per-cadence outcome tally returned by the runFooFor() functions. Used by
  * both runMonitorPass (rolls into RunStats) and the upcoming pg-boss workers
  * (logs only; pg-boss tracks job state independently). `crash` is reserved
@@ -995,7 +1005,7 @@ async function collectManufacturerWidgetSamples(
   // widgets MUST have an SNMP credential — there's no FortiOS REST equivalent.
   let snmpCfg: Record<string, unknown> | null = null;
   const candidates = [asset.customWidgetCredential, asset.temperatureCredential, asset.cpuMemoryCredential, asset.monitorCredential];
-  const snmpCred = candidates.find((c) => c?.type === "snmp");
+  const snmpCred = pickWidgetSnmpCredential(candidates);
   const direct = candidates.find((c) => !!c) ?? null;
   if (snmpCred) {
     snmpCfg = snmpCred.config as Record<string, unknown>;

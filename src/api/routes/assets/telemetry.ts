@@ -28,7 +28,7 @@ import { readIpsecHistory, readPerfSlaHistory, readPathCheckHistory, readSdwanMe
 import { readProbeOutages, serializeOutages } from "../../../services/probeOutageService.js";
 import { resolveCurrentStateIntervalSec } from "../../../services/monitoring/monitorSettings.js";
 
-import { getAssetCustomWidgets, getInterfaceHistory, setInterfaceComment, getPerfSlaLinks, getPathCheckTraceroutes, getSdwanRules, getMclagPeers, getAssetVirtualization, getProcessLogs, getServiceLogs, setProcessLogConfig, listManualInterfaceTags } from "../../../services/assetTelemetryService.js";
+import { getAssetCustomWidgets, getCustomWidgetPolling, getInterfaceHistory, setInterfaceComment, getPerfSlaLinks, getPathCheckTraceroutes, getSdwanRules, getMclagPeers, getAssetVirtualization, getProcessLogs, getServiceLogs, setProcessLogConfig, listManualInterfaceTags } from "../../../services/assetTelemetryService.js";
 
 
 const router = Router();
@@ -101,11 +101,16 @@ router.get("/:id/entity-tables/:widgetId/row", requirePermission("assets", "read
     if (!rowKey) throw new AppError(400, "rowKey query parameter is required");
     const { since } = resolveRange(req);
     const vips = hasPermission(req, "reservations", "read") ? (await resolveAssetVips(id))?.vips ?? [] : null;
-    const result = await getAssetEntityRow(id, req.params.widgetId as string, rowKey, {
-      rangeSeconds: Math.max(60, Math.round((Date.now() - since.getTime()) / 1000)), vips,
-    });
+    // `polling`: how the widget pass reaches this device (method, credential
+    // name, cadence) — the badge beside each chart on the row page.
+    const [result, polling] = await Promise.all([
+      getAssetEntityRow(id, req.params.widgetId as string, rowKey, {
+        rangeSeconds: Math.max(60, Math.round((Date.now() - since.getTime()) / 1000)), vips,
+      }),
+      getCustomWidgetPolling(id),
+    ]);
     if (!result) throw new AppError(404, "Row not found");
-    res.json(result);
+    res.json({ ...result, polling });
   } catch (err) { next(err); }
 });
 

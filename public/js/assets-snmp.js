@@ -220,6 +220,11 @@ function _customMibTabHTML(payload) {
   } else if (!payload.lastCustomWidgetAt) {
     hint += ' <span style="color:var(--color-text-tertiary)">No sample collected yet — waiting for the next probe cycle.</span>';
   }
+  // How the widgets on this tab are polled (method, credential, interval): the
+  // badge every other chart in the panel carries, once for the whole tab.
+  if (!_cmib.editing && anyOn && payload.pollingInfo && typeof _etPollingBadgeHTML === "function") {
+    hint += ' ' + _etPollingBadgeHTML(payload.pollingInfo);
+  }
   var mfrName = escapeHtml(payload.manufacturer || "");
   var tools = !(canLayout || canSwitch) ? "" : (_cmib.editing
     ? (canLayout

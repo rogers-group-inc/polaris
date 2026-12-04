@@ -1718,7 +1718,11 @@ top right empties every filter. Hover the heading row and click
 the gear at its right to show, hide, resize or reorder columns. A row shown as
 *Down by design* is not up on purpose (the profile names such rows by a
 pattern) and is never counted as a problem. Click a name to open that row's page: its current values and a chart per
-group of columns, over 1 hour to 30 days. The back arrow at the top of the
+group of columns, over 1 hour to 30 days. Each chart names its axes and, beside
+its title, how the row is polled: the method, the credential's name, how often,
+and where that interval is set. Drag across a chart to zoom to that window;
+pick a range to return. The camera at a chart's top right copies it as an
+image. The back arrow at the top of the
 panel returns to the list. A value at or past its warning or critical level is
 marked amber or red. A row the device no longer returns stays in the list,
 dimmed and marked *not reported*, until its history ages out.

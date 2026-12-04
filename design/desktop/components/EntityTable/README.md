@@ -21,7 +21,9 @@ Click a name to open the row's page. Click anywhere else on a row to select it. 
 
 - Title: the row's name. Meta line: "<widget> on <asset>", the state badge, "In this state for …", the address, and "Published by <firewall> as <outside address>".
 - A `.kpi-grid` of `.kpi-card`s, one per value column, the column's levels in the label. A breached value is coloured `--color-sev-warning` or `--color-sev-critical`.
-- One `.chart-box` per chart name. Columns that share a chart name are lines on one chart: first `--color-accent`, second `--color-success`. The axis starts at zero and carries the unit; a level is a dashed line in its severity colour. A poll with no reading breaks the line and is never drawn through.
+- One `.chart-box` per chart name, on the standard chart pattern. Columns that share a chart name are lines on one chart: first `--color-accent`, second `--color-success`. The Y axis is titled with the chart's name and unit and starts at zero; the X axis is titled "Time"; a level is a dashed line in its severity colour. A poll with no reading breaks the line and is never drawn through. 240px tall, drawn at the box's width.
+- Beside each chart's name, the polling badge every chart in the panel carries: method (credential name) · every N · where the interval is set. Under it, the stats bar: samples, then average and maximum per line.
+- The camera at a chart's top right copies it as an image. Dragging across a chart zooms the page to that window ("Custom window: … to …" beside the last reading, no range button marked) until a range is picked.
 - Range buttons 1h / 12h / 24h / 7d / 30d, remembered per user.
 
 ## Do not

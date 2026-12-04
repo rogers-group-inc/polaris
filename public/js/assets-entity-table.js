@@ -546,15 +546,31 @@ function _etSeriesStats(series, slot) {
   return { n: n, avg: n ? sum / n : null, max: max };
 }
 
+// The plot's geometry, shared by the drawing and by what is wired onto it
+// afterwards (drag-select needs the same left padding the SVG was drawn with).
+var ET_CHART = { H: 240, padL: 64, padR: 14, padT: 12, padB: 46 };
+
+function _etChartWidth(width) {
+  return Number(width) > 0 ? Math.max(320, Math.round(Number(width))) : 760;
+}
+
+/** A chart's Y-axis title: its name, and the unit its columns share. */
+function _etAxisTitle(name, cols) {
+  var unit = cols[0] && cols[0].unit;
+  return name + (unit ? " (" + unit + ")" : "");
+}
+
 /**
- * One chart: a line per column. A poll with no reading breaks the line rather
- * than being drawn through, so a gap in the data is a gap on the chart.
+ * One chart, on the standard chart pattern: a line per column, a titled Y
+ * axis and a "Time" X axis, the plot clipped to its box. A poll with no
+ * reading breaks the line rather than being drawn through, so a gap in the
+ * data is a gap on the chart.
  */
-function _etChartSVG(series, cols, since, until, width) {
-  // Drawn at the box's real width and the standard 200px chart height, one
-  // unit per pixel. A fixed viewBox stretched to the panel scaled the height
-  // and the axis text with it, so a wide panel drew a chart twice the size.
-  var W = Number(width) > 0 ? Math.max(320, Math.round(Number(width))) : 760, H = 200, padL = 64, padR = 10, padT = 8, padB = 20;
+function _etChartSVG(series, cols, since, until, width, name) {
+  // Drawn at the box's real width and a fixed height, one unit per pixel. A
+  // fixed viewBox stretched to the panel scaled the height and the axis text
+  // with it, so a wide panel drew a chart twice the size.
+  var W = _etChartWidth(width), H = ET_CHART.H, padL = ET_CHART.padL, padR = ET_CHART.padR, padT = ET_CHART.padT, padB = ET_CHART.padB;
   var innerW = W - padL - padR, innerH = H - padT - padB;
   var max = 0, any = false;
   cols.forEach(function (c) {
@@ -599,15 +615,53 @@ function _etChartSVG(series, cols, since, until, width) {
       levels += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + y + '" y2="' + y + '" stroke="' + pair[1] + '" stroke-width="1" stroke-dasharray="4 3"/>';
     });
   });
+  var yTitleX = 14, yTitleY = padT + innerH / 2;
+  var titles =
+    '<text class="chart-axis-title" x="' + yTitleX + '" y="' + yTitleY + '" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.85"' +
+      ' transform="rotate(-90 ' + yTitleX + ' ' + yTitleY + ')">' + escapeHtml(_etAxisTitle(name || cols[0].label, cols)) + '</text>' +
+    '<text class="chart-axis-title" x="' + (padL + innerW / 2) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.85">Time</text>';
+  var clipId = _chartClipId("et");
   return '<div class="cw-line" style="position:relative">' +
     '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' +
       escapeHtml(cols.map(function (c) { return c.label; }).join(" and ")) + '" style="display:block;max-width:100%;overflow:visible">' +
-      grid +
+      _chartClipDefs(clipId, padL, padT, innerW, innerH) +
+      titles + grid +
       '<line x1="' + padL + '" y1="' + (padT + innerH) + '" x2="' + (W - padR) + '" y2="' + (padT + innerH) + '" stroke="rgba(127,127,127,0.4)"/>' +
       _chartXTicksSVG(since, until, padL, padT, innerW, innerH) +
-      levels + lines + hits +
+      levels +
+      '<g ' + _chartClipAttr(clipId) + '>' + lines + hits + '</g>' +
     '</svg>' + CHART_TOOLTIP_HTML +
   '</div>';
+}
+
+/**
+ * How the widget pass reaches this device, as the badge the other charts in
+ * the panel carry: method (credential) · every N · where the cadence is set.
+ * `p` is the row read's `polling`; nothing is drawn without it.
+ */
+function _etPollingBadgeHTML(p) {
+  if (!p) return "";
+  var method = (typeof _POLLING_LABELS !== "undefined" && _POLLING_LABELS[p.method]) || p.method;
+  var cred = p.method === "disabled" ? ""
+    : p.credentialName ? " (" + p.credentialName + (p.credentialFrom === "integration" ? " integration" : "") + ")"
+    : " (no SNMP credential)";
+  var every = typeof _formatPollingInterval === "function" ? _formatPollingInterval(p.intervalSec) : "";
+  var tierKey = p.tier === "integration-class" || p.tier === "integrationPollInterval" ? "integration" : p.tier;
+  var tier = (typeof _TIER_LABELS !== "undefined" && _TIER_LABELS[tierKey]) || "";
+  var text = method + cred + (every ? " \u00b7 every " + every : "") + (tier ? " \u00b7 " + tier : "");
+  return '<span class="et-polling-badge" title="Polling method (credential) \u00b7 how often \u00b7 where the interval is set. Manufacturer widgets poll on the hardware-sensor interval."' +
+    ' style="font-size:0.75rem;padding:2px 6px;border-radius:10px;background:var(--color-bg-primary);border:1px solid var(--color-border);color:var(--color-text-secondary);white-space:nowrap">' +
+    escapeHtml(text) + '</span>';
+}
+
+/** The window the row page draws: a dragged custom one, else the preset range ending now. */
+function _etRowWindow(d, range, custom) {
+  if (custom && custom.from && custom.to) return { since: new Date(custom.from).getTime(), until: new Date(custom.to).getTime() };
+  var until = Date.now();
+  var since = until - _etRangeMs(range);
+  var first = (d.series || [])[0];
+  if (first && first.t < since) since = first.t;
+  return { since: since, until: until };
 }
 
 function _etRowMetaHTML(asset, d) {
@@ -628,12 +682,11 @@ function _etRowMetaHTML(asset, d) {
   return parts.join(" ");
 }
 
-function _etRowBodyHTML(d, range, chartWidth) {
+function _etRowBodyHTML(d, range, chartWidth, custom) {
   var cfg = d.widget.config, row = d.row;
-  var until = Date.now();
-  var first = (d.series || [])[0];
-  var since = until - _etRangeMs(range);
-  if (first && first.t < since) since = first.t;
+  var win = _etRowWindow(d, range, custom);
+  var since = win.since, until = win.until;
+  var badge = _etPollingBadgeHTML(d.polling);
   var kpis = (cfg.columns || []).map(function (c) {
     var v = (row.values || {})[String(c.slot)];
     var lvl = row.state === "idle" || row.state === "expected" ? "none" : _etColLevel(c, v);
@@ -642,34 +695,62 @@ function _etRowBodyHTML(d, range, chartWidth) {
     return '<div class="kpi-card"><div class="kpi-label">' + escapeHtml(c.label) + (cap ? ' · ' + escapeHtml(cap) : '') + '</div>' +
       '<div class="kpi-value" style="font-size:1.25rem' + color + '">' + escapeHtml(_etFormat(v, c.unit)) + '</div></div>';
   }).join("");
-  var charts = _etChartGroups(cfg).map(function (g) {
-    var stats = g.cols.map(function (c) {
-      var s = _etSeriesStats(d.series, c.slot);
-      return '<span><strong>' + escapeHtml(c.label) + ' avg:</strong> ' + escapeHtml(_etFormat(s.avg, c.unit)) + '</span>' +
-        '<span><strong>max:</strong> ' + escapeHtml(_etFormat(s.max, c.unit)) + '</span>';
-    }).join("");
+  var charts = _etChartGroups(cfg).map(function (g, gi) {
     var legend = g.cols.map(function (c, ci) {
       return '<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:15px;height:2px;background:' + ET_SERIES_COLORS[ci % ET_SERIES_COLORS.length] + '"></span>' + escapeHtml(c.label) + '</span>';
     }).join("");
     return '<div style="display:flex;flex-direction:column;gap:6px;margin-top:14px" data-shot-section="et-chart:' + escapeHtml(g.name) + '" data-shot-label="' + escapeHtml(g.name) + '">' +
-      '<h4 style="margin:0;font-size:0.95rem">' + escapeHtml(g.name) + '</h4>' +
-      '<div style="display:flex;gap:1.25rem;flex-wrap:wrap;font-size:0.8rem;color:var(--color-text-secondary)">' + stats + '</div>' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><h4 style="margin:0;font-size:0.95rem">' + escapeHtml(g.name) + '</h4>' + badge + '</div>' +
+      // Filled by _etWireRowCharts (the shared stats bar: samples, then avg and max per line).
+      '<div class="et-chart-stats" id="et-row-stats-' + gi + '" style="font-size:0.8rem;color:var(--color-text-secondary)"></div>' +
       '<div style="display:flex;gap:10px;font-size:0.72rem;color:var(--color-text-secondary)">' + legend + '</div>' +
-      '<div class="chart-box">' + _etChartSVG(d.series, g.cols, since, until, chartWidth) + '</div>' +
+      '<div class="chart-box" data-et-chart="' + gi + '" style="position:relative">' + _etChartSVG(d.series, g.cols, since, until, chartWidth, g.name) + '</div>' +
     '</div>';
   }).join("");
   var ranges = ET_ROW_RANGES.map(function (r) {
-    return '<button type="button" class="btn btn-sm ' + (r.value === range ? "btn-primary" : "btn-secondary") + ' et-row-range-btn" data-range="' + r.value + '">' + r.label + '</button>';
+    return '<button type="button" class="btn btn-sm ' + (!custom && r.value === range ? "btn-primary" : "btn-secondary") + ' et-row-range-btn" data-range="' + r.value + '">' + r.label + '</button>';
   }).join("");
-  return '<div style="padding:1rem 1.25rem">' +
+  var customNote = custom
+    ? '<span class="hint" title="Dragged on a chart. Pick a range to return to it.">Custom window: ' +
+        escapeHtml(_fmtTooltipTs(since)) + ' to ' + escapeHtml(_fmtTooltipTs(until)) + '</span>'
+    : '';
+  return '<div class="et-row-page" style="padding:1rem 1.25rem">' +
     '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">' +
       (row.current !== false ? '' : '<span class="badge badge-readonly" title="The device did not return this row at the last poll">Not reported at the last poll</span>') +
-      '<span class="hint">last reading ' + escapeHtml(timeAgo(row.lastSeen)) + '</span>' +
+      '<span class="hint">last reading ' + escapeHtml(timeAgo(row.lastSeen)) + '</span>' + customNote +
       '<div style="margin-left:auto;display:flex;gap:4px">' + ranges + '</div>' +
     '</div>' +
     (kpis ? '<div class="kpi-grid" style="margin-bottom:0">' + kpis + '</div>' : '') +
     (charts || '<p class="hint" style="margin-top:14px">No value column of this widget is given a chart name on the profile, so there is nothing to draw.</p>') +
+    (charts ? '<div class="hint" style="margin-top:10px">Drag across a chart to zoom to that window. The camera at a chart\'s top right copies it as an image.</div>' : '') +
   '</div>';
+}
+
+/**
+ * What the standard chart pattern wires onto each drawn chart: the stats bar,
+ * the plot geometry drag-select reads, the screenshot button, drag-to-zoom.
+ * `zoom(fromIso, toIso)` reloads the page on the dragged window.
+ */
+function _etWireRowCharts(bodyEl, d, range, chartWidth, custom, label, zoom) {
+  var win = _etRowWindow(d, range, custom);
+  var W = _etChartWidth(chartWidth);
+  _etChartGroups(d.widget.config).forEach(function (g, gi) {
+    var statsId = "et-row-stats-" + gi;
+    var statsEl = document.getElementById(statsId);
+    var count = 0, parts = [];
+    g.cols.forEach(function (c) {
+      var st = _etSeriesStats(d.series, c.slot);
+      if (st.n > count) count = st.n;
+      parts.push({ label: c.label + " avg", value: _etFormat(st.avg, c.unit) });
+      parts.push({ label: c.label + " max", value: _etFormat(st.max, c.unit) });
+    });
+    if (statsEl) _renderChartStats(statsEl, count, parts);
+    var box = bodyEl.querySelector('.chart-box[data-et-chart="' + gi + '"]');
+    if (!box || !box.querySelector("svg")) return;
+    _stashChartGeometry(box, win.since, win.until, ET_CHART.padL, W - ET_CHART.padL - ET_CHART.padR, W);
+    _addChartScreenshotButton(box, g.name, { yAxis: _etAxisTitle(g.name, g.cols), subject: label, getStats: _statsSummaryFrom(statsId) });
+    _wireChartDragSelect(box, zoom);
+  });
 }
 
 function _etRangeMs(range) {
@@ -703,6 +784,7 @@ async function openEntityRowPanel(asset, widgetId, rowKey, opts) {
   var bodyEl   = document.getElementById("iface-panel-body");
   var footerEl = document.getElementById("iface-panel-footer");
   var range = opts.range || _getChartRangePref("assetEntityRow", "12h");
+  var custom = opts.custom || null;
   _etRowOpen = { assetId: asset.id, widgetId: widgetId, rowKey: rowKey, label: opts.label || rowKey };
   titleEl.textContent = opts.label || rowKey;
   metaEl.textContent = asset.hostname || asset.ipAddress || asset.id;
@@ -713,21 +795,33 @@ async function openEntityRowPanel(asset, widgetId, rowKey, opts) {
   if (!opts.keepBody) bodyEl.scrollTop = 0;
   var mine = _etRowOpen;
   try {
-    var d = await api.assets.entityTableRow(asset.id, widgetId, rowKey, range);
+    var d = await api.assets.entityTableRow(asset.id, widgetId, rowKey, range, custom);
     // The operator moved on (another row, back to the asset) while it loaded.
     if (_etRowOpen !== mine) return;
     titleEl.textContent = d.row.label || rowKey;
     metaEl.innerHTML = _etRowMetaHTML(asset, d);
     if (typeof _wireDependencyTreeLinks === "function") _wireDependencyTreeLinks(metaEl);
-    // The page's side padding (1.25rem each) and the chart box's own padding and border.
-    bodyEl.innerHTML = _etRowBodyHTML(d, range, (bodyEl.clientWidth || 0) - 58);
-    bodyEl.querySelectorAll(".et-row-range-btn").forEach(function (b) {
-      b.addEventListener("click", function () {
-        var r = b.getAttribute("data-range");
-        _setChartRangePref("assetEntityRow", r);
-        openEntityRowPanel(asset, widgetId, rowKey, { walk: 0, keepBody: true, range: r, label: mine.label });
+    var paint = function () {
+      // The page's side padding (1.25rem each) and the chart box's own padding and border.
+      var width = (bodyEl.clientWidth || 0) - 58;
+      bodyEl.innerHTML = _etRowBodyHTML(d, range, width, custom);
+      bodyEl.querySelectorAll(".et-row-range-btn").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var r = b.getAttribute("data-range");
+          _setChartRangePref("assetEntityRow", r);
+          openEntityRowPanel(asset, widgetId, rowKey, { walk: 0, keepBody: true, range: r, label: mine.label });
+        });
       });
-    });
+      _etWireRowCharts(bodyEl, d, range, width, custom, d.row.label || rowKey, function (fromIso, toIso) {
+        openEntityRowPanel(asset, widgetId, rowKey, { walk: 0, keepBody: true, range: range, custom: { from: fromIso, to: toIso }, label: mine.label });
+      });
+      // The charts are drawn at the panel's width: redraw them when it changes.
+      // Watched on the page's own element, which the next paint replaces, so a
+      // later page in this panel body is never repainted from here.
+      var pageEl = bodyEl.querySelector(".et-row-page");
+      if (pageEl) _observeChartResize(pageEl, function () { if (_etRowOpen === mine && pageEl.isConnected) paint(); });
+    };
+    paint();
   } catch (err) {
     if (_etRowOpen !== mine) return;
     bodyEl.innerHTML = '<p class="empty-state" style="padding:1rem 1.25rem;color:var(--color-danger)">' +

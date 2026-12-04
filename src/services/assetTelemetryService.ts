@@ -15,7 +15,7 @@ import { logPathGlobProblem } from "../utils/logPathGlob.js";
 import { logEvent } from "./eventLogService.js";
 import { syncDescriptionsOnSave } from "./descriptionSyncService.js";
 import { descriptionSyncEnabledForRole } from "../utils/descriptionSyncFlags.js";
-import { resolveSdwanPollIntervalForAsset } from "./monitoringService.js";
+import { resolveSdwanPollIntervalForAsset, customWidgetIntervalSec, pickWidgetSnmpCredential } from "./monitoringService.js";
 import { pickSampleTierForAsset } from "./sampleQueryRouter.js";
 import { extendSinceForLookback } from "../utils/chartRange.js";
 import { readInterfaceHistory } from "./sampleHistoryService.js";
@@ -30,6 +30,49 @@ export interface ProcessLogConfigInput {
   logSource?: "auto" | "journald-unit" | "file-glob";
   logPathGlob?: string | null;
   notes?: string | null;
+}
+
+/** How a device's manufacturer widgets are polled: what the badge beside their charts says. */
+export interface CustomWidgetPolling {
+  /** "disabled" only for the legacy per-asset override; the per-widget switch is the usual gate (rule 130). */
+  method: "snmp" | "disabled";
+  /** The credential's NAME, never its contents. null when the device has no SNMP credential to use. */
+  credentialName: string | null;
+  /** "integration" when the Fortinet integration's SNMP settings stand in for a credential. */
+  credentialFrom: "asset" | "integration" | null;
+  intervalSec: number;
+  /** The tier the cadence came from (asset, class, integration, manual, default). */
+  tier: string;
+}
+
+/**
+ * The method, credential and cadence of the custom-widget pass for one asset,
+ * resolved the way `collectManufacturerWidgetSamples` resolves them: SNMP, the
+ * first SNMP credential in the widget order, the hardware-sensor interval.
+ * null for an unknown asset.
+ */
+export async function getCustomWidgetPolling(id: string): Promise<CustomWidgetPolling | null> {
+  const cred = { select: { name: true, type: true } } as const;
+  const asset = await prisma.asset.findUnique({
+    where:  { id },
+    select: {
+      customWidgetPolling: true,
+      customWidgetCredential: cred, temperatureCredential: cred, cpuMemoryCredential: cred, monitorCredential: cred,
+      discoveredByIntegration: { select: { name: true, type: true } },
+    },
+  });
+  if (!asset) return null;
+  const { getEffectiveMonitorSettings } = await import("./assetDetailReadService.js");
+  const eff = await getEffectiveMonitorSettings(id);
+  const picked = pickWidgetSnmpCredential([asset.customWidgetCredential, asset.temperatureCredential, asset.cpuMemoryCredential, asset.monitorCredential]);
+  const viaIntegration = !picked && isFortinetIntegrationType(asset.discoveredByIntegration?.type);
+  return {
+    method:         asset.customWidgetPolling === "disabled" ? "disabled" : "snmp",
+    credentialName: picked ? picked.name : viaIntegration ? asset.discoveredByIntegration!.name : null,
+    credentialFrom: picked ? "asset" : viaIntegration ? "integration" : null,
+    intervalSec:    customWidgetIntervalSec(eff.resolved),
+    tier:           eff.provenance.temperatureIntervalSeconds,
+  };
 }
 
 /** GET /assets/:id/custom-widgets — the Custom MIB tab: the profile's widgets for this model with their latest samples. */
@@ -136,6 +179,9 @@ export async function getAssetCustomWidgets(id: string) {
     profileId:       profile?.id ?? null,
     widgetLayout:    profile?.widgetLayout ?? null,
     polling:         asset.customWidgetPolling ?? null,
+    // Method, credential name and cadence of the manufacturer-widget pass: the
+    // badge beside a widget's chart. Not about Generic API widgets (`source`).
+    pollingInfo:     profileWidgets.length ? await getCustomWidgetPolling(id) : null,
     lastCustomWidgetAt: asset.lastCustomWidgetAt,
     widgets: applicableWidgets.map((w) => {
       const window = byWidget.get(w.id) ?? [];

@@ -1000,9 +1000,12 @@ const api = {
     // A "table with history" widget's rows (business rule 202), and one row's page.
     entityTable:          (id, widgetId) =>
       request("GET", `/assets/${id}/entity-tables/${encodeURIComponent(widgetId)}`),
-    entityTableRow:       (id, widgetId, rowKey, range) =>
+    // `custom` = { from, to } (ISO) replaces the preset range with a dragged window.
+    entityTableRow:       (id, widgetId, rowKey, range, custom) =>
       request("GET", `/assets/${id}/entity-tables/${encodeURIComponent(widgetId)}/row?rowKey=` + encodeURIComponent(rowKey) +
-        "&range=" + encodeURIComponent(range || "12h")),
+        (custom && custom.from && custom.to
+          ? "&from=" + encodeURIComponent(custom.from) + "&to=" + encodeURIComponent(custom.to)
+          : "&range=" + encodeURIComponent(range || "12h"))),
     // The Custom MIB card's switch (business rule 130).
     setCustomWidgetEnabled: (id, widgetId, enabled) =>
       request("PUT", `/assets/${id}/custom-widgets/${encodeURIComponent(widgetId)}/enabled`, { enabled: !!enabled }),
