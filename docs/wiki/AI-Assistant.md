@@ -378,8 +378,10 @@ your rows to guess at them, so a 10,000-row list is answered as exactly as a
 - Click the **paperclip** beside the message box, or **drag** an `.xlsx` or
   `.csv` file onto the chat window. It waits above the box; **×** removes it.
   One spreadsheet per message, up to **10 MB** and **25,000 rows**. An old
-  `.xls` workbook must be saved as `.xlsx` or `.csv` first. A workbook with
-  several sheets is read from its first sheet that has anything on it.
+  `.xls` workbook must be saved as `.xlsx` or `.csv` first. In a workbook,
+  **every worksheet** that has a table is checked, each as its own list with
+  its own card and download. Tabs with only a note or a heading are skipped.
+  Up to **10** worksheets, and the 25,000 rows count all of them together.
 - Polaris finds the columns that identify a device (**hostname or DNS name,
   IP address, MAC address, serial number, asset tag**) from their headings
   and from what is in them. A column of addresses is used whatever its heading

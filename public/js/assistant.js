@@ -1313,7 +1313,9 @@
       body = '<div class="asst-sheet-using"><span class="asst-thinking">' + (sh.id ? "Checking against Polaris…" : "Uploading…") + '</span></div>';
     }
     return '<div class="asst-report asst-sheet">' +
-      '<div class="asst-report-head"><strong class="asst-sheet-name">' + ICON_SHEET + esc(sh.fileName || "Spreadsheet") + '</strong><span>' + esc(rows) + '</span></div>' +
+      '<div class="asst-report-head"><strong class="asst-sheet-name">' + ICON_SHEET + esc(sh.fileName || "Spreadsheet") +
+        (sh.sheetName ? ' <span class="asst-sheet-tab">· ' + esc(sh.sheetName) + '</span>' : "") +
+        '</strong><span>' + esc(rows) + '</span></div>' +
       body + '</div>';
   }
 
@@ -1754,9 +1756,12 @@
           if (userMsg && data.images && data.images.length) {
             userMsg.images = data.images.map(function (s, i) { return { id: s.id, url: userMsg.images[i] ? userMsg.images[i].url : null }; });
           }
-          // Rule 205: the stored spreadsheet; its totals follow in a `sheet` event.
-          if (userMsg && data.sheet) {
-            userMsg.sheets = [{ id: data.sheet.id, fileName: data.sheet.fileName, rowCount: data.sheet.rowCount }];
+          // Rule 205: the stored spreadsheet — one card per worksheet with
+          // data; each one's totals follow in its own `sheet` event.
+          if (userMsg && data.sheets && data.sheets.length) {
+            userMsg.sheets = data.sheets.map(function (s) {
+              return { id: s.id, fileName: s.fileName, sheetName: s.sheetName || null, rowCount: s.rowCount };
+            });
             renderOne(S.messages.indexOf(userMsg));
           }
         }
