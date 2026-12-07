@@ -63,8 +63,11 @@ const OP_MAP: Record<string, string> = {
   pattern: "matches",
 };
 
-/** Fields with no tree equivalent (see the header note on `integration`). */
-const UNCONVERTIBLE_FIELDS = new Set(["integration"]);
+/**
+ * Fields with no tree equivalent (see the header note on `integration`;
+ * `source`, a discovery source kind, has none either).
+ */
+const UNCONVERTIBLE_FIELDS = new Set(["integration", "source"]);
 
 function leaf(field: string, operator: string, value: string): ConditionRule {
   return { field, operator, value };
