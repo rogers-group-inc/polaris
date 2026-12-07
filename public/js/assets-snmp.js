@@ -142,7 +142,8 @@ function _cmibWidgetReadings(w) {
   (Array.isArray(w.latest && w.latest.value) ? w.latest.value : []).forEach(function (r) {
     var idx = _cmibBareIndex(r && r.index);
     var v = r ? r.value : null;
-    var name = typeof _decodeTextIndex === "function" ? _decodeTextIndex(idx) : null;
+    var name = r && Array.isArray(r.indexParts) ? r.indexParts.join(" · ")
+      : typeof _decodeTextIndex === "function" ? _decodeTextIndex(idx) : null;
     out[idx] = {
       label: name || idx,
       html: escapeHtml(typeof v === "number" && typeof _etFormat === "function" ? _etFormat(v, unit) : (v === null || v === undefined ? "\u2014" : String(v))),
@@ -1142,6 +1143,27 @@ function _renderCustomWidgetTable(w) {
   // = no data this cycle.
   var rows = Array.isArray(w.latest && w.latest.value) ? w.latest.value : [];
   if (rows.length === 0) return '<p class="empty-state" style="padding:0.5rem 0;margin:0">No rows.</p>';
+  // The server decoded each row's OID index into its MIB's INDEX objects
+  // (mibIndexService): one column per object, in place of the raw suffix.
+  var idxCols = Array.isArray(w.indexColumns) && w.indexColumns.length ? w.indexColumns : null;
+  if (idxCols) {
+    var valueCols = Object.keys(rows[0] || {}).filter(function (c) { return c !== "index" && c !== "indexParts"; });
+    var h = '<div style="overflow:auto"><table class="ip-table" style="font-size:0.78rem"><thead><tr>';
+    idxCols.forEach(function (c) { h += '<th style="text-transform:none">' + escapeHtml(c) + '</th>'; });
+    valueCols.forEach(function (c) { h += '<th>' + escapeHtml(c) + '</th>'; });
+    h += '</tr></thead><tbody>';
+    rows.forEach(function (r) {
+      var parts = Array.isArray(r.indexParts) ? r.indexParts : [];
+      h += '<tr title="' + escapeHtml("Index " + String(r.index || "")) + '">';
+      idxCols.forEach(function (_c, i) { h += '<td class="mono">' + escapeHtml(parts[i] == null ? "" : String(parts[i])) + '</td>'; });
+      valueCols.forEach(function (c) {
+        var v = r[c];
+        h += '<td>' + escapeHtml((v === null || v === undefined) ? "" : (typeof v === "object" ? JSON.stringify(v) : String(v))) + '</td>';
+      });
+      h += '</tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
   var cols = Object.keys(rows[0] || {});
   if (cols.length === 0) return '<p class="empty-state" style="padding:0.5rem 0;margin:0">No columns.</p>';
   var html = '<div style="overflow:auto"><table class="ip-table" style="font-size:0.78rem"><thead><tr>';
