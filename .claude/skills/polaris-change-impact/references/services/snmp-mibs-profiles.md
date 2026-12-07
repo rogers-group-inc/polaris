@@ -204,6 +204,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - Successful create/delete always refreshes oidRegistry immediately.
 - `MibFile.manufacturer` is alias-normalized on write by the Prisma extension in `src/db.ts` (as `Asset.manufacturer` is) — `createMib` only trims. A vendor MIB is offered to a profile (`renderMibSelect` in `public/js/server-settings-profiles.js`) and resolved by `oidRegistry` only on a case-insensitive exact manufacturer match, so an alias is the operator's fix for a vendor whose devices and MIB carry different names.
 - `getMibFacets` counts devices with ONE `asset.groupBy(["manufacturer","model"])` (never a row load) and returns `assetCounts` alongside the name lists; the count is every asset carrying the name, the same figure `listManufacturerSuggestions` shows, so the two pickers' "· N devices" agree. Pinned by `tests/unit/mibFacets.test.ts`.
+- A row entry's `MibSymbol` also carries `indexImplied` (its last INDEX object is IMPLIED) and `augments` (the entry it AUGMENTS), both omitted when absent; `mibIndexService` reads them to decode a table index (rule 210).
 - `parseMibStructured` is a peer of `parseMib`, NOT a superset call. A regression in the structured parser must not be reachable from the upload hot path. Per-symbol parse failures degrade fields to null rather than dropping symbols.
 
 **When changing this:**
@@ -214,6 +215,25 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - Check `src/api/routes/mibs.ts` (NOT `serverSettings.ts`) for upload/list/delete endpoint compliance — the MIB routes were extracted there to take precedence over `/server-settings`'s blanket `requireAdmin`.
 - Re-run `tests/unit/mibParseStructured.test.ts` — covers IF-MIB-style table detection, INTEGER enum extraction, multi-line DESCRIPTION, embedded `""` quote escapes, and comment-tolerant enum bodies.
 - `stdMibLibrary.ts` re-uses `parseMibStructured` against bundled standard-MIB text files — any change to the parser must keep the 16 cases in `tests/unit/stdMibLibrary.test.ts` (SNMPv2-MIB / IF-MIB / HOST-RESOURCES-MIB / ENTITY-MIB / ENTITY-SENSOR-MIB / LLDP-MIB spot-checks) green.
+
+---
+
+## services/mibIndexService.ts
+
+**What it owns:** Business rule 210 — decoding a table widget's OID index into its MIB's INDEX objects, so the Manufacturer tab's table card shows one column per object instead of the raw suffix.
+
+**Public API:** `indexColumnsForWidget(mibId, symbol)` → `IndexColumn[] | null`, `indexColumnsFromKnowledge(symbol, own, all)` (pure; the testable half), `decodeTableRows(rows, columns)` (copies, adds `indexParts` where the suffix fits).
+
+**Cross-service deps:** `mibService` (`parseMibStructured`, `MibSymbol.indexNames` / `indexImplied` / `augments`), `mibParserUtils` (`stripComments`), `stdMibLibrary` (`STD_MIBS`, the bundled files), `utils/oidIndex`.
+
+**Used by:** `src/services/assetTelemetryService.ts → getAssetCustomWidgets()` — `indexColumns` and `latest.value[].indexParts` on a manufacturer `table` widget.
+
+**Invariants:**
+- The widget's own MIB module is consulted first for the column, the row and every INDEX object and TEXTUAL-CONVENTION; then the first definition in any uploaded or bundled module (an INDEX object is often IMPORTed); then the well-known TC table in `utils/oidIndex.ts`. An uploaded definition always beats the well-known table.
+- A widget's table is decoded only when EVERY row fits the columns exactly; otherwise `indexColumns` is null and the card falls back (never a half-decoded table, never bytes labelled with the wrong object).
+- Parsed knowledge is rebuilt only when the uploaded MIB set changes (fingerprint of id, size, uploadedAt); one cheap `findMany` per Manufacturer-tab read that has a table widget.
+
+**When changing this:** `tests/unit/oidIndex.test.ts` (the FDMI host-name row from the request, AUGMENTS, IMPLIED). A change to `parseMibStructured`'s INDEX handling reaches here.
 
 ---
 
