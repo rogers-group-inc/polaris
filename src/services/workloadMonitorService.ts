@@ -49,6 +49,8 @@ import {
 import * as unraid from "./unraidService.js";
 import * as truenas from "./truenasService.js";
 import * as proxmox from "./proxmoxService.js";
+import * as cohesity from "./cohesityService.js";
+import * as pure from "./pureStorageService.js";
 import type {
   WorkloadContainer,
   WorkloadHost,
@@ -93,6 +95,8 @@ async function fetchPlatformSnapshot(platform: WorkloadPlatform, config: Record<
     case "unraid":  return unraid.fetchUnraidSnapshot(config as unknown as unraid.UnraidConfig);
     case "truenas": return truenas.fetchTrueNasSnapshot(config as unknown as truenas.TrueNasConfig);
     case "proxmox": return proxmox.fetchProxmoxSnapshot(config as unknown as proxmox.ProxmoxConfig);
+    case "cohesity": return cohesity.fetchCohesitySnapshot(config as unknown as cohesity.CohesityConfig);
+    case "pure": return pure.fetchPureSnapshot(config as unknown as pure.PureConfig);
   }
 }
 
@@ -136,7 +140,7 @@ async function readWorkloadAsset(assetId: string): Promise<WorkloadReading> {
   });
   const parsed = parseWorkloadSourceKind(source?.sourceKind);
   if (!source || !parsed) {
-    return { kind: "absent", error: "Unraid / TrueNAS polling requires an asset discovered by one of those integrations (no workload source on file)" };
+    return { kind: "absent", error: "This polling method requires an asset discovered by its integration (Unraid, TrueNAS SCALE, Proxmox VE, Cohesity or Pure Storage) — no such source on file" };
   }
   const label = workloadPlatformLabel(parsed.platform);
   if (!source.integration || source.integration.type !== parsed.platform) {
@@ -153,7 +157,11 @@ async function readWorkloadAsset(assetId: string): Promise<WorkloadReading> {
       config: (source.integration.config ?? {}) as Record<string, unknown>,
     });
   } catch (err: any) {
-    return { kind: "unreachable", error: err?.message || `${label} API read failed`, role: parsed.role };
+    // An intermediary that could not be read (Pure1) says nothing about the
+    // host it reports on: skip the host's probe too (role null) instead of
+    // calling every array down while the cloud API is out.
+    const role = err?.intermediary === true ? null : parsed.role;
+    return { kind: "unreachable", error: err?.message || `${label} API read failed`, role };
   }
   const { snap } = entry;
   if (parsed.role === "host") {
@@ -207,7 +215,7 @@ export async function probeWorkload(assetId: string, _start: number): Promise<Pr
     // A cluster node its peers report offline: the API answered (through a
     // peer), and what it said about this host is "down".
     if (reading.host.online === false) {
-      return { success: false, responseTimeMs: 0, error: `${workloadPlatformLabel(reading.platform)} reports this node offline` };
+      return { success: false, responseTimeMs: 0, error: reading.host.offlineReason ?? `${workloadPlatformLabel(reading.platform)} reports this node offline` };
     }
     const ok: ProbeResult = { success: true, responseTimeMs: rtt };
     if (reading.host.uptimeSeconds !== null) ok.uptimeSec = reading.host.uptimeSeconds;
@@ -342,7 +350,16 @@ export async function collectHardwareSensorsWorkload(assetId: string): Promise<C
   const reading = await readWorkloadAsset(assetId);
   if (reading.kind === "absent" || reading.kind === "unreachable") return { supported: true, error: reading.error };
   if (reading.kind !== "host") return { supported: false };
-  const data: HardwareSensorSample[] = reading.host.disks
+  // Platform readings first (a storage system's component health, performance
+  // and open-alert counts), then each disk's temperature.
+  const platformRows: HardwareSensorSample[] = (reading.host.sensors ?? []).map((s) => ({
+    sensorName: s.name,
+    sensorClass: s.sensorClass,
+    value: s.value,
+    unit: s.unit,
+    alarmStatus: s.alarmStatus,
+  }));
+  const diskRows: HardwareSensorSample[] = reading.host.disks
     .filter((d) => d.temperatureC !== null)
     .map((d) => ({
       sensorName: d.pool ? `${d.name} (${d.pool})` : d.name,
@@ -351,5 +368,5 @@ export async function collectHardwareSensorsWorkload(assetId: string): Promise<C
       unit: "°C",
       alarmStatus: null,
     }));
-  return { supported: true, data };
+  return { supported: true, data: [...platformRows, ...diskRows] };
 }

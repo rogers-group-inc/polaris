@@ -161,6 +161,20 @@ var _CLASS_SUBTAB_SPECS = {
       { key: "containers", label: "Containers"       },
     ],
   },
+  // The storage platforms carry hosts only: the cluster and its nodes, the
+  // arrays. Same reduced card, one class.
+  cohesity: {
+    primary: "wlhosts",
+    classes: [
+      { key: "wlhosts", label: "Cluster & Nodes" },
+    ],
+  },
+  pure: {
+    primary: "wlhosts",
+    classes: [
+      { key: "wlhosts", label: "Arrays" },
+    ],
+  },
 };
 
 // Integration types whose Workstations/Servers class subtabs carry the FULL
@@ -2202,7 +2216,7 @@ function monitorSettingsFormHTML(s, opts) {
     // method on the stream subtabs; nothing is installed and nothing is pinned.
     if (klass === "wlhosts") {
       return '<section style="margin-bottom:1.25rem">' + autoMonitoringHeader() +
-        _classAddAsMonitoredHTML("f-mon-wlhost-", integrationType === "proxmox" ? "node" : "host", wlHostCfg.addAsMonitored !== false) + '</section>';
+        _classAddAsMonitoredHTML("f-mon-wlhost-", integrationType === "proxmox" ? "node" : integrationType === "cohesity" ? "cluster or node" : integrationType === "pure" ? "array" : "host", wlHostCfg.addAsMonitored !== false) + '</section>';
     }
     if (klass === "wlvms") {
       return '<section style="margin-bottom:1.25rem">' + autoMonitoringHeader() +

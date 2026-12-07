@@ -787,6 +787,7 @@
     firewall: "Firewalls", router: "Routers", switch: "Switches", access_point: "Access points",
     server: "Servers", workstation: "Workstations", printer: "Printers", other: "Other",
     hypervisor: "Hypervisors", container: "Containers", kubernetes_cluster: "Kubernetes clusters",
+    storage: "Storage systems",
   };
   function typeWord(type) {
     if (DEVICE_TYPE_LABELS[type]) return DEVICE_TYPE_LABELS[type];

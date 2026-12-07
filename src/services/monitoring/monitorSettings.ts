@@ -667,6 +667,21 @@ export function defaultPollingForSource(
     if (stream === "temperature") return source === "proxmox" ? null : source;
     return null;
   }
+  if (source === "cohesity" || source === "pure") {
+    // A storage system: everything its API publishes comes out of the one
+    // cached read per integration per tick (STORAGE_PLATFORM_STREAMS). No
+    // CPU / memory figure exists, and none of LLDP / processes / event log.
+    //
+    // Response time: a Cohesity cluster or node with an address is pinged —
+    // the operator decision of 2026-10-07 for the workload hosts. A Pure
+    // array is judged by its own API's answer (direct: the array answered;
+    // Pure1: the array is still phoning home) whatever its address, because
+    // a Pure1 integration exists precisely where Polaris may have no route
+    // to the array's management address.
+    if (stream === "responseTime") return source === "cohesity" && opts?.hasIp ? "icmp" : source;
+    if (stream === "interfaces" || stream === "storage" || stream === "temperature") return source;
+    return null;
+  }
   // manual — and genericapi, deliberately: a Generic API record can be any
   // device, so nothing beyond the ICMP response time is collected until an
   // operator picks a transport and a credential for it.
@@ -719,6 +734,8 @@ function pickClassStreamsBlock(
     let block: Record<string, unknown> | undefined;
     if (assetType === "server")          block = cfg.vmMonitor        as Record<string, unknown> | undefined;
     else if (assetType === "hypervisor") block = cfg.hostMonitor      as Record<string, unknown> | undefined;
+    // A storage platform's hosts (Cohesity cluster / nodes, Pure arrays).
+    else if (assetType === "storage")    block = cfg.hostMonitor      as Record<string, unknown> | undefined;
     else if (assetType === "container")  block = cfg.containerMonitor as Record<string, unknown> | undefined;
     if (!block) return undefined;
     const streams = block.streams as Record<string, unknown> | undefined;

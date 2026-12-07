@@ -647,6 +647,8 @@ function renderIntegrationFailedStatus() {
     if (t === "unraid") return "Unraid";
     if (t === "truenas") return "TrueNAS SCALE";
     if (t === "proxmox") return "Proxmox VE";
+    if (t === "cohesity") return "Cohesity";
+    if (t === "pure") return "Pure Storage";
     if (t === "genericapi") return "Generic API";
     if (t === "llm") return "AI Assistant";
     if (t === "arcgis") return "ArcGIS";

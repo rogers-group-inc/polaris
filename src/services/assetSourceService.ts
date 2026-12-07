@@ -139,7 +139,7 @@ export async function splitAssetSource(id: string, sourceId: string, actor: stri
   // canonical identity link via (sourceKind, externalId). The legacy
   // entra:/ad:/fgt: prefixes were back-compat markers that re-discovery
   // already stopped consulting in Phase 2.
-  let assetType: "firewall" | "switch" | "access_point" | "workstation" | "server" | "hypervisor" | "container" | "other" = "other";
+  let assetType: "firewall" | "switch" | "access_point" | "workstation" | "server" | "hypervisor" | "container" | "storage" | "other" = "other";
   const splitWorkload = parseWorkloadSourceKind(target.sourceKind);
   const tagSet = new Set<string>(["split-from-asset", "auto-discovered"]);
   if (target.sourceKind === "entra") {
@@ -173,7 +173,7 @@ export async function splitAssetSource(id: string, sourceId: string, actor: stri
     assetType = "server";
     tagSet.add("azurearc");
   } else if (splitWorkload) {
-    assetType = assetTypeForWorkloadRole(splitWorkload.role);
+    assetType = assetTypeForWorkloadRole(splitWorkload.role, splitWorkload.platform);
     tagSet.add(splitWorkload.platform);
   } else if (target.sourceKind === "generic-api") {
     // The record's own type is on the blob; the next discovery run retypes
