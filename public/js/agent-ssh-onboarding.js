@@ -100,7 +100,7 @@
         '<span style="flex:1">' + escapeHtml(t.integrationName) + '</span>' +
         (t.enabled
           ? '<button class="btn btn-sm btn-secondary" data-wssh-arc="' + escapeHtml(t.integrationId) +
-            '" data-wssh-arc-name="' + escapeHtml(t.integrationName) + '">Choose machines&hellip;</button>'
+            '" data-wssh-arc-name="' + escapeHtml(t.integrationName) + '">Choose machines</button>'
           : '<span class="hint" style="margin:0">Not enabled &mdash; turn on <em>Allow Polaris to run deployment ' +
             'scripts</em> on this integration\'s Script Publishing tab.</span>') +
       '</div>';
@@ -117,7 +117,10 @@
     var integrationId = btn.getAttribute("data-wssh-arc");
     var integrationName = btn.getAttribute("data-wssh-arc-name");
     btn.disabled = true;
-    api.serverSettings.arcMachines(integrationId)
+    // TableSF is not a static script on integrations.html; the panel loader
+    // fetches it once per page (a no-op where it is already there).
+    _loadPanelScript("/js/table-sf.js")
+      .then(function () { return api.serverSettings.arcMachines(integrationId); })
       .then(function (r) {
         var machines = (r && r.machines) || [];
         openModal(
@@ -139,28 +142,9 @@
     if (!machines.length) {
       return '<p class="empty-state">This integration\'s Arc roster is empty, or its filters exclude everything.</p>';
     }
-    var selectable = 0;
-    var withAgent = 0;
-    var rows = machines.map(function (m, i) {
-      var connected = String(m.status || "").toLowerCase() === "connected";
-      var os = (m.osType || "").toLowerCase();
-      var unsupported = os !== "windows" && os !== "linux";
-      if (!unsupported) selectable++;
-      var agentActive = !!(m.agent && m.agent.installStatus === "active");
-      if (m.agent) withAgent++;
-      return '<tr>' +
-        '<td><input type="checkbox" class="wssh-arc-pick" data-armid="' + escapeHtml(m.armId) + '"' +
-          (agentActive ? ' data-agent-active="1"' : "") +
-          (unsupported ? ' disabled title="Azure reports no OS type for this machine, so Polaris will not guess which script to send"' : "") + '></td>' +
-        '<td>' + escapeHtml(m.name) + '</td>' +
-        '<td>' + escapeHtml(m.osType || "—") + '</td>' +
-        '<td>' + escapeHtml(m.resourceGroup || "—") + '</td>' +
-        '<td>' + (connected
-          ? '<span class="badge badge-active">Connected</span>'
-          : '<span class="hint" style="margin:0">' + escapeHtml(m.status || "unknown") + '</span>') + '</td>' +
-        '<td>' + arcAgentCellHtml(m.agent) + '</td>' +
-      '</tr>';
-    }).join("");
+    var rows = arcPickerRows(machines);
+    var selectable = rows.filter(function (r) { return !r.unsupported; }).length;
+    var withAgent = rows.filter(function (r) { return !!r.agent; }).length;
     // Every row disabled looks identical to a broken picker, so say plainly
     // what the gate is and where the missing value comes from. The OS column
     // is the reader's own evidence: "—" is Azure's answer, not ours.
@@ -183,14 +167,61 @@
             '(Agent column) &mdash; the header tick box skips those whose agent is active.'
           : '') +
       '</p>' +
-      '<div class="form-group"><input type="text" id="wssh-arc-filter" placeholder="Filter by name or resource group…"></div>' +
-      '<div style="max-height:22rem;overflow:auto">' +
+      // Per-column sort + filters (TableSF). The resource group column is
+      // gone: one integration is normally scoped to one group, so it repeated
+      // the same value on every row.
+      '<div class="table-wrapper table-wrapper-modal-sticky" style="max-height:22rem">' +
         '<table class="data-table"><thead><tr>' +
-          '<th style="width:2rem"><input type="checkbox" id="wssh-arc-all"></th>' +
-          '<th>Machine</th><th>OS</th><th>Resource group</th><th>Status</th><th>Agent</th>' +
-        '</tr></thead><tbody id="wssh-arc-rows">' + rows + '</tbody></table>' +
+          '<th style="width:2rem"><input type="checkbox" id="wssh-arc-all" ' +
+            'aria-label="Select every machine the filters show"></th>' +
+          '<th data-sf-key="name" data-sf-type="natural">Machine</th>' +
+          '<th data-sf-key="osLabel" data-sf-options="">OS</th>' +
+          '<th data-sf-key="statusLabel" data-sf-options="">Status</th>' +
+          '<th data-sf-key="agentLabel" data-sf-options="">Agent</th>' +
+        '</tr></thead><tbody id="wssh-arc-rows"></tbody></table>' +
       '</div>'
     );
+  }
+
+  // One flat row per machine, carrying the plain values the column filters
+  // and sorts read (TableSF matches the row value, not the cell's HTML).
+  function arcPickerRows(machines) {
+    return machines.map(function (m) {
+      var os = (m.osType || "").toLowerCase();
+      return {
+        armId: m.armId,
+        name: m.name || "",
+        osLabel: m.osType || "—",
+        statusLabel: m.status || "unknown",
+        agentLabel: m.agent ? (m.agent.installStatus || "unknown") : "Not installed",
+        agent: m.agent || null,
+        connected: String(m.status || "").toLowerCase() === "connected",
+        unsupported: os !== "windows" && os !== "linux",
+        agentActive: !!(m.agent && m.agent.installStatus === "active"),
+      };
+    });
+  }
+
+  function arcPickerRowHtml(r, checked) {
+    return '<tr>' +
+      '<td><input type="checkbox" class="wssh-arc-pick" data-armid="' + escapeHtml(r.armId) + '"' +
+        ' aria-label="Select ' + escapeHtml(r.name) + '"' +
+        (checked && !r.unsupported ? ' checked' : '') +
+        (r.agentActive ? ' data-agent-active="1"' : "") +
+        (r.unsupported ? ' disabled title="Azure reports no OS type for this machine, so Polaris will not guess which script to send"' : "") + '></td>' +
+      '<td>' + escapeHtml(r.name) + '</td>' +
+      '<td>' + escapeHtml(r.osLabel) + '</td>' +
+      '<td>' + (r.connected
+        ? '<span class="badge badge-active">Connected</span>'
+        : '<span class="hint" style="margin:0">' + escapeHtml(r.statusLabel) + '</span>') + '</td>' +
+      '<td>' + arcAgentCellHtml(r.agent) + '</td>' +
+    '</tr>';
+  }
+
+  function distinctSorted(rows, key) {
+    var seen = {};
+    rows.forEach(function (r) { seen[r[key]] = true; });
+    return Object.keys(seen).sort(function (a, b) { return a.localeCompare(b); });
   }
 
   // Agent column: the Polaris Agent already on the machine's linked asset.
@@ -208,50 +239,73 @@
 
   function wireArcPicker(integrationId, machines) {
     var runBtn = el("wssh-arc-run");
-    var filter = el("wssh-arc-filter");
     var all = el("wssh-arc-all");
+    var tbody = el("wssh-arc-rows");
+    var rows = arcPickerRows(machines);
+    var byArmId = {};
+    rows.forEach(function (r) { byArmId[r.armId] = r; });
+    // The selection lives here, not in the DOM: a sort or filter repaints the
+    // tbody, and a tick on a row the filter has just hidden still counts.
+    var chosen = {};
+    var visible = rows;
 
-    function picked() {
-      return Array.prototype.filter.call(
-        document.querySelectorAll(".wssh-arc-pick"),
-        function (c) { return c.checked && !c.disabled; },
-      );
+    var sf = (typeof TableSF === "function" && tbody) ? new TableSF("wssh-arc-rows", draw) : null;
+    if (sf) {
+      sf.setColumnOptions("osLabel", distinctSorted(rows, "osLabel"));
+      sf.setColumnOptions("statusLabel", distinctSorted(rows, "statusLabel"));
+      sf.setColumnOptions("agentLabel", distinctSorted(rows, "agentLabel"));
+      sf.addClearButton();
+    }
+
+    function pickedIds() {
+      return Object.keys(chosen).filter(function (id) {
+        return chosen[id] && byArmId[id] && !byArmId[id].unsupported;
+      });
     }
     function sync() {
-      var n = picked().length;
+      var n = pickedIds().length;
       if (runBtn) {
         runBtn.disabled = n === 0;
         runBtn.textContent = "Run on " + n + " machine" + (n === 1 ? "" : "s");
       }
     }
-    Array.prototype.forEach.call(document.querySelectorAll(".wssh-arc-pick"), function (c) {
-      c.addEventListener("change", sync);
-    });
-    if (all) {
-      all.addEventListener("change", function () {
-        Array.prototype.forEach.call(document.querySelectorAll(".wssh-arc-pick"), function (c) {
-          // Only rows currently visible under the filter, never the
-          // disabled unknown-OS ones, and never a machine whose agent is
-          // already active — it needs no onboarding. Those can still be
-          // ticked one by one.
-          if (c.disabled || c.closest("tr").style.display === "none") return;
-          if (all.checked && c.getAttribute("data-agent-active") === "1") return;
-          c.checked = all.checked;
-        });
+    function draw() {
+      if (!tbody) return;
+      visible = sf ? sf.apply(rows.slice()) : rows;
+      if (all) all.checked = false;
+      tbody.innerHTML = visible.length
+        ? visible.map(function (r) { return arcPickerRowHtml(r, !!chosen[r.armId]); }).join("")
+        : '<tr><td colspan="5" class="empty-state">No machines match the filters.</td></tr>';
+    }
+
+    if (tbody) {
+      tbody.addEventListener("change", function (e) {
+        var c = e.target;
+        if (!c || !c.classList || !c.classList.contains("wssh-arc-pick")) return;
+        chosen[c.getAttribute("data-armid")] = c.checked;
         sync();
       });
     }
-    if (filter) {
-      filter.addEventListener("input", function () {
-        var q = filter.value.trim().toLowerCase();
-        Array.prototype.forEach.call(document.querySelectorAll("#wssh-arc-rows tr"), function (tr) {
-          tr.style.display = !q || tr.textContent.toLowerCase().indexOf(q) !== -1 ? "" : "none";
+    if (all) {
+      all.addEventListener("change", function () {
+        // Only the rows the filters show, never the disabled unknown-OS ones,
+        // and never a machine whose agent is already active — it needs no
+        // onboarding. Those can still be ticked one by one.
+        visible.forEach(function (r) {
+          if (r.unsupported) return;
+          if (all.checked && r.agentActive) return;
+          chosen[r.armId] = all.checked;
         });
+        var keep = all.checked;
+        draw();
+        all.checked = keep;
+        sync();
       });
     }
+    draw();
     if (runBtn) {
       runBtn.addEventListener("click", function () {
-        var armIds = picked().map(function (c) { return c.getAttribute("data-armid"); });
+        var armIds = pickedIds();
         showConfirm(
           "Run the onboarding script on " + armIds.length + " Arc machine" + (armIds.length === 1 ? "" : "s") + "?\n\n" +
           "This executes IMMEDIATELY as root/SYSTEM on each one. There is no unassigned state to review first.\n\n" +
@@ -831,5 +885,8 @@
 
   window.PolarisAgentSshOnboarding = {
     init: initSshOnboardingCard,
+    // For tests/unit/arcMachinePickerDom.test.ts: the picker is otherwise
+    // reachable only through the rendered card's Arc button.
+    _openArcMachinePicker: openArcMachinePicker,
   };
 })();
