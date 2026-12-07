@@ -281,6 +281,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **Invariants:**
 - A CHANGED process log glob is shape-checked and needs Agent Deploy (`canDeployAgents`): the agent reads that path as a privileged user (rule 107). Resaving the current glob, or clearing it, needs neither.
+- A manufacturer `table` widget is returned with `indexColumns` (its MIB's INDEX object names) and `indexParts` on each row of `latest.value`, decoded by `mibIndexService` — only when every row decodes, else `indexColumns: null` (rule 210). `latest` is a copy; the stored sample is untouched.
 - An empty interface comment deletes the override and does not push to the device; a non-empty one upserts and asks Description Sync.
 - `requestServiceLogCollect` nudges the host's agent only for a unit in `monitoredServices`, only for an agent ≥ `SERVICE_LOG_COLLECT_MIN_AGENT` (0.30.0), and at most once per asset per 5 s in this process; otherwise it answers `requested: false` with the reason (`not-monitored` / `no-agent` / `agent-too-old` / `cooldown`). `requested: true` means the NOTIFY went out, not that lines arrived.
 
