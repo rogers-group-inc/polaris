@@ -2028,7 +2028,7 @@ Runs the script directly on Arc-connected machines via **Run Command**. This is 
 
 2. Assign it to the service principal at the **subscription or resource-group scope** covering the machines you intend to onboard. This is an **Azure RBAC role assignment**, not a Graph API permission — a different mechanism from the Intune side, and a common point of confusion. Two practical notes: the service principal is the app's entry under **Entra ID → Enterprise applications** (search by **Application (client) ID**, not display name), and **keep the existing Reader assignment** — Azure roles are additive and discovery still needs it. Allow a few minutes for propagation; a 403 straight after assigning usually means "not yet" rather than "wrong role".
 3. Tick *Allow Polaris to run deployment scripts* on the Arc integration's Script Publishing tab.
-4. Integrations → Polaris Agent → SSH Deployment → Azure Arc → **Choose machines…**, tick the targets, confirm.
+4. Integrations → Polaris Agent → SSH Deployment → Azure Arc → **Choose machines**, tick the targets, confirm.
 
 > **A run command executes immediately.** Unlike an Intune Remediation there is no unassigned state to review first — creating one runs the script as root/SYSTEM on that machine. Polaris only ever targets machines you explicitly tick, caps a run at 200, preselects nothing, and disables any machine whose OS Arc doesn't report rather than guessing which script to send. **Your selection is the review step.** Run against one machine first and confirm the outcome before doing a batch.
 
