@@ -4214,3 +4214,19 @@ Nothing else about the stream changes: it still needs the card's master switch a
 whose Event Log stream is set to Agent, SSH or WinRM, and the hourly cap still applies. Agents
 need version 0.31.0 or later. A Linux host that loses power, or whose button is held down,
 writes nothing. The entries appear on the asset's [Events tab](Assets#events).
+
+### Rule 209
+
+**A storage system is a host, and a cloud API's outage is not its outage.** The
+[Cohesity](Integration-Cohesity) and [Pure Storage](Integration-Pure-Storage)
+integrations discover storage systems only — a Cohesity cluster and each of its
+nodes, each Pure array — as assets of the built-in type **Storage**, monitored
+through their integration's one class card. They are polled for response time,
+interfaces, storage and hardware sensors; performance, health and alert counts
+are sensors in the **Other** class, found by name. A Pure array is known by its
+name whether it is read from the array or through Pure1, so switching the
+transport keeps the same asset, and changing it asks for the credentials again
+([rule 111](#rule-111)). **When Pure1 cannot be reached, the arrays' checks are
+skipped, not failed**; an array Pure1 has heard nothing from for over an hour
+reads offline. An array the Pure1 array filter drops is left alone, never
+decommissioned.

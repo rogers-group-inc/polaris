@@ -28,6 +28,8 @@ import { recordHostHbaPorts } from "../fibreChannelService.js";
 import * as unraid from "../unraidService.js";
 import * as truenas from "../truenasService.js";
 import * as proxmox from "../proxmoxService.js";
+import * as cohesity from "../cohesityService.js";
+import * as pure from "../pureStorageService.js";
 import { syncWorkloadDevices } from "./workloadSync.js";
 import { isWorkloadPlatform } from "../../utils/workloadSources.js";
 import * as genericApi from "../genericApiService.js";
@@ -966,11 +968,17 @@ export async function runDiscovery(integrationId: string, actor: string, scope?:
       // (discovery/workloadSync.ts). No scoped mode: the whole inventory is one
       // read (a whole cluster's, on Proxmox), so a single-device run would save
       // nothing.
+      // Cohesity / Pure Storage are the storage platforms: hosts only (a
+      // cluster and its nodes; arrays), typed `storage`, on the same sync.
       const result = integration.type === "unraid"
         ? await unraid.discoverInventory(config as any, ac.signal)
         : integration.type === "truenas"
           ? await truenas.discoverInventory(config as any)
-          : await proxmox.discoverInventory(config as any);
+          : integration.type === "cohesity"
+            ? await cohesity.discoverInventory(config as any)
+            : integration.type === "pure"
+              ? await pure.discoverInventory(config as any)
+              : await proxmox.discoverInventory(config as any);
       if (!ac.signal.aborted) {
         const hosts = result.hosts.length > 1 ? `${result.hosts.length} host(s), ` : "";
         onProgress("discover.inventory", "info", `${hosts}${result.vms.length} VM(s), ${result.containers.length} container(s) read${result.inventoryComplete ? "" : " (part of the inventory could not be read)"}`);

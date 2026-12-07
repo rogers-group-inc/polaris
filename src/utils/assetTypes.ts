@@ -46,6 +46,8 @@ export const BUILT_IN_ASSET_TYPES = [
   "kubernetes_cluster",
   // Unraid Docker containers and TrueNAS SCALE Apps (migration 20261007000000).
   "container",
+  // Cohesity clusters / nodes and Pure Storage arrays (migration 20261205100000).
+  "storage",
 ] as const;
 
 /**

@@ -377,6 +377,8 @@ var _assetSourceLabels = {
   "proxmox-node":       "Proxmox VE (node)",
   "proxmox-qemu":       "Proxmox VE (VM)",
   "proxmox-lxc":        "Proxmox VE (container)",
+  "cohesity-node":      "Cohesity (cluster / node)",
+  "pure-array":         "Pure Storage (array)",
   "manual":             "Manual / other",
 };
 

@@ -128,6 +128,10 @@ const NOT_YET_SCOPED: Record<string, string> = {
   "proxmox-node": "Proxmox VE",
   "proxmox-qemu": "Proxmox VE",
   "proxmox-lxc": "Proxmox VE",
+  // Cohesity reads the cluster and its nodes together; Pure1 reads every
+  // array in one sweep — a per-asset run saves nothing on either.
+  "cohesity-node": "Cohesity",
+  "pure-array": "Pure Storage",
   // A Generic API feed has no "fetch one record" request Polaris could rely
   // on — the operator described a list endpoint — so a per-asset refresh is
   // the integration's own Discover.

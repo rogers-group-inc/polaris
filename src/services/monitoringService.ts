@@ -87,7 +87,7 @@ import {
   statusEventPairs,
   type MonitorStatus,
 } from "../utils/monitorStatus.js";
-import { assetSourceKindFromIntegrationType, isFortinetIntegrationType, responseTimeProbeShouldQueue } from "../utils/pollingCompatibility.js";
+import { assetSourceKindFromIntegrationType, isFortinetIntegrationType, isWorkloadPollingMethod, responseTimeProbeShouldQueue } from "../utils/pollingCompatibility.js";
 import { enabledWidgetIdsForAsset, assetIdsWithEnabledWidgets, widgetProfileForAsset } from "./customWidgetEnablementService.js";
 import { collectGenericApiWidgetSamples } from "./genericApiMonitorService.js";
 import { propagateAfterStatusChange } from "./dependencyTreeService.js";
@@ -2557,10 +2557,16 @@ export async function resolveDueCadences(
   // telemetry via the per-integration warm cache. ssh / winrm pass too
   // (agentlessHostService); icmp carries no payload.
   const isManagedSwitchOrAp = a.assetType === "switch" || a.assetType === "access_point";
+  // The telemetry pass also carries the hardware-sensor scrape. A storage
+  // system (Cohesity, Pure Storage) reports no CPU / memory but does report
+  // sensors (component health, IOPS, latency, open alerts) through its
+  // integration's read, so a workload method on temperature alone runs it —
+  // collectTelemetry answers {supported:false} for the null CPU stream.
   const canTelemetry =
-    eff.cpuMemoryPolling !== null &&
-    eff.cpuMemoryPolling !== "icmp" &&
-    !(eff.cpuMemoryPolling === "rest_api" && a.assetType === "switch");
+    (eff.cpuMemoryPolling !== null &&
+      eff.cpuMemoryPolling !== "icmp" &&
+      !(eff.cpuMemoryPolling === "rest_api" && a.assetType === "switch")) ||
+    isWorkloadPollingMethod(eff.temperaturePolling);
   // systemInfo carries three streams (interfaces / lldp / storage); runnable
   // when ANY is enabled — collectSystemInfo gates each stream internally.
   const anySysInfoStream =

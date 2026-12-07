@@ -25,6 +25,8 @@ import * as vcenter from "../../services/vcenterService.js";
 import * as unraid from "../../services/unraidService.js";
 import * as truenas from "../../services/truenasService.js";
 import * as proxmox from "../../services/proxmoxService.js";
+import * as cohesity from "../../services/cohesityService.js";
+import * as pure from "../../services/pureStorageService.js";
 import * as azureArc from "../../services/azureArcService.js";
 import { isValidIpAddress, ipInCidr, isPrivateIpv4 } from "../../utils/cidr.js";
 import { isFortinetIntegrationType } from "../../utils/pollingCompatibility.js";
@@ -1058,6 +1060,47 @@ const ProxmoxConfigSchema = z.object({
   });
 });
 
+// Cohesity (DataProtect / DataPlatform). A storage platform: hosts only — the
+// cluster and each of its nodes — typed `storage` and watched through the
+// hostMonitor block. Two ways in: an API key (the `apiKey` header; the key is
+// stored under the sealed `apiToken`) or a local / AD account exchanged for a
+// 24-hour access token (`password` is sealed). A Viewer role is enough.
+const CohesityConfigSchema = z.object({
+  host:       z.string().optional().default(""),
+  port:       z.number().int().min(1).max(65535).optional().default(443),
+  verifyTls:  z.boolean().optional().default(true),
+  authMethod: z.enum(["apiKey", "password"]).optional().default("apiKey"),
+  apiToken:   z.string().optional().default(""),
+  username:   z.string().trim().max(256).optional().default(""),
+  password:   z.string().optional().default(""),
+  // Blank = LOCAL; an AD domain name for a directory account.
+  domain:     z.string().trim().max(256).optional().default(""),
+  hostMonitor: WorkloadHostClassMonitorSchema,
+  verboseLogging: z.boolean().optional().default(false),
+}).superRefine(refineConfigHost);
+
+// Pure Storage (FlashArray / FlashBlade). Two transports, chosen per
+// integration: "direct" logs into ONE array's REST API with an API token
+// (sealed `apiToken`); "pure1" reads EVERY array in the organization through
+// the Pure1 cloud API with an application ID (`clientId`) and its RSA private
+// key (sealed `clientSecret`, passphrase in sealed `password`). Pure1's host is
+// fixed; the array name filters apply to it only.
+const PureConfigSchema = z.object({
+  transport:    z.enum(["direct", "pure1"]).optional().default("direct"),
+  host:         z.string().optional().default(""),
+  port:         z.number().int().min(1).max(65535).optional().default(443),
+  verifyTls:    z.boolean().optional().default(true),
+  apiToken:     z.string().optional().default(""),
+  clientId:     z.string().trim().max(256).optional().default(""),
+  clientSecret: z.string().optional().default(""),
+  password:     z.string().optional().default(""),
+  arrayInclude: z.array(z.string()).max(10_000).optional().default([]),
+  arrayExclude: z.array(z.string()).max(10_000).optional().default([]),
+  hostMonitor:  WorkloadHostClassMonitorSchema,
+  verboseLogging: z.boolean().optional().default(false),
+}).superRefine(refineConfigHost).transform((cfg) =>
+  cfg.transport === "pure1" ? { ...cfg, host: pure.PURE1_HOST, port: 443, verifyTls: true } : cfg);
+
 // AI Assistant (model server) for the AI assistant (business rule 95). OpenAI-compatible
 // chat completions — Ollama, LM Studio, vLLM, llama.cpp, LocalAI, Open WebUI.
 // No discovery, no monitoring, no assets: it is read by the assistant routes
@@ -1579,6 +1622,22 @@ const CreateIntegrationSchema = z.discriminatedUnion("type", [
     pollInterval: z.number().int().min(1).max(24).optional().default(1),
   }),
   z.object({
+    type:         z.literal("cohesity"),
+    name:         IntegrationNameSchema,
+    config:       CohesityConfigSchema,
+    enabled:      z.boolean().optional().default(true),
+    autoDiscover: z.boolean().optional().default(true),
+    pollInterval: z.number().int().min(1).max(24).optional().default(1),
+  }),
+  z.object({
+    type:         z.literal("pure"),
+    name:         IntegrationNameSchema,
+    config:       PureConfigSchema,
+    enabled:      z.boolean().optional().default(true),
+    autoDiscover: z.boolean().optional().default(true),
+    pollInterval: z.number().int().min(1).max(24).optional().default(1),
+  }),
+  z.object({
     type:         z.literal("genericapi"),
     name:         IntegrationNameSchema,
     config:       GenericApiConfigSchema,
@@ -1984,6 +2043,19 @@ router.put("/:id", async (req, res, next) => {
         Object.assign(newConfig, parsed.data, verboseLoggingEnabledAt ? { verboseLoggingEnabledAt } : {});
         await assertSingleArcgisBasemap(newConfig, existing.id);
         arcgis.clearArcgisTokenCache();
+      }
+      if (existing.type === "cohesity") {
+        if (newConfig.authMethod !== undefined && newConfig.authMethod !== "apiKey" && newConfig.authMethod !== "password") {
+          throw new AppError(400, 'authMethod must be "apiKey" or "password"');
+        }
+      }
+      if (existing.type === "pure") {
+        if (newConfig.transport !== undefined && newConfig.transport !== "direct" && newConfig.transport !== "pure1") {
+          throw new AppError(400, 'transport must be "direct" or "pure1"');
+        }
+        // Pure1's host is fixed — whatever the form sent, the cloud transport
+        // talks to Pure's API and nothing else.
+        if (newConfig.transport === "pure1") Object.assign(newConfig, { host: pure.PURE1_HOST, port: 443, verifyTls: true });
       }
       if (isNonDiscoveryType(existing.type)) data.autoDiscover = false;
       // SSRF guard — the update path validates config as a loose record, so the
@@ -2473,6 +2545,8 @@ const TrueNasQuerySchema = z.object({
   params: z.array(z.unknown()).optional().default([]),
 });
 const ProxmoxQuerySchema = z.object({ path: z.string().min(1).max(500) });
+// Cohesity / Pure Storage: GET a read path on the service's allow-list.
+const StoragePathQuerySchema = z.object({ path: z.string().min(1).max(500) });
 
 // POST /api/v1/integrations/:id/query — proxy a manual API call to a FortiManager or FortiGate
 router.post("/:id/query", async (req, res, next) => {
@@ -2588,6 +2662,18 @@ router.post("/:id/query", async (req, res, next) => {
       // GET only, and only paths on proxmoxService's read allow-list.
       const { path } = ProxmoxQuerySchema.parse(req.body);
       const result = await proxmox.proxyQuery(integration.config as any, path);
+      sendProxyJson(res, result);
+      return;
+    }
+
+    if (integration.type === "cohesity" || integration.type === "pure") {
+      // GET only, and only paths on the service's read allow-list. Audited
+      // like every ad-hoc call made with a stored credential (rule 117).
+      const { path } = StoragePathQuerySchema.parse(req.body);
+      const result = integration.type === "cohesity"
+        ? await cohesity.proxyQuery(integration.config as any, path)
+        : await pure.proxyQuery(integration.config as any, path);
+      logEvent({ action: "integration.query", resourceType: "integration", resourceId: integration.id, resourceName: integration.name, actor: req.session?.username, message: `Ad-hoc API read sent to ${integration.type === "cohesity" ? "Cohesity" : "Pure Storage"}`, details: { path: path.slice(0, 500) } });
       sendProxyJson(res, result);
       return;
     }
@@ -3106,6 +3192,8 @@ const TEST_SECRET_KEYS: Record<string, readonly string[]> = {
   unraid: ["apiToken"],
   truenas: ["apiToken"],
   proxmox: ["apiToken"],
+  cohesity: ["apiToken", "password"],
+  pure: ["apiToken", "clientSecret", "password"],
   llm: ["apiToken", "clientSecret"],
   [GENERIC_API_TYPE]: ["apiToken", "password", "clientSecret"],
   arcgis: ["apiToken", "clientSecret", "password"],

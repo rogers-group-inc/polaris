@@ -4,6 +4,9 @@ import {
   ALL_WORKLOAD_SOURCE_KINDS,
   assetTypeForWorkloadRole,
   isWorkloadPlatform,
+  isStoragePlatform,
+  isComputeWorkloadPlatform,
+  workloadPlatformHasRole,
   parseWorkloadSourceKind,
   workloadContainerNoun,
   workloadPlatformLabel,
@@ -19,7 +22,27 @@ describe("workload source kinds", () => {
     expect(workloadSourceKindsFor("truenas")).toEqual(["truenas-host", "truenas-vm", "truenas-app"]);
     expect(workloadSourceKindsFor("proxmox")).toEqual(["proxmox-node", "proxmox-qemu", "proxmox-lxc"]);
     expect(workloadSourceKind("truenas", "container")).toBe("truenas-app");
-    expect(ALL_WORKLOAD_SOURCE_KINDS).toHaveLength(9);
+    // The storage platforms have a host role only.
+    expect(workloadSourceKindsFor("cohesity")).toEqual(["cohesity-node"]);
+    expect(workloadSourceKindsFor("pure")).toEqual(["pure-array"]);
+    expect(ALL_WORKLOAD_SOURCE_KINDS).toHaveLength(11);
+  });
+
+  it("refuses a role a storage platform does not have", () => {
+    expect(workloadPlatformHasRole("pure", "host")).toBe(true);
+    expect(workloadPlatformHasRole("pure", "vm")).toBe(false);
+    expect(workloadPlatformHasRole("cohesity", "container")).toBe(false);
+    expect(() => workloadSourceKind("cohesity", "vm")).toThrow();
+    expect(parseWorkloadSourceKind("pure-vm")).toBeNull();
+  });
+
+  it("splits the platforms into compute and storage families", () => {
+    expect(isStoragePlatform("cohesity")).toBe(true);
+    expect(isStoragePlatform("pure")).toBe(true);
+    expect(isStoragePlatform("proxmox")).toBe(false);
+    expect(isComputeWorkloadPlatform("unraid")).toBe(true);
+    expect(isComputeWorkloadPlatform("pure")).toBe(false);
+    expect(isWorkloadPlatform("cohesity")).toBe(true);
   });
 
   it("names the container role the way each platform does", () => {
@@ -38,9 +61,13 @@ describe("workload source kinds", () => {
   });
 
   it("maps roles to asset types and platforms to labels", () => {
-    expect(assetTypeForWorkloadRole("host")).toBe("hypervisor");
-    expect(assetTypeForWorkloadRole("vm")).toBe("server");
-    expect(assetTypeForWorkloadRole("container")).toBe("container");
+    expect(assetTypeForWorkloadRole("host", "unraid")).toBe("hypervisor");
+    expect(assetTypeForWorkloadRole("host", "proxmox")).toBe("hypervisor");
+    expect(assetTypeForWorkloadRole("host", "cohesity")).toBe("storage");
+    expect(assetTypeForWorkloadRole("host", "pure")).toBe("storage");
+    expect(workloadPlatformLabel("pure")).toBe("Pure Storage");
+    expect(assetTypeForWorkloadRole("vm", "proxmox")).toBe("server");
+    expect(assetTypeForWorkloadRole("container", "truenas")).toBe("container");
     expect(workloadPlatformLabel("truenas")).toBe("TrueNAS SCALE");
     expect(workloadPlatformLabel("proxmox")).toBe("Proxmox VE");
     expect(isWorkloadPlatform("unraid")).toBe(true);

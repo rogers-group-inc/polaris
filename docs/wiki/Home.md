@@ -40,9 +40,9 @@ reboot if you want them to. See [Triggers](Automation-Triggers) ·
 
 ### 3. Knows what it is monitoring
 
-Eleven integration types — FortiManager, FortiGate, Entra ID / Intune, Active
+Thirteen integration types — FortiManager, FortiGate, Entra ID / Intune, Active
 Directory, Windows DHCP, vCenter, Azure Arc, Unraid, TrueNAS SCALE, Proxmox VE,
-and the build-your-own Generic API — fill the inventory and can add what they
+Cohesity, Pure Storage, and the build-your-own Generic API — fill the inventory and can add what they
 find as monitored. See [Discovery](Discovery).
 
 An asset that AD, Intune, Azure Arc and a FortiGate all know about is **one row

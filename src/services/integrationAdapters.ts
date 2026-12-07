@@ -36,6 +36,8 @@ import * as azureArc from "./azureArcService.js";
 import * as unraid from "./unraidService.js";
 import * as truenas from "./truenasService.js";
 import * as proxmox from "./proxmoxService.js";
+import * as cohesity from "./cohesityService.js";
+import * as pure from "./pureStorageService.js";
 import * as llm from "./llmService.js";
 import * as genericApi from "./genericApiService.js";
 import * as arcgis from "./arcgisService.js";
@@ -46,7 +48,7 @@ import { GENERIC_API_TYPE } from "../utils/genericApiSource.js";
 /** Every integration type Polaris knows. Integration.type holds exactly one of these. */
 export const INTEGRATION_TYPES = [
   "fortimanager", "fortigate", "windowsserver", "entraid", "activedirectory",
-  "vcenter", "azurearc", "unraid", "truenas", "proxmox", "llm", GENERIC_API_TYPE, "arcgis",
+  "vcenter", "azurearc", "unraid", "truenas", "proxmox", "cohesity", "pure", "llm", GENERIC_API_TYPE, "arcgis",
 ] as const;
 export type IntegrationType = (typeof INTEGRATION_TYPES)[number];
 
@@ -134,6 +136,39 @@ export const INTEGRATION_ADAPTERS: { readonly [K in IntegrationType]: Integratio
     label: "Proxmox VE",
     testConnection: (config) => proxmox.testConnection(config),
     discovery: { kind: "assets", missingConfig: needs([HOST, ["apiToken", "API key"], ["apiTokenId", "API token ID"]]) },
+  },
+  cohesity: {
+    label: "Cohesity",
+    testConnection: (config) => cohesity.testConnection(config),
+    discovery: {
+      kind: "assets",
+      missingConfig: (config) => {
+        if (!config.host) return "Integration has no host configured";
+        if (config.authMethod === "password") {
+          if (!config.username) return "Integration has no username configured";
+          if (!config.password) return "Integration has no password configured";
+          return null;
+        }
+        return config.apiToken ? null : "Integration has no API key configured";
+      },
+    },
+  },
+  // Two transports: REST on one array, or the Pure1 cloud API for every array.
+  pure: {
+    label: "Pure Storage",
+    testConnection: (config) => pure.testConnection(config),
+    discovery: {
+      kind: "assets",
+      missingConfig: (config) => {
+        if (config.transport === "pure1") {
+          if (!config.clientId) return "Integration has no Pure1 application ID configured";
+          if (!config.clientSecret) return "Integration has no Pure1 private key configured";
+          return null;
+        }
+        if (!config.host) return "Integration has no host configured";
+        return config.apiToken ? null : "Integration has no API token configured";
+      },
+    },
   },
   llm: {
     label: "AI Assistant",
