@@ -540,7 +540,7 @@ export async function mergeSerialHostnameGhosts(opts: { dryRun?: boolean } = {})
   return stats;
 }
 
-// ─── Interface-MAC ghost merge (business rule 207) ───────────────────────────
+// ─── Interface-MAC ghost merge (business rule 211) ───────────────────────────
 
 /** The two sides of an interface-MAC pair, as the pass hydrates them. */
 export interface InterfaceMacPairRow {
@@ -609,7 +609,7 @@ export interface InterfaceMacMergeStats {
 
 /**
  * The interface-MAC pass of the mergeDuplicateHostnameAssets job (business
- * rule 207): find every "fortigate-endpoint" asset whose primary MAC lies in
+ * rule 211): find every "fortigate-endpoint" asset whose primary MAC lies in
  * another live asset's interface-fold range row (`source = monitor-interface`,
  * `macEnd` set — canonical colon-uppercase, so string order is numeric order),
  * decide each with `decideInterfaceMacGhost`, and absorb the placeholder
