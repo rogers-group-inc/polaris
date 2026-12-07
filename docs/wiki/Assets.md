@@ -46,7 +46,10 @@ controller.
 
 **Sources** names the systems that report the device, the same list as its
 **Sources** tab. One source shows its name; several show **N sources**, and
-hovering lists each with the integration that reports it
+hovering lists each with the integration that reports it. A source from Unraid,
+TrueNAS SCALE, Proxmox VE, Cohesity or Pure Storage names the integration — the
+server, cluster or array — so a container reads *Unraid (Tower)*, not *Unraid
+(container)*
 ([rule 199](Business-Rules#rule-199)). Its header filter is a tick-list of source
 kinds plus **(No source)**: an asset matches when it has any ticked source, and
 **(No source)** finds assets nothing reports — for example one added by hand or
