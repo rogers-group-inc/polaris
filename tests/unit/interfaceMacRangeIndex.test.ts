@@ -1,7 +1,7 @@
 /**
  * tests/unit/interfaceMacRangeIndex.test.ts
  *
- * Business rule 207: a MAC inside a device's own interface MAC range (the
+ * Business rule 211: a MAC inside a device's own interface MAC range (the
  * interface-scrape fold's `monitor-interface` range rows) is that device's
  * port. The discovery `AssetIndex` used to hold only a range's first MAC, so
  * every other port of the run matched nothing and Phase 7 minted an endpoint
@@ -129,7 +129,7 @@ describe("InterfaceMacRangeIndex", () => {
   });
 });
 
-describe("AssetIndex interface rung (rule 207)", () => {
+describe("AssetIndex interface rung (rule 211)", () => {
   function switchAsset(over: Record<string, unknown> = {}) {
     return {
       id: "sw-1",

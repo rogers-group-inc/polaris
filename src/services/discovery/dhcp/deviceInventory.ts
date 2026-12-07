@@ -177,7 +177,7 @@ export async function syncDeviceInventory(input: {
     const invIpHistoryRefresh: Array<{ assetId: string; ip: string; source: string }> = [];
     // Hostnames of the assets this pass creates — rule 91(i) names their families apart by MAC after the flush.
     const invCreated: Array<{ id: string; hostname: string }> = [];
-    // Rows skipped as a device's own interface MAC (rule 207), for the run log.
+    // Rows skipped as a device's own interface MAC (rule 211), for the run log.
     let interfaceMacSkipped = 0;
 
     for (const inv of result.deviceInventory) {
@@ -191,7 +191,7 @@ export async function syncDeviceInventory(input: {
       const invMatch = normalizedMac
         ? assetIdx.findByEntryWithRung(inv.macAddress, inv.hostname, inv.ipAddress, { allowIpFallback: false, serialHostname: true, allowHostname: false })
         : assetIdx.findByEntryWithRung(undefined, inv.hostname, inv.ipAddress, { allowIpFallback: false, serialHostname: true, allowHostname: false });
-      // Business rule 207: a row whose MAC is one of a device's own ports
+      // Business rule 211: a row whose MAC is one of a device's own ports
       // (inside its interface MAC range) is that device talking to its gate —
       // never a new endpoint, and nothing the device's record takes from it.
       if (invMatch?.rung === "interface") {
@@ -605,7 +605,7 @@ export async function syncDeviceInventory(input: {
     }
     if (invIpHistoryRefresh.length > 0) await refreshIpHistoryLastSeen(invIpHistoryRefresh);
     if (interfaceMacSkipped > 0) {
-      syncLog("info", `Skipped ${interfaceMacSkipped} detected device(s) whose MAC is one of a known device's own interface ports (rule 207)`);
+      syncLog("info", `Skipped ${interfaceMacSkipped} detected device(s) whose MAC is one of a known device's own interface ports (rule 211)`);
     }
 
     // Business rule 91(i): a created asset whose name another live asset

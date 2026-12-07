@@ -186,7 +186,7 @@ reports its port MACs, and the gate sees one of those ports as a DHCP client or 
 device. Polaris used to record that port as a separate "other" asset on the device's address,
 which raised a card. Discovery now recognises the port as the device's own, and the 30-minute
 duplicate clean-up merges any port asset already created into the device
-([rule 207](Business-Rules#rule-207)). The card then closes itself.
+([rule 211](Business-Rules#rule-211)). The card then closes itself.
 
 ### (g) One claimant has to be equipment somebody addressed on purpose
 

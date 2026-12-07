@@ -4174,7 +4174,7 @@ refused. Services that were mapped but not monitored before this rule were switc
 monitored when Polaris was updated. Processes are not affected. See
 [Assets](Assets).
 
-### Rule 207
+### Rule 211
 
 **A device's own interface MAC is the device, not a new endpoint.** When Polaris polls a switch
 (or any device) and reads its interfaces, it keeps a run of sequential port MACs as one range on
