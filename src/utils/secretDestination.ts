@@ -38,6 +38,8 @@ export const DESTINATION_KEYS = [
   "security",
   "tokenUrl",
   "baseUrl",
+  // Pure Storage: switching between the array and Pure1 re-points the secret.
+  "transport",
   "basePath",
   "url",
   "endpoint",

@@ -49,6 +49,8 @@
 - [Unraid](Integration-Unraid)
 - [TrueNAS SCALE](Integration-TrueNAS)
 - [Proxmox VE](Integration-Proxmox)
+- [Cohesity](Integration-Cohesity)
+- [Pure Storage](Integration-Pure-Storage)
 - [Generic API (build your own)](Integration-Generic-API)
 - [Windows Server DHCP](Integration-Windows-Server)
 - [ArcGIS](Integration-ArcGIS)

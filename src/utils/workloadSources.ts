@@ -1,57 +1,109 @@
 /**
  * src/utils/workloadSources.ts
  *
- * The vocabulary the workload integrations (Unraid, TrueNAS SCALE, Proxmox VE)
- * share: their AssetSource kinds per role, and the predicates every guard,
- * collector and sync pass uses to go from one to the other. One place, so the
- * polling PUT guard, the collectors' integration lookup and the disappearance
- * sweep cannot disagree about which source rows belong to which platform.
+ * The vocabulary the workload integrations share: their AssetSource kinds per
+ * role, and the predicates every guard, collector and sync pass uses to go
+ * from one to the other. One place, so the polling PUT guard, the collectors'
+ * integration lookup and the disappearance sweep cannot disagree about which
+ * source rows belong to which platform.
  *
- *   role       Unraid              TrueNAS SCALE      Proxmox VE       Asset.assetType
- *   host       unraid-host         truenas-host       proxmox-node     hypervisor
- *   vm         unraid-vm           truenas-vm         proxmox-qemu     server
- *   container  unraid-container    truenas-app        proxmox-lxc      container
+ * Two families ride the same sync and the same warm-cached monitor read:
+ *
+ *   compute  role      Unraid            TrueNAS SCALE    Proxmox VE      Asset.assetType
+ *            host      unraid-host       truenas-host     proxmox-node    hypervisor
+ *            vm        unraid-vm         truenas-vm       proxmox-qemu    server
+ *            container unraid-container  truenas-app      proxmox-lxc     container
+ *
+ *   storage  role      Cohesity          Pure Storage                     Asset.assetType
+ *            host      cohesity-node     pure-array                       storage
+ *
+ * A storage platform has hosts only — no VMs, no containers. A Cohesity
+ * integration's hosts are the cluster itself (key "cluster") and each node; a
+ * Pure Storage integration's hosts are its arrays (one, read directly, or
+ * every array in the Pure1 organization).
  *
  * A TrueNAS "container" asset is an App (a compose project, possibly several
  * Docker containers) — the unit TrueNAS itself starts, stops and upgrades.
- * Proxmox is the one clustered platform: one integration, many hosts (nodes).
+ * Proxmox and Cohesity are the clustered platforms: one integration, many hosts.
  */
 
 import { ipInCidr, isLinkLocalIp, isLoopbackIp, isValidIpAddress } from "./cidr.js";
 
-export type WorkloadPlatform = "unraid" | "truenas" | "proxmox";
+export type WorkloadPlatform = "unraid" | "truenas" | "proxmox" | "cohesity" | "pure";
 export type WorkloadRole = "host" | "vm" | "container";
+/** compute = hosts carrying VMs / containers; storage = storage systems (hosts only). */
+type WorkloadFamily = "compute" | "storage";
 
-const WORKLOAD_PLATFORMS: ReadonlyArray<WorkloadPlatform> = ["unraid", "truenas", "proxmox"];
+const WORKLOAD_PLATFORMS: ReadonlyArray<WorkloadPlatform> = ["unraid", "truenas", "proxmox", "cohesity", "pure"];
 
-const KINDS: Readonly<Record<WorkloadPlatform, Readonly<Record<WorkloadRole, string>>>> = {
-  unraid:  { host: "unraid-host",  vm: "unraid-vm",  container: "unraid-container" },
-  truenas: { host: "truenas-host", vm: "truenas-vm", container: "truenas-app" },
-  proxmox: { host: "proxmox-node", vm: "proxmox-qemu", container: "proxmox-lxc" },
+type RoleKinds = { host: string; vm?: string; container?: string };
+
+const KINDS: Readonly<Record<WorkloadPlatform, Readonly<RoleKinds>>> = {
+  unraid:   { host: "unraid-host",  vm: "unraid-vm",  container: "unraid-container" },
+  truenas:  { host: "truenas-host", vm: "truenas-vm", container: "truenas-app" },
+  proxmox:  { host: "proxmox-node", vm: "proxmox-qemu", container: "proxmox-lxc" },
+  cohesity: { host: "cohesity-node" },
+  pure:     { host: "pure-array" },
 };
 
 const LABELS: Readonly<Record<WorkloadPlatform, string>> = {
   unraid: "Unraid",
   truenas: "TrueNAS SCALE",
   proxmox: "Proxmox VE",
+  cohesity: "Cohesity",
+  pure: "Pure Storage",
+};
+
+const FAMILY: Readonly<Record<WorkloadPlatform, WorkloadFamily>> = {
+  unraid: "compute",
+  truenas: "compute",
+  proxmox: "compute",
+  cohesity: "storage",
+  pure: "storage",
 };
 
 export function isWorkloadPlatform(v: unknown): v is WorkloadPlatform {
   return typeof v === "string" && (WORKLOAD_PLATFORMS as readonly string[]).includes(v);
 }
 
-/** The AssetSource.sourceKind for a platform + role. */
+/** compute (hosts with VMs / containers) or storage (storage systems, hosts only). */
+function workloadPlatformFamily(platform: WorkloadPlatform): WorkloadFamily {
+  return FAMILY[platform];
+}
+
+/** A storage platform (Cohesity, Pure Storage): hosts only, typed `storage`, no VM / container view. */
+export function isStoragePlatform(v: unknown): v is WorkloadPlatform {
+  return isWorkloadPlatform(v) && FAMILY[v] === "storage";
+}
+
+/** A compute platform (Unraid, TrueNAS SCALE, Proxmox VE): hosts carrying VMs and containers. */
+export function isComputeWorkloadPlatform(v: unknown): v is WorkloadPlatform {
+  return isWorkloadPlatform(v) && FAMILY[v] === "compute";
+}
+
+/** Whether the platform has the role at all (a storage platform has hosts only). */
+export function workloadPlatformHasRole(platform: WorkloadPlatform, role: WorkloadRole): boolean {
+  return KINDS[platform][role] !== undefined;
+}
+
+/**
+ * The AssetSource.sourceKind for a platform + role. Throws for a role the
+ * platform does not have — a storage platform asked for a VM kind is a bug,
+ * never a row to write. Use workloadPlatformHasRole to ask first.
+ */
 export function workloadSourceKind(platform: WorkloadPlatform, role: WorkloadRole): string {
-  return KINDS[platform][role];
+  const kind = KINDS[platform][role];
+  if (kind === undefined) throw new Error(`${LABELS[platform]} has no ${role} role`);
+  return kind;
 }
 
 /** Every source kind one platform writes, in role order host → vm → container. */
 export function workloadSourceKindsFor(platform: WorkloadPlatform): string[] {
   const k = KINDS[platform];
-  return [k.host, k.vm, k.container];
+  return [k.host, k.vm, k.container].filter((x): x is string => x !== undefined);
 }
 
-/** Every workload source kind across both platforms. */
+/** Every workload source kind across every platform. */
 export const ALL_WORKLOAD_SOURCE_KINDS: ReadonlyArray<string> =
   WORKLOAD_PLATFORMS.flatMap((p) => workloadSourceKindsFor(p));
 
@@ -63,15 +115,23 @@ export function parseWorkloadSourceKind(
   for (const platform of WORKLOAD_PLATFORMS) {
     const k = KINDS[platform];
     if (kind === k.host) return { platform, role: "host" };
-    if (kind === k.vm) return { platform, role: "vm" };
-    if (kind === k.container) return { platform, role: "container" };
+    if (k.vm !== undefined && kind === k.vm) return { platform, role: "vm" };
+    if (k.container !== undefined && kind === k.container) return { platform, role: "container" };
   }
   return null;
 }
 
-/** The asset type a discovered workload of `role` is created as. */
-export function assetTypeForWorkloadRole(role: WorkloadRole): "hypervisor" | "server" | "container" {
-  return role === "host" ? "hypervisor" : role === "vm" ? "server" : "container";
+/**
+ * The asset type a discovered workload of `role` is created as. A compute
+ * platform's host is a `hypervisor`; a storage platform's host (a Cohesity
+ * node or cluster, a Pure Storage array) is `storage`.
+ */
+export function assetTypeForWorkloadRole(
+  role: WorkloadRole,
+  platform: WorkloadPlatform,
+): "hypervisor" | "storage" | "server" | "container" {
+  if (role === "host") return FAMILY[platform] === "storage" ? "storage" : "hypervisor";
+  return role === "vm" ? "server" : "container";
 }
 
 /** Operator-facing platform name. */

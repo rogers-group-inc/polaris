@@ -660,7 +660,7 @@ function _resolvedStreamPolling(asset, stream) {
 // the vendor disk-scalar pair as fallback, ssh reads `df`, winrm reads
 // Get-Volume) and the heavy system-info pass (the same SNMP walk, the agent's
 // own push, or the vCenter warm cache's guest filesystems / host datastores).
-var _STORAGE_DELIVERING_METHODS = ["snmp", "ssh", "winrm", "agent", "vcenter", "unraid", "truenas", "proxmox", "genericapi"];
+var _STORAGE_DELIVERING_METHODS = ["snmp", "ssh", "winrm", "agent", "vcenter", "unraid", "truenas", "proxmox", "cohesity", "pure", "genericapi"];
 
 // Interfaces-stream methods that deliver ANY heavy-cadence system data, and so
 // gate the System tab as a whole. `vcenter` belongs here since the 2026-08
@@ -669,7 +669,7 @@ var _STORAGE_DELIVERING_METHODS = ["snmp", "ssh", "winrm", "agent", "vcenter", "
 // table like any other inventory (see the Virtualization section's own note).
 // It was missing, so a vCenter-monitored asset was told to switch to a
 // transport it doesn't use in order to see data it was already collecting.
-var _SYSTEM_TAB_IFACE_METHODS = ["rest_api", "snmp", "agent", "vcenter", "unraid", "truenas", "proxmox", "genericapi"];
+var _SYSTEM_TAB_IFACE_METHODS = ["rest_api", "snmp", "agent", "vcenter", "unraid", "truenas", "proxmox", "cohesity", "pure", "genericapi"];
 
 function _storageStreamDelivers(asset) {
   if (!asset) return false;

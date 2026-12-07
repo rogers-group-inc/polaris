@@ -30,6 +30,10 @@
  *                                                                 with an address — see below)
  *   TrueNAS SCALE     → ICMP, SNMP, WinRM, SSH, Agent, TrueNAS   (same, with "truenas")
  *   Proxmox VE        → ICMP, SNMP, WinRM, SSH, Agent, Proxmox   (same, with "proxmox"; no temperature stream)
+ *   Cohesity          → ICMP, SNMP, SSH, Cohesity                (a storage platform: clusters / nodes read through
+ *                                                                 the cluster API; no CPU / memory stream — see
+ *                                                                 STORAGE_PLATFORM_STREAMS)
+ *   Pure Storage      → ICMP, SNMP, SSH, Pure                    (same, with "pure"; read directly or through Pure1)
  *   Generic API       → ICMP, SNMP, WinRM, SSH, Agent,           (a record can be any device; "genericapi" reads
  *                       Generic API                               the integration's own monitor queries and is
  *                                                                 the integration-tier default only for a stream
@@ -131,7 +135,7 @@
  * "Polling-method compatibility matrix".
  */
 
-export type PollingMethod = "rest_api" | "snmp" | "winrm" | "ssh" | "icmp" | "disabled" | "agent" | "vcenter" | "fortimanager" | "unraid" | "truenas" | "proxmox" | "genericapi";
+export type PollingMethod = "rest_api" | "snmp" | "winrm" | "ssh" | "icmp" | "disabled" | "agent" | "vcenter" | "fortimanager" | "unraid" | "truenas" | "proxmox" | "cohesity" | "pure" | "genericapi";
 
 /** Streams resolved independently by the four-tier monitor settings hierarchy. */
 export type Stream =
@@ -154,10 +158,12 @@ export type AssetSourceKind =
   | "unraid"
   | "truenas"
   | "proxmox"
+  | "cohesity"
+  | "pure"
   | "genericapi"
   | "manual";
 
-const ALL_METHODS: ReadonlyArray<PollingMethod> = ["rest_api", "snmp", "winrm", "ssh", "icmp", "disabled", "agent", "vcenter", "fortimanager", "unraid", "truenas", "proxmox", "genericapi"];
+const ALL_METHODS: ReadonlyArray<PollingMethod> = ["rest_api", "snmp", "winrm", "ssh", "icmp", "disabled", "agent", "vcenter", "fortimanager", "unraid", "truenas", "proxmox", "cohesity", "pure", "genericapi"];
 
 // Each entry is the full set of valid methods for that source. A `Set` is
 // O(1) lookup which matters for the resolver running in the hot monitor
@@ -193,6 +199,12 @@ const COMPATIBILITY: Readonly<Record<AssetSourceKind, ReadonlySet<PollingMethod>
   unraid:          new Set<PollingMethod>(["icmp", "snmp", "winrm", "ssh", "disabled", "agent", "unraid"]),
   truenas:         new Set<PollingMethod>(["icmp", "snmp", "winrm", "ssh", "disabled", "agent", "truenas"]),
   proxmox:         new Set<PollingMethod>(["icmp", "snmp", "winrm", "ssh", "disabled", "agent", "proxmox"]),
+  // A storage system is an appliance: no Polaris Agent and no WinRM. It
+  // answers ICMP, SNMP (both vendors publish a MIB) and SSH (its CLI), and
+  // the integration's own method reads everything its API publishes. Never
+  // on any other source — only a Cohesity / Pure asset has that API to read.
+  cohesity:        new Set<PollingMethod>(["icmp", "snmp", "ssh", "disabled", "cohesity"]),
+  pure:            new Set<PollingMethod>(["icmp", "snmp", "ssh", "disabled", "pure"]),
   // Generic API: a record can be ANY kind of device (a printer, a camera, a
   // server), so every transport an operator can hold a credential for is
   // allowed, plus "genericapi" — the integration's own monitor queries. Not
@@ -240,6 +252,8 @@ export function assetSourceKindFromIntegrationType(integrationType: string | nul
     case "unraid":          return "unraid";
     case "truenas":         return "truenas";
     case "proxmox":         return "proxmox";
+    case "cohesity":        return "cohesity";
+    case "pure":            return "pure";
     case "genericapi":      return "genericapi";
     default:                return "manual";
   }
@@ -319,6 +333,19 @@ const WORKLOAD_STREAMS: ReadonlySet<Stream> = new Set<Stream>([
 const PROXMOX_STREAMS: ReadonlySet<Stream> = VCENTER_STREAMS;
 
 /**
+ * Streams the storage-platform methods ("cohesity" / "pure") can serve. A
+ * storage system publishes its capacity (storage), its ports (interfaces) and
+ * its health and performance — component status, IOPS, latency, throughput,
+ * open-alert counts — which land as hardware-sensor rows (temperature). It
+ * publishes no CPU / memory figure an operator could act on, no LLDP, no
+ * processes and no event log. The telemetry pass runs on the temperature
+ * stream alone for these (monitoringService.resolveDueCadences).
+ */
+const STORAGE_PLATFORM_STREAMS: ReadonlySet<Stream> = new Set<Stream>([
+  "responseTime", "interfaces", "storage", "temperature",
+]);
+
+/**
  * Streams the "genericapi" method can serve — every one a monitor query can
  * map (services/genericApiMonitorService.ts). LLDP too: the neighbors land in
  * the same AssetLldpNeighbor rows SNMP and FortiOS write (source "genericapi").
@@ -328,15 +355,21 @@ const GENERICAPI_STREAMS: ReadonlySet<Stream> = new Set<Stream>([
   "responseTime", "cpuMemory", "interfaces", "storage", "temperature", "lldp",
 ]);
 
-/** True for the workload-integration polling methods (Unraid, TrueNAS SCALE, Proxmox VE). */
-export function isWorkloadPollingMethod(m: string | null | undefined): m is "unraid" | "truenas" | "proxmox" {
-  return m === "unraid" || m === "truenas" || m === "proxmox";
+/**
+ * True for the workload-integration polling methods: the compute platforms
+ * (Unraid, TrueNAS SCALE, Proxmox VE) and the storage platforms (Cohesity,
+ * Pure Storage). Each is answered by workloadMonitorService from the
+ * integration's warm-cached snapshot.
+ */
+export function isWorkloadPollingMethod(m: string | null | undefined): m is "unraid" | "truenas" | "proxmox" | "cohesity" | "pure" {
+  return m === "unraid" || m === "truenas" || m === "proxmox" || m === "cohesity" || m === "pure";
 }
 
 export function isMethodValidForStream(stream: Stream, method: PollingMethod): boolean {
   if (method === "vcenter") return VCENTER_STREAMS.has(stream);
   if (method === "fortimanager") return FORTIMANAGER_STREAMS.has(stream);
   if (method === "proxmox") return PROXMOX_STREAMS.has(stream);
+  if (method === "cohesity" || method === "pure") return STORAGE_PLATFORM_STREAMS.has(stream);
   if (method === "unraid" || method === "truenas") return WORKLOAD_STREAMS.has(stream);
   if (method === "genericapi") return GENERICAPI_STREAMS.has(stream);
   const allowed = STREAM_METHODS[stream];
@@ -384,6 +417,8 @@ export function pollingMethodLabel(method: PollingMethod): string {
     case "unraid":   return "Unraid";
     case "truenas":  return "TrueNAS";
     case "proxmox":  return "Proxmox";
+    case "cohesity": return "Cohesity";
+    case "pure":     return "Pure Storage";
     case "genericapi": return "Generic API";
   }
 }
@@ -420,6 +455,8 @@ export function credentialTypeForPollingMethod(
     case "unraid":
     case "truenas":
     case "proxmox":
+    case "cohesity":
+    case "pure":
     case "genericapi":
       return null;
   }

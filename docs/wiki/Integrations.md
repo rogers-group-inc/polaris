@@ -29,6 +29,8 @@ discovery at `write`.
 | **Unraid** | Unraid GraphQL API (7.2+) | host, VMs, containers | [Unraid](Integration-Unraid) |
 | **TrueNAS SCALE** | TrueNAS JSON-RPC WebSocket API (25.04+) | host, VMs, Apps | [TrueNAS SCALE](Integration-TrueNAS) |
 | **Proxmox VE** | Proxmox VE REST API (9.x), read-only | cluster nodes, VMs, LXC containers | [Proxmox VE](Integration-Proxmox) |
+| **Cohesity** | the cluster's REST API, read-only | the cluster and its nodes (Storage) | [Cohesity](Integration-Cohesity) |
+| **Pure Storage** | each array's REST API, or the Pure1 cloud API for every array | FlashArray / FlashBlade arrays (Storage) | [Pure Storage](Integration-Pure-Storage) |
 | **Generic API** | any REST API returning JSON, mapped field by field | assets | [Generic API](Integration-Generic-API) |
 
 Plus two integrations that discover nothing:
@@ -60,7 +62,7 @@ The modal is tabbed, and the tab set depends on the type:
 | Active Directory | General → Monitoring → Directory |
 | Entra ID / Intune | General → Monitoring → Directory → Script Publishing |
 | Azure Arc | General → Monitoring → Script Publishing |
-| Windows Server, vCenter, Unraid, TrueNAS SCALE, Proxmox VE | General → Monitoring |
+| Windows Server, vCenter, Unraid, TrueNAS SCALE, Proxmox VE, Cohesity, Pure Storage | General → Monitoring |
 | Generic API | General → Records & Mapping → Preview (its assets are monitored one by one, like manually added ones) |
 | AI Assistant | one untabbed form — Model Server, then Assistant Behaviour ([AI assistant](AI-Assistant)) |
 | ArcGIS | General (portal and sign-in) → Basemap → Layers ([ArcGIS](Integration-ArcGIS)) |
@@ -86,7 +88,7 @@ Plus, on the integration row itself:
 | `name` | |
 | `enabled` | |
 | `autoDiscover` | on by default |
-| `pollInterval` | hours, 1–24 — 12 for most types, 4 for Windows Server, 1 for Unraid, TrueNAS and Proxmox VE |
+| `pollInterval` | hours, 1–24 — 12 for most types, 4 for Windows Server, 1 for Unraid, TrueNAS, Proxmox VE, Cohesity and Pure Storage |
 
 ### Test Connection
 
@@ -147,12 +149,14 @@ Every integration carries a **Monitoring** tab: the integration tier of the
 | vCenter | VMs · ESXi hosts |
 | Unraid / TrueNAS | Host · Virtual Machines · Containers (Apps on TrueNAS) |
 | Proxmox VE | Nodes · Virtual Machines · Containers |
+| Cohesity | Cluster & Nodes |
+| Pure Storage | Arrays |
 
 Each block carries `addAsMonitored`, per-stream polling methods and credentials,
 and — on the classes that support it — agent auto-deploy and interface/storage
 auto-monitor. The AD, Entra, Arc and vCenter VM blocks carry the full set;
 Windows Server, ESXi hosts, Kubernetes clusters and the Unraid / TrueNAS /
-Proxmox VE classes carry `addAsMonitored` and streams only.
+Proxmox VE / Cohesity / Pure Storage classes carry `addAsMonitored` and streams only.
 
 AD, Entra, Arc and vCenter also carry **Verify network presence after
 discovery** (on by default) at the top of the tab — see
