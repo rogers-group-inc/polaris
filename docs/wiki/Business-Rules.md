@@ -4230,3 +4230,15 @@ transport keeps the same asset, and changing it asks for the credentials again
 skipped, not failed**; an array Pure1 has heard nothing from for over an hour
 reads offline. An array the Pure1 array filter drops is left alone, never
 decommissioned.
+
+### Rule 210
+
+**A table widget shows what its rows' index means, never the raw index.** A table widget on
+the [Manufacturer](Assets#manufacturer) tab reads one column of an SNMP table, and the device
+addresses each row by a run of numbers built from the table's index objects: a fibre channel
+host-name table, for example, by a VSAN number and two WWNs. Polaris looks the index objects
+up in the widget's MIB (and in the other MIBs it has, for objects and types the MIB borrows)
+and shows each as its own column, under its MIB name, in its own form: a number, an
+enumerated name, an IP address, text, or a MAC address or WWN in colon hex. Hover a row for
+the raw index. If the MIBs do not describe the index, or a row does not fit it, the card shows
+the index as before.
