@@ -66,11 +66,6 @@ export function isWorkloadPlatform(v: unknown): v is WorkloadPlatform {
   return typeof v === "string" && (WORKLOAD_PLATFORMS as readonly string[]).includes(v);
 }
 
-/** compute (hosts with VMs / containers) or storage (storage systems, hosts only). */
-function workloadPlatformFamily(platform: WorkloadPlatform): WorkloadFamily {
-  return FAMILY[platform];
-}
-
 /** A storage platform (Cohesity, Pure Storage): hosts only, typed `storage`, no VM / container view. */
 export function isStoragePlatform(v: unknown): v is WorkloadPlatform {
   return isWorkloadPlatform(v) && FAMILY[v] === "storage";
