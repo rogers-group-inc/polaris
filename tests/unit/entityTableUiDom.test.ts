@@ -2,7 +2,7 @@
  * tests/unit/entityTableUiDom.test.ts — the desktop screens of a "table with
  * history" profile widget (business rule 202):
  *
- *   - the list on the asset's Custom MIB tab (public/js/assets-entity-table.js)
+ *   - the list on the asset's Manufacturer tab (public/js/assets-entity-table.js)
  *   - the row page's entry in the asset panel history (assets-panel.js)
  *   - the firewall VIPs that move from the General tab onto their rows
  *   - the definition form on the manufacturer profile
@@ -31,33 +31,43 @@ const assetFn = extractor(assetsSource() + "\n" + assetsFileSource("assets-entit
 const profileFn = extractor(serverSettingsFileSource("server-settings-profiles.js"));
 
 const ASSET_FNS = [
-  "_etFormat", "_etColLevel", "_etLevelCaption", "_etStateBadge", "_etSparkMean", "_etSparkSVG",
-  "_etFilterRows", "_etSortValue", "_etSortRows", "_etCounts", "_etVipCellHTML", "_etAddressText",
-  "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etChartGroups", "_etSeriesStats", "_etChartSVG", "_etRowBodyHTML", "_etRangeMs",
+  "_etFormat", "_etColLevel", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
+  "_etFilterRows", "_etCounts", "_etVipCellHTML", "_etAddressText",
+  "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etExtraText", "_etExtraCellHTML", "_etRowCharts", "_etColFormat", "_etChartGroups", "_etSeriesStats", "_etChartWidth", "_etAxisTitle", "_etChartSVG", "_etPollingBadgeHTML", "_etRowWindow", "_etRowBodyHTML", "_etRangeMs",
   "_decodeTextIndex",
   "_splitMovedVips", "assetVipMovedRowHTML", "_assetHistoryOpen", "_assetHistoryOpenEntity", "_assetHistoryEntryName",
 ];
 
-type G = Record<string, (...a: unknown[]) => any> & { _et: { tables: Record<string, unknown> } };
+type G = Record<string, (...a: unknown[]) => any> & { _et: { tables: Record<string, unknown> }; saved: Record<string, unknown> };
 
 const g = new Function(
   "var _et = { assetId: 'a1', tables: {} };\n" +
   "var ASSET_HISTORY_MAX = 50;\n" +
+  // Rows per page: the choice is kept per user (PolarisPrefs), read once.
+  "var ET_PAGE_SIZES = [15, 25, 50, 100], _etPageSizeCache = null, currentUsername = 'op', saved = {};\n" +
+  "var PolarisPrefs = { load: function (k) { return saved[k] || null; }, save: function (k, u, v) { saved[k] = v; } };\n" +
   // The row page's chart helpers live in other files; stand-ins are enough to read its markup.
   "var ET_ROW_RANGES = [{ value: '1h', label: '1h' }], CHART_TOOLTIP_HTML = '', ET_SERIES_COLORS = ['#4fc3f7', '#66bb6a'];\n" +
   "function _cwNiceScale(lo, hi) { return { lo: lo, hi: hi || 1, ticks: [lo, hi || 1] }; }\n" +
   "function _chartXTicksSVG() { return ''; }\n" +
+  "var ET_CHART = { H: 240, padL: 64, padR: 14, padT: 12, padB: 46 };\n" +
+  "function _chartClipId(p) { return p + '-clip'; }\n" +
+  "function _chartClipDefs(id) { return '<defs><clipPath id=\"' + id + '\"></clipPath></defs>'; }\n" +
+  "function _chartClipAttr(id) { return 'clip-path=\"url(#' + id + ')\"'; }\n" +
+  "var _POLLING_LABELS = { snmp: 'SNMP', disabled: 'Disabled' }, _TIER_LABELS = { asset: 'Asset override', class: 'Class override', integration: 'Integration', manual: 'Manual', default: 'Source default' };\n" +
+  "function _formatPollingInterval(s) { return s % 60 === 0 ? (s / 60) + 'm' : s + 's'; }\n" +
   "function timeAgo() { return 'just now'; }\n" +
+  "function _fmtTooltipTs(t) { return new Date(t).toISOString(); }\n" +
   "var ET_SI_UNITS = ['b/s', 'bps', 'B/s', 'b', 'B', 'Hz', 'pps'];\n" +
   "function escapeHtml(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\"/g,'&quot;'); }\n" +
   ASSET_FNS.map(assetFn).join("\n") +
-  "\nreturn { _et: _et, " + ASSET_FNS.map((n) => `${n}: ${n}`).join(", ") + " };",
+  "\nreturn { _et: _et, saved: saved, " + ASSET_FNS.map((n) => `${n}: ${n}`).join(", ") + " };",
 )() as G;
 
 const cfg = {
   stateSymbol: "st", healthyValues: ["7"], idleValues: ["4"],
   stateLabels: { ok: "Up", idle: "Out of service", problem: "Not up", expected: "Down by design" },
-  addressSymbol: "addr", portSymbol: "port", sparkChart: "Traffic", maxRows: 200,
+  addressSymbol: "addr", portSymbol: "port", maxRows: 200,
   columns: [
     { slot: 1, label: "Health", symbol: "h", reading: "raw", unit: "%", chart: null, scale: 1, warning: { op: "below", value: 75 }, critical: { op: "below", value: 25 }, inList: true },
     { slot: 2, label: "In", symbol: "rx", reading: "rate", unit: "b/s", chart: "Traffic", scale: 8, warning: null, critical: null, inList: true },
@@ -68,7 +78,7 @@ const cfg = {
 const row = (label: string, over: Record<string, unknown> = {}) => ({
   rowKey: label, label, address: "10.20.40.10", port: 443, state: "ok", stateRaw: "7", stateSince: null, level: "none",
   values: { "1": 100, "2": 38_200_000, "3": 96_400_000 }, firstSeen: "x", lastSeen: "x", current: true,
-  spark: [{ t: 1, v: 10 }, { t: 2, v: 30 }], vips: [], ...over,
+  vips: [], ...over,
 });
 
 describe("_etFormat", () => {
@@ -99,8 +109,8 @@ describe("_etColLevel", () => {
 describe("the list", () => {
   const rows = [
     row("vs_web", { vips: [{ name: "web_prod", extip: "203.0.113.10", device: "fw-edge-01", isVirtualServer: false, asset: { id: "fw1", hostname: "fw-edge-01" } }] }),
-    row("vs_reports", { state: "problem", values: { "1": 0, "2": 0, "3": 0 }, spark: [{ t: 1, v: 0 }, { t: 2, v: 0 }], level: "critical" }),
-    row("vs_legacy", { state: "idle", values: { "1": 0, "2": null, "3": null }, spark: [], address: "10.20.40.16", port: 8080 }),
+    row("vs_reports", { state: "problem", values: { "1": 0, "2": 0, "3": 0 }, level: "critical" }),
+    row("vs_legacy", { state: "idle", values: { "1": 0, "2": null, "3": null }, address: "10.20.40.16", port: 8080 }),
   ];
 
   it("filters on name, state label, address and firewall", () => {
@@ -111,11 +121,28 @@ describe("the list", () => {
     expect(g._etFilterRows(rows, cfg, "vs_ nothing").length).toBe(0);
   });
 
-  it("sorts by the sparkline by default and puts rows with no reading last", () => {
-    expect(g._etSortRows(rows, { key: "spark", dir: "desc" }).map((r: any) => r.label)).toEqual(["vs_web", "vs_reports", "vs_legacy"]);
-    expect(g._etSortRows(rows, { key: "spark", dir: "asc" }).map((r: any) => r.label)).toEqual(["vs_reports", "vs_web", "vs_legacy"]);
-    expect(g._etSortRows(rows, { key: "state", dir: "asc" }).map((r: any) => r.label)).toEqual(["vs_reports", "vs_web", "vs_legacy"]);
-    expect(g._etSortRows(rows, { key: "name", dir: "asc" }).map((r: any) => r.label)).toEqual(["vs_legacy", "vs_reports", "vs_web"]);
+  it("shows one page of the list, 15 rows unless the user chose another size", () => {
+    const many = Array.from({ length: 40 }, (_, i) => row("vs_" + String(i + 1).padStart(2, "0")));
+    g._et.tables.wp = { data: { widget: { id: "wp", name: "x", config: cfg }, rows: many }, filter: "", page: 1 };
+    expect(g._etPageSize()).toBe(15);
+    expect(g._etPageRows("wp")).toMatchObject({ total: 40, page: 1, size: 15 });
+    expect(g._etPageRows("wp").rows.map((r: any) => r.label)).toEqual(many.slice(0, 15).map((r) => r.label));
+    const host = document.createElement("div");
+    host.innerHTML = g._etTableHTML("wp");
+    expect(host.querySelectorAll("tbody tr").length).toBe(15);
+    (g._et.tables.wp as any).page = 3;
+    expect(g._etPageRows("wp").rows.map((r: any) => r.label)).toEqual(many.slice(30).map((r) => r.label));
+    // A filter that shortens the list leaves no page 3: the last page that exists is shown.
+    (g._et.tables.wp as any).filter = "vs_0";
+    expect(g._etPageRows("wp")).toMatchObject({ total: 9, page: 1 });
+    expect((g._et.tables.wp as any).page).toBe(1);
+    // The size is one choice for every list, kept for the user; anything off the menu is the default.
+    (g._et.tables.wp as any).filter = "";
+    g._etSetPageSize(50);
+    expect(g.saved["asset-entity-table-page"]).toEqual({ pageSize: 50 });
+    expect(g._etPageRows("wp").rows.length).toBe(40);
+    g._etSetPageSize(7);
+    expect(g._etPageSize()).toBe(15);
   });
 
   it("counts rows by state and by level", () => {
@@ -123,11 +150,11 @@ describe("the list", () => {
   });
 
   it("draws the columns the definition asks for, the publishing firewall, and marks a breached value", () => {
-    g._et.tables.w1 = { data: { widget: { id: "w1", name: "Virtual Servers", config: cfg }, rows }, range: "12h", sort: { key: "spark", dir: "desc" }, filter: "" };
+    g._et.tables.w1 = { data: { widget: { id: "w1", name: "Virtual Servers", config: cfg }, rows }, filter: "" };
     const host = document.createElement("div");
     host.innerHTML = g._etTableHTML("w1");
     const heads = Array.from(host.querySelectorAll("th")).map((th) => (th.textContent || "").replace(/ [▲▼]$/, ""));
-    expect(heads).toEqual(["Name", "State", "Address", "Published by", "Health", "In", "Traffic · 12h"]);
+    expect(heads).toEqual(["Name", "State", "Address", "Published by", "Health", "In"]);
     const trs = host.querySelectorAll("tbody tr");
     expect(trs.length).toBe(3);
     expect(trs[0].querySelector("a.et-open")!.getAttribute("data-row-key")).toBe("vs_web");
@@ -142,15 +169,15 @@ describe("the list", () => {
   });
 
   it("marks every column for the table kit: a sort key, a type, and a column id the gear can hide", () => {
-    g._et.tables.wk = { data: { widget: { id: "wk", name: "Virtual Servers", config: cfg }, rows }, range: "12h", filter: "" };
+    g._et.tables.wk = { data: { widget: { id: "wk", name: "Virtual Servers", config: cfg }, rows }, filter: "" };
     const host = document.createElement("div");
     host.innerHTML = g._etTableHTML("wk");
     expect(host.querySelector("table")!.id).toBe("et-table-wk");
     expect(host.querySelector("tbody")!.id).toBe("et-tbody-wk");
     const ths = Array.from(host.querySelectorAll("th"));
-    expect(ths.map((th) => th.getAttribute("data-sf-key"))).toEqual(["name", "state", "address", "vip", "v1", "v2", "spark"]);
-    expect(ths.map((th) => th.getAttribute("data-col-id"))).toEqual(["name", "state", "address", "vip", "v1", "v2", "spark"]);
-    expect(ths.map((th) => th.getAttribute("data-sf-type"))).toEqual(["natural", "string", "string", "string", "number", "number", "number"]);
+    expect(ths.map((th) => th.getAttribute("data-sf-key"))).toEqual(["name", "state", "address", "vip", "v1", "v2"]);
+    expect(ths.map((th) => th.getAttribute("data-col-id"))).toEqual(["name", "state", "address", "vip", "v1", "v2"]);
+    expect(ths.map((th) => th.getAttribute("data-sf-type"))).toEqual(["natural", "string", "string", "string", "number", "number"]);
     // The name is the row's identity: the gear cannot hide it.
     expect(ths[0]!.getAttribute("data-col-required")).toBe("true");
     expect(ths.slice(1).every((th) => !th.hasAttribute("data-col-required"))).toBe(true);
@@ -158,18 +185,18 @@ describe("the list", () => {
 
   it("hands the table kit one flat record per row, state by its label", () => {
     const rec = g._etSfRecord(rows[1], cfg);
-    expect(rec).toMatchObject({ name: "vs_reports", state: "Not up", address: "10.20.40.10:443", v1: 0, v2: 0, spark: 0 });
+    expect(rec).toMatchObject({ name: "vs_reports", state: "Not up", address: "10.20.40.10:443", v1: 0, v2: 0 });
     expect(rec._row).toBe(rows[1]);
   });
 
-  it("applies the kit's column sort and filters after the text box, and falls back to busiest first", () => {
+  it("applies the kit's column sort and filters after the text box, and keeps the server's order when no column is sorted", () => {
     const fakeSf = (sortKey: string | null, keep: (r: any) => boolean) => ({
       getPrefs: () => ({ sortKey, sortDir: "asc", sfFilters: {} }),
       apply: (recs: any[]) => recs.filter(keep).sort((a, b) => (sortKey ? String(a[sortKey]).localeCompare(String(b[sortKey])) : 0)),
     });
-    g._et.tables.ws = { data: { widget: { id: "ws", name: "x", config: cfg }, rows }, range: "1h", filter: "", sf: fakeSf("name", () => true) };
+    g._et.tables.ws = { data: { widget: { id: "ws", name: "x", config: cfg }, rows }, filter: "", sf: fakeSf("name", () => true) };
     expect(g._etRowsShown("ws").map((r: any) => r.label)).toEqual(["vs_legacy", "vs_reports", "vs_web"]);
-    // No column sorted: the kit keeps the order it is given, which is busiest first.
+    // No column sorted: the kit keeps the order it is given, which is the server's (problem rows first).
     (g._et.tables.ws as any).sf = fakeSf(null, (r) => r.state !== "Out of service");
     expect(g._etRowsShown("ws").map((r: any) => r.label)).toEqual(["vs_web", "vs_reports"]);
     (g._et.tables.ws as any).filter = "reports";
@@ -177,9 +204,9 @@ describe("the list", () => {
   });
 
   it("shows a down-by-design row as that, unmarked and counted apart from the problems", () => {
-    const withRedirect = [...rows, row("vs_httpredir", { state: "expected", values: { "1": 0, "2": 0, "3": 0 }, spark: [] })];
+    const withRedirect = [...rows, row("vs_httpredir", { state: "expected", values: { "1": 0, "2": 0, "3": 0 } })];
     expect(g._etCounts(withRedirect)).toMatchObject({ problem: 1, expected: 1 });
-    g._et.tables.we = { data: { widget: { id: "we", name: "x", config: cfg }, rows: withRedirect }, range: "1h", filter: "httpredir" };
+    g._et.tables.we = { data: { widget: { id: "we", name: "x", config: cfg }, rows: withRedirect }, filter: "httpredir" };
     const host = document.createElement("div");
     host.innerHTML = g._etTableHTML("we");
     const tr = host.querySelector("tbody tr")!;
@@ -191,7 +218,7 @@ describe("the list", () => {
   });
 
   it("leaves the Published by column out when no row has a VIP", () => {
-    g._et.tables.w2 = { data: { widget: { id: "w2", name: "Outlets", config: { ...cfg, addressSymbol: null } }, rows: [row("a")] }, range: "1h", sort: { key: "name", dir: "asc" }, filter: "" };
+    g._et.tables.w2 = { data: { widget: { id: "w2", name: "Outlets", config: { ...cfg, addressSymbol: null } }, rows: [row("a")] }, filter: "" };
     const host = document.createElement("div");
     host.innerHTML = g._etTableHTML("w2");
     const heads = Array.from(host.querySelectorAll("th")).map((th) => th.textContent || "");
@@ -200,9 +227,9 @@ describe("the list", () => {
   });
 
   it("says why an empty list is empty", () => {
-    g._et.tables.w3 = { data: { widget: { id: "w3", name: "x", config: cfg }, rows: [] }, range: "1h", sort: { key: "spark", dir: "desc" }, filter: "" };
+    g._et.tables.w3 = { data: { widget: { id: "w3", name: "x", config: cfg }, rows: [] }, filter: "" };
     expect(g._etTableHTML("w3")).toContain("arrive with the next poll");
-    g._et.tables.w3 = { data: { widget: { id: "w3", name: "x", config: cfg }, rows }, range: "1h", sort: { key: "spark", dir: "desc" }, filter: "zzz" };
+    g._et.tables.w3 = { data: { widget: { id: "w3", name: "x", config: cfg }, rows }, filter: "zzz" };
     expect(g._etTableHTML("w3")).toContain("No row matches the filter");
   });
 
@@ -241,14 +268,58 @@ describe("the row page's charts", () => {
     expect(g._etSeriesStats([], 2)).toEqual({ n: 0, avg: null, max: null });
   });
 
-  it("draws a chart one unit per pixel at the box's width and the standard 200px height", () => {
+  it("draws a chart one unit per pixel at the box's width and a fixed height", () => {
     const series = [{ t: 1000, v: { "2": 10 } }, { t: 2000, v: { "2": 30 } }];
     const wide = g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 1300);
-    expect(wide).toContain('width="1300" height="200" viewBox="0 0 1300 200"');
+    expect(wide).toContain('width="1300" height="240" viewBox="0 0 1300 240"');
     // A stretched fixed viewBox is what scaled the chart and its text with the panel.
     expect(wide).not.toContain('width="100%"');
-    expect(g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 0)).toContain('viewBox="0 0 760 200"');
-    expect(g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 90)).toContain('viewBox="0 0 320 200"');
+    expect(g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 0)).toContain('viewBox="0 0 760 240"');
+    expect(g._etChartSVG(series, [cfg.columns[1]], 0, 3000, 90)).toContain('viewBox="0 0 320 240"');
+  });
+
+  it("titles both axes and clips the lines to the plot, as every other chart in the panel does", () => {
+    const series = [{ t: 1000, v: { "2": 10 } }, { t: 2000, v: { "2": 30 } }];
+    const host = document.createElement("div");
+    host.innerHTML = g._etChartSVG(series, [cfg.columns[1], cfg.columns[2]], 0, 3000, 800, "Traffic");
+    const titles = Array.from(host.querySelectorAll("text.chart-axis-title")).map((t) => t.textContent);
+    expect(titles).toEqual(["Traffic (" + cfg.columns[1].unit + ")", "Time"]);
+    expect(host.querySelector("clipPath")).not.toBeNull();
+    expect(host.querySelector("g[clip-path] polyline")).not.toBeNull();
+    expect(host.querySelectorAll("g[clip-path] .chart-hit").length).toBe(2);
+    // No unit: the chart's name alone.
+    expect(g._etAxisTitle("Sessions", [{ unit: "" }])).toBe("Sessions");
+  });
+
+  it("says how the row is polled beside each chart: method, credential, interval, where it is set", () => {
+    const badge = (p: unknown) => { const h = document.createElement("div"); h.innerHTML = g._etPollingBadgeHTML(p); return h.textContent; };
+    expect(badge({ method: "snmp", credentialName: "core-v3", credentialFrom: "asset", intervalSec: 300, tier: "class" }))
+      .toBe("SNMP (core-v3) \u00b7 every 5m \u00b7 Class override");
+    expect(badge({ method: "snmp", credentialName: "FMG-East", credentialFrom: "integration", intervalSec: 90, tier: "integration-class" }))
+      .toBe("SNMP (FMG-East integration) \u00b7 every 90s \u00b7 Integration");
+    expect(badge({ method: "snmp", credentialName: null, credentialFrom: null, intervalSec: 60, tier: "default" }))
+      .toBe("SNMP (no SNMP credential) \u00b7 every 1m \u00b7 Source default");
+    expect(badge(null)).toBe("");
+    const d = { widget: { config: cfg }, row: row("vs_web"), series: [{ t: Date.now() - 1000, v: { "2": 10, "3": 5 } }],
+      polling: { method: "snmp", credentialName: "core-v3", credentialFrom: "asset", intervalSec: 300, tier: "manual" } };
+    const host = document.createElement("div");
+    host.innerHTML = g._etRowBodyHTML(d, "1h", 800);
+    expect(host.querySelector(".et-polling-badge")!.textContent).toBe("SNMP (core-v3) \u00b7 every 5m \u00b7 Manual");
+    expect(host.querySelector('.chart-box[data-et-chart="0"]')).not.toBeNull();
+    expect(host.querySelector("#et-row-stats-0")).not.toBeNull();
+  });
+
+  it("draws a dragged window in place of the preset range, with no range button marked", () => {
+    const custom = { from: "2026-12-01T10:00:00.000Z", to: "2026-12-01T11:00:00.000Z" };
+    expect(g._etRowWindow({ series: [] }, "1h", custom)).toEqual({ since: Date.parse(custom.from), until: Date.parse(custom.to) });
+    const d = { widget: { config: cfg }, row: row("vs_web"), series: [] };
+    const host = document.createElement("div");
+    host.innerHTML = g._etRowBodyHTML(d, "1h", 800, custom);
+    expect(host.textContent).toContain("Custom window:");
+    expect(host.querySelector(".et-row-range-btn.btn-primary")).toBeNull();
+    host.innerHTML = g._etRowBodyHTML(d, "1h", 800);
+    expect(host.textContent).not.toContain("Custom window:");
+    expect(host.querySelector(".et-row-range-btn.btn-primary")!.getAttribute("data-range")).toBe("1h");
   });
 
   it("says a row was not in the last poll only when the server says so", () => {
@@ -344,7 +415,7 @@ describe("the definition form on the profile", () => {
       stateSymbol: "st", healthyValues: ["7"], idleValues: ["4"],
       stateLabels: { ok: "Up", idle: "Out of service", problem: "Not up", expected: "Down by design" },
       expectedPattern: null,
-      addressSymbol: "addr", portSymbol: "port", addressRows: "all", sparkChart: "Traffic", maxRows: 200,
+      addressSymbol: "addr", portSymbol: "port", addressRows: "all", maxRows: 200,
       columns: cfg.columns,
     });
   });
@@ -405,5 +476,65 @@ describe("the definition form on the profile", () => {
   it("summarises the definition for the widget card", () => {
     expect(p._entityTableSummary(cfg)).toBe("state by st · address by addr · 3 value columns (Health, In, Out) · 1 with levels · 200 rows kept");
     expect(p._entityTableSummary(null)).toBe("0 value columns · 200 rows kept");
+  });
+});
+
+// Rule 202: a widget the layout shows as a column arrives as `extras`, its readings in `row.extra`.
+describe("columns other widgets add", () => {
+  const extras = [
+    { id: "w1", label: "Services up", kind: "number", unit: "", stateMap: null, enabled: true },
+    { id: "w2", label: "Backup active", kind: "state", unit: null, stateMap: { trueLabel: "Yes", falseLabel: "No", trueIsProblem: true }, enabled: false },
+  ];
+  const rows = [row("vs_a", { extra: { w1: 4, w2: 0 } }), row("vs_b", { extra: { w1: null, w2: 1 } }), row("vs_c")];
+
+  it("draws them after the table's own columns, each with a sort key and a place in the gear", () => {
+    g._et.tables.wx = { data: { widget: { id: "wx", name: "VS", config: cfg }, rows, extras }, filter: "", sf: null, page: 1 };
+    const host = document.createElement("div");
+    host.innerHTML = g._etTableHTML("wx");
+    const ths = Array.from(host.querySelectorAll("th")).slice(-2);
+    expect(ths.map((th) => [th.getAttribute("data-col-id"), th.getAttribute("data-sf-key"), th.getAttribute("data-sf-type"), th.textContent]))
+      .toEqual([["x-w1", "x_w1", "number", "Services up"], ["x-w2", "x_w2", "string", "Backup active"]]);
+    // Switched off on this asset: the column stays, and says why it is blank.
+    expect(ths[1]!.getAttribute("title")).toContain("Polling is off");
+    const cells = Array.from(host.querySelectorAll("tbody tr")).map((tr) => Array.from(tr.querySelectorAll("td")).slice(-2).map((td) => td.textContent));
+    expect(cells).toEqual([["4", "No"], ["—", "Yes"], ["—", "—"]]);
+    // The probe's problem side is the red pill.
+    expect(host.querySelector("tbody tr:nth-child(2) td:last-child .badge-level-error")).not.toBeNull();
+    expect(host.querySelector("tbody tr:nth-child(1) td:last-child .badge-active")).not.toBeNull();
+  });
+
+  it("sorts and filters on them: a state by its word, a number as a number", () => {
+    expect(g._etSfRecord(rows[1], cfg, extras)).toMatchObject({ x_w1: null, x_w2: "Yes" });
+    expect(g._etSfRecord(rows[0], cfg, extras)).toMatchObject({ x_w1: 4, x_w2: "No" });
+    expect(g._etFilterRows(rows, cfg, "yes", extras).map((r: any) => r.label)).toEqual(["vs_b"]);
+  });
+
+  it("gives each one a card and a chart on the row's page, after the table's own", () => {
+    const d = {
+      widget: { config: cfg }, row: row("vs_a", { extra: { w1: 4, w2: 0 } }), series: [],
+      extras: [{ ...extras[0], series: [{ t: Date.now() - 1000, v: 4 }] }, { ...extras[1], series: [] }],
+    };
+    expect(g._etRowCharts(d).map((c: any) => c.name)).toEqual(["Traffic", "Services up", "Backup active"]);
+    const host = document.createElement("div");
+    host.innerHTML = g._etRowBodyHTML(d, "1h", 800);
+    expect(Array.from(host.querySelectorAll(".kpi-label")).map((k) => k.textContent).slice(-2)).toEqual(["Services up", "Backup active"]);
+    expect(host.querySelectorAll(".chart-box[data-et-chart]").length).toBe(3);
+    expect(host.querySelector('.chart-box[data-et-chart="1"] svg')).not.toBeNull();
+    expect(host.querySelector('.chart-box[data-et-chart="1"] text.chart-axis-title')!.textContent).toBe("Services up");
+  });
+
+  it("lists a table made of widgets alone while one of its members polls here", () => {
+    const html = g._etSectionsHTML({
+      widgets: [{ id: "m1", enabled: true, widgetType: "table" }, { id: "m2", enabled: false, widgetType: "table" }],
+      widgetLayout: { tables: [
+        { id: "tbl-1", name: "Groups", entity: null, widgets: [{ id: "m1" }] },
+        { id: "tbl-2", name: "Off", entity: null, widgets: [{ id: "m2" }] },
+        { id: "tbl-3", name: "", entity: "e1", widgets: [{ id: "m1" }] },
+      ] },
+    });
+    expect(html).toContain('data-entity-widget="tbl-1"');
+    expect(html).toContain("Groups");
+    expect(html).not.toContain("tbl-2");
+    expect(html).not.toContain("tbl-3");
   });
 });

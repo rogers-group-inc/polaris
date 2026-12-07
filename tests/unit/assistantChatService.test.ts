@@ -60,10 +60,12 @@ vi.mock("../../src/services/assistantToolService.js", () => ({
 const sheetH = vi.hoisted(() => ({
   conversationSheets: vi.fn(async (_c: string): Promise<any[]> => []),
   matchSheet: vi.fn(),
+  loadAssetIndex: vi.fn(async () => ({ index: true })),
 }));
 vi.mock("../../src/services/assetListMatchService.js", () => ({
   conversationSheets: sheetH.conversationSheets,
   matchSheet: sheetH.matchSheet,
+  loadAssetIndex: sheetH.loadAssetIndex,
   sheetPromptNote: (s: any) => `[sheet note ${s.id}]`,
 }));
 vi.mock("../../src/services/assistantMemoryService.js", async () => {
@@ -1226,7 +1228,7 @@ describe("streamAssistantTurn — an attached spreadsheet (rule 205)", () => {
   const header = { id: "s1", messageId: "um1", fileName: "list.xlsx", sheetName: "Assets", columns: ["Host"], rowCount: 2, summary, createdAt: TURN_AT };
 
   it("matches the sheet before the model runs, emits it, counts it as the turn's lookup, and sends the note", async () => {
-    h.beginTurn.mockResolvedValueOnce({ question: "", images: [], sheet: { id: "s1", fileName: "list.xlsx", rowCount: 2 } } as any);
+    h.beginTurn.mockResolvedValueOnce({ question: "", images: [], sheets: [{ id: "s1", fileName: "list.xlsx", sheetName: "Assets", rowCount: 2 }] } as any);
     sheetH.matchSheet.mockResolvedValueOnce(header);
     sheetH.conversationSheets.mockResolvedValueOnce([header]);
     h.recentTurns.mockResolvedValueOnce([{ id: "um1", role: "user", content: "" }] as any);
@@ -1238,12 +1240,12 @@ describe("streamAssistantTurn — an attached spreadsheet (rule 205)", () => {
       o.onText("1 of the 2 is in Polaris.");
       return { content: "1 of the 2 is in Polaris.", toolCalls: [], finishReason: "stop" };
     });
-    const sheet = { fileName: "list.xlsx", sheetName: "Assets", otherSheets: [], columns: ["Host"], rows: [["a"], ["b"]] };
-    const { p, events } = run({ content: "", sheet });
+    const sheets = [{ fileName: "list.xlsx", sheetName: "Assets", columns: ["Host"], rows: [["a"], ["b"]] }];
+    const { p, events } = run({ content: "", sheets });
     await p;
-    expect((h.beginTurn.mock.calls[0] as unknown[])[2]).toMatchObject({ sheet });
-    expect(sheetH.matchSheet).toHaveBeenCalledWith("u1", "c1", "s1");
-    expect(events.find((e) => e[0] === "start")?.[1].sheet).toEqual({ id: "s1", fileName: "list.xlsx", rowCount: 2 });
+    expect((h.beginTurn.mock.calls[0] as unknown[])[2]).toMatchObject({ sheets });
+    expect(sheetH.matchSheet).toHaveBeenCalledWith("u1", "c1", "s1", undefined, expect.anything());
+    expect(events.find((e) => e[0] === "start")?.[1].sheets).toEqual([{ id: "s1", fileName: "list.xlsx", sheetName: "Assets", rowCount: 2 }]);
     expect(events.find((e) => e[0] === "sheet")?.[1]).toMatchObject({ id: "s1", fileName: "list.xlsx", summary });
     const sys = sent.filter((m) => m.role === "system").map((m) => m.content).join("\n");
     expect(sys).toContain("Polaris has ALREADY matched every row");
@@ -1254,6 +1256,39 @@ describe("streamAssistantTurn — an attached spreadsheet (rule 205)", () => {
     expect(events.some(([e]) => e === "retract")).toBe(false);
     expect(h.chatCompletionRound).toHaveBeenCalledTimes(1);
     expect(h.finishTurn.mock.calls[0][1].toolsUsed).toEqual([{ name: "match_sheet", label: "matched the spreadsheet", ok: true }]);
+  });
+
+  it("matches every worksheet of a workbook, in order, from one inventory read", async () => {
+    const second = { ...header, id: "s2", sheetName: "Servers" };
+    h.beginTurn.mockResolvedValueOnce({ question: "", images: [], sheets: [
+      { id: "s1", fileName: "list.xlsx", sheetName: "Assets", rowCount: 2 },
+      { id: "s2", fileName: "list.xlsx", sheetName: "Servers", rowCount: 2 },
+    ] } as any);
+    sheetH.matchSheet.mockClear();
+    sheetH.matchSheet.mockResolvedValueOnce(header).mockResolvedValueOnce(second);
+    sheetH.conversationSheets.mockResolvedValueOnce([header, second]);
+    sheetH.loadAssetIndex.mockClear();
+    let sent: any[] = [];
+    h.chatCompletionRound.mockImplementationOnce(async (_c: any, msgs: any[], _t: any, o: any) => {
+      sent = msgs;
+      o.onText("Both sheets checked.");
+      return { content: "Both sheets checked.", toolCalls: [], finishReason: "stop" };
+    });
+    const { p, events } = run({ content: "", sheets: [
+      { fileName: "list.xlsx", sheetName: "Assets", columns: ["Host"], rows: [["a"], ["b"]] },
+      { fileName: "list.xlsx", sheetName: "Servers", columns: ["Host"], rows: [["c"], ["d"]] },
+    ] });
+    await p;
+    expect(sheetH.matchSheet.mock.calls.map((c: unknown[]) => c[2])).toEqual(["s1", "s2"]);
+    expect(sheetH.loadAssetIndex).toHaveBeenCalledTimes(1);
+    expect(events.filter((e) => e[0] === "sheet").map((e) => e[1].id)).toEqual(["s1", "s2"]);
+    const sys = sent.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+    expect(sys).toContain("[sheet note s1]");
+    expect(sys).toContain("[sheet note s2]");
+    expect(h.finishTurn.mock.calls[0][1].toolsUsed).toEqual([
+      { name: "match_sheet", label: 'matched sheet "Assets"', ok: true },
+      { name: "match_sheet", label: 'matched sheet "Servers"', ok: true },
+    ]);
   });
 
   it("offers no spreadsheet tools on a conversation without a sheet", async () => {
@@ -1270,13 +1305,13 @@ describe("streamAssistantTurn — an attached spreadsheet (rule 205)", () => {
   });
 
   it("a failed match is a failed lookup, and the turn still answers", async () => {
-    h.beginTurn.mockResolvedValueOnce({ question: "x", images: [], sheet: { id: "s1", fileName: "l.csv", rowCount: 1 } } as any);
+    h.beginTurn.mockResolvedValueOnce({ question: "x", images: [], sheets: [{ id: "s1", fileName: "l.csv", sheetName: null, rowCount: 1 }] } as any);
     sheetH.matchSheet.mockRejectedValueOnce(new Error("db down"));
     h.chatCompletionRound.mockImplementationOnce(async (_c: any, _m: any, _t: any, o: any) => {
       o.onText("Sorry.");
       return { content: "Sorry.", toolCalls: [], finishReason: "stop" };
     });
-    const { p, events } = run({ content: "x", sheet: { fileName: "l.csv", sheetName: null, otherSheets: [], columns: ["H"], rows: [["a"]] } });
+    const { p, events } = run({ content: "x", sheets: [{ fileName: "l.csv", sheetName: null, columns: ["H"], rows: [["a"]] }] });
     await p;
     expect(events.find((e) => e[0] === "tool" && e[1].status === "done")?.[1]).toMatchObject({ name: "match_sheet", ok: false });
     expect(events.some(([e]) => e === "sheet")).toBe(false);

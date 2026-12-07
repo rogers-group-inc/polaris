@@ -87,7 +87,7 @@ import {
   statusEventPairs,
   type MonitorStatus,
 } from "../utils/monitorStatus.js";
-import { assetSourceKindFromIntegrationType, isFortinetIntegrationType, responseTimeProbeShouldQueue } from "../utils/pollingCompatibility.js";
+import { assetSourceKindFromIntegrationType, isFortinetIntegrationType, isWorkloadPollingMethod, responseTimeProbeShouldQueue } from "../utils/pollingCompatibility.js";
 import { enabledWidgetIdsForAsset, assetIdsWithEnabledWidgets, widgetProfileForAsset } from "./customWidgetEnablementService.js";
 import { collectGenericApiWidgetSamples } from "./genericApiMonitorService.js";
 import { propagateAfterStatusChange } from "./dependencyTreeService.js";
@@ -602,6 +602,16 @@ export function customWidgetIntervalSec(eff: Pick<MonitorTierSettings, "temperat
 }
 
 /**
+ * The SNMP credential a device's manufacturer widgets authenticate with: the
+ * first SNMP one among custom widget, hardware sensors, CPU/memory and the
+ * generic monitor credential, in that order. One function so the collector
+ * and the badge that names the credential on a chart cannot drift.
+ */
+export function pickWidgetSnmpCredential<T extends { type: string }>(candidates: ReadonlyArray<T | null | undefined>): T | null {
+  return candidates.find((c): c is T => c?.type === "snmp") ?? null;
+}
+
+/**
  * Per-cadence outcome tally returned by the runFooFor() functions. Used by
  * both runMonitorPass (rolls into RunStats) and the upcoming pg-boss workers
  * (logs only; pg-boss tracks job state independently). `crash` is reserved
@@ -995,7 +1005,7 @@ async function collectManufacturerWidgetSamples(
   // widgets MUST have an SNMP credential — there's no FortiOS REST equivalent.
   let snmpCfg: Record<string, unknown> | null = null;
   const candidates = [asset.customWidgetCredential, asset.temperatureCredential, asset.cpuMemoryCredential, asset.monitorCredential];
-  const snmpCred = candidates.find((c) => c?.type === "snmp");
+  const snmpCred = pickWidgetSnmpCredential(candidates);
   const direct = candidates.find((c) => !!c) ?? null;
   if (snmpCred) {
     snmpCfg = snmpCred.config as Record<string, unknown>;
@@ -1771,7 +1781,7 @@ export async function runEventLogFor(assetId: string, labels: WorkItemLabels): P
     // 1.5× the interval: enough overlap that a slow tick cannot open a hole,
     // small enough that the duplicate load stays trivial. The sink dedupes.
     const sinceMinutes = Math.max(1, Math.ceil((intervalSec * 1.5) / 60));
-    const opts = { sinceMinutes, maxEntries: EVENT_LOG_MAX_ENTRIES_PER_POLL, timeoutMs: Math.max(effective.eventLogTimeoutMs ?? 15_000, 30_000) };
+    const opts = { sinceMinutes, maxEntries: EVENT_LOG_MAX_ENTRIES_PER_POLL, timeoutMs: Math.max(effective.eventLogTimeoutMs ?? 15_000, 30_000), powerEvents: cfg.powerEvents };
 
     let entries: AgentlessEventLogEntry[] | undefined;
     try {
@@ -2547,10 +2557,16 @@ export async function resolveDueCadences(
   // telemetry via the per-integration warm cache. ssh / winrm pass too
   // (agentlessHostService); icmp carries no payload.
   const isManagedSwitchOrAp = a.assetType === "switch" || a.assetType === "access_point";
+  // The telemetry pass also carries the hardware-sensor scrape. A storage
+  // system (Cohesity, Pure Storage) reports no CPU / memory but does report
+  // sensors (component health, IOPS, latency, open alerts) through its
+  // integration's read, so a workload method on temperature alone runs it —
+  // collectTelemetry answers {supported:false} for the null CPU stream.
   const canTelemetry =
-    eff.cpuMemoryPolling !== null &&
-    eff.cpuMemoryPolling !== "icmp" &&
-    !(eff.cpuMemoryPolling === "rest_api" && a.assetType === "switch");
+    (eff.cpuMemoryPolling !== null &&
+      eff.cpuMemoryPolling !== "icmp" &&
+      !(eff.cpuMemoryPolling === "rest_api" && a.assetType === "switch")) ||
+    isWorkloadPollingMethod(eff.temperaturePolling);
   // systemInfo carries three streams (interfaces / lldp / storage); runnable
   // when ANY is enabled — collectSystemInfo gates each stream internally.
   const anySysInfoStream =

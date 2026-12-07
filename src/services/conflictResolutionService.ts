@@ -151,7 +151,8 @@ function assetTagPrefixFor(proposed: Record<string, any>): string {
 type WorkloadConflictSource =
   | "unraid-host" | "unraid-vm" | "unraid-container"
   | "truenas-host" | "truenas-vm" | "truenas-app"
-  | "proxmox-node" | "proxmox-qemu" | "proxmox-lxc";
+  | "proxmox-node" | "proxmox-qemu" | "proxmox-lxc"
+  | "cohesity-node" | "pure-array";
 type AssetConflictSource = "ad" | "entra" | "vcenter-vm" | "vcenter-host" | "arc" | WorkloadConflictSource | typeof GENERIC_API_SOURCE_KIND;
 function conflictSourceFor(proposed: Record<string, any>): AssetConflictSource {
   if (proposed.sourceType === "vcenter") {
@@ -183,6 +184,8 @@ function conflictSourceLabel(src: AssetConflictSource): string {
     case "proxmox-node":     return "Proxmox VE node";
     case "proxmox-qemu":     return "Proxmox VE VM";
     case "proxmox-lxc":      return "Proxmox VE container";
+    case "cohesity-node":    return "Cohesity cluster or node";
+    case "pure-array":       return "Pure Storage array";
     case "generic-api":      return "Generic API record";
   }
 }
@@ -388,6 +391,8 @@ function conflictSourcePlatform(src: AssetConflictSource): string {
     case "unraid":  return "Unraid";
     case "truenas": return "TrueNAS SCALE";
     case "proxmox": return "Proxmox VE";
+    case "cohesity": return "Cohesity";
+    case "pure":    return "Pure Storage";
     default:        return "Entra ID";
   }
 }
@@ -1028,7 +1033,7 @@ async function rejectAssetConflict(conflict: any, actor?: string) {
     // estate, and inferArcAssetType normally supplies proposed.assetType
     // anyway — this is only the fallback when it couldn't decide.
     assetType: proposed.assetType
-      || (wlPlatform ? assetTypeForWorkloadRole(parseWorkloadSourceKind(src)!.role)
+      || (wlPlatform ? assetTypeForWorkloadRole(parseWorkloadSourceKind(src)!.role, parseWorkloadSourceKind(src)!.platform)
         : isGeneric ? "other"
         : isVcenter || isArc ? "server" : isAd ? "other" : "workstation"),
     status: proposed.status || defaultStatus,

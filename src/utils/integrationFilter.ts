@@ -206,6 +206,25 @@ export function assetMatchesIntegrationFilter(
     return { included: true };
   }
 
+  // Cohesity: no filters — the cluster and every node are read. Pure
+  // Storage: the array name pair, Pure1 only (a direct integration IS one array).
+  if (type === "cohesity") return { included: true };
+  if (type === "pure") {
+    if (cfg.transport !== "pure1") return { included: true };
+    const include = asStringArray(cfg.arrayInclude);
+    const exclude = asStringArray(cfg.arrayExclude);
+    const candidate = (asset.hostname || "").trim();
+    if (!candidate) return { included: true };
+    if (include.length > 0) {
+      const ok = include.some((p) => matchesWildcard(p, candidate));
+      if (!ok) return { included: false, reason: `Excluded by pure integration arrayInclude (${candidate} matches no pattern)` };
+    } else if (exclude.length > 0) {
+      const blocked = exclude.find((p) => matchesWildcard(p, candidate));
+      if (blocked) return { included: false, reason: `Excluded by pure integration arrayExclude pattern "${blocked}"` };
+    }
+    return { included: true };
+  }
+
   // Unraid / TrueNAS / Proxmox: the vCenter rule, split by class — VMs against
   // the VM pair, containers / Apps against the container pair. Same
   // include-wins semantics as the discovery-side filter (services/workloadSync.ts).

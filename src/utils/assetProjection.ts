@@ -95,6 +95,9 @@ export type AssetSourceKind =
   | "proxmox-node"
   | "proxmox-qemu"
   | "proxmox-lxc"
+  // The storage platforms (utils/workloadSources.ts): a host role only.
+  | "cohesity-node"
+  | "pure-array"
   // A record read by a Generic API integration (utils/genericApiSource.ts) —
   // an operator-mapped feed, ranked below every first-party source.
   | "generic-api"
@@ -240,7 +243,7 @@ function workloadRule(
   pick: (o: Record<string, unknown> | null) => string | null,
 ): FieldRule[] {
   const kinds: Record<typeof role, AssetSourceKind[]> = {
-    host: ["unraid-host", "truenas-host", "proxmox-node"],
+    host: ["unraid-host", "truenas-host", "proxmox-node", "cohesity-node", "pure-array"],
     vm: ["unraid-vm", "truenas-vm", "proxmox-qemu"],
     container: ["unraid-container", "truenas-app", "proxmox-lxc"],
   };

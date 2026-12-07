@@ -85,8 +85,6 @@ export interface EntityTableConfig {
   addressRows: EntityAddressRows;
   portSymbol: string | null;
   columns: EntityColumn[];
-  /** Chart name the list's sparkline draws; null = the first charted column. */
-  sparkChart: string | null;
   maxRows: number;
 }
 
@@ -94,6 +92,8 @@ const DEFAULT_LABELS = { ok: "Up", idle: "Out of service", problem: "Not up", ex
 
 /** Longest `expectedPattern` kept. */
 const MAX_EXPECTED_PATTERN = 200;
+/** Longest row name the pattern is run against. */
+const MAX_EXPECTED_SUBJECT = 256;
 
 const expectedRegexCache = new Map<string, RegExp | null>();
 
@@ -181,7 +181,6 @@ export function normalizeEntityTableConfig(raw: unknown): EntityTableConfig {
     addressRows: str(o.addressSymbol) && (o.addressRows === "with" || o.addressRows === "without") ? o.addressRows : "all",
     portSymbol: str(o.portSymbol) || null,
     columns,
-    sparkChart: str(o.sparkChart, 60) || null,
     maxRows: Number.isInteger(maxRows) && maxRows >= 1 ? Math.min(maxRows, HARD_ENTITY_MAX_ROWS) : DEFAULT_ENTITY_MAX_ROWS,
   };
 }
@@ -257,7 +256,10 @@ export function classifyEntityState(raw: string | null | undefined, cfg: EntityT
   if (!v) return null;
   if (cfg.healthyValues.some((h) => sameReading(v, h))) return "ok";
   if (cfg.idleValues.some((h) => sameReading(v, h))) return "idle";
-  if (name && expectedRegex(cfg.expectedPattern)?.test(name)) return "expected";
+  // The pattern is an administrator's own regex (manufacturer profiles), by
+  // design; the device-supplied name is capped so a pathological pattern
+  // cannot be driven by an arbitrarily long SNMP string.
+  if (name && expectedRegex(cfg.expectedPattern)?.test(name.slice(0, MAX_EXPECTED_SUBJECT))) return "expected";
   return "problem";
 }
 
@@ -294,6 +296,31 @@ export function rowLevel(values: Record<string, number | null>, cfg: EntityTable
   return worst;
 }
 
+/** An OID index as rows are matched on it: no leading dot, "0" for a scalar's empty one. */
+export function bareRowIndex(index: string | null | undefined): string {
+  return String(index ?? "").replace(/^\./, "") || "0";
+}
+
+/**
+ * A table indexed by a NAME carries it in the OID index as a length followed by
+ * one number per character ("6.116.115.99.116.115.116" is "tsctst"). The text
+ * when the index is exactly that shape and printable, else null. The browser's
+ * `_decodeTextIndex` is the same rule.
+ */
+export function decodeTextIndex(index: string): string | null {
+  const parts = bareRowIndex(index).split(".");
+  if (parts.length < 3) return null;
+  const n = Number(parts[0]);
+  if (!Number.isInteger(n) || n < 1 || n !== parts.length - 1) return null;
+  let text = "";
+  for (let i = 1; i < parts.length; i++) {
+    const c = Number(parts[i]);
+    if (!/^\d+$/.test(parts[i]) || c < 32 || c > 126) return null;
+    text += String.fromCharCode(c);
+  }
+  return text;
+}
+
 export interface EntityWalks {
   /** OID index suffix → the row's name (the widget's own symbol). */
   names: Map<string, string>;
@@ -312,6 +339,8 @@ export interface EntityRowReading {
   port: number | null;
   stateRaw: string | null;
   state: EntityState | null;
+  /** The row's OID index, bare (no leading dot): what another widget's rows are matched on. */
+  index?: string | null;
   /** slot → raw reading, before rate / scale. */
   raw: Record<string, number | null>;
 }
@@ -364,6 +393,7 @@ export function joinEntityRows(walks: EntityWalks, cfg: EntityTableConfig): { ro
       port: Number.isInteger(portNum) && portNum > 0 && portNum <= 65535 ? portNum : null,
       stateRaw,
       state: classifyEntityState(stateRaw, cfg, name || bare),
+      index: bare,
       raw,
     });
   }

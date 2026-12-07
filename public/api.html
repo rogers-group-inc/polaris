@@ -378,7 +378,7 @@
                 Passive, Pending</code>.</li>
             <li><code>monitoredVia</code> — comma-separated monitoring methods (<code>agent, snmp,
                 ssh, winrm, icmp, rest_api, vcenter, fortimanager, unraid, truenas, proxmox,
-                genericapi</code>), any-of, matched against each row's
+                cohesity, pure, genericapi</code>), any-of, matched against each row's
                 <code>monitoringMethods</code>; only monitored devices match.</li>
             <li><code>server</code> + optional <code>serverOp</code> (the Location column, same
                 operators as the text columns) — matches the device's <code>location</code> /
@@ -433,7 +433,8 @@
             less, when the gate's ARP table shows that network card with several addresses), a
             held DHCP reservation or lease, a configured reservation, an ARP entry on a gate, the
             management IP a FortiGate, FortiSwitch or FortiAP record names, a vCenter guest or host
-            IP, a Proxmox, Unraid or TrueNAS host, VM or container record, an Azure Arc profile, a
+            IP, a Proxmox, Unraid or TrueNAS host, VM or container record, a Cohesity node or Pure
+            Storage array record, an Azure Arc profile, a
             FortiGate endpoint record, a Generic API feed, or how long Polaris's own
             polling has answered on it &mdash; and each entry in <code>penalties</code> is
             <code>{ kind, factor, detail }</code>, a multiplier applied to the score:
@@ -1227,8 +1228,9 @@
             <li><code>name</code> (required, ≤200), <code>enabled?</code> (default
               <code>true</code>).</li>
             <li><strong>Assets:</strong> <code>criteria?</code> (an asset filter — hostname, IP /
-              subnet, model, manufacturer, OS, asset type, integration, behind-FortiGate; not
-              status) and / or <code>assetIds?</code> (≤500). Only monitored assets enter.
+              subnet, model, manufacturer, OS, asset type, integration, source,
+              behind-FortiGate; not status — <code>source</code> is exact-only and its values are
+              discovery source kinds such as <code>unraid-container</code>) and / or <code>assetIds?</code> (≤500). Only monitored assets enter.
               <code>suppressChildren?</code> (default <code>true</code>) marks devices behind an
               asset in maintenance as down for dependency suppression.</li>
             <li><strong>Path checks:</strong> <code>pathCheckIds</code> (≤500), instead of the

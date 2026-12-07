@@ -1640,6 +1640,171 @@ function getProxmoxFormConfig() {
   };
 }
 
+// ─── Cohesity / Pure Storage (the storage platforms) ────────────────────────
+// Hosts only: a Cohesity cluster and its nodes; Pure arrays. Shared bits of
+// both forms. The setup steps name GUI paths from vendor documentation and are
+// not yet checked against a live system; when they move, update this AND
+// docs/wiki/Integration-Cohesity.md / Integration-Pure-Storage.md.
+function _storageCommonRowsHTML(d) {
+  var enabledChecked = d.enabled !== false ? "checked" : "";
+  var autoChecked = d.autoDiscover !== false ? "checked" : "";
+  return '<div class="form-group" style="display:flex;align-items:center;gap:8px">' +
+      '<input type="checkbox" id="f-enabled" ' + enabledChecked + ' style="width:auto">' +
+      '<label for="f-enabled" style="margin:0">Enabled</label>' +
+    '</div>' +
+    '<div class="form-group" style="display:flex;align-items:center;gap:8px">' +
+      '<input type="checkbox" id="f-autoDiscover" ' + autoChecked + ' style="width:auto">' +
+      '<label for="f-autoDiscover" style="margin:0">Enable auto-discovery</label>' +
+    '</div>' +
+    '<div class="form-group"><label>Auto-Discovery Interval</label><div style="display:flex;align-items:center;gap:8px"><input type="number" id="f-pollInterval" value="' + (d.pollInterval || 1) + '" min="1" max="24" style="width:80px"><span style="color:var(--color-text-tertiary);font-size:0.85rem">hours</span></div><p class="hint">How often to look for systems that were added or removed (1–24 hours). Health, capacity, performance and alerts are read every monitor tick regardless.</p></div>';
+}
+
+function cohesityFormHTML(defaults) {
+  var d = defaults || {};
+  var mode = d.authMethod === "password" ? "password" : "apiKey";
+  var setupSteps =
+    '<ol style="margin:0.25rem 0 0 1.1rem;padding:0">' +
+      '<li><strong>Create a read-only user</strong> — <em>Settings → Access Management → Users → Add</em>: a local user (e.g. <code>polaris</code>) with the <strong>Viewer</strong> role. Viewer reads the cluster, nodes, storage, alerts and protection runs and can change nothing.</li>' +
+      '<li><strong>Create an API key</strong> for that user — <em>Settings → Access Management → API Keys → Add API Key</em>. Copy the key now; it is shown once. An API key is the recommended sign-in: it survives password rotation and never needs a session.</li>' +
+      '<li>Or sign in with the user&rsquo;s name and password (an Active Directory account too: give its domain). Polaris exchanges them for a 24-hour access token.</li>' +
+      '<li><strong>Address:</strong> the cluster&rsquo;s VIP or FQDN, so the integration keeps answering while one node is down.</li>' +
+      '<li><strong>Test Connection</strong> should name the cluster, its software version and node count.</li>' +
+    '</ol>';
+  return '<div class="form-group"><label>Name *</label><input type="text" id="f-name" value="' + escapeHtml(d.name || "") + '" placeholder="e.g. Cohesity DC1"></div>' +
+    infoBox('Connects to a <strong style="color:var(--color-text-primary)">Cohesity</strong> cluster and discovers the cluster and each of its nodes as storage assets. Capacity, storage domains, I/O, disk health, open alerts and the last protection runs are read from the REST API on every monitor tick — nothing is installed and nothing on the cluster is changed.') +
+    calloutHTML("tip", "Set up Cohesity first", setupSteps) +
+    formDivider() +
+    sectionHeading("Connection Settings") +
+    '<div style="display:grid;grid-template-columns:1fr auto;gap:8px">' +
+      '<div class="form-group"><label>Cluster Address *</label><input type="text" id="f-host" value="' + escapeHtml(d.host || "") + '" placeholder="e.g. cohesity-vip.corp.example"></div>' +
+      '<div class="form-group"><label>Port</label><input type="number" id="f-port" value="' + escapeHtml(d.port ? String(d.port) : "") + '" min="1" max="65535" placeholder="443" style="width:90px"></div>' +
+    '</div>' +
+    checkboxRow("f-verifyTls", "Verify TLS certificate", d.verifyTls !== false) +
+    '<p class="hint">Turn off only while the cluster still uses its self-signed certificate — it lets a network attacker capture the key.</p>' +
+    '<div class="form-group"><label>Sign in with</label><select id="f-authMethod">' +
+      '<option value="apiKey"' + (mode === "apiKey" ? " selected" : "") + '>API key (recommended)</option>' +
+      '<option value="password"' + (mode === "password" ? " selected" : "") + '>User name and password</option>' +
+    '</select></div>' +
+    '<div data-storage-auth="apiKey">' +
+      '<div class="form-group"><label>API Key *</label><input type="password" id="f-apiToken" value="" placeholder="' + escapeHtml(d.apiTokenPlaceholder || "API key") + '" autocomplete="off"></div>' +
+    '</div>' +
+    '<div data-storage-auth="password">' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
+        '<div class="form-group"><label>User Name *</label><input type="text" id="f-username" value="' + escapeHtml(d.username || "") + '" placeholder="polaris" autocomplete="off"></div>' +
+        '<div class="form-group"><label>Domain</label><input type="text" id="f-domain" value="' + escapeHtml(d.domain || "") + '" placeholder="LOCAL" autocomplete="off"></div>' +
+      '</div>' +
+      '<div class="form-group"><label>Password *</label><input type="password" id="f-password" value="" placeholder="' + escapeHtml(d.passwordPlaceholder || "Password") + '" autocomplete="off"></div>' +
+    '</div>' +
+    _storageCommonRowsHTML(d) +
+    verboseLoggingFormHTML(d);
+}
+
+function getCohesityFormConfig() {
+  var port = document.getElementById("f-port").value;
+  var mode = document.getElementById("f-authMethod").value === "password" ? "password" : "apiKey";
+  return {
+    host: val("f-host"),
+    port: port ? parseInt(port, 10) : 443,
+    verifyTls: document.getElementById("f-verifyTls").checked,
+    authMethod: mode,
+    apiToken: mode === "apiKey" ? val("f-apiToken") : "",
+    username: val("f-username"),
+    domain: val("f-domain"),
+    password: mode === "password" ? val("f-password") : "",
+    verboseLogging: readVerboseLoggingFromForm(),
+  };
+}
+
+function pureFormHTML(defaults) {
+  var d = defaults || {};
+  var transport = d.transport === "pure1" ? "pure1" : "direct";
+  var arrMode = (d.arrayInclude && d.arrayInclude.length > 0) ? "include" : "exclude";
+  var arrNames = arrMode === "include" ? (d.arrayInclude || []) : (d.arrayExclude || []);
+  var directSteps =
+    '<ol style="margin:0.25rem 0 0 1.1rem;padding:0">' +
+      '<li><strong>Create a read-only user</strong> on the array — <em>Settings → Users and Policies → Users → Create User</em> (FlashArray) or <em>Settings → Users</em> (FlashBlade), role <strong>readonly</strong>.</li>' +
+      '<li><strong>Create an API token</strong> for that user — the user&rsquo;s menu → <strong>Create API Token</strong>. From the array&rsquo;s CLI: <code>pureadmin create --api-token polaris</code>. Copy it now.</li>' +
+      '<li><strong>Address:</strong> the array&rsquo;s management VIP. FlashArray and FlashBlade are both supported; Polaris picks the newest REST 2.x version the array offers.</li>' +
+    '</ol>';
+  var cloudSteps =
+    '<ol style="margin:0.25rem 0 0 1.1rem;padding:0">' +
+      '<li><strong>Make a key pair</strong> on any machine with OpenSSL:<br><code>openssl genrsa -aes256 -out pure1-private.pem 2048</code><br><code>openssl rsa -in pure1-private.pem -outform PEM -pubout -out pure1-public.pem</code><br>The passphrase is optional; without <code>-aes256</code> the key is unencrypted.</li>' +
+      '<li><strong>Register Polaris</strong> in Pure1 — <em>Administration → API Registration → Register Application</em>: paste the PUBLIC key, role <strong>Viewer</strong>. Copy the <strong>Application ID</strong> (<code>pure1:apikey:…</code>).</li>' +
+      '<li>Paste the Application ID and the PRIVATE key below. Polaris signs a short-lived token with it; the key is stored encrypted and never leaves this server.</li>' +
+      '<li>Every array the organization sees in Pure1 is discovered — narrow it with the array filter. Readings are only as fresh as Pure1&rsquo;s (a few minutes behind the array), and an array whose Pure1 data stops updating reads offline.</li>' +
+    '</ol>';
+  function radio(value, label, hint) {
+    return '<label style="display:flex;align-items:flex-start;gap:8px;margin:0 0 0.4rem 0;cursor:pointer">' +
+      '<input type="radio" name="f-transport" value="' + value + '"' + (transport === value ? " checked" : "") + ' style="width:auto;margin-top:3px">' +
+      '<span><strong>' + label + '</strong><br><span style="font-size:0.82rem;color:var(--color-text-tertiary)">' + hint + '</span></span>' +
+    '</label>';
+  }
+  return '<div class="form-group"><label>Name *</label><input type="text" id="f-name" value="' + escapeHtml(d.name || "") + '" placeholder="e.g. Pure FlashArray DC1"></div>' +
+    infoBox('Connects to <strong style="color:var(--color-text-primary)">Pure Storage</strong> FlashArray and FlashBlade systems and discovers each array as a storage asset. Capacity, data reduction, I/O and latency, controller and hardware health, network ports and open alerts are read on every monitor tick — nothing is installed and nothing on the array is changed.') +
+    formDivider() +
+    sectionHeading("Connect through") +
+    '<div class="form-group">' +
+      radio("direct", "The array&rsquo;s REST API", "One array per integration, read straight from its management address. The freshest data; Polaris must reach the array.") +
+      radio("pure1", "The Pure1 cloud API", "Every array in your Pure1 organization through one integration. Needs only outbound HTTPS to Pure1; readings lag the arrays by a few minutes.") +
+    '</div>' +
+    '<div data-pure-transport="direct">' +
+      calloutHTML("tip", "Set up the array first", directSteps) +
+      '<div style="display:grid;grid-template-columns:1fr auto;gap:8px">' +
+        '<div class="form-group"><label>Array Address *</label><input type="text" id="f-host" value="' + escapeHtml(d.transport === "pure1" ? "" : (d.host || "")) + '" placeholder="e.g. flasharray1.corp.example"></div>' +
+        '<div class="form-group"><label>Port</label><input type="number" id="f-port" value="' + escapeHtml(d.port && d.transport !== "pure1" ? String(d.port) : "") + '" min="1" max="65535" placeholder="443" style="width:90px"></div>' +
+      '</div>' +
+      checkboxRow("f-verifyTls", "Verify TLS certificate", d.verifyTls !== false) +
+      '<p class="hint">Turn off only while the array still uses its self-signed certificate — it lets a network attacker capture the token.</p>' +
+      '<div class="form-group"><label>API Token *</label><input type="password" id="f-apiToken" value="" placeholder="' + escapeHtml(d.apiTokenPlaceholder || "API token") + '" autocomplete="off"></div>' +
+    '</div>' +
+    '<div data-pure-transport="pure1">' +
+      calloutHTML("tip", "Register Polaris in Pure1 first", cloudSteps) +
+      '<div class="form-group"><label>Application ID *</label><input type="text" id="f-clientId" value="' + escapeHtml(d.clientId || "") + '" placeholder="pure1:apikey:…" autocomplete="off"></div>' +
+      '<div class="form-group"><label>Private Key (PEM) *</label><textarea id="f-clientSecret" rows="4" class="mono" placeholder="' + escapeHtml(d.clientSecretPlaceholder || "-----BEGIN PRIVATE KEY-----") + '" autocomplete="off" spellcheck="false"></textarea></div>' +
+      '<div class="form-group"><label>Key Passphrase</label><input type="password" id="f-password" value="" placeholder="' + escapeHtml(d.passwordPlaceholder || "Only for an encrypted key") + '" autocomplete="off"></div>' +
+      '<div class="form-group">' +
+        '<div style="display:flex;align-items:center;gap:8px;margin-bottom:0.5rem">' +
+          '<select id="f-arrayMode" style="width:auto">' +
+            '<option value="include"' + (arrMode === "include" ? " selected" : "") + '>Include</option>' +
+            '<option value="exclude"' + (arrMode === "exclude" ? " selected" : "") + '>Exclude</option>' +
+          '</select>' +
+          '<span style="font-size:0.85rem;color:var(--color-text-secondary)">these arrays (matched against the array name)</span>' +
+        '</div>' +
+        '<textarea id="f-arrayNames" rows="3" placeholder="One per line — e.g.&#10;fa-prod-*">' + escapeHtml(arrNames.join("\n")) + '</textarea>' +
+        '<p class="hint">Leave empty to sync every array. Wildcards: <code>fa-*</code>, <code>*lab*</code>. An array the filter drops is left as it is — it simply stops updating.</p>' +
+      '</div>' +
+    '</div>' +
+    _storageCommonRowsHTML(d) +
+    verboseLoggingFormHTML(d);
+}
+
+function getPureFormConfig() {
+  var picked = document.querySelector('input[name="f-transport"]:checked');
+  var transport = picked && picked.value === "pure1" ? "pure1" : "direct";
+  if (transport === "pure1") {
+    var arrMode = document.getElementById("f-arrayMode").value;
+    var arrNames = linesToArray("f-arrayNames");
+    return {
+      transport: "pure1",
+      clientId: val("f-clientId"),
+      clientSecret: document.getElementById("f-clientSecret").value.trim(),
+      password: val("f-password"),
+      arrayInclude: arrMode === "include" ? arrNames : [],
+      arrayExclude: arrMode === "exclude" ? arrNames : [],
+      verboseLogging: readVerboseLoggingFromForm(),
+    };
+  }
+  var port = document.getElementById("f-port").value;
+  return {
+    transport: "direct",
+    host: val("f-host"),
+    port: port ? parseInt(port, 10) : 443,
+    verifyTls: document.getElementById("f-verifyTls").checked,
+    apiToken: val("f-apiToken"),
+    verboseLogging: readVerboseLoggingFromForm(),
+  };
+}
+
 function getVcenterFormConfig() {
   var port = document.getElementById("f-port").value;
   var devMode = document.getElementById("f-deviceMode").value;

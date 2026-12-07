@@ -4051,6 +4051,12 @@ model User {
   displayName  String?   @map("display_name")
   email        String?
   lastLogin    DateTime? @map("last_login")
+  // The install's default administrator (business rule 207(a)): the account
+  // the first-run wizard or the scripted-install bootstrap created. It always
+  // keeps the built-in admin role and cannot be deleted, so a local way in
+  // survives an SSO outage or a mis-mapped group; an operator who does not
+  // want it usable DISABLES it. Set only at creation (and by the backfill).
+  isDefaultAdmin Boolean @default(false) @map("is_default_admin")
 
   // TOTP (second-factor) — local accounts only. An enrollment is in progress
   // when totpSecret is set but totpEnabledAt is null; verification of the
@@ -5259,6 +5265,7 @@ model AssetEntityRow {
   widgetId   String
   widget     ManufacturerCustomWidget @relation(fields: [widgetId], references: [id], onDelete: Cascade)
   rowKey     String // the row's NAME (stable across an index reorder)
+  rowIndex   String? // the row's OID index at the last poll, bare: what a widget added as a column is matched on
   label      String
   address    String? // canonical IP from the definition's address column
   port       Int?

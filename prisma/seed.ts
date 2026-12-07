@@ -14,8 +14,9 @@ async function main() {
     console.error("");
     console.error("  Refusing to seed: NODE_ENV=production.");
     console.error("  This script creates a default admin/admin account and is");
-    console.error("  intended for local development only. Use the first-run");
-    console.error("  setup wizard to provision a production install.");
+    console.error("  intended for local development only. A production install");
+    console.error("  creates its own first administrator when it starts with no");
+    console.error("  accounts: see <state dir>/initial-admin-password (rule 207).");
     console.error("");
     process.exit(1);
   }

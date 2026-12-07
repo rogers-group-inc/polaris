@@ -88,6 +88,10 @@ FortiGate's table is the worked example: value `fgHwSensorEntValue`, name
 `fgHwSensorEntName`, alarm `fgHwSensorEntAlarmStatus`, alarm when *not 0*. See
 [Business Rules](Business-Rules#rule-132).
 
+A metric row that has anything set also has a **Clear** button. It asks first,
+then empties the row, so the metric goes back to its standard reading. Scoped
+rows under it are kept.
+
 ## One vendor, several device families
 
 A metric row's **Add** button, beside **Edit**, opens a form under it for a scoped
@@ -153,7 +157,6 @@ servers, a PDU's outlets, a router's BGP peers. The form asks for:
   counter and multiplies by eight. Columns with the same chart name are drawn
   on one chart. Untick **In list** to keep a column off the list and show it
   only on a row's page. Clear a column's name to remove it.
-- **Sparkline chart**: which chart the list's small chart draws.
 - **Rows kept**: how many rows to store per device (200 unless changed, 500 at
   most).
 
@@ -162,9 +165,14 @@ Type each column's name exactly as the MIB spells it. The asset's
 
 A new widget polls **no** device until you switch it on, either from the device
 list Polaris opens when you save it or from the switch on each card of the
-asset's Custom MIB tab ([rule 130](Business-Rules#rule-130)). The tab hides a
+asset's Manufacturer tab ([rule 130](Business-Rules#rule-130)). The tab hides a
 switched-off widget until you click its pencil. A switched-on widget
 polls on the device's hardware-sensor interval, using its first SNMP credential.
+
+This page decides what is gathered. How it is shown is decided on the asset's
+Manufacturer tab: the card layout, and whether a widget that reads rows is a
+card or a column of a table (see [Assets](Assets)). Both are saved on the
+profile and travel with its export file.
 
 ## Checking it works
 

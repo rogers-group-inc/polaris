@@ -292,6 +292,8 @@ export type LastSeenSource =
   | "unraid"            // Unraid reported the VM / container running (host: its API answered) at scrape time
   | "truenas"           // TrueNAS SCALE reported the VM / App running (host: its API answered) at scrape time
   | "proxmox"           // Proxmox VE reported the VM / LXC running (node: online in the cluster) at scrape time
+  | "cohesity"          // Cohesity reported the cluster / node healthy at scrape time
+  | "pure"              // Pure Storage (the array, or Pure1) reported the array current at scrape time
   | "agent"             // Polaris Agent heartbeat
   | "probe"             // successful monitor probe
   | "ping"              // AD/Entra presence-verification ICMP fallback
@@ -331,7 +333,7 @@ export type LastSeenSource =
 // "unraid" / "truenas" / "proxmox" are deferred for vCenter's reason: a running
 // state read off the host's API is real-time, but a monitored workload's probe
 // owns presence.
-const POLLING_DEFERRED_SOURCES = new Set<string>(["discovery", "device-inventory", "dhcp-lease", "vcenter", "arc", "unraid", "truenas", "proxmox", "ping"]);
+const POLLING_DEFERRED_SOURCES = new Set<string>(["discovery", "device-inventory", "dhcp-lease", "vcenter", "arc", "unraid", "truenas", "proxmox", "cohesity", "pure", "ping"]);
 
 /**
  * Single write path for Asset.lastSeen: advance it to `evidenceAt` (stamping

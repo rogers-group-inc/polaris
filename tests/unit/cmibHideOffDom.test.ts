@@ -1,5 +1,5 @@
 /**
- * tests/unit/cmibHideOffDom.test.ts — the Custom MIB tab hides a widget
+ * tests/unit/cmibHideOffDom.test.ts — the Manufacturer tab hides a widget
  * switched off for the asset until edit mode (`_customMibTabHTML`,
  * `_cmibLayoutHTML` in public/js/assets-snmp.js).
  *
@@ -27,6 +27,7 @@ function fnSrc(name: string): string {
 
 const FNS = [
   "_cmibIsMfr", "_cmibHiddenOff", "_cmibCompleteLayout", "_cmibCanSwitchType", "_cmibTypePickerHTML",
+  "_cmibTables", "_cmibTableOf", "_cmibCanTable", "_cmibTableName", "_cmibShownInTable", "_cmibCleanTables",
   "_cmibShown", "_cmibCardHTML", "_cmibLayoutHTML", "_customMibTabHTML",
 ];
 
@@ -166,5 +167,51 @@ describe("every widget switched off", () => {
     const { ids, text } = render(m.tab(p));
     expect(ids).toEqual([]);
     expect(text).toContain("click the pencil to switch one on");
+  });
+});
+
+// Rule 202: a widget the layout shows as a table column has no card outside edit mode.
+describe("a widget shown as a table column", () => {
+  const T = (id: string) => ({ ...W(id, true), type: "table", widgetType: "table", latest: { value: [] } });
+  const layout = (entity: string | null) => ({
+    version: 1,
+    columns: [{ id: "c1", width: 6, widgets: [{ id: "on", height: 1 }, { id: "col", height: 1 }] }],
+    tables: [{ id: "tbl-1", name: entity ? "" : "Groups", entity, widgets: [{ id: "col", label: null }] }],
+  });
+  const p = (entity: string | null = null, entityOn = true) => ({
+    ...payload(layout(entity)),
+    widgets: [W("on", true), T("col"), T("free"), { ...W("ent", entityOn), name: "Virtual Servers", type: "table", widgetType: "entityTable" }],
+  });
+
+  it("has no card outside edit mode, in a table of widgets or on a table with history polled here", () => {
+    const m = build({ assets: true, profiles: true });
+    expect(render(m.tab(p())).ids).toEqual(["on", "free"]);
+    expect(render(m.tab(p("ent", true))).ids).toEqual(["on", "free"]);
+  });
+
+  it("keeps its card when the table with history it was added to is not polled on this asset", () => {
+    const m = build({ assets: true, profiles: true });
+    expect(render(m.tab(p("ent", false))).ids).toEqual(["on", "col", "free"]);
+  });
+
+  it("is back in edit mode, marked, with the Table button on every card that reads rows and on no other", () => {
+    const m = build({ assets: true, profiles: true });
+    m.tab(p());
+    m.state.editing = true;
+    m.state.working = { ...layout(null), columns: [{ id: "c1", width: 6, widgets: [{ id: "on", height: 1 }, { id: "col", height: 1 }, { id: "free", height: 1 }] }] };
+    const { ids, text } = render(m.tab(p()));
+    expect(ids).toEqual(["on", "col", "free"]);
+    expect(text).toContain("In table: Groups");
+    const pressed = (id: string) => document.querySelector(`.cmib-table[data-widget-id="${id}"]`)?.getAttribute("aria-pressed") ?? null;
+    expect([pressed("on"), pressed("col"), pressed("free")]).toEqual([null, "true", "false"]);
+  });
+
+  it("offers no Table button without the profile write", () => {
+    const m = build({ assets: true, profiles: false });
+    m.tab(p());
+    m.state.editing = true;
+    m.state.working = layout(null);
+    render(m.tab(p()));
+    expect(document.querySelector(".cmib-table")).toBeNull();
   });
 });

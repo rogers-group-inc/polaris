@@ -1,5 +1,5 @@
 /**
- * src/services/assetTelemetryService.ts — The asset details telemetry family: the Custom MIB widgets, interface history
+ * src/services/assetTelemetryService.ts — The asset details telemetry family: the Manufacturer widgets, interface history
  * and the operator's interface comment (with Description Sync), the port tags'
  * manual read, the SD-WAN Performance SLA links and rules, path-check
  * traceroutes, MCLAG peers, virtualization, process / service logs and the
@@ -11,11 +11,12 @@
 import { tryCompileSafeRegex } from "../utils/safeRegex.js";
 import { prisma } from "../db.js";
 import { AppError } from "../utils/errors.js";
+import { logger } from "../utils/logger.js";
 import { logPathGlobProblem } from "../utils/logPathGlob.js";
 import { logEvent } from "./eventLogService.js";
 import { syncDescriptionsOnSave } from "./descriptionSyncService.js";
 import { descriptionSyncEnabledForRole } from "../utils/descriptionSyncFlags.js";
-import { resolveSdwanPollIntervalForAsset } from "./monitoringService.js";
+import { resolveSdwanPollIntervalForAsset, customWidgetIntervalSec, pickWidgetSnmpCredential } from "./monitoringService.js";
 import { pickSampleTierForAsset } from "./sampleQueryRouter.js";
 import { extendSinceForLookback } from "../utils/chartRange.js";
 import { readInterfaceHistory } from "./sampleHistoryService.js";
@@ -34,7 +35,50 @@ export interface ProcessLogConfigInput {
   notes?: string | null;
 }
 
-/** GET /assets/:id/custom-widgets — the Custom MIB tab: the profile's widgets for this model with their latest samples. */
+/** How a device's manufacturer widgets are polled: what the badge beside their charts says. */
+export interface CustomWidgetPolling {
+  /** "disabled" only for the legacy per-asset override; the per-widget switch is the usual gate (rule 130). */
+  method: "snmp" | "disabled";
+  /** The credential's NAME, never its contents. null when the device has no SNMP credential to use. */
+  credentialName: string | null;
+  /** "integration" when the Fortinet integration's SNMP settings stand in for a credential. */
+  credentialFrom: "asset" | "integration" | null;
+  intervalSec: number;
+  /** The tier the cadence came from (asset, class, integration, manual, default). */
+  tier: string;
+}
+
+/**
+ * The method, credential and cadence of the custom-widget pass for one asset,
+ * resolved the way `collectManufacturerWidgetSamples` resolves them: SNMP, the
+ * first SNMP credential in the widget order, the hardware-sensor interval.
+ * null for an unknown asset.
+ */
+export async function getCustomWidgetPolling(id: string): Promise<CustomWidgetPolling | null> {
+  const cred = { select: { name: true, type: true } } as const;
+  const asset = await prisma.asset.findUnique({
+    where:  { id },
+    select: {
+      customWidgetPolling: true,
+      customWidgetCredential: cred, temperatureCredential: cred, cpuMemoryCredential: cred, monitorCredential: cred,
+      discoveredByIntegration: { select: { name: true, type: true } },
+    },
+  });
+  if (!asset) return null;
+  const { getEffectiveMonitorSettings } = await import("./assetDetailReadService.js");
+  const eff = await getEffectiveMonitorSettings(id);
+  const picked = pickWidgetSnmpCredential([asset.customWidgetCredential, asset.temperatureCredential, asset.cpuMemoryCredential, asset.monitorCredential]);
+  const viaIntegration = !picked && isFortinetIntegrationType(asset.discoveredByIntegration?.type);
+  return {
+    method:         asset.customWidgetPolling === "disabled" ? "disabled" : "snmp",
+    credentialName: picked ? picked.name : viaIntegration ? asset.discoveredByIntegration!.name : null,
+    credentialFrom: picked ? "asset" : viaIntegration ? "integration" : null,
+    intervalSec:    customWidgetIntervalSec(eff.resolved),
+    tier:           eff.provenance.temperatureIntervalSeconds,
+  };
+}
+
+/** GET /assets/:id/custom-widgets — the Manufacturer tab: the profile's widgets for this model with their latest samples. */
 export async function getAssetCustomWidgets(id: string) {
   const asset = await prisma.asset.findUnique({
     where:  { id },
@@ -132,17 +176,43 @@ export async function getAssetCustomWidgets(id: string) {
     }
   }
 
+  // A table card shows its rows' INDEX objects as columns, never the raw OID
+  // suffix: decoded from the widget's MIB here, kept only when every row fits.
+  const decodedTables = new Map<string, { columns: string[]; rows: unknown[] }>();
+  const tableWidgets = applicableWidgets.filter((w) => w.widgetType === "table" && w.type === "table" && w.symbol && !("source" in w));
+  if (tableWidgets.length > 0) {
+    const { indexColumnsForWidget, decodeTableRows } = await import("./mibIndexService.js");
+    for (const w of tableWidgets) {
+      const latest = (byWidget.get(w.id) ?? [])[0];
+      const rows = Array.isArray(latest?.value) ? (latest.value as Array<{ index?: unknown }>) : null;
+      if (!rows?.length) continue;
+      try {
+        const cols = await indexColumnsForWidget(w.mibId, w.symbol);
+        if (!cols) continue;
+        const decoded = decodeTableRows(rows, cols);
+        if (decoded.every((r) => r.indexParts)) decodedTables.set(w.id, { columns: cols.map((c) => c.name), rows: decoded });
+      } catch (err) {
+        logger.debug({ err, widgetId: w.id }, "Table widget index decode failed");
+      }
+    }
+  }
+
   return {
     assetId:         asset.id,
     manufacturer:    asset.manufacturer,
     profileId:       profile?.id ?? null,
     widgetLayout:    profile?.widgetLayout ?? null,
     polling:         asset.customWidgetPolling ?? null,
+    // Method, credential name and cadence of the manufacturer-widget pass: the
+    // badge beside a widget's chart. Not about Generic API widgets (`source`).
+    pollingInfo:     profileWidgets.length ? await getCustomWidgetPolling(id) : null,
     lastCustomWidgetAt: asset.lastCustomWidgetAt,
     widgets: applicableWidgets.map((w) => {
       const window = byWidget.get(w.id) ?? [];
       // Reverse so caller gets oldest-first for charts.
       window.reverse();
+      const decoded = decodedTables.get(w.id);
+      const newest = window.length ? window[window.length - 1]! : null;
       return {
         id:             w.id,
         name:           w.name,
@@ -155,7 +225,10 @@ export async function getAssetCustomWidgets(id: string) {
         order:          w.order,
         modelPattern:   w.modelPattern,
         samples:        window,
-        latest:         window.length ? window[window.length - 1] : null,
+        latest:         newest && decoded ? { ...newest, value: decoded.rows } : newest,
+        // Table widgets: the INDEX object names, one per `indexParts` entry on
+        // each row of `latest.value`; null when the MIBs could not decode it.
+        indexColumns:   decoded?.columns ?? null,
         // State probes only: the mapping (for labels/colour) + current rows.
         stateMap:       w.stateMap,
         labelSymbol:    w.labelSymbol,

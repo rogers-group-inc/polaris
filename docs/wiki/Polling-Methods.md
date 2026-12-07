@@ -56,6 +56,8 @@ resolution time**; the route layer rejects it at write time with a clear 400.
 | `unraid` | reads the Unraid host's API, not the VM or container |
 | `truenas` | reads the TrueNAS SCALE host's API, not the VM or App |
 | `proxmox` | reads the Proxmox VE cluster's API, not the node's OS or the guest. Shown as *Proxmox* |
+| `cohesity` | reads the Cohesity cluster's API for the cluster and its nodes |
+| `pure` | reads Pure Storage — the array's own API or Pure1, as the integration is set. Shown as *Pure Storage* |
 | `genericapi` | reads the monitor queries you wrote on a Generic API integration, not the device. Shown as *Generic API* |
 | `disabled` | universally allowed — *do not poll this stream* |
 
@@ -83,6 +85,8 @@ everywhere):
 | **Unraid** | `icmp`, `snmp`, `winrm`, `ssh`, `agent`, `unraid` |
 | **TrueNAS SCALE** | `icmp`, `snmp`, `winrm`, `ssh`, `agent`, `truenas` |
 | **Proxmox VE** | `icmp`, `snmp`, `winrm`, `ssh`, `agent`, `proxmox` |
+| **Cohesity** | `icmp`, `snmp`, `ssh`, `cohesity` |
+| **Pure Storage** | `icmp`, `snmp`, `ssh`, `pure` |
 | **Generic API** | `icmp`, `snmp`, `winrm`, `ssh`, `agent`, `genericapi` |
 | **Manual** | everything except `fortimanager` |
 
@@ -105,6 +109,8 @@ offered (see [compatibility vs capability](Monitoring#compatibility-vs-capabilit
 | **Unraid** | `icmp`; `unraid` for an asset with no IP | `unraid` | `unraid` (host) | `unraid` (host) | — | `unraid` (host) |
 | **TrueNAS SCALE** | `icmp`; `truenas` for an asset with no IP | `truenas` | `truenas` (host) | `truenas` (host) | — | `truenas` (host) |
 | **Proxmox VE** | `icmp`; `proxmox` for an asset with no IP | `proxmox` | — | `proxmox` | — | `proxmox` (node) |
+| **Cohesity** | `icmp`; `cohesity` for an asset with no IP | — | `cohesity` | `cohesity` | — | `cohesity` |
+| **Pure Storage** | `pure` | — | `pure` | `pure` | — | `pure` |
 | **Generic API** | `icmp` | — | — | — | — | — |
 
 `—` means *not delivered* until you pick a method. **processes** and
@@ -167,7 +173,7 @@ eventLog**.
 | Interfaces | `/sys/class/net/*`, plus `ip -o addr` for each interface's IPv4 and IPv6 address | `Get-NetAdapter` + `Get-NetAdapterStatistics`, plus `Get-NetIPAddress` for both address families |
 | Storage | `df -PkT` | `Get-Volume` |
 | Processes | inventory + a 60 s pinned/mapped sub-pass | same |
-| Event log | `journalctl -o json -p warning` | `Get-WinEvent` levels 1–3 |
+| Event log | `journalctl -o json -p warning`, plus systemd-logind's lines when power events are on | `Get-WinEvent` levels 1–3, plus the informational power events from the System log when power events are on ([rule 208](Business-Rules#rule-208)) |
 
 Interfaces and storage ride **one connection per host per tick** when both are
 on the same transport.
@@ -273,6 +279,29 @@ peers report **offline probes down**, and its guests are then
 [dependency-suppressed](Dependency-Suppression). If no configured address
 answers, nodes on the method fail and guests on it are skipped. See
 [Proxmox VE](Integration-Proxmox).
+
+---
+
+## The `cohesity` and `pure` methods
+
+Read a **storage platform's own API** for every system its integration
+discovered ([rule 209](Business-Rules#rule-209)). They serve four streams:
+response time, interfaces, storage and hardware sensors — neither platform
+publishes a CPU or memory figure, so there is no CPU / Memory stream.
+
+| Stream | `cohesity` | `pure` |
+|---|---|---|
+| responseTime | the cluster reports the node (ICMP is the default for anything with an address) | the array answering, or Pure1 having current data for it |
+| interfaces | each node interface: state, speed, traffic, errors, drops | each Ethernet port: state and speed |
+| storage | cluster capacity and storage domains; each node's capacity | the array's capacity |
+| hardware sensors | I/O and latency, open alerts, protection-run failures (cluster); disk health and SSD wear (node) | IOPS, latency, bandwidth, data reduction, controllers, fans, power, temperatures, drives or blades, open alerts |
+
+Performance, health and alert rows are in the **Other** sensor class; target
+one in an automation by its sensor name. One read per integration answers every
+system of it. When **Pure1** cannot be reached the arrays' checks are
+**skipped**, not failed; an array Pure1 has had no data from for over an hour
+reads **offline**. See [Cohesity](Integration-Cohesity) and
+[Pure Storage](Integration-Pure-Storage).
 
 ---
 

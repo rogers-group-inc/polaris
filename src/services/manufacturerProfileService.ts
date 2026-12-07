@@ -233,7 +233,7 @@ export interface ProfileFull {
   manufacturer: string;
   /** "Also applies when" regex over `manufacturer os mibModuleName`, used only when no profile is keyed by the canonical manufacturer. */
   matchPattern: string | null;
-  /** The Custom MIB tab's arrangement of `widgets`; null = default grid. */
+  /** The Manufacturer tab's arrangement of `widgets`; null = default grid. */
   widgetLayout: WidgetLayout | null;
   createdBy:    string | null;
   createdAt:    string;
@@ -242,15 +242,45 @@ export interface ProfileFull {
   widgets:      CustomWidgetRow[];
 }
 
-// ─── Custom MIB tab layout ────────────────────────────────────────────────
+// ─── Manufacturer tab layout ────────────────────────────────────────────────
 // The dashboard's column model (public/js/dashboard.js), per profile: an
 // ordered list of columns on a 12-wide grid, each a vertical stack of widgets.
-// Edited with the Custom MIB tab's pencil button and shared by every asset
+// Edited with the Manufacturer tab's pencil button and shared by every asset
 // under the profile.
 
 const LAYOUT_WIDTHS = [3, 4, 6, 12] as const;
 const LAYOUT_HEIGHTS = [1, 2, 3] as const;
 const LAYOUT_MAX_COLUMNS = 48;
+const LAYOUT_MAX_TABLES = 24;
+const LAYOUT_MAX_TABLE_WIDGETS = 8;
+
+/**
+ * Widgets shown as COLUMNS of a table on the Manufacturer tab instead of as
+ * cards (business rule 202). Display only: a member keeps polling, its history
+ * and its automations. `entity` names the "table with history" widget the
+ * members are added to; null makes a table of the members alone, called `name`.
+ */
+interface WidgetLayoutTable {
+  id: string;
+  name: string;
+  entity: string | null;
+  widgets: Array<{ id: string; label: string | null }>;
+}
+
+/** Which of a profile's widgets may be a table column, and which are tables with history. */
+export interface LayoutWidgetKinds { tableable: Set<string>; entity: Set<string> }
+
+/** A widget reads rows (so can be a column) when it walks a table as a plain table or a state probe. */
+function isTableColumnWidget(w: { type: string; widgetType: string }): boolean {
+  return w.type === "table" && (w.widgetType === "table" || w.widgetType === "state");
+}
+
+export function layoutWidgetKinds(widgets: ReadonlyArray<{ id: string; type: string; widgetType: string }>): LayoutWidgetKinds {
+  return {
+    tableable: new Set(widgets.filter(isTableColumnWidget).map((w) => w.id)),
+    entity: new Set(widgets.filter((w) => w.widgetType === ENTITY_TABLE_WIDGET_TYPE).map((w) => w.id)),
+  };
+}
 
 export interface WidgetLayout {
   version: 1;
@@ -259,6 +289,8 @@ export interface WidgetLayout {
     width: (typeof LAYOUT_WIDTHS)[number];
     widgets: Array<{ id: string; height: (typeof LAYOUT_HEIGHTS)[number] }>;
   }>;
+  /** Present only when at least one table is defined. */
+  tables?: WidgetLayoutTable[];
 }
 
 /**
@@ -269,11 +301,17 @@ export interface WidgetLayout {
  * default grid. A widget the layout does not mention is not added here; the
  * tab appends it after the laid-out ones, so a newly created widget appears
  * without anyone re-saving the layout.
+ *
+ * `kinds` admits the layout's TABLES (widgets shown as table columns): a member
+ * must read rows, sits in one table at most, and a table keeps at most
+ * LAYOUT_MAX_TABLE_WIDGETS of them. Without `kinds` tables are dropped.
  */
-export function sanitizeWidgetLayout(raw: unknown, widgetIds: Set<string>): WidgetLayout | null {
+export function sanitizeWidgetLayout(raw: unknown, widgetIds: Set<string>, kinds?: LayoutWidgetKinds): WidgetLayout | null {
   if (!raw || typeof raw !== "object") return null;
-  const cols = (raw as { columns?: unknown }).columns;
-  if (!Array.isArray(cols)) return null;
+  const tables = kinds ? sanitizeLayoutTables((raw as { tables?: unknown }).tables, kinds) : [];
+  const rawCols = (raw as { columns?: unknown }).columns;
+  if (!Array.isArray(rawCols) && tables.length === 0) return null;
+  const cols: unknown[] = Array.isArray(rawCols) ? rawCols : [];
   const seen = new Set<string>();
   const columns: WidgetLayout["columns"] = [];
   for (const c of cols.slice(0, LAYOUT_MAX_COLUMNS)) {
@@ -293,7 +331,43 @@ export function sanitizeWidgetLayout(raw: unknown, widgetIds: Set<string>): Widg
     const colId = typeof col.id === "string" && col.id && col.id.length <= 64 ? col.id : `col-${columns.length + 1}`;
     columns.push({ id: colId, width, widgets });
   }
-  return columns.length ? { version: 1, columns } : null;
+  if (!columns.length && !tables.length) return null;
+  return tables.length ? { version: 1, columns, tables } : { version: 1, columns };
+}
+
+function sanitizeLayoutTables(raw: unknown, kinds: LayoutWidgetKinds): WidgetLayoutTable[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WidgetLayoutTable[] = [];
+  const usedWidgets = new Set<string>();
+  const usedEntities = new Set<string>();
+  const usedIds = new Set<string>();
+  for (const t of raw) {
+    if (out.length >= LAYOUT_MAX_TABLES) break;
+    if (!t || typeof t !== "object") continue;
+    const tab = t as { id?: unknown; name?: unknown; entity?: unknown; widgets?: unknown };
+    const entity = typeof tab.entity === "string" && tab.entity ? tab.entity : null;
+    if (entity && (!kinds.entity.has(entity) || usedEntities.has(entity))) continue;
+    const name = entity ? "" : (typeof tab.name === "string" ? tab.name.trim().slice(0, 80) : "");
+    if (!entity && !name) continue;
+    const widgets: WidgetLayoutTable["widgets"] = [];
+    for (const w of Array.isArray(tab.widgets) ? tab.widgets : []) {
+      if (widgets.length >= LAYOUT_MAX_TABLE_WIDGETS) break;
+      const id = w && typeof w === "object" ? String((w as { id?: unknown }).id ?? "") : "";
+      if (!id || !kinds.tableable.has(id) || usedWidgets.has(id)) continue;
+      usedWidgets.add(id);
+      const rawLabel = (w as { label?: unknown }).label;
+      const label = typeof rawLabel === "string" && rawLabel.trim() ? rawLabel.trim().slice(0, 60) : null;
+      widgets.push({ id, label });
+    }
+    if (widgets.length === 0) continue;
+    let id = typeof tab.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(tab.id) ? tab.id : `tbl-${out.length + 1}`;
+    // Never a widget's id: the asset's table reads take either in one parameter.
+    while (usedIds.has(id) || kinds.entity.has(id) || kinds.tableable.has(id)) id = `${id}-x`.slice(-64);
+    usedIds.add(id);
+    if (entity) usedEntities.add(entity);
+    out.push({ id, name, entity, widgets });
+  }
+  return out;
 }
 
 const profileCache = new Map<string, ProfileFull>();
@@ -703,7 +777,7 @@ function shapeProfile(row: any): ProfileFull {
     id:           row.id,
     manufacturer: row.manufacturer,
     matchPattern: row.matchPattern ?? null,
-    widgetLayout: sanitizeWidgetLayout(row.widgetLayout, new Set(widgets.map((w) => w.id))),
+    widgetLayout: sanitizeWidgetLayout(row.widgetLayout, new Set(widgets.map((w) => w.id)), layoutWidgetKinds(widgets)),
     createdBy:    row.createdBy ?? null,
     createdAt:    row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
     updatedAt:    row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt),
@@ -1341,19 +1415,20 @@ export async function updateMetricRow(
  * manufacturer. Null clears it.
  */
 /**
- * Save (or clear, with null) the Custom MIB tab's layout for a profile. The
+ * Save (or clear, with null) the Manufacturer tab's layout for a profile. The
  * layout is sanitized against the profile's own widgets, so a stale editor
  * can neither smuggle in another profile's widget nor keep a deleted one.
  */
 export async function setWidgetLayout(profileId: string, layout: unknown): Promise<WidgetLayout | null> {
   const row = await (prisma as any).manufacturerProfile.findUnique({
     where:  { id: profileId },
-    select: { id: true, widgets: { select: { id: true } } },
+    select: { id: true, widgets: { select: { id: true, type: true, widgetType: true } } },
   });
   if (!row) throw new AppError(404, "Profile not found");
+  const own = row.widgets as Array<{ id: string; type: string; widgetType: string }>;
   const clean = layout === null
     ? null
-    : sanitizeWidgetLayout(layout, new Set((row.widgets as Array<{ id: string }>).map((w) => w.id)));
+    : sanitizeWidgetLayout(layout, new Set(own.map((w) => w.id)), layoutWidgetKinds(own));
   await (prisma as any).manufacturerProfile.update({
     where: { id: profileId },
     data:  { widgetLayout: clean ? (clean as unknown as Prisma.InputJsonValue) : Prisma.DbNull },

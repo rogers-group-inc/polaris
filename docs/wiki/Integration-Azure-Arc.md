@@ -191,7 +191,12 @@ Linux, or Windows Server** — Intune manages neither.
 > - a **200-target cap**;
 > - a machine whose OS cannot be determined is **skipped, never guessed**.
 
-The machine picker has an **Agent** column showing whether each machine already
+The machine picker (**Choose machines**) lists Machine, OS, Status and Agent, and
+each column sorts and filters like the other tables. A machine you tick stays
+ticked when a filter hides it, and it is still sent; **Run on N machines** counts
+it. The header tick box takes only the rows the filters show.
+
+The picker has an **Agent** column showing whether each machine already
 runs the [Polaris Agent](Polaris-Agent) — its install status and version, or
 *Not installed*. It is read from the asset discovery linked to that Arc machine,
 so a machine Polaris has not discovered yet reads *Not installed*. The header

@@ -176,7 +176,28 @@ function macCellHTML(asset) {
 // integrationName }], already in the tab's order and collapsed per
 // integration). One source reads as its name; several read "N sources", and
 // hovering lists each — the same hover pill as the MAC / IP cells.
+//
+// The workload platforms (Unraid, TrueNAS SCALE, Proxmox VE, Cohesity, Pure
+// Storage) read "<platform> (<integration name>)" instead: one integration is
+// one server, cluster or array, so with two Unraid servers the operator needs
+// to see WHICH server, not that the asset is a container — the Type column
+// already says that. Without an integration name the kind label stands.
+// (The table lives inside the function: the DOM tests lift functions by source.)
 function _sourceEntryLabel(s) {
+  var platforms = [
+    ["unraid-",   "Unraid"],
+    ["truenas-",  "TrueNAS SCALE"],
+    ["proxmox-",  "Proxmox VE"],
+    ["cohesity-", "Cohesity"],
+    ["pure-",     "Pure Storage"],
+  ];
+  if (s.integrationName && s.sourceKind) {
+    for (var i = 0; i < platforms.length; i++) {
+      if (s.sourceKind.indexOf(platforms[i][0]) === 0) {
+        return platforms[i][1] + " (" + s.integrationName + ")";
+      }
+    }
+  }
   return _assetSourceLabels[s.sourceKind] || s.sourceKind;
 }
 

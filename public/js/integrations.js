@@ -307,6 +307,8 @@ async function loadIntegrations() {
         intg.type === "unraid" ? "Unraid" :
         intg.type === "truenas" ? "TrueNAS SCALE" :
         intg.type === "proxmox" ? "Proxmox VE" :
+        intg.type === "cohesity" ? "Cohesity" :
+        intg.type === "pure" ? "Pure Storage" :
         intg.type === "genericapi" ? "Generic API" :
         intg.type === "llm" ? "AI Assistant" :
         intg.type === "arcgis" ? "ArcGIS" :
@@ -447,6 +449,22 @@ async function loadIntegrations() {
           '<div class="detail-row"><span class="detail-label">Verify TLS</span><span class="detail-value">' + (config.verifyTls !== false ? "Yes" : "No") + '</span></div>' +
           filterRow("VMs", config.vmInclude, config.vmExclude) +
           filterRow("Containers", config.containerInclude, config.containerExclude);
+      } else if (intg.type === "cohesity") {
+        detailRows =
+          '<div class="detail-row"><span class="detail-label">Cluster</span><span class="detail-value mono">' + escapeHtml(config.host || "-") + ':' + (config.port || defaultPort) + '</span></div>' +
+          '<div class="detail-row"><span class="detail-label">Sign-in</span><span class="detail-value">' + (config.authMethod === "password"
+            ? 'User <span class="mono">' + escapeHtml((config.domain ? config.domain + "\\" : "") + (config.username || "-")) + '</span>'
+            : "API key" + (config.apiToken ? "" : ' <span style="color:var(--color-warning)">(not set)</span>')) + '</span></div>' +
+          '<div class="detail-row"><span class="detail-label">Verify TLS</span><span class="detail-value">' + (config.verifyTls !== false ? "Yes" : "No") + '</span></div>';
+      } else if (intg.type === "pure") {
+        var pureCloud = config.transport === "pure1";
+        detailRows =
+          '<div class="detail-row"><span class="detail-label">Transport</span><span class="detail-value">' + (pureCloud ? "Pure1 cloud API" : "Array REST API") + '</span></div>' +
+          (pureCloud
+            ? '<div class="detail-row"><span class="detail-label">Application ID</span><span class="detail-value mono">' + escapeHtml(config.clientId || "-") + '</span></div>' +
+              filterRow("Arrays", config.arrayInclude, config.arrayExclude)
+            : '<div class="detail-row"><span class="detail-label">Array</span><span class="detail-value mono">' + escapeHtml(config.host || "-") + ':' + (config.port || defaultPort) + '</span></div>' +
+              '<div class="detail-row"><span class="detail-label">Verify TLS</span><span class="detail-value">' + (config.verifyTls !== false ? "Yes" : "No") + '</span></div>');
       } else if (intg.type === "fortigate") {
         detailRows =
           '<div class="detail-row"><span class="detail-label">Host</span><span class="detail-value mono">' + escapeHtml(config.host || "-") + ':' + (config.port || defaultPort) + '</span></div>' +
@@ -604,6 +622,14 @@ function showTypePicker() {
         '<strong>Proxmox VE</strong>' +
         '<span style="font-size:0.78rem;color:var(--color-text-tertiary)">Cluster nodes, VMs &amp; LXC containers via the REST API</span>' +
       '</button>' +
+      '<button class="btn btn-secondary" id="pick-cohesity" style="padding:1.2rem;font-size:0.95rem;display:flex;flex-direction:column;align-items:center;gap:6px;white-space:normal;text-align:center">' +
+        '<strong>Cohesity</strong>' +
+        '<span style="font-size:0.78rem;color:var(--color-text-tertiary)">Cluster &amp; nodes: capacity, health, alerts &amp; protection runs</span>' +
+      '</button>' +
+      '<button class="btn btn-secondary" id="pick-pure" style="padding:1.2rem;font-size:0.95rem;display:flex;flex-direction:column;align-items:center;gap:6px;white-space:normal;text-align:center">' +
+        '<strong>Pure Storage</strong>' +
+        '<span style="font-size:0.78rem;color:var(--color-text-tertiary)">FlashArray &amp; FlashBlade via the array or the Pure1 cloud API</span>' +
+      '</button>' +
       '<button class="btn btn-secondary" id="pick-generic" style="padding:1.2rem;font-size:0.95rem;display:flex;flex-direction:column;align-items:center;gap:6px;white-space:normal;text-align:center">' +
         '<strong>Generic API</strong>' +
         '<span style="font-size:0.78rem;color:var(--color-text-tertiary)">Any REST API that lists devices as JSON</span>' +
@@ -629,6 +655,8 @@ function showTypePicker() {
   document.getElementById("pick-unraid").addEventListener("click", function () { closeModal(); openIntegrationCreateModal("unraid"); });
   document.getElementById("pick-truenas").addEventListener("click", function () { closeModal(); openIntegrationCreateModal("truenas"); });
   document.getElementById("pick-proxmox").addEventListener("click", function () { closeModal(); openIntegrationCreateModal("proxmox"); });
+  document.getElementById("pick-cohesity").addEventListener("click", function () { closeModal(); openIntegrationCreateModal("cohesity"); });
+  document.getElementById("pick-pure").addEventListener("click", function () { closeModal(); openIntegrationCreateModal("pure"); });
   document.getElementById("pick-generic").addEventListener("click", function () { closeModal(); openIntegrationCreateModal("genericapi"); });
   document.getElementById("pick-llm").addEventListener("click", function () { closeModal(); openIntegrationCreateModal("llm"); });
   document.getElementById("pick-arcgis").addEventListener("click", function () { closeModal(); openIntegrationCreateModal("arcgis"); });
@@ -646,6 +674,8 @@ function _formHTMLForType(type, defaults) {
   if (type === "azurearc") return azureArcFormHTML(defaults);
   if (type === "unraid" || type === "truenas") return workloadFormHTML(type, defaults);
   if (type === "proxmox") return proxmoxFormHTML(defaults);
+  if (type === "cohesity") return cohesityFormHTML(defaults);
+  if (type === "pure") return pureFormHTML(defaults);
   return fortiManagerFormHTML(defaults);
 }
 
@@ -661,6 +691,8 @@ function _formConfigForType(type) {
   if (type === "azurearc") return getArcFormConfig();
   if (type === "unraid" || type === "truenas") return getWorkloadFormConfig();
   if (type === "proxmox") return getProxmoxFormConfig();
+  if (type === "cohesity") return getCohesityFormConfig();
+  if (type === "pure") return getPureFormConfig();
   return getFormConfig();
 }
 
@@ -701,6 +733,8 @@ var _INTEGRATION_PRODUCTS = {
   unraid:          "Unraid",
   truenas:         "TrueNAS SCALE",
   proxmox:         "Proxmox VE",
+  cohesity:        "Cohesity",
+  pure:            "Pure Storage",
   genericapi:      "Generic API",
   llm:             "AI Assistant",
   arcgis:          "ArcGIS",
@@ -745,6 +779,10 @@ var _INTEGRATION_REQUIRED_FIELDS = {
   unraid:       [["f-host", "host"], ["f-apiToken", "API key", true]],
   truenas:      [["f-host", "host"], ["f-apiToken", "API key", true]],
   proxmox:      [["f-host", "node address"], ["f-apiTokenId", "API token ID"], ["f-apiToken", "API token secret", true]],
+  // Which credential is needed depends on the sign-in method (Cohesity) or
+  // the transport (Pure) — the server names a missing one.
+  cohesity:     [["f-host", "cluster address"]],
+  pure:         [],
   // The API key is optional (Ollama / LM Studio need none), and a blank Model
   // means the server's default pick, so only the host is required.
   llm:          [["f-host", "host"]],
@@ -764,7 +802,7 @@ function _integrationRequires(type, mode) {
 
 // The five non-Fortinet types that carry a Monitoring tab. A type in neither
 // this list nor the Fortinet pair gets the flat, untabbed form.
-var _NON_FORTINET_TABBED = ["activedirectory", "entraid", "windowsserver", "vcenter", "azurearc", "unraid", "truenas", "proxmox"];
+var _NON_FORTINET_TABBED = ["activedirectory", "entraid", "windowsserver", "vcenter", "azurearc", "unraid", "truenas", "proxmox", "cohesity", "pure"];
 
 /**
  * The tab set for one integration type, in order, for BOTH flows.
@@ -941,6 +979,31 @@ function _integrationTabs(ctx) {
     });
   }
   return nonFortinet;
+}
+
+/** Cohesity / Pure Storage: show only the chosen sign-in method's or transport's fields. */
+function _wireStorageForm(type) {
+  if (type === "cohesity") {
+    var sel = document.getElementById("f-authMethod");
+    if (!sel) return;
+    var paintAuth = function () {
+      var blocks = document.querySelectorAll("[data-storage-auth]");
+      for (var i = 0; i < blocks.length; i++) blocks[i].hidden = blocks[i].getAttribute("data-storage-auth") !== sel.value;
+    };
+    sel.addEventListener("change", paintAuth);
+    paintAuth();
+    return;
+  }
+  var radios = document.querySelectorAll('input[name="f-transport"]');
+  if (!radios.length) return;
+  var paintTransport = function () {
+    var picked = document.querySelector('input[name="f-transport"]:checked');
+    var value = picked ? picked.value : "direct";
+    var blocks = document.querySelectorAll("[data-pure-transport]");
+    for (var i = 0; i < blocks.length; i++) blocks[i].hidden = blocks[i].getAttribute("data-pure-transport") !== value;
+  };
+  for (var r = 0; r < radios.length; r++) radios[r].addEventListener("change", paintTransport);
+  paintTransport();
 }
 
 /** ArcGIS: show only the chosen sign-in method's credential fields. */
@@ -1294,6 +1357,7 @@ function _wireIntegrationModal(type, id) {
     return;
   }
   if (_NON_FORTINET_TABBED.indexOf(type) === -1) return;   // flat form, nothing to wire
+  if (type === "cohesity" || type === "pure") _wireStorageForm(type);
   _wireDirectorySyncToggle();
   _wireMonitoringTabSubtabs(type);
   if (type === "activedirectory" || type === "entraid" || type === "azurearc") {
@@ -1339,7 +1403,7 @@ async function openIntegrationCreateModal(type) {
   var createDefaults = isFmg ? { verifySsl: true, fortigateVerifySsl: true }
     : isFgt ? { verifySsl: true }
     : (isAd || isVc) ? { verifyTls: true }
-    : type === "proxmox" ? { verifyTls: true }
+    : (type === "proxmox" || type === "cohesity" || type === "pure") ? { verifyTls: true }
     : isWl ? { verifyTls: true, useTls: true }
     : type === "genericapi" ? { useHttps: true, verifySsl: true } : {};
 
@@ -1735,7 +1799,24 @@ function _intgEditFormSpec(intg, config) {
         verboseLogging: config.verboseLogging === true,
         verboseLoggingEnabledAt: config.verboseLoggingEnabledAt,
       };
-      if (intg.type === "proxmox") {
+      if (intg.type === "cohesity" || intg.type === "pure") {
+        delete defaults.useTls;
+        if (intg.type === "cohesity") {
+          defaults.authMethod = config.authMethod || "apiKey";
+          defaults.username = config.username || "";
+          defaults.domain = config.domain || "";
+          defaults.passwordPlaceholder = "Leave blank to keep current password";
+        } else {
+          defaults.transport = config.transport || "direct";
+          defaults.apiTokenPlaceholder = "Leave blank to keep current token";
+          defaults.clientId = config.clientId || "";
+          defaults.clientSecretPlaceholder = "Leave blank to keep the current private key";
+          defaults.passwordPlaceholder = "Leave blank to keep the current passphrase";
+          defaults.arrayInclude = config.arrayInclude || [];
+          defaults.arrayExclude = config.arrayExclude || [];
+        }
+        body = intg.type === "cohesity" ? cohesityFormHTML(defaults) : pureFormHTML(defaults);
+      } else if (intg.type === "proxmox") {
         delete defaults.useTls;
         defaults.fallbackHosts = config.fallbackHosts || [];
         defaults.apiTokenId = config.apiTokenId || "";
@@ -1745,8 +1826,14 @@ function _intgEditFormSpec(intg, config) {
         body = workloadFormHTML(intg.type, defaults);
       }
       formGetter = function () {
-        var fc = intg.type === "proxmox" ? getProxmoxFormConfig() : getWorkloadFormConfig();
+        var fc = intg.type === "proxmox" ? getProxmoxFormConfig()
+          : intg.type === "cohesity" ? getCohesityFormConfig()
+          : intg.type === "pure" ? getPureFormConfig()
+          : getWorkloadFormConfig();
+        // A blank secret means "keep the stored one".
         if (!fc.apiToken) delete fc.apiToken;
+        if ("password" in fc && !fc.password) delete fc.password;
+        if ("clientSecret" in fc && !fc.clientSecret) delete fc.clientSecret;
         return fc;
       };
     } else if (isVc) {

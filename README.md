@@ -33,7 +33,7 @@ What Polaris is for. Full detail: [How monitoring works](https://github.com/roge
 
 How Polaris knows what to monitor. Full detail: [Assets](https://github.com/rogers-group-inc/polaris/wiki/Assets) · [Discovery](https://github.com/rogers-group-inc/polaris/wiki/Discovery).
 
-- **Eleven integrations fill the inventory**: FortiManager, standalone FortiGate, Entra ID / Intune, Active Directory, Windows DHCP, VMware vCenter, Azure Arc, Unraid, TrueNAS SCALE, Proxmox VE, and a build-your-own **Generic API** for any REST feed that lists devices. Every integration is optional and read-only by default.
+- **Thirteen integrations fill the inventory**: FortiManager, standalone FortiGate, Entra ID / Intune, Active Directory, Windows DHCP, VMware vCenter, Azure Arc, Unraid, TrueNAS SCALE, Proxmox VE, Cohesity, Pure Storage, and a build-your-own **Generic API** for any REST feed that lists devices. Every integration is optional and read-only by default.
 - **One record per device, from every source that knows it.** A laptop that AD, Intune, Azure Arc and a FortiGate all report is one row with four sources. Each field takes its value from the source most trustworthy *for that field*, not from whichever system wrote last. A **Sources** tab shows what each one said.
 - **Disagreements become conflicts, not silent overwrites.** Two records with one serial, one address claimed by two devices, a replaced FortiGate chassis: each lands in a review queue. → [Conflict resolution](https://github.com/rogers-group-inc/polaris/wiki/Conflict-Resolution)
 - **What's discovered gets monitored.** For each class of device it finds (FortiSwitches, servers, VMs, containers and so on), an integration can add it as monitored, with the polling method and credentials per stream. It can also deploy the agent automatically. Workloads are parented by the host they run on, so a host outage suppresses everything on it. A device that leaves its source can be decommissioned automatically, behind guards that refuse to act on a truncated or empty read.
@@ -109,7 +109,7 @@ git clone https://github.com/rogers-group-inc/polaris.git && cd polaris
 bash deploy/setup-rhel.sh        # or: bash deploy/setup-ubuntu.sh
 ```
 
-When the script finishes, log in with `admin` / `admin` and change the password. Update from **Server Settings → Maintenance → Update** afterwards.
+When the script finishes it prints the first sign-in: the administrator `admin` and a random password, kept in `/opt/polaris/initial-admin-password` until you change it. That account is the install's default administrator — it keeps the admin role and cannot be deleted, only disabled. Update from **Server Settings → Maintenance → Update** afterwards.
 
 **Docker / Unraid:**
 

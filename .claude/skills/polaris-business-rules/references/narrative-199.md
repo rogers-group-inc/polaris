@@ -10,7 +10,9 @@
 
 **One set, two surfaces.** The column lists exactly what the Sources tab shows. The tab's presentation order and its collapse to one entry per (sourceKind, integration) — written for `fortigate-endpoint`, whose MAC-keyed rows multiply when a MAC churns — moved out of `listAssetSourcesForDisplay` into `utils/assetSourceOrder.ts`, and both call it. Without that the column would count the duplicate endpoint rows the tab hides.
 
-**What the wire carries.** Only `sourceKind` and the integration's name per entry; the client labels the kind from `_assetSourceLabels` (app.js), the same map the tab uses. Observed blobs and timestamps stay on `GET /assets/:id/sources`.
+**What the wire carries.** Only `sourceKind` and the integration's name per entry; the client labels the kind from `_assetSourceLabels` (app.js), the same map the tab uses.
+
+**Which server (2026-12-07).** An operator with several Unraid servers saw every container read "Unraid (container)" and asked for "unraid (name of unraid server)" instead. On the workload platforms one integration is one server, cluster or array, so `_sourceEntryLabel` (public/js/assets-form.js) reads `<platform> (<integration name>)` for an `unraid-*`, `truenas-*`, `proxmox-*`, `cohesity-*` or `pure-*` kind whenever the row carries an integration name. The role (container / VM / host) is dropped from the label because the Type column already says it; every other kind keeps its `_assetSourceLabels` label, and the header filter still lists kinds. Observed blobs and timestamps stay on `GET /assets/:id/sources`.
 
 **The hover.** The table's existing pill tooltip (`.mac-hover-trigger` / `.mac-tooltip`, delegated from the tbody) — the one the MAC and IP cells use — so it positions, lifts out of overflow and hides the same way. One source shows its name with no pill; the integration goes in the title.
 
