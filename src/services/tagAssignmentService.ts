@@ -107,10 +107,16 @@ const ENUM_FIELDS = ["assetType", "status"] as const;
  * Relation-backed fields — matched against discovery provenance rather than an
  * Asset column. `integration` (exact-only; values are Integration ids) matches
  * assets the integration discovered (`discoveredByIntegrationId` OR any
- * AssetSource row). `fortigate` (string ops) matches assets "behind" a
- * FortiGate by device name — `learnedLocation` OR any AssetFortigateSighting.
+ * AssetSource row). `source` (exact-only; values are AssetSource.sourceKind
+ * strings such as "unraid-container") matches assets carrying a source row of
+ * that kind — AND it with `integration` to reach one server's containers.
+ * `fortigate` (string ops) matches assets "behind" a FortiGate by device
+ * name — `learnedLocation` OR any AssetFortigateSighting.
  */
-const RELATION_FIELDS = ["integration", "fortigate"] as const;
+const RELATION_FIELDS = ["integration", "source", "fortigate"] as const;
+
+/** A source kind is a short lowercase slug ("unraid-container", "polaris-agent"). */
+const SOURCE_KIND_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 const STRING_OPS = ["exact", "contains", "pattern"] as const;
 
@@ -143,13 +149,19 @@ interface IntegrationRule {
   op: "exact";
   values: string[];
 }
+/** Has a discovery source of one of these kinds; values are AssetSource.sourceKind. */
+interface SourceRule {
+  field: "source";
+  op: "exact";
+  values: string[];
+}
 /** "Behind FortiGate" by device name (learnedLocation + DHCP sightings). */
 interface FortigateRule {
   field: "fortigate";
   op: StringOp;
   values: string[];
 }
-type CriteriaRule = StringRule | SubnetRule | IntegrationRule | FortigateRule;
+type CriteriaRule = StringRule | SubnetRule | IntegrationRule | SourceRule | FortigateRule;
 
 export interface TagCriteria {
   version: 1;
@@ -209,7 +221,7 @@ export function normalizeCriteria(raw: unknown): TagCriteria | null {
     if (!isString && !isEnum && !isRelation) throw new AppError(400, `Unknown criteria field "${field}"`);
 
     const op = String(rule.op ?? "exact").trim();
-    if ((isEnum || field === "integration") && op !== "exact") {
+    if ((isEnum || field === "integration" || field === "source") && op !== "exact") {
       throw new AppError(400, `Field "${field}" supports only the "exact" operator`);
     }
     if ((isString || field === "fortigate") && !(STRING_OPS as readonly string[]).includes(op)) {
@@ -230,6 +242,11 @@ export function normalizeCriteria(raw: unknown): TagCriteria | null {
         if (!isKnownAssetType(v)) throw new AppError(400, `Unknown asset type "${v}"`);
       }
       values = values.map((v) => normalizeAssetTypeName(v));
+    } else if (field === "source") {
+      values = values.map((v) => v.toLowerCase());
+      for (const v of values) {
+        if (!SOURCE_KIND_RE.test(v)) throw new AppError(400, `Invalid source kind "${v}"`);
+      }
     } else if (field === "status") {
       values = values.map((v) => v.toLowerCase());
       for (const v of values) {
@@ -242,7 +259,7 @@ export function normalizeCriteria(raw: unknown): TagCriteria | null {
       for (const v of values) compileWildcard(v);
     }
 
-    rules.push({ field, op, values } as StringRule | IntegrationRule | FortigateRule);
+    rules.push({ field, op, values } as StringRule | IntegrationRule | SourceRule | FortigateRule);
   }
 
   if (rules.length === 0) return null;
@@ -434,6 +451,11 @@ export function buildPrefilterWhere(criteria: TagCriteria): Prisma.AssetWhereInp
       });
       continue;
     }
+    if (rule.field === "source") {
+      // Exact kind match on the source rows — the full predicate again.
+      ands.push({ sources: { some: { sourceKind: { in: rule.values } } } });
+      continue;
+    }
     if (rule.field === "fortigate") {
       // Superset = OR across BOTH haystacks (learnedLocation + sighting rows)
       // for every value; narrowing on only one surface would drop rows the
@@ -509,7 +531,7 @@ const CANDIDATE_SELECT = {
 // buildCandidateSelect) — optional on the type so scalar-only paths stay lean.
 type CandidateAsset = Prisma.AssetGetPayload<{ select: typeof CANDIDATE_SELECT }> & {
   discoveredByIntegrationId?: string | null;
-  sources?: Array<{ integrationId: string | null }>;
+  sources?: Array<{ integrationId: string | null; sourceKind?: string }>;
   learnedLocation?: string | null;
   fortigateSightings?: Array<{ fortigateDevice: string }>;
 };
@@ -524,7 +546,7 @@ type CandidateAsset = Prisma.AssetGetPayload<{ select: typeof CANDIDATE_SELECT }
 export const SINGLE_ASSET_CANDIDATE_SELECT = {
   ...CANDIDATE_SELECT,
   discoveredByIntegrationId: true,
-  sources: { select: { integrationId: true } },
+  sources: { select: { integrationId: true, sourceKind: true } },
   learnedLocation: true,
   fortigateSightings: { select: { fortigateDevice: true } },
 } satisfies Prisma.AssetSelect;
@@ -538,8 +560,8 @@ function buildCandidateSelect(criteria: TagCriteria): Prisma.AssetSelect {
   const has = (f: string) => criteria.rules.some((r) => r.field === f);
   return {
     ...CANDIDATE_SELECT,
-    ...(has("integration")
-      ? { discoveredByIntegrationId: true, sources: { select: { integrationId: true } } }
+    ...(has("integration") || has("source")
+      ? { discoveredByIntegrationId: true, sources: { select: { integrationId: true, sourceKind: true } } }
       : {}),
     ...(has("fortigate")
       ? { learnedLocation: true, fortigateSightings: { select: { fortigateDevice: true } } }
@@ -649,6 +671,10 @@ function buildMatcher(
       return (a) =>
         (a.discoveredByIntegrationId != null && ids.has(a.discoveredByIntegrationId)) ||
         (a.sources ?? []).some((s) => s.integrationId != null && ids.has(s.integrationId));
+    }
+    if (rule.field === "source") {
+      const kinds = new Set(rule.values);
+      return (a) => (a.sources ?? []).some((s) => s.sourceKind != null && kinds.has(s.sourceKind));
     }
     if (rule.field === "fortigate") {
       const haystacks = (a: CandidateAsset): string[] => {

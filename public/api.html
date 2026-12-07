@@ -1228,8 +1228,9 @@
             <li><code>name</code> (required, ≤200), <code>enabled?</code> (default
               <code>true</code>).</li>
             <li><strong>Assets:</strong> <code>criteria?</code> (an asset filter — hostname, IP /
-              subnet, model, manufacturer, OS, asset type, integration, behind-FortiGate; not
-              status) and / or <code>assetIds?</code> (≤500). Only monitored assets enter.
+              subnet, model, manufacturer, OS, asset type, integration, source,
+              behind-FortiGate; not status — <code>source</code> is exact-only and its values are
+              discovery source kinds such as <code>unraid-container</code>) and / or <code>assetIds?</code> (≤500). Only monitored assets enter.
               <code>suppressChildren?</code> (default <code>true</code>) marks devices behind an
               asset in maintenance as down for dependency suppression.</li>
             <li><strong>Path checks:</strong> <code>pathCheckIds</code> (≤500), instead of the

@@ -4058,7 +4058,9 @@ Generic API card no longer reads "Entra ID".
 asset with one source shows that source's name (hover it for the integration). An asset with
 several shows **N sources**, and hovering it lists each source with the integration that
 reports it. Several records from the same integration of the same kind count once, as on the
-Sources tab. The column's filter is a tick-list of source kinds plus **(No source)**;
+Sources tab. A source from Unraid, TrueNAS SCALE, Proxmox VE, Cohesity or Pure Storage
+names its integration — the server, cluster or array — as in *Unraid (Tower)*. The column's
+filter is a tick-list of source kinds plus **(No source)**;
 it does not sort. Where a device is learned
 is the **Location** column (rule 22), which this column's name used to belong to.
 
