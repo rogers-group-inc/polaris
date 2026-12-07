@@ -378,7 +378,7 @@
                 Passive, Pending</code>.</li>
             <li><code>monitoredVia</code> — comma-separated monitoring methods (<code>agent, snmp,
                 ssh, winrm, icmp, rest_api, vcenter, fortimanager, unraid, truenas, proxmox,
-                genericapi</code>), any-of, matched against each row's
+                cohesity, pure, genericapi</code>), any-of, matched against each row's
                 <code>monitoringMethods</code>; only monitored devices match.</li>
             <li><code>server</code> + optional <code>serverOp</code> (the Location column, same
                 operators as the text columns) — matches the device's <code>location</code> /
@@ -433,7 +433,8 @@
             less, when the gate's ARP table shows that network card with several addresses), a
             held DHCP reservation or lease, a configured reservation, an ARP entry on a gate, the
             management IP a FortiGate, FortiSwitch or FortiAP record names, a vCenter guest or host
-            IP, a Proxmox, Unraid or TrueNAS host, VM or container record, an Azure Arc profile, a
+            IP, a Proxmox, Unraid or TrueNAS host, VM or container record, a Cohesity node or Pure
+            Storage array record, an Azure Arc profile, a
             FortiGate endpoint record, a Generic API feed, or how long Polaris's own
             polling has answered on it &mdash; and each entry in <code>penalties</code> is
             <code>{ kind, factor, detail }</code>, a multiplier applied to the score:

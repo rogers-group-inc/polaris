@@ -85,7 +85,7 @@ const SOURCE_ADDRESS_KINDS = new Map<string, { kind: EvidenceKind; carries: (o: 
   ["vcenter-vm", { kind: "vcenter", carries: field("guestIp") }],
   ["vcenter-host", { kind: "vcenter", carries: field("resolvedIp") }],
   ...(["unraid-host", "truenas-host", "proxmox-node", "unraid-vm", "truenas-vm", "proxmox-qemu",
-       "unraid-container", "truenas-app", "proxmox-lxc"] as const)
+       "unraid-container", "truenas-app", "proxmox-lxc", "cohesity-node", "pure-array"] as const)
     .map((k) => [k, { kind: "hypervisor" as EvidenceKind, carries: field("ip") }] as const),
   ["arc", { kind: "arc", carries: (o, ip) => Array.isArray(o.ipAddresses) && (o.ipAddresses as unknown[]).includes(ip) }],
   ["fortigate-endpoint", { kind: "endpoint-sighting", carries: field("ipAddress") }],

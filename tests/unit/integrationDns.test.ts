@@ -63,8 +63,8 @@ afterEach(() => {
 });
 
 describe("INTEGRATION_DNS_TYPES", () => {
-  it("names the six asset-only integrations and none of the Phase 8 ones", () => {
-    expect([...INTEGRATION_DNS_TYPES].sort()).toEqual(["activedirectory", "azurearc", "entraid", "proxmox", "truenas", "unraid"]);
+  it("names the eight asset-only integrations and none of the Phase 8 ones", () => {
+    expect([...INTEGRATION_DNS_TYPES].sort()).toEqual(["activedirectory", "azurearc", "cohesity", "entraid", "proxmox", "pure", "truenas", "unraid"]);
     for (const t of ["fortimanager", "fortigate", "windowsserver"]) expect(INTEGRATION_DNS_TYPES.has(t)).toBe(false);
   });
 });

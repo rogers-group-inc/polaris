@@ -58,8 +58,9 @@ const VCENTER_TYPES = new Set(["vcenter"]);
 // Unraid / TrueNAS SCALE / Proxmox VE reuse vCenter's class-block NAMES
 // (hostMonitor for the `hypervisor` host, vmMonitor for its `server` VMs) and
 // add one of their own, containerMonitor, for the `container` type only they
-// produce.
-const WORKLOAD_TYPES = new Set(["unraid", "truenas", "proxmox"]);
+// produce. Cohesity and Pure Storage (storage platforms, hosts only) use the
+// same hostMonitor block for their `storage`-typed hosts.
+const WORKLOAD_TYPES = new Set(["unraid", "truenas", "proxmox", "cohesity", "pure"]);
 // Azure Arc is the only integration that owns connected Kubernetes clusters.
 const ARC_TYPES = new Set(["azurearc"]);
 
@@ -107,6 +108,7 @@ export function applyFixedMonitorDefaults<T extends Record<string, unknown>>(int
  *   server        → vmMonitor.addAsMonitored             (unraid/truenas/proxmox VMs)
  *   hypervisor    → hostMonitor.addAsMonitored           (unraid/truenas hosts, proxmox nodes)
  *   container     → containerMonitor.addAsMonitored      (unraid/truenas/proxmox)
+ *   storage       → hostMonitor.addAsMonitored           (cohesity clusters + nodes, pure arrays)
  *
  * Returns null when:
  *  - the asset type doesn't map to a per-class block
@@ -160,6 +162,11 @@ export function getAddAsMonitoredFromConfig(
       if (!WORKLOAD_TYPES.has(integrationType)) return null;
       blockKey = "containerMonitor";
       break;
+    case "storage":
+      // A storage platform's hosts (Cohesity cluster / nodes, Pure arrays).
+      if (!WORKLOAD_TYPES.has(integrationType)) return null;
+      blockKey = "hostMonitor";
+      break;
     default:
       return null;
   }
@@ -189,6 +196,7 @@ export function classBlockKeyForAssetType(
     case "hypervisor":   return "hostMonitor";
     case "kubernetes_cluster": return "k8sMonitor";
     case "container":    return "containerMonitor";
+    case "storage":      return "hostMonitor";
     default:             return null;
   }
 }
@@ -264,6 +272,7 @@ export async function recomputeMonitorOverrideForAssets(
           WHEN 'hypervisor'   THEN (i."config" #>> '{hostMonitor,addAsMonitored}')::boolean
           WHEN 'kubernetes_cluster' THEN (i."config" #>> '{k8sMonitor,addAsMonitored}')::boolean
           WHEN 'container'    THEN (i."config" #>> '{containerMonitor,addAsMonitored}')::boolean
+          WHEN 'storage'      THEN (i."config" #>> '{hostMonitor,addAsMonitored}')::boolean
           ELSE NULL
         END,
         false
@@ -273,7 +282,7 @@ export async function recomputeMonitorOverrideForAssets(
     WHERE a."discoveredByIntegrationId" = i."id"
       AND a."id" = ANY(${assetIds}::text[])
       AND i."type" <> 'genericapi'
-      AND a."assetType" IN ('firewall', 'switch', 'access_point', 'workstation', 'server', 'hypervisor', 'kubernetes_cluster', 'container')
+      AND a."assetType" IN ('firewall', 'switch', 'access_point', 'workstation', 'server', 'hypervisor', 'kubernetes_cluster', 'container', 'storage')
   `;
 }
 
@@ -315,6 +324,7 @@ export async function sweepMonitoredForIntegration(
         WHEN 'hypervisor'   THEN (i."config" #>> '{hostMonitor,addAsMonitored}')::boolean
         WHEN 'kubernetes_cluster' THEN (i."config" #>> '{k8sMonitor,addAsMonitored}')::boolean
           WHEN 'container'    THEN (i."config" #>> '{containerMonitor,addAsMonitored}')::boolean
+          WHEN 'storage'      THEN (i."config" #>> '{hostMonitor,addAsMonitored}')::boolean
       END,
       false
     )
@@ -323,7 +333,7 @@ export async function sweepMonitoredForIntegration(
       AND i."id" = ${integrationId}::text
       AND i."type" <> 'genericapi'
       AND a."monitorOverride" = false
-      AND a."assetType" IN ('firewall', 'switch', 'access_point', 'workstation', 'server', 'hypervisor', 'kubernetes_cluster', 'container')
+      AND a."assetType" IN ('firewall', 'switch', 'access_point', 'workstation', 'server', 'hypervisor', 'kubernetes_cluster', 'container', 'storage')
       AND a."monitored" IS DISTINCT FROM COALESCE(
         CASE a."assetType"
           WHEN 'firewall'     THEN (CASE WHEN a."fortinetTopology" ->> 'haRole' = 'secondary'
@@ -338,6 +348,7 @@ export async function sweepMonitoredForIntegration(
           WHEN 'hypervisor'   THEN (i."config" #>> '{hostMonitor,addAsMonitored}')::boolean
           WHEN 'kubernetes_cluster' THEN (i."config" #>> '{k8sMonitor,addAsMonitored}')::boolean
           WHEN 'container'    THEN (i."config" #>> '{containerMonitor,addAsMonitored}')::boolean
+          WHEN 'storage'      THEN (i."config" #>> '{hostMonitor,addAsMonitored}')::boolean
         END,
         false
       )

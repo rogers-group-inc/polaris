@@ -2793,6 +2793,8 @@ var _MONITORED_VIA_LABELS = {
   unraid:   "Unraid",
   truenas:  "TrueNAS",
   proxmox:  "Proxmox",
+  cohesity: "Cohesity",
+  pure:     "Pure Storage",
   genericapi: "Generic API",
 };
 

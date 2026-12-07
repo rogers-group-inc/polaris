@@ -303,7 +303,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **Public API:** fetchWorkloadSnapshotCached, invalidateWorkloadSnapshot, readWorkloadAsset, probeWorkload, collectTelemetryWorkload, collectSystemInfoWorkload (optional `pinned` subset = the fast cadence), buildWorkloadSystemInfo, collectHardwareSensorsWorkload, WORKLOAD_SNAPSHOT_TTL_MS, WorkloadReading.
 
-**Cross-service deps:** unraidService.fetchUnraidSnapshot, truenasService.fetchTrueNasSnapshot, proxmoxService.fetchProxmoxSnapshot; types from monitoringService and discovery/workloadSync (type-only imports — no runtime cycle).
+**Cross-service deps:** unraidService.fetchUnraidSnapshot, truenasService.fetchTrueNasSnapshot, proxmoxService.fetchProxmoxSnapshot, cohesityService.fetchCohesitySnapshot, pureStorageService.fetchPureSnapshot; types from monitoringService and discovery/workloadSync (type-only imports — no runtime cycle).
 
 **Used by:** src/services/monitoring/probes.ts (`probeAsset`) and monitoring/streamCollection.ts (`collectTelemetry`, `collectSystemInfo`, `collectFastFiltered`, `collectHardwareSensors`) dispatch on `isWorkloadPollingMethod(polling)` (`unraid` / `truenas` / `proxmox`). src/services/workloadActionService.ts — reads a FRESH snapshot (invalidate first) for the action handle and invalidates again afterwards.
 
@@ -312,6 +312,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - A cluster node the platform reports OFFLINE (`host.online === false` — the API answered through a peer) PROBES DOWN (`Proxmox VE reports this node offline`); it is not skipped. A host externalId missing from the snapshot is `absent` ("removed from the cluster?").
 - A workload missing from a list that failed to read this tick (`inventoryComplete: false` with an empty list — Docker / Apps stopped) is `unreachable`, never `absent`.
 - `other` state (DEPLOYING, STOPPING, NOSTATE) is a skipped probe — no verdict during a transition.
+- **The storage platforms (`cohesity` / `pure`, rule 209)** are hosts only, on `STORAGE_PLATFORM_STREAMS` (no cpuMemory). A host's `sensors` (performance / health / alerts as class `other`, plus temperature / fan / power / disk) are emitted by `collectHardwareSensorsWorkload` before the disk-temperature rows; `host.offlineReason` is the probe's down message when set. An error carrying `intermediary === true` (Pure1's `PureCloudUnavailable`) yields an `unreachable` reading with NO role, so even a host probe SKIPS — the cloud API being down says nothing about the arrays.
 - The probe reports `responseTimeMs: 0` — a state read carries no latency of the workload (operator decision 2026-10-07; the shared API round trip used to be charted and read as a slow device). It only ANSWERS response time for an asset with no address: `defaultPollingForSource` makes ICMP the default for any Unraid / TrueNAS / Proxmox asset with an `ipAddress` (`AssetMonitorContext.ipAddress` → `hasIp`).
 - `WorkloadUsage.cpuPct` arrives as a share of the HOST — each platform service normalizes (unraidService divides docker's per-core figure by the thread count; TrueNAS already does). `clampPct` here is a 0-100 guard, NOT the normalization. An Unraid VM has NO usage source → telemetry `{supported:false}`, never a zero.
 - Storage + temperatures exist on the HOST only (storage = its pools, `mountPath` = pool name; temps = `sensorClass: "disk"`, read from `reading.host.disks` — that node's, not the integration's first host). Proxmox publishes no sensors, so its temperature stream defaults to null (`PROXMOX_STREAMS`). A CONTAINER also answers interfaces — its own network's counters from `usage.interfaces`; a running container missing from this tick's stats window answers an ERROR (not an empty set, which would read as "no interfaces"); a stopped one an empty set. A VM answers interfaces only when its usage carries `interfaces` (Proxmox: one cumulative "all interfaces" row from `netin` / `netout`); Unraid / TrueNAS VMs answer `{supported:false}`. Each stream is gated on its own resolved method.
@@ -319,7 +320,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **When changing this:**
 - A new stream for these methods = `WORKLOAD_STREAMS` / `PROXMOX_STREAMS` (pollingCompatibility.ts) + `defaultPollingForSource` + a collector here + the dispatch branch in monitoringService + the assets.ts PUT guard + the browser mirrors in polling-methods.js.
-- If a gate ever needs to exclude these methods, it goes in `resolveDueCadences` `canTelemetry` (one place for both queue modes; today it passes them).
+- If a gate ever needs to exclude these methods, it goes in `resolveDueCadences` `canTelemetry` (one place for both queue modes; today it passes them — and since rule 209 it also passes an asset whose `temperaturePolling` is a workload method with no cpuMemory method, or a storage system's sensors would never be polled).
 
 ---
 

@@ -1536,19 +1536,60 @@ var _PROXMOX_PRESET_QUERIES = [
   { name: "VM guest-agent addresses (edit node + VMID)", path: "/nodes/pve1/qemu/100/agent/network-get-interfaces" },
   { name: "Container addresses (edit node + VMID)", path: "/nodes/pve1/lxc/100/interfaces" },
 ];
+// Cohesity: a GET path, limited server-side to cohesityService.isProxyReadPath.
+var _COHESITY_PRESET_QUERIES = [
+  { name: "Cluster (with stats)", path: "/irisservices/api/v1/public/cluster?fetchStats=true" },
+  { name: "Nodes (with stats)", path: "/irisservices/api/v1/public/nodes?fetchStats=true" },
+  { name: "Open alerts", path: "/irisservices/api/v1/public/alerts?maxAlerts=100&alertStateList=kAlertOpen" },
+  { name: "Storage domains", path: "/irisservices/api/v1/public/viewBoxes?fetchStats=true" },
+  { name: "Last protection runs (summary)", path: "/irisservices/api/v1/public/stats/protectionRuns/lastRun" },
+  { name: "Network interfaces", path: "/irisservices/api/v1/public/interface?includeStats=true" },
+  { name: "Local disks", path: "/v2/disks/local" },
+];
+// Pure Storage: a resource path under the transport's API version (REST 2.x on
+// the array, 1.x on Pure1) — limited server-side to pureStorageService.isProxyReadPath.
+var _PURE_PRESET_QUERIES = [
+  { name: "Arrays", path: "/arrays" },
+  { name: "Array space", path: "/arrays/space" },
+  { name: "Array performance", path: "/arrays/performance" },
+  { name: "Controllers", path: "/controllers" },
+  { name: "Hardware components", path: "/hardware" },
+  { name: "Open alerts", path: "/alerts?filter=state='open'" },
+  { name: "Network interfaces", path: "/network-interfaces" },
+  { name: "Pure1 metric catalogue (Pure1 only)", path: "/metrics" },
+];
 var _WL_QUERIES_VERSION = 1;
 var _unraidQueryStore = _makeSavedQueryStore("polaris-unraid-queries", _WL_QUERIES_VERSION, _UNRAID_PRESET_QUERIES);
 var _truenasQueryStore = _makeSavedQueryStore("polaris-truenas-queries", _WL_QUERIES_VERSION, _TRUENAS_PRESET_QUERIES);
 var _proxmoxQueryStore = _makeSavedQueryStore("polaris-proxmox-queries", _WL_QUERIES_VERSION, _PROXMOX_PRESET_QUERIES);
+var _cohesityQueryStore = _makeSavedQueryStore("polaris-cohesity-queries", _WL_QUERIES_VERSION, _COHESITY_PRESET_QUERIES);
+var _pureQueryStore = _makeSavedQueryStore("polaris-pure-queries", _WL_QUERIES_VERSION, _PURE_PRESET_QUERIES);
+
+// The path-shaped consoles (Proxmox, Cohesity, Pure): what each one says.
+var _PATH_QUERY_SPECS = {
+  proxmox: {
+    title: "Proxmox VE", def: "/cluster/resources", under: "(under /api2/json)",
+    hint: 'GET only, and only the reads discovery itself makes — cluster status and resources, Ceph health, a node&rsquo;s status, storage, ZFS and disks, a guest&rsquo;s config and addresses. Nothing that changes the cluster, and nothing under <code>/access</code>.',
+  },
+  cohesity: {
+    title: "Cohesity", def: "/irisservices/api/v1/public/cluster?fetchStats=true", under: "(the full API path)",
+    hint: 'GET only, and only cluster, node, alert, storage-domain, interface, disk and protection-run reads. Nothing that changes the cluster.',
+  },
+  pure: {
+    title: "Pure Storage", def: "/arrays", under: "(under the API version: REST 2.x on the array, 1.x on Pure1)",
+    hint: 'GET only, and only array, space, performance, controller, hardware, drive, alert, port and volume reads (plus <code>/metrics</code> on Pure1). Nothing that changes an array.',
+  },
+};
 
 function openWorkloadApiQueryModal(id, type) {
   var isTn = type === "truenas";
-  var isPve = type === "proxmox";
+  var pathSpec = _PATH_QUERY_SPECS[type] || null;
+  var isPve = !!pathSpec;   // every path-shaped console
   var inputs = isPve
     ? '<div class="form-group" style="margin:0">' +
-        '<label>Path <span style="font-size:0.8rem;color:var(--color-text-tertiary)">(under /api2/json)</span></label>' +
-        '<input type="text" id="wl-path" value="/cluster/resources" placeholder="/cluster/resources" style="font-family:monospace;font-size:0.85rem">' +
-        '<p class="hint">GET only, and only the reads discovery itself makes — cluster status and resources, Ceph health, a node&rsquo;s status, storage, ZFS and disks, a guest&rsquo;s config and addresses. Nothing that changes the cluster, and nothing under <code>/access</code>.</p>' +
+        '<label>Path <span style="font-size:0.8rem;color:var(--color-text-tertiary)">' + pathSpec.under + '</span></label>' +
+        '<input type="text" id="wl-path" value="' + escapeHtml(pathSpec.def) + '" placeholder="' + escapeHtml(pathSpec.def) + '" style="font-family:monospace;font-size:0.85rem">' +
+        '<p class="hint">' + pathSpec.hint + '</p>' +
       '</div>'
     : isTn
     ? '<div class="form-group" style="margin:0">' +
@@ -1593,9 +1634,10 @@ function openWorkloadApiQueryModal(id, type) {
       '<pre id="wl-response" style="background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:0.75rem;font-size:0.78rem;overflow:auto;max-height:300px;white-space:pre-wrap;word-break:break-all;margin:0"></pre>' +
     '</div>';
   var footer = '<button class="btn btn-secondary" onclick="closeModal()">Close</button>';
-  openModal((isPve ? "Proxmox VE" : isTn ? "TrueNAS SCALE" : "Unraid") + " API Query", body, footer, { wide: true });
+  openModal((isPve ? pathSpec.title : isTn ? "TrueNAS SCALE" : "Unraid") + " API Query", body, footer, { wide: true });
 
-  _wireSavedQueryConsole(isPve ? _proxmoxQueryStore : isTn ? _truenasQueryStore : _unraidQueryStore, "wl",
+  var pathStore = type === "cohesity" ? _cohesityQueryStore : type === "pure" ? _pureQueryStore : _proxmoxQueryStore;
+  _wireSavedQueryConsole(isPve ? pathStore : isTn ? _truenasQueryStore : _unraidQueryStore, "wl",
     function () {
       return isPve
         ? { path: document.getElementById("wl-path").value.trim() }
@@ -1621,7 +1663,7 @@ function openWorkloadApiQueryModal(id, type) {
     try {
       if (isPve) {
         var path = document.getElementById("wl-path").value.trim();
-        if (!path) { showToast("Enter a path (e.g. /cluster/resources)", "error"); return; }
+        if (!path) { showToast("Enter a path (e.g. " + pathSpec.def + ")", "error"); return; }
         payload = { path: path };
       } else if (isTn) {
         var method = document.getElementById("wl-method").value.trim();

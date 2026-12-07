@@ -323,9 +323,10 @@ describe("refreshCache", () => {
 describe("seedBuiltInAssetTypes", () => {
   it("creates every missing built-in as built-in + protected", async () => {
     const out = await seedBuiltInAssetTypes();
-    expect(out.inserted).toBe(11);
+    expect(out.inserted).toBe(12);
     const names = stubbed(defs.create).mock.calls.map((c) => c[0].data.name);
     expect(names).toContain("container");
+    expect(names).toContain("storage");
     expect(names).not.toContain("virtual_machine");
     for (const c of stubbed(defs.create).mock.calls) expect(c[0].data).toMatchObject({ isBuiltIn: true, isProtected: true });
   });
@@ -341,7 +342,7 @@ describe("seedBuiltInAssetTypes", () => {
   it("leaves an existing row untouched, even one whose rules were cleared", async () => {
     stubbed(defs.findUnique).mockImplementation(async ({ where }: { where: { name: string } }) => (where.name === "server" ? def({ name: "server", matchRules: null }) : null));
     const out = await seedBuiltInAssetTypes();
-    expect(out.inserted).toBe(10);
+    expect(out.inserted).toBe(11);
     expect(stubbed(defs.create).mock.calls.map((c) => c[0].data.name)).not.toContain("server");
     expect(defs.update).not.toHaveBeenCalled();
   });

@@ -36,6 +36,7 @@
  */
 
 import { appendMissingTags } from "../../utils/tagNormalize.js";
+import type { HardwareSensorClass } from "../../utils/hardwareSensors.js";
 import { lookup as systemLookup } from "node:dns/promises";
 import { prisma } from "../../db.js";
 import { isValidIpAddress } from "../../utils/cidr.js";
@@ -57,6 +58,7 @@ import { matchesWildcard } from "../../utils/integrationFilter.js";
 import { absenceExceedsGuard } from "../../utils/directoryAbsence.js";
 import {
   assetTypeForWorkloadRole,
+  workloadPlatformHasRole,
   workloadContainerExternalId,
   workloadContainerKey,
   workloadContainerNoun,
@@ -175,6 +177,12 @@ export interface WorkloadHost {
    * answered its own API, which IS presence.
    */
   online?: boolean | null;
+  /**
+   * Why the host reads offline, when the platform says more than "a peer
+   * reports it down" (a Pure1 array that has stopped phoning home). Becomes
+   * the failed probe's reason.
+   */
+  offlineReason?: string | null;
   /** The host's configured hostname. */
   hostname: string | null;
   /** "Unraid" / "TrueNAS SCALE". */
@@ -190,6 +198,33 @@ export interface WorkloadHost {
   uptimeSeconds: number | null;
   pools: WorkloadPool[];
   disks: WorkloadDisk[];
+  /**
+   * Readings beyond disk temperatures, for the hardware-sensor stream: a
+   * storage system's component health (a controller, a power supply, an
+   * offline-disk count), its performance (IOPS, latency, throughput) and its
+   * open-alert counts. Absent on the compute platforms.
+   */
+  sensors?: WorkloadSensor[];
+  /**
+   * A storage system's summary (product, capacity, data reduction, controllers,
+   * open alerts), kept on the asset's virtualization blob under `storage` for
+   * the asset panel. Absent on the compute platforms.
+   */
+  detail?: Record<string, unknown> | null;
+}
+
+/** One hardware-sensor row a platform reports about a host (HardwareSensorSample's shape). */
+export interface WorkloadSensor {
+  name: string;
+  /**
+   * A HardwareSensorClass (closed: automations filter on it). Storage
+   * performance, health and alert-count rows are "other", told apart by name.
+   */
+  sensorClass: HardwareSensorClass;
+  value: number | null;
+  unit: string | null;
+  /** "ok" / "alarm", or null when the platform states no health for it. */
+  alarmStatus: "ok" | "alarm" | null;
 }
 
 export interface WorkloadVm {
@@ -259,6 +294,12 @@ export interface WorkloadDiscoveryResult {
   /** Pre-filter names — a VM / container dropped by a name filter still exists. */
   presentVmNames: string[];
   presentContainerNames: string[];
+  /**
+   * Pre-filter host keys, for a platform that filters its hosts by name (a
+   * Pure1 organization's arrays): a host dropped by the filter still exists,
+   * so the sweep keeps its identity. Absent = hosts are never filtered.
+   */
+  presentHostKeys?: string[];
 }
 
 /** Live usage for one workload (or the host), as one monitor tick reads it. */
@@ -560,13 +601,15 @@ export async function syncWorkloadDevices(
   const skipped: string[] = [];
   const now = new Date();
 
+  // A storage platform has hosts only: its vm / container kinds are never
+  // asked for (its result carries no VMs or containers), so they read "".
   const kinds = {
     host: workloadSourceKind(platform, "host"),
-    vm: workloadSourceKind(platform, "vm"),
-    container: workloadSourceKind(platform, "container"),
+    vm: workloadPlatformHasRole(platform, "vm") ? workloadSourceKind(platform, "vm") : "",
+    container: workloadPlatformHasRole(platform, "container") ? workloadSourceKind(platform, "container") : "",
   } as const;
   const addAs: Record<WorkloadRole, boolean | null> = {
-    host: getAddAsMonitoredFromConfig(platform, integrationConfig, "hypervisor"),
+    host: getAddAsMonitoredFromConfig(platform, integrationConfig, assetTypeForWorkloadRole("host", platform)),
     vm: getAddAsMonitoredFromConfig(platform, integrationConfig, "server"),
     container: getAddAsMonitoredFromConfig(platform, integrationConfig, "container"),
   };
@@ -731,7 +774,7 @@ export async function syncWorkloadDevices(
   }): Promise<string | null> => {
     const { role, externalId, displayName, observed, virtualization, present, macs } = args;
     const kind = kinds[role];
-    const assetType = assetTypeForWorkloadRole(role);
+    const assetType = assetTypeForWorkloadRole(role, platform);
     const layer = role === "host" ? 1 : 2;
     const nowIso = now.toISOString();
     const macEntries = macs.map((mac) => ({ mac, source: role === "container" ? `${platform}-container` : `${platform}-vnic` }));
@@ -951,6 +994,7 @@ export async function syncWorkloadDevices(
         pools: h.pools,
         vmCount: result.vms.filter(onHost).length,
         containerCount: result.containers.filter(onHost).length,
+        ...(h.detail ? { storage: h.detail } : {}),
         syncedAt: now.toISOString(),
       },
       // A host that answered its own API is present; a cluster node its peers
@@ -1136,9 +1180,15 @@ export async function syncWorkloadDevices(
       const presentVm = new Set(rawResult.presentVmNames);
       const presentCtr = new Set(rawResult.presentContainerNames);
       const presentKeys = new Set(rawResult.containers.map((c) => workloadContainerKey(c)));
+      // A host a name filter dropped (a Pure1 array outside arrayInclude) still
+      // exists when the platform lists its key in presentHostKeys.
+      const presentHostKeys = new Set(rawResult.presentHostKeys ?? []);
       const gone = staleRows.filter((r) => {
-        if (r.sourceKind === kinds.host) return true;
         const observed = (r.observed as Record<string, unknown> | null) ?? {};
+        if (r.sourceKind === kinds.host) {
+          const key = typeof observed.hostKey === "string" ? observed.hostKey : null;
+          return !(key && presentHostKeys.has(key));
+        }
         const name = String(observed.name ?? "");
         if (r.sourceKind === kinds.vm) return !presentVm.has(name);
         // An identityKey'd container (Proxmox LXC) is present by key, not name.
@@ -1155,7 +1205,7 @@ export async function syncWorkloadDevices(
         const swept = await decommissionUnclaimedAssets(gone.map((r) => r.assetId), {
           now, actor, integrationId, integrationName,
           action: `asset.${platform}.decommissioned`, reason: `missing-from-${platform}-inventory`,
-          noun: (t) => (t === "container" ? workloadContainerNoun(platform) : t === "hypervisor" ? "Host" : "VM"),
+          noun: (t) => (t === "container" ? workloadContainerNoun(platform) : t === "hypervisor" ? "Host" : t === "storage" ? "Storage system" : "VM"),
         });
         decommissioned.push(...swept.decommissioned);
       }
