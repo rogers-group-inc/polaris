@@ -130,6 +130,10 @@ Three integration types (`unraid`, `truenas`, `proxmox`) sharing ONE sync. Unrai
 
 Pinned by `tests/integration/workloadSync.test.ts` (real Postgres — including the multi-host cases: placement, a moved guest, an offline node, a removed node) and `tests/unit/workloadSync.test.ts` / `unraidService.test.ts` / `truenasService.test.ts` (the latter runs the JSON-RPC session against a stub server) / `proxmoxService.test.ts` (shapes captured from a live two-node PVE 9.2 cluster; Ceph, HA-managed guests, multi-NIC guests, clusters over two nodes and PVE 8.x are NOT validated). `tests/integration/proxmoxIntegration.test.ts` covers the route side (validation, sealing, masking, edit guards, the Query API allow-list).
 
+### The storage platforms — Cohesity and Pure Storage (business rule 209)
+
+Two more platforms on the same sync, of the `storage` family: hosts only (`vms` / `containers` always empty), each host typed `storage` and gated by the `hostMonitor` block's `addAsMonitored` (default on). **Cohesity** (`cohesityService.discoverInventory`) yields the cluster (host key `cluster`, at the configured VIP) and one host per node (key = node id). **Pure Storage** (`pureStorageService.discoverInventory`) yields one host per array (key = lower-cased array name, the same on both transports): one array on the `direct` transport, every array the Pure1 organization lists (after the name filter) on `pure1`. A host whose data is stale (Pure1 `_as_of` over an hour) is written `online: false` with its `offlineReason`. The disappearance sweep keeps any host row whose key is in `presentHostKeys` — Pure1's full list, so an array the name filter drops is never decommissioned. No placement edges (no guests).
+
 ## Generic API Discovery Workflow
 
 The `genericapi` integration type (business rule 100): an operator-described REST endpoint, mapped record by record onto assets. Assets-only, `pollInterval` 12 by default, no scoped mode (`assetDiscoveryScope` lists `generic-api` under NOT_YET_SCOPED — a list endpoint has no reliable "fetch one record"). `triggerDiscovery` refuses a config with no path mapped for its identity field.

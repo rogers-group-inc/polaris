@@ -155,6 +155,50 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 ---
 
+## services/cohesityService.ts
+
+**What it owns:** The Cohesity integration's client (business rule 209) — HTTPS GET to the cluster's REST API (`/irisservices/api/v1/public/*` and `/v2/*`, port 443). Auth is either the `apiKey` header (the key in the sealed `apiToken`) or a user name + password (+ `domain`, blank = LOCAL) exchanged at `POST /irisservices/api/v1/public/accessTokens` for a Bearer token cached 20 h (`cohesityGet` re-signs once on a 401). A storage platform: hosts only. The cluster is the host keyed `cluster` (its VIP as `ip`, capacity + storage domains as pools, the 30-second I/O window, open alerts and the last 24 h of protection runs as sensors); each node is a host keyed by its node id (address, serial — the chassis serial only when the node has none —, model, capacity, disk health and SSD wear, interfaces). One read (`readCluster`) takes cluster + nodes (required), alerts, local disks and interfaces (optional — a failure leaves them out); storage domains and the protection-run summary are a slow read cached 5 min per cluster.
+
+**Public API:** testConnection, discoverInventory, fetchCohesitySnapshot, proxyQuery + isProxyReadPath (a path allow-list regex: cluster, nodes, node status, alerts, interface, viewBoxes, stats, protection jobs / runs, the v2 cluster / chassis / disks / interfaces / alerts-summary / protection-groups reads — never accessTokens, users or an action); pure parsers cohesityEnumWord / parseCohesityCluster / parseCohesityNodes / countCohesityAlerts / parseCohesityLastRunStats / parseCohesityDisks / parseCohesitySpeedMbps / parseCohesityInterfaces / parseCohesityStorageDomains / cohesityClusterSensors / cohesityNodeSensors / buildCohesityHosts; CohesityConfig.
+
+**Cross-service deps:** discovery/workloadSync (types only), utils/workloadSources (`workloadHostUsageKey`), utils/hardwareSensors (type only).
+
+**Used by:** src/api/routes/integrations.ts — both test-connection handlers + the Query API branch (audited `integration.query`). src/services/integrationAdapters.ts — the `cohesity` adapter. src/services/discovery/discoveryEngine.ts — dispatch (`discoverInventory` → `syncWorkloadDevices`). src/services/workloadMonitorService.ts — `fetchCohesitySnapshot` behind the per-integration snapshot cache (the `cohesity` polling method).
+
+**Invariants:**
+- Sensor rows use the closed `HardwareSensorClass`: performance, alert and protection-run rows are `other`; disk rows `disk` (rule 209).
+- 429 and 5xx are `CohesityUnreachable` (the host probe fails — the cluster's own API not answering is the finding); a 401 / 403 is a credential error naming the path.
+- Read-only: no workload actions (`platformHasActions` is false for every storage platform).
+
+**When changing this:**
+- Every shape was written from Cohesity's API documentation, never captured from a cluster: `/public/interface`'s shape, whether `usagePerfStats` I/O figures are window counts or rates, and API-key support on the v1 endpoints are unverified. Refresh tests/unit/cohesityService.test.ts from a real capture when one exists.
+- A new projected field → the `workloadRule` entries in `src/utils/assetProjection.ts` + the shared observed builders in workloadSync.
+
+---
+
+## services/pureStorageService.ts
+
+**What it owns:** The Pure Storage integration's client (business rule 209), over one of two transports (`pureTransport(config)`, default `direct`). **direct**: one FlashArray / FlashBlade's REST 2.x — `GET /api/api_version` (FlashArray answers `version`, FlashBlade `versions`; `pickRestVersion` takes the newest 2.x), log in with the `api-token` header (FlashArray `POST /api/2.N/login`, FlashBlade `/api/login`), then the returned `x-auth-token` on every call (re-login once on a 401), paging on `continuation_token`. **pure1**: every array in the organization from `api.pure1.purestorage.com` (`PURE1_HOST`, fixed) — an RS256 JWT (`buildPure1Jwt`: iss = the application ID in `clientId`, signed with the RSA private key in the sealed `clientSecret`, passphrase in the sealed `password`) exchanged at `/oauth2/1.0/token` for a Bearer token, then `/api/1.7` lists plus `/metrics` (catalogue, cached 6 h) and `/metrics/history` (grouped by resolution, ≤ 32 series a call). Both normalize into one `PureArray` model; each array becomes a host keyed `pureArrayKey(name)` (lower-cased name — the same on both transports). A Pure1 read is cached 5 min per (clientId, filters) because Pure1's data moves no faster.
+
+**Public API:** testConnection, discoverInventory, fetchPureSnapshot, proxyQuery + isProxyReadPath (a resource allow-list: arrays / space / performance, controllers, hardware, drives, blades, network-interfaces, ports, alerts, volumes, hosts, file-systems, buckets, metrics[/history], subscriptions, fleets), pureTransport, PURE1_HOST, PureCloudUnavailable; pure pieces pickRestVersion / buildPure1Jwt / pure1QuotedList / productFromOs / parsePureComponents / parsePureControllers / countPureAlerts / parsePurePerf / parsePureNics / pureManagementIp / parsePure1Catalogue / latestPure1Values / passesArrayFilter / pureArrayKey / pureArraySensors / buildPureHost / pureInterfaceRows; PureConfig, PureArray.
+
+**Cross-service deps:** discovery/workloadSync (types only), utils/workloadSources (`workloadHostUsageKey`), utils/integrationFilter (`matchesWildcard`), utils/hardwareSensors (type only).
+
+**Used by:** src/api/routes/integrations.ts — both test-connection handlers, `PURE1_HOST` in the config schema and the PUT path, the Query API branch. src/services/integrationAdapters.ts — the `pure` adapter. src/services/discovery/discoveryEngine.ts — dispatch. src/services/workloadMonitorService.ts — `fetchPureSnapshot` (the `pure` polling method).
+
+**Invariants:**
+- **A Pure1 outage is not an array outage**: Pure1 5xx / 429 / connection failure throws `PureCloudUnavailable` (`intermediary = true`), which `readWorkloadAsset` turns into an `unreachable` reading with no role, so the probe SKIPS every array (rule 209). A direct read failing is `PureUnreachable` and fails the probe.
+- An array whose Pure1 `_as_of` is over an hour old is `online: false` with an `offlineReason` naming the gap; a fresh one is `online: null` (no verdict — the probe's own read decides).
+- Pure1's array filter (`arrayInclude` / `arrayExclude`, include wins) narrows the read, and the result carries `presentHostKeys` (every array Pure1 listed) so the sweep never decommissions a filtered array.
+- Sensor rows use the closed `HardwareSensorClass`: performance, controller, chassis / blade / shelf and alert rows are `other`; temperature / fan / power / disk keep theirs.
+- Read-only: no workload actions.
+
+**When changing this:**
+- Written from Pure's documentation only: FlashArray NIC `speed` units (treated as Gbit/s on direct FlashArray), Pure1 metric names beyond the confirmed ones (`PURE1_METRICS` lists preferences, intersected with the catalogue), Pure1 list quoting and `_as_of` semantics are unverified. Refresh tests/unit/pureStorageService.test.ts from a real capture when one exists.
+- `transport` is a destination key (utils/secretDestination.ts, rule 111): a new transport-like field must join it.
+
+---
+
 ## services/genericApiService.ts
 
 **What it owns:** The Generic API ("build your own") integration's client and mapper (business rule 100). It reads an operator-described REST endpoint and maps each record onto asset fields through JSON paths (utils/jsonPath.ts). The request is host + port + origin-relative path, GET or POST (with a JSON body), extra headers, and one of six auth types: none, bearer, a key in a header, a key in the query string, Basic, or OAuth 2.0 client credentials (`fetchOauthToken`, one token per run, never cached). Pagination is one of five modes (`none` / `page` / `offset` / `cursor` / `link`). The record list sits at `recordsPath`, and `fieldMap` maps paths onto 21 fields (`GENERIC_API_FIELDS`: the identity / network / hardware / OS / type / location eleven, then assetTag, department, assignedTo, description, tags, acquiredAt, warrantyExpiry, purchaseOrder, latitude, longitude). Up to five **detail queries** (`detailQueries`, rule 100(f)) make one more request per record from a `{{json.path}}` template and map fields from that response (`GENERIC_API_DETAIL_FIELDS`: every field but `id`). The mapper reads them as layers, the last query first, then the list record. One of four identity fields keeps a record on one asset (`id` / `serialNumber` / `macAddress` / `hostname`, normalized by `identityKeyFor`), always read from the LIST record. The service also owns the asset-type translation table and the default type and manufacturer. Inventory only: it neither monitors, pushes, nor writes to the source.

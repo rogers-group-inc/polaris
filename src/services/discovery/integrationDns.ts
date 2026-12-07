@@ -44,6 +44,7 @@ import { parseWorkloadSourceKind } from "../../utils/workloadSources.js";
 /** The integration types whose discovery runs this pass. */
 export const INTEGRATION_DNS_TYPES: ReadonlySet<string> = new Set([
   "activedirectory", "entraid", "azurearc", "unraid", "truenas", "proxmox",
+  "cohesity", "pure",
 ]);
 
 /** Fallback TTL (seconds) for a forward-lookup miss — Phase 8's PTR default. */

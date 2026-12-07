@@ -41,6 +41,14 @@ describe("sourcesCellHTML", () => {
     expect(cell(undefined).textContent).toBe("-");
   });
 
+  it("a workload-platform source names its integration (the server), not its role", () => {
+    expect(cell([{ sourceKind: "unraid-container", integrationName: "Tower" }]).textContent).toBe("Unraid (Tower)");
+    expect(cell([{ sourceKind: "proxmox-lxc", integrationName: "Lab PVE" }]).textContent).toBe("Proxmox VE (Lab PVE)");
+    expect(cell([{ sourceKind: "pure-array", integrationName: "FlashArray" }]).textContent).toBe("Pure Storage (FlashArray)");
+    // Not a workload kind: the kind label stands even with an integration.
+    expect(cell([{ sourceKind: "ad", integrationName: "Corp AD" }]).textContent).toBe("Active Directory");
+  });
+
   it("one source reads as its label, no hover pill, integration in the title", () => {
     const td = cell([{ sourceKind: "ad", integrationName: "Corp <AD>" }]);
     expect(td.textContent).toBe("Active Directory");

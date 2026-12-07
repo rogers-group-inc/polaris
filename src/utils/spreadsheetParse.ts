@@ -13,7 +13,10 @@
  *   - rows, columns and cell length are capped (SHEET_LIMITS) — past the row
  *     cap the upload is refused with the count, not silently cut, because a
  *     "which of these exist" answer over part of a list reads as an answer
- *     over all of it.
+ *     over all of it. The same holds for a workbook: EVERY worksheet with data
+ *     is read (each becomes its own list), the row cap counts all of them
+ *     together, and a workbook with more than maxSheets such worksheets is
+ *     refused rather than read in part.
  *
  * Every cell comes back as trimmed text: numbers as written (a serial stored
  * as a number stays its digits), dates as ISO dates, booleans as TRUE/FALSE.
@@ -27,6 +30,8 @@ export const SHEET_LIMITS = {
   maxBytes: 10 * 1024 * 1024,
   /** Data rows (the header row not counted). */
   maxRows: 25_000,
+  /** Worksheets with data rows in one workbook — each is matched and noted to the model separately. */
+  maxSheets: 10,
   maxColumns: 100,
   /** A longer cell is cut — no identifier is this long. */
   maxCellChars: 500,
@@ -39,8 +44,6 @@ const MAX_ZIP_ENTRIES = 5_000;
 export interface ParsedSheet {
   /** The workbook sheet that was read; null for a CSV. */
   sheetName: string | null;
-  /** Other non-empty sheets in the workbook that were NOT read. */
-  otherSheets: string[];
   /** The header row, made unique and non-empty ("Column 3", "Name (2)"). */
   columns: string[];
   /** Data rows, each exactly columns.length long. */
@@ -201,7 +204,7 @@ export function uniqueColumns(raw: string[]): string[] {
 }
 
 /** Cells as text → header + rows, trimmed to the used width, empty rows dropped. Exported for tests. */
-export function tabulate(cells: string[][], sheetName: string | null, otherSheets: string[] = []): ParsedSheet {
+export function tabulate(cells: string[][], sheetName: string | null): ParsedSheet {
   const headerAt = findHeaderRow(cells);
   if (headerAt < 0) throw new AppError(400, "The spreadsheet is empty");
   const body = cells.slice(headerAt + 1).filter((r) => r.some((c) => c !== ""));
@@ -218,14 +221,56 @@ export function tabulate(cells: string[][], sheetName: string | null, otherSheet
   }
   if (!body.length) throw new AppError(400, "The spreadsheet has a header row but no data rows");
   const pad = (r: string[]) => Array.from({ length: width }, (_, i) => r[i] ?? "");
-  return { sheetName, otherSheets, columns: uniqueColumns(pad(cells[headerAt])), rows: body.map(pad) };
+  return { sheetName, columns: uniqueColumns(pad(cells[headerAt])), rows: body.map(pad) };
+}
+
+/** True when the cells hold a header row with at least one filled row under it. */
+function hasDataRows(cells: string[][]): boolean {
+  const headerAt = findHeaderRow(cells);
+  return headerAt >= 0 && cells.slice(headerAt + 1).some((r) => r.some((c) => c !== ""));
 }
 
 /**
- * Read an uploaded spreadsheet. A 400 names what is wrong with it in words
- * the person can act on; nothing here throws anything else for bad input.
+ * Every worksheet of a workbook that holds a table, in workbook order. A sheet
+ * with nothing under its header (a notes tab, a legend, a title page) is passed
+ * over; a fault in a sheet that IS read names the sheet. Exported for tests.
  */
-export async function parseSpreadsheet(buf: Buffer): Promise<ParsedSheet> {
+export function tabulateWorkbook(sheets: Array<{ sheet: string; cells: string[][] }>): ParsedSheet[] {
+  const tables = sheets.filter((s) => hasDataRows(s.cells));
+  if (!tables.length) {
+    // Nothing under any header: report what the first non-empty sheet lacks.
+    const first = sheets.find((s) => s.cells.some((r) => r.some((c) => c !== "")));
+    if (!first) throw new AppError(400, "The spreadsheet is empty");
+    return [tabulate(first.cells, first.sheet)];
+  }
+  if (tables.length > SHEET_LIMITS.maxSheets) {
+    throw new AppError(400, `The workbook has ${tables.length} sheets with data — at most ${SHEET_LIMITS.maxSheets} can be read at once. Split it into smaller workbooks.`);
+  }
+  const out: ParsedSheet[] = [];
+  let total = 0;
+  for (const s of tables) {
+    let t: ParsedSheet;
+    try {
+      t = tabulate(s.cells, s.sheet);
+    } catch (err) {
+      if (err instanceof AppError && tables.length > 1) throw new AppError(err.httpStatus, `Sheet "${s.sheet}": ${err.message}`);
+      throw err;
+    }
+    total += t.rows.length;
+    if (total > SHEET_LIMITS.maxRows) {
+      throw new AppError(400, `The workbook has more than ${SHEET_LIMITS.maxRows.toLocaleString("en-US")} rows across its sheets — split it into smaller files.`);
+    }
+    out.push(t);
+  }
+  return out;
+}
+
+/**
+ * Read an uploaded spreadsheet: one table for a CSV, one per worksheet with
+ * data for a workbook. A 400 names what is wrong with it in words the person
+ * can act on; nothing here throws anything else for bad input.
+ */
+export async function parseSpreadsheet(buf: Buffer): Promise<ParsedSheet[]> {
   if (!buf.length) throw new AppError(400, "The spreadsheet is empty");
   if (buf.length > SHEET_LIMITS.maxBytes) throw new AppError(413, "The spreadsheet must be 10 MB or smaller");
   if (isOleCompound(buf)) {
@@ -242,17 +287,13 @@ export async function parseSpreadsheet(buf: Buffer): Promise<ParsedSheet> {
     } catch {
       throw new AppError(400, "That file could not be read as an Excel workbook (.xlsx)");
     }
-    // The first sheet that holds anything; the rest are named, not read.
-    const filled = sheets.filter((s) => s.data.some((r) => r.some((c) => cellText(c) !== "")));
-    if (!filled.length) throw new AppError(400, "The spreadsheet is empty");
-    const [first, ...rest] = filled;
-    // Rows past the cap are refused in tabulate; reading them all first is
-    // bounded by MAX_INFLATED_BYTES above.
-    return tabulate(first.data.map((r) => r.map(cellText)), first.sheet, rest.map((s) => s.sheet));
+    // Every worksheet with data. Rows past the cap are refused in
+    // tabulateWorkbook; reading them all first is bounded by MAX_INFLATED_BYTES above.
+    return tabulateWorkbook(sheets.map((s) => ({ sheet: s.sheet, cells: s.data.map((r) => r.map(cellText)) })));
   }
   const text = decodeText(buf);
   if (text.includes("\u0000")) throw new AppError(400, "That file is not a spreadsheet — attach an .xlsx or .csv file");
   // +12: room for a title line and the header above the cap's worth of data.
   const cells = parseCsv(text, SHEET_LIMITS.maxRows + 12).map((r) => r.map(cellText));
-  return tabulate(cells, null);
+  return [tabulate(cells, null)];
 }

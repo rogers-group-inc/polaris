@@ -425,7 +425,8 @@ A [maintenance schedule](Maintenance-Windows) pauses either **assets** or
 `maintenanceManagement` (read to list, write to change), and a write takes
 effect before the call returns.
 
-- **Assets:** `criteria` (an asset filter, never on status) and / or
+- **Assets:** `criteria` (an asset filter, never on status; a `source` rule is
+  exact-only and takes discovery source kinds such as `unraid-container`) and / or
   `assetIds`; only monitored assets enter. `suppressChildren` (default `true`)
   marks devices behind them as down for dependency suppression.
 - **Path checks:** `pathCheckIds` in place of both. A paused check stops

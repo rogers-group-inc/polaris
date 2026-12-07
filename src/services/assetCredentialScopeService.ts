@@ -77,7 +77,7 @@ async function credentialIdsAttachedToAsset(assetId: string): Promise<Set<string
 // monitoringService (`resolveSnmpConfigForStream`): the asset's per-stream
 // credential, else its default monitor credential — used only when that
 // one is SNMP — then the class-override stream credential, then a Fortinet
-// integration's monitor credential. Custom MIB widgets keep their own chain
+// integration's monitor credential. Manufacturer widgets keep their own chain
 // (widget → sensors → CPU/memory → default, then the integration).
 
 type SnmpStreamField =

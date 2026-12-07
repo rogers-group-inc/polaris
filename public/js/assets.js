@@ -932,15 +932,25 @@ async function _handleTypePillClick(e) {
   });
   dd.innerHTML = html.join("");
 
-  // Position below the pill, aligned to its left edge. Document scroll
-  // offsets matter when the table is scrolled; getBoundingClientRect returns
-  // viewport coords, so add window.scrollX/Y to land in document coords.
+  // Position below the pill, aligned to its left edge — or above it when the
+  // menu would run past the viewport's bottom edge (a row near the end of the
+  // page), so opening it never grows the document and scrolls the page. Same
+  // flip rule as the Status pill's confirm popover. Document scroll offsets
+  // matter when the table is scrolled; getBoundingClientRect returns viewport
+  // coords, so add window.scrollX/Y to land in document coords. The menu is
+  // shown first so its height can be measured.
   var rect = pill.getBoundingClientRect();
-  dd.style.left = (rect.left + window.scrollX) + "px";
-  dd.style.top  = (rect.bottom + window.scrollY + 4) + "px";
   dd.style.right = "auto";
+  dd.style.left = (rect.left + window.scrollX) + "px";
+  dd.style.top = "0px";
   dd.style.display = "block";
   dd.classList.add("open");
+  var ddH = dd.getBoundingClientRect().height;
+  var roomBelow = window.innerHeight - rect.bottom - 8;
+  var roomAbove = rect.top - 8;
+  var openUp = ddH + 4 > roomBelow && roomAbove > roomBelow;
+  var topVp = openUp ? Math.max(8, rect.top - 4 - ddH) : rect.bottom + 4;
+  dd.style.top = (topVp + window.scrollY) + "px";
 
   // Close on outside click. Capture phase so it fires before the inner
   // option-button click bubbles back here.
@@ -2783,6 +2793,8 @@ var _MONITORED_VIA_LABELS = {
   unraid:   "Unraid",
   truenas:  "TrueNAS",
   proxmox:  "Proxmox",
+  cohesity: "Cohesity",
+  pure:     "Pure Storage",
   genericapi: "Generic API",
 };
 

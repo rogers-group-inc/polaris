@@ -28,7 +28,7 @@ const NETWORK_INFRA_TYPES = new Set(["switch", "router", "firewall", "access_poi
 
 /** Built-in types that name something that is definitely NOT network infrastructure. */
 const NON_INFRA_TYPES = new Set([
-  "server", "workstation", "printer", "hypervisor", "kubernetes_cluster", "container",
+  "server", "workstation", "printer", "hypervisor", "kubernetes_cluster", "container", "storage",
 ]);
 
 export interface HostnameCollisionSide {

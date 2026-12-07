@@ -1,5 +1,5 @@
 /**
- * tests/unit/customMibLayout.test.ts — the Custom MIB tab's per-profile widget
+ * tests/unit/customMibLayout.test.ts — the Manufacturer tab's per-profile widget
  * layout (the dashboard's column model, edited with the tab's pencil).
  *
  * Server half: `sanitizeWidgetLayout` is what makes a stored layout safe to
@@ -16,6 +16,7 @@
 
 import { describe, it, expect, beforeEach } from "vitest";
 import { sanitizeWidgetLayout } from "../../src/services/manufacturerProfileService.js";
+import { layoutWidgetKinds } from "../../src/services/manufacturerProfileService.js";
 import { assetsSource } from "./_assetsSource.js";
 
 const lines = assetsSource().split(/\r?\n/);
@@ -31,7 +32,7 @@ const g = globalThis as Record<string, any>;
 new Function(
   "g",
   "var CMIB_WIDTHS = [3, 4, 6, 12];\n" +
-  [fnSrc("_cmibIsMfr"), fnSrc("_cmibCompleteLayout")].join("\n") +
+  [fnSrc("_cmibIsMfr"), fnSrc("_cmibCanTable"), fnSrc("_cmibCleanTables"), fnSrc("_cmibCompleteLayout")].join("\n") +
   "\ng._cmibCompleteLayout = _cmibCompleteLayout;",
 )(g);
 // _cmibMoveWidget / _cmibFindCol read the module-level `_cmib`; bind a fresh
@@ -183,5 +184,63 @@ describe("_cmibMoveWidget (client)", () => {
     expect(order().map((x) => x[1])).toEqual(["abc", "d"]);
     expect(state.working.columns).toHaveLength(2);
     expect(state.working.columns[1].id).not.toBe("c2");
+  });
+});
+
+// Widgets shown as table columns (rule 202) ride on the same layout.
+describe("sanitizeWidgetLayout tables (server)", () => {
+  const ids = new Set(["t1", "t2", "s1", "g1", "e1"]);
+  const kinds = layoutWidgetKinds([
+    { id: "t1", type: "table", widgetType: "table" }, { id: "t2", type: "table", widgetType: "table" },
+    { id: "s1", type: "table", widgetType: "state" }, { id: "g1", type: "scalar", widgetType: "gauge" },
+    { id: "e1", type: "table", widgetType: "entityTable" },
+  ]);
+
+  it("keeps tables, even with no card column, trimming names and empty headings", () => {
+    const out = sanitizeWidgetLayout({ version: 1, columns: [], tables: [
+      { id: "tbl-a", name: "ignored", entity: "e1", widgets: [{ id: "t1", label: "Hits" }] },
+      { id: "tbl-b", name: " Groups ", entity: null, widgets: [{ id: "s1" }, { id: "t2", label: "  " }] },
+    ] }, ids, kinds);
+    expect(out).toEqual({ version: 1, columns: [], tables: [
+      { id: "tbl-a", name: "", entity: "e1", widgets: [{ id: "t1", label: "Hits" }] },
+      { id: "tbl-b", name: "Groups", entity: null, widgets: [{ id: "s1", label: null }, { id: "t2", label: null }] },
+    ] });
+  });
+
+  it("drops a single-value member, a widget's second table, an unnamed table, an unknown or repeated table with history", () => {
+    const out = sanitizeWidgetLayout({ version: 1, columns: [], tables: [
+      { id: "a", name: "", entity: "e1", widgets: [{ id: "g1" }, { id: "t1" }] },
+      { id: "b", name: "X", entity: null, widgets: [{ id: "t1" }] },
+      { id: "c", name: "", entity: null, widgets: [{ id: "t2" }] },
+      { id: "d", name: "", entity: "nope", widgets: [{ id: "t2" }] },
+      { id: "e", name: "", entity: "e1", widgets: [{ id: "s1" }] },
+    ] }, ids, kinds);
+    expect(out?.tables).toEqual([{ id: "a", name: "", entity: "e1", widgets: [{ id: "t1", label: null }] }]);
+  });
+
+  it("caps a table at eight widgets and never reuses a widget's id as a table's", () => {
+    const many = Array.from({ length: 10 }, (_, i) => ({ id: `m${i}`, type: "table", widgetType: "table" }));
+    const out = sanitizeWidgetLayout(
+      { columns: [], tables: [{ id: "m0", name: "Big", entity: null, widgets: many.map((m) => ({ id: m.id })) }] },
+      new Set(many.map((m) => m.id)), layoutWidgetKinds(many),
+    );
+    expect(out?.tables?.[0].widgets).toHaveLength(8);
+    expect(out?.tables?.[0].id).not.toBe("m0");
+  });
+
+  it("drops tables when the caller does not say which widgets read rows", () => {
+    expect(sanitizeWidgetLayout({ columns: [], tables: [{ id: "a", name: "T", entity: null, widgets: [{ id: "t1" }] }] }, ids)).toBeNull();
+  });
+});
+
+describe("_cmibCompleteLayout tables (client)", () => {
+  it("carries the saved tables, without widgets the profile no longer has", () => {
+    const widgets = [{ id: "a", enabled: true, type: "table", widgetType: "table" }, { id: "g", enabled: true, type: "scalar", widgetType: "gauge" }];
+    const out = g._cmibCompleteLayout({ columns: [], tables: [
+      { id: "x", name: "T", entity: null, widgets: [{ id: "a" }, { id: "gone" }, { id: "g" }] },
+      { id: "y", name: "Empty", entity: null, widgets: [{ id: "gone" }] },
+    ] }, widgets);
+    expect(out.tables).toEqual([{ id: "x", name: "T", entity: null, widgets: [{ id: "a", label: null }] }]);
+    expect(g._cmibCompleteLayout(null, widgets).tables).toBeUndefined();
   });
 });

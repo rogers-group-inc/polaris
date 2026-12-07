@@ -862,7 +862,18 @@
     "_ifaceSpeedDuplexHTML",
     "_reloadSystemCurrentState",
     "_splitMovedVips",
-    "assetVipMovedRowHTML"
+    "assetVipMovedRowHTML",
+    "_cmibTables",
+    "_cmibTableOf",
+    "_cmibCanTable",
+    "_cmibTableName",
+    "_cmibShownInTable",
+    "_cmibCleanTables",
+    "_cmibBareIndex",
+    "_cmibWidgetReadings",
+    "_cmibTablePreviewHTML",
+    "_cmibTableRemove",
+    "_cmibOpenTableModal"
   ],
   "vars": [
     "ASSET_HISTORY_MAX",
@@ -1045,6 +1056,8 @@
     "_typeDropdown",
     "_typeDropdownOutsideHandler",
     "_assetIpsecData",
-    "_IPSEC_EXPORT_COLUMNS"
+    "_IPSEC_EXPORT_COLUMNS",
+    "CMIB_MAX_TABLE_WIDGETS",
+    "CMIB_MAX_TABLES"
   ]
 }

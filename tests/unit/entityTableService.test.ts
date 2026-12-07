@@ -6,10 +6,11 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
+import { buildWidgetTableRows, type EntityExtraColumn } from "../../src/services/entityTableService.js";
 
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 
-import { planEntityRowWrites, sparkSlotsFor } from "../../src/services/entityTableService.js";
+import { planEntityRowWrites } from "../../src/services/entityTableService.js";
 import { normalizeEntityTableConfig, type EntityRowReading } from "../../src/utils/entityTable.js";
 
 const cfg = normalizeEntityTableConfig({
@@ -60,12 +61,32 @@ describe("planEntityRowWrites", () => {
   });
 });
 
-describe("sparkSlotsFor", () => {
-  it("sums the named sparkline chart, else the first charted column's chart, else the first column", () => {
-    expect(sparkSlotsFor({ ...cfg, sparkChart: "Connections" })).toEqual([4]);
-    expect(sparkSlotsFor(cfg)).toEqual([2, 3]);
-    const plain = normalizeEntityTableConfig({ columns: [{ label: "A", symbol: "a" }, { label: "B", symbol: "b" }] });
-    expect(sparkSlotsFor(plain)).toEqual([1]);
-    expect(sparkSlotsFor(normalizeEntityTableConfig({}))).toEqual([]);
+
+// Widgets as table columns (rule 202).
+describe("widgets as table columns", () => {
+  it("carries a reading's row index into the write, null when the reading has none", () => {
+    expect(planEntityRowWrites([], [reading({ index: "7" })], cfg, t0)[0].rowIndex).toBe("7");
+    expect(planEntityRowWrites([], [reading({ index: undefined })], cfg, t0)[0].rowIndex).toBeNull();
+  });
+
+  it("builds a table of widgets from every index its members reported, named by a probe's row label", () => {
+    const at = new Date("2026-12-04T10:00:00Z");
+    const extras: EntityExtraColumn[] = [
+      { id: "n", label: "Members", kind: "number", unit: null, stateMap: null, enabled: true },
+      { id: "s", label: "Group state", kind: "state", unit: null, stateMap: { trueLabel: "Disabled", falseLabel: "Enabled", trueIsProblem: true }, enabled: true },
+    ];
+    type Readings = Parameters<typeof buildWidgetTableRows>[1];
+    type ByIndex = Readings extends Map<string, infer I> ? I : never;
+    const readings: Readings = new Map<string, ByIndex>();
+    readings.set("n", new Map([["2", { v: 4, label: null, at }], ["10", { v: 3, label: null, at }]]));
+    readings.set("s", new Map([["2", { v: 0, label: "sg_web", at }], ["11", { v: 1, label: "sg_old", at: new Date(at.getTime() - 60_000) }]]));
+    const rows = buildWidgetTableRows(extras, readings);
+    expect(rows.map((r) => [r.rowKey, r.label, r.extra, r.current])).toEqual([
+      ["10", "10", { n: 3, s: null }, true],
+      ["11", "sg_old", { n: null, s: 1 }, false],
+      ["2", "sg_web", { n: 4, s: 0 }, true],
+    ]);
+    expect(rows.every((r) => r.state === null && r.rowIndex === r.rowKey)).toBe(true);
+    expect(buildWidgetTableRows(extras, new Map())).toEqual([]);
   });
 });

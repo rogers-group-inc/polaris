@@ -16,7 +16,7 @@
 // Renders a per-profile expandable list under Identification. Click the
 // caret to load + show the full profile (metrics + per-model overrides);
 // inline-edit defaults + add/edit/delete overrides. Custom-widget editor
-// lives in Slice 7 (where the asset-details Custom MIB tab consumes it);
+// lives in Slice 7 (where the asset-details Manufacturer tab consumes it);
 // for now we just surface the widget count per profile.
 // ────────────────────────────────────────────────────────────────────────
 
@@ -181,7 +181,7 @@ function renderProfileDetail(detail) {
     '<th style="width:9%">Type</th>' +
     '<th>Symbol</th>' +
     '<th style="width:11%">Transform</th>' +
-    '<th style="width:140px">Action</th>' +
+    '<th style="width:190px">Action</th>' +
   '</tr></thead><tbody>';
 
   detail.metrics.forEach(function (m) {
@@ -236,6 +236,8 @@ function renderProfileDetail(detail) {
         '<td>' + defaultDisplay + _mfgExtraViewHTML(m.metricKey, { aggregate: m.defaultAggregate, label: m.defaultLabel, parsePattern: m.defaultParsePattern, parseTemplate: m.defaultParseTemplate, sensorColumns: m.defaultSensorColumns }) + '</td>' +
         '<td><span style="font-size:0.78rem;color:var(--color-text-secondary)">' + (m.defaultTransform ? escapeHtml(transformLabel(m.defaultTransform)) : "—") + '</span></td>' +
         '<td style="white-space:nowrap"><button class="btn btn-sm btn-secondary mfg-metric-edit">Edit</button> ' +
+          // Only a row that holds something can be cleared.
+          (_mfgMetricRowIsSet(m) ? '<button class="btn btn-sm btn-secondary mfg-metric-clear" title="Empty this row, so the metric goes back to its standard reading">Clear</button> ' : '') +
           '<button class="btn btn-sm btn-primary mfg-override-add-open" title="Add a device-type default or model exception for this metric">Add</button></td>';
     }
     html += '</tr>';
@@ -280,7 +282,7 @@ function renderProfileDetail(detail) {
   });
   html += '</tbody></table>';
   // ─── Custom widgets section ──────────────────────────────────────────
-  // Each widget here renders on the asset details Custom MIB tab for every
+  // Each widget here renders on the asset details Manufacturer tab for every
   // asset whose alias-normalized manufacturer matches this profile (and
   // whose model satisfies the optional per-widget gate). Polaris probes
   // each widget on the telemetry cadence; the asset tab reads the latest
@@ -341,7 +343,7 @@ function renderWidgetSection(detail) {
         : '<button class="btn btn-sm mfg-widget-add-toggle" data-profile-id="' + escapeHtml(detail.id) + '">+ Add Widget</button>') +
     '</div>' +
     '<div style="font-size:0.78rem;color:var(--color-text-secondary);margin-bottom:8px">' +
-      'Widgets render on the asset details <b>Custom MIB</b> tab for every asset whose manufacturer matches ' +
+      'Widgets render on the asset details <b>Manufacturer</b> tab for every asset whose manufacturer matches ' +
       'this profile. Each widget walks its symbol against the chosen MIB on the telemetry cadence.' +
     '</div>';
   if (widgets.length === 0 && !_mfgAddingWidget[detail.id]) {
@@ -669,7 +671,7 @@ function _widgetTypeSelectHTML(cls, current) {
 }
 
 // Per-widgetType displayOptions sub-form. Fields match what the asset
-// Custom MIB tab consumes today:
+// Manufacturer tab consumes today:
 //   gauge → min, max, unit, warningAt + criticalAt + warningWhen
 //   line  → unit, warningAt + criticalAt + warningWhen
 //   value → unit, warningAt + criticalAt + warningWhen
@@ -808,7 +810,7 @@ function _widgetEntityTableForm(et) {
   var head = ["Label", "Column", "Reading", "Unit", "Chart", "Levels", "Warning", "Critical", "In list"].map(function (h) {
     return '<span style="font-size:0.72rem;color:var(--color-text-secondary)">' + h + '</span>';
   }).join("");
-  return '<div class="hint" style="margin:0 0 8px;font-size:0.74rem">Every row of the table is kept over time and listed on the asset\'s Custom MIB tab, each with a page of charts. ' +
+  return '<div class="hint" style="margin:0 0 8px;font-size:0.74rem">Every row of the table is kept over time and listed on the asset\'s Manufacturer tab, each with a page of charts. ' +
       'Rows are tracked by the Name column above, so a reordered table keeps its history. Type each column\'s name as the MIB spells it.</div>' +
     '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px">' +
       _widgetFormField("Address column (optional)", txt("mfg-et-address", o.addressSymbol, "the row's own IP address", true)) +
@@ -844,7 +846,6 @@ function _widgetEntityTableForm(et) {
     '<div class="hint" style="margin:6px 0 8px;font-size:0.74rem">Columns that share a Chart name are drawn on one chart on a row\'s page; a column with no chart is a number only. ' +
       'A value at or past its Warning or Critical level marks the row. Clear a column\'s name to remove it.</div>' +
     '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px">' +
-      _widgetFormField("Sparkline chart", txt("mfg-et-spark", o.sparkChart, "the first chart")) +
       _widgetFormField("Rows kept (up to 500)", '<input type="number" class="mfg-et-maxrows" min="1" max="500" step="1" value="' +
         escapeHtml(o.maxRows === null || o.maxRows === undefined ? "" : String(o.maxRows)) + '" placeholder="200" style="width:100%;font-size:0.82rem">') +
     '</div>';
@@ -917,7 +918,7 @@ function _readWidgetEntityTable(scope) {
     expectedPattern: val("mfg-et-expected") || null,
     addressSymbol: val("mfg-et-address") || null, portSymbol: val("mfg-et-port") || null,
     addressRows: val("mfg-et-address") ? (val("mfg-et-addressrows") || "all") : "all",
-    columns: columns, sparkChart: val("mfg-et-spark") || null,
+    columns: columns,
   };
   if (maxRows !== null) out.maxRows = maxRows;
   return out;
@@ -1907,6 +1908,9 @@ function wireManufacturerProfileControls() {
     var saveBtn = target.closest(".mfg-metric-save");
     if (saveBtn) return saveMetricEdit(saveBtn.closest("tr"));
 
+    var clearBtn = target.closest(".mfg-metric-clear");
+    if (clearBtn) return clearMetricRow(clearBtn.closest("tr"));
+
     var cancelBtn = target.closest(".mfg-metric-cancel");
     if (cancelBtn) return cancelMetricEdit(cancelBtn.closest("tr"));
 
@@ -2670,7 +2674,7 @@ async function openProfileCodeModal(id) {
 var PROFILE_IMPORT_MAX_BYTES = 1024 * 1024;
 var PROFILE_IMPORT_GROUPS = [
   ["settings", "Profile"], ["metric", "Metric rows"], ["override", "Per-type / per-model rows"],
-  ["widget", "Custom widgets"], ["layout", "Custom MIB tab"],
+  ["widget", "Custom widgets"], ["layout", "Manufacturer tab"],
 ];
 
 async function openProfileImportModal(fileObj) {
@@ -2901,6 +2905,39 @@ async function saveMetricEdit(tr) {
     renderIdentificationTab();
   } catch (err) {
     showToast(err.message || "Save failed", "error");
+  }
+}
+
+/** True when a profile's own row for a metric holds anything: a symbol, a pinned MIB, a transform or an extra. */
+function _mfgMetricRowIsSet(m) {
+  return !!(m && (m.defaultSymbol || m.defaultSymbolB || m.defaultMibId || m.defaultMibStdKey || m.defaultTransform ||
+    m.defaultLabel || m.defaultParsePattern || m.defaultParseTemplate || m.defaultSensorColumns ||
+    (m.defaultAggregate && m.defaultAggregate !== "none")));
+}
+
+/**
+ * Empty a metric's profile-wide row after a confirm, so the metric reads the
+ * standard way again. The row's device-type and model rows are left alone.
+ */
+async function clearMetricRow(tr) {
+  if (!tr) return;
+  var profileId = tr.getAttribute("data-profile-id");
+  var metricKey = tr.getAttribute("data-metric-key");
+  var label = METRIC_KEY_LABELS[metricKey] || metricKey;
+  var ok = await showConfirm('Clear the "' + label + '" row?\n\nIts MIB, symbol and transform are removed and the metric goes back to its standard reading. ' +
+    'Device-type and model rows under it are kept.');
+  if (!ok) return;
+  try {
+    var resp = await api.serverSettings.updateProfileMetric(profileId, metricKey, {
+      defaultSymbol: null, defaultSymbolB: null, defaultMibId: null, defaultMibStdKey: null,
+      defaultType: "scalar", defaultTransform: null, defaultAggregate: null, defaultLabel: null,
+      defaultParsePattern: null, defaultParseTemplate: null, defaultSensorColumns: null,
+    });
+    if (resp && resp.metric) updateMetricInDetail(profileId, resp.metric);
+    showToast("Cleared");
+    renderIdentificationTab();
+  } catch (err) {
+    showToast(err.message || "Clear failed", "error");
   }
 }
 
@@ -3210,7 +3247,7 @@ async function saveNewWidget(scope) {
 // Lists the assets a widget applies to (its profile's manufacturer + optional
 // model pattern) with a checkbox each. Opened right after a widget is created
 // (nothing is checked — a new widget polls nothing until chosen here or on an
-// asset's Custom MIB tab) and from the widget card's Devices… button (current
+// asset's Manufacturer tab) and from the widget card's Devices… button (current
 // state pre-checked). Saves only the difference.
 async function openWidgetDevicesModal(profileId, widget, isNew) {
   var title = (isNew ? "Enable " : "Devices for ") + '"' + widget.name + '"';
@@ -3234,7 +3271,7 @@ async function openWidgetDevicesModal(profileId, widget, isNew) {
   if (!rows.length) {
     body.innerHTML = '<p style="margin:0">No assets match this widget yet' +
       (widget.modelPattern ? ' (manufacturer + model pattern <code>' + escapeHtml(widget.modelPattern) + '</code>)' : '') +
-      '. It can be switched on later from an asset\'s Custom MIB tab or this card\'s Devices… button.</p>';
+      '. It can be switched on later from an asset\'s Manufacturer tab or this card\'s Devices… button.</p>';
     return;
   }
 

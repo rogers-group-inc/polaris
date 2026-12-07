@@ -679,7 +679,7 @@ answer yes without asking (configuration management); without a terminal and
 without it, changed helpers are left as they are and listed on the
 Maintenance tab.
 
-Browse to `https://<your-hostname>/` to run the first-run setup wizard. It asks for a one-time **setup token**, printed in the journal (`journalctl -u polaris-web`) and saved as `.setup-token` in the state directory; `POLARIS_SETUP_TOKEN` pre-sets it.
+The script ends by printing the **first sign-in**. The setup script has already written `.env`, so the first-run wizard does not run: instead Polaris, starting with no accounts, creates the administrator `admin` with a random password and keeps it in `/opt/polaris/initial-admin-password` (mode 0600, readable only by the service account and root) until you change it; the file is deleted at the next start after that (business rule 207). Browse to `https://<your-hostname>/`, sign in as `admin` with that password, and change it.
 Self-signed cert in use; replace `/etc/polaris-nginx/{cert,key}.pem` with
 your real cert + `systemctl reload nginx` whenever you're ready.
 
@@ -822,8 +822,11 @@ it fails), generates a self-signed cert, drops
 the split-role units (with a `20-postgres.conf` drop-in pointing at
 Ubuntu/Debian's `postgresql.service` meta-service rather than the versioned
 unit RHEL/PGDG uses — see *The PostgreSQL dependency*),
-opens TCP+UDP/443 in ufw, and starts `polaris.target`. Browse to
-`https://<your-hostname>/` to run the first-run setup wizard. It asks for a one-time **setup token**, printed in the journal (`journalctl -u polaris-web`) and saved as `.setup-token` in the state directory; `POLARIS_SETUP_TOKEN` pre-sets it.
+opens TCP+UDP/443 in ufw, and starts `polaris.target`. It ends by printing the
+**first sign-in** — the `admin` account Polaris creates when it starts with no
+accounts, its random password kept in `/opt/polaris/initial-admin-password` until
+you change it (business rule 207; the RHEL section above has the detail). The
+first-run wizard does not run on a scripted install.
 
 The same `--public-url` / `--monitor-replicas` / `--prometheus-ip` flags
 documented above for setup-rhel.sh apply here too.
@@ -1082,6 +1085,15 @@ mkdir -p ./state
 } >> ./state/.env
 chmod 600 ./state/.env
 ```
+
+**First sign-in.** With `DATABASE_URL` supplied the first-run wizard does not
+run, so nothing creates an account for you either — Polaris does it itself: the
+first time the `web` service starts with no accounts in the database it creates
+the administrator `admin` with a random password and writes it to
+`./state/initial-admin-password` (mode 0600). `cat` it, sign in, and change the
+password; the file is deleted at the next start after the change (business
+rule 207). The container log names the file but never prints the password,
+unless `./state` was not writable.
 
 `POLARIS_SECRET_KEY` encrypts the credentials Polaris uses to reach your
 infrastructure — see [Secrets at rest](#secrets-at-rest) for the full list and
@@ -1576,7 +1588,7 @@ Two more things worth knowing before you need them:
 
 ## Secrets at rest
 
-Polaris stores the credentials it uses to reach your infrastructure in its own database: SNMP communities, WinRM and SSH passwords and private keys, the bearer token, or the username and password, on an HTTP credential, FortiManager and FortiGate API tokens, the Entra and Azure Arc client secrets, the AD bind password, vCenter credentials, the Unraid and TrueNAS SCALE API keys, the Proxmox VE API token secret, a Generic API integration's token, password or OAuth client secret (its extra headers are stored as typed), an AI Assistant integration's API key, an ArcGIS integration's API key, OAuth app client secret or password, and delivery-channel secrets (SMTP password, M365 client secret, Slack/Teams webhook URLs, the Web Push private key).
+Polaris stores the credentials it uses to reach your infrastructure in its own database: SNMP communities, WinRM and SSH passwords and private keys, the bearer token, or the username and password, on an HTTP credential, FortiManager and FortiGate API tokens, the Entra and Azure Arc client secrets, the AD bind password, vCenter credentials, the Unraid and TrueNAS SCALE API keys, the Proxmox VE API token secret, the Cohesity API key or password, the Pure Storage API token or Pure1 private key and its passphrase, a Generic API integration's token, password or OAuth client secret (its extra headers are stored as typed), an AI Assistant integration's API key, an ArcGIS integration's API key, OAuth app client secret or password, and delivery-channel secrets (SMTP password, M365 client secret, Slack/Teams webhook URLs, the Web Push private key).
 
 `POLARIS_SECRET_KEY` in `/opt/polaris/.env` encrypts those values (AES-256-GCM, per-value). The first-run wizard and every `deploy/setup-*` script generate one automatically, so a fresh install is already covered — and re-running a setup script over an existing `.env` appends a key if one is missing. The exception is **Docker**, where no wizard or setup script runs: you supply the key yourself (see [Docker](#docker)). Verify with:
 
@@ -2016,7 +2028,7 @@ Runs the script directly on Arc-connected machines via **Run Command**. This is 
 
 2. Assign it to the service principal at the **subscription or resource-group scope** covering the machines you intend to onboard. This is an **Azure RBAC role assignment**, not a Graph API permission — a different mechanism from the Intune side, and a common point of confusion. Two practical notes: the service principal is the app's entry under **Entra ID → Enterprise applications** (search by **Application (client) ID**, not display name), and **keep the existing Reader assignment** — Azure roles are additive and discovery still needs it. Allow a few minutes for propagation; a 403 straight after assigning usually means "not yet" rather than "wrong role".
 3. Tick *Allow Polaris to run deployment scripts* on the Arc integration's Script Publishing tab.
-4. Integrations → Polaris Agent → SSH Deployment → Azure Arc → **Choose machines…**, tick the targets, confirm.
+4. Integrations → Polaris Agent → SSH Deployment → Azure Arc → **Choose machines**, tick the targets, confirm.
 
 > **A run command executes immediately.** Unlike an Intune Remediation there is no unassigned state to review first — creating one runs the script as root/SYSTEM on that machine. Polaris only ever targets machines you explicitly tick, caps a run at 200, preselects nothing, and disables any machine whose OS Arc doesn't report rather than guessing which script to send. **Your selection is the review step.** Run against one machine first and confirm the outcome before doing a batch.
 

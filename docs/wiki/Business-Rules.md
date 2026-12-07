@@ -3029,9 +3029,9 @@ group upgrade, are not supported yet.
 on its own schedule at the hardware-sensor interval.** A widget shows on every
 asset its manufacturer profile and model pattern match, but it polls an asset
 only after you switch it on, either with the switch at the top right of its
-card on the asset's Custom MIB tab (in edit mode: click the pencil), or in the device list Polaris opens when
+card on the asset's Manufacturer tab (in edit mode: click the pencil), or in the device list Polaris opens when
 you create a widget (and from the widget's **Devices…** button). A new widget
-starts switched off everywhere. The Custom MIB tab hides a switched-off widget
+starts switched off everywhere. The Manufacturer tab hides a switched-off widget
 until you click its pencil, which is where you switch one back on. Switched-on widgets poll as often as the
 asset's hardware-sensor interval, whatever its CPU/memory polling is set to,
 using the first SNMP credential on the asset (custom widget, then hardware
@@ -3047,7 +3047,7 @@ profile's symbols are found where its MIBs were uploaded.** A device is covered
 by the profile named after its manufacturer, or, when there is none, by the
 first profile whose **Also applies when** pattern matches it. Every part of
 Polaris uses that same answer: the CPU, memory, sensor, storage and model
-readings, the Custom MIB tab, a widget's on/off switch and its device list. A
+readings, the Manufacturer tab, a widget's on/off switch and its device list. A
 pattern never takes a device from the profile named after its manufacturer.
 When a profile covers a device of another name, Polaris looks for each symbol
 first among the MIBs uploaded for the device's own manufacturer and model, then
@@ -4058,7 +4058,9 @@ Generic API card no longer reads "Entra ID".
 asset with one source shows that source's name (hover it for the integration). An asset with
 several shows **N sources**, and hovering it lists each source with the integration that
 reports it. Several records from the same integration of the same kind count once, as on the
-Sources tab. The column's filter is a tick-list of source kinds plus **(No source)**;
+Sources tab. A source from Unraid, TrueNAS SCALE, Proxmox VE, Cohesity or Pure Storage
+names its integration — the server, cluster or array — as in *Unraid (Tower)*. The column's
+filter is a tick-list of source kinds plus **(No source)**;
 it does not sort. Where a device is learned
 is the **Location** column (rule 22), which this column's name used to belong to.
 
@@ -4160,7 +4162,8 @@ against the whole inventory, never by the model.** Each row is Found, Partial ma
 Ambiguous, Conflict, Not found or No identifier, judged by its hostname or DNS name, IP, MAC,
 serial and asset tag together. A short name or an address an asset held before counts only
 when nothing matched exactly. The assistant answers from Polaris's totals and reads rows
-through its own lookups. The whole sheet downloads with each row's result added. Checking
+through its own lookups. Every worksheet of a workbook is checked as its own list. The whole
+sheet downloads with each row's result added. Checking
 needs read access to Assets, and the spreadsheet is private to its conversation. See
 [Checking a spreadsheet of assets](AI-Assistant#checking-a-spreadsheet-of-assets).
 
@@ -4173,6 +4176,74 @@ The same rule holds for the API: a request that maps a service without monitorin
 refused. Services that were mapped but not monitored before this rule were switched to
 monitored when Polaris was updated. Processes are not affected. See
 [Assets](Assets).
+
+### Rule 207
+
+**An install with no accounts gets one administrator, and its password is handed to whoever
+can read the host.** An install made by a setup script or the compose stack never runs the
+[first-run wizard](First-Run-Setup), so when Polaris starts and finds no accounts at all it
+creates the administrator `admin` with a long random password, and writes that password to
+`initial-admin-password` in the state directory (`/opt/polaris` on a script install,
+`./state` for compose), readable only on the host. The log names the file but never prints
+the password. Sign in, change it, and the file is deleted at the next start. An install that
+already has any account — local, SSO or LDAP — is left alone. See
+[Installation](Installation#after-the-install).
+
+**207(a) The default administrator keeps its role and cannot be deleted.** The account the
+install was created with — `admin` from the step above, or the one you named in the first-run
+wizard — is your local way in when single sign-on is down. Its row menu on the Users page has no
+**Change Role** and no **Delete**, and the API refuses both. If you don't want it usable,
+**Disable account** it from another administrator's session; you can enable it again later.
+On an install that predates this rule, a local account named `admin` with the built-in admin
+role is treated as the default administrator.
+
+### Rule 208
+
+**Shutdown, restart and power-button entries are collected whatever their severity.** Most
+of what a host writes when it is shut down or restarted, or when someone presses its power
+button, is informational, so the OS event log's default **Error + Critical** filter would drop
+it. With **Also collect power events at any severity** ticked on the
+[Agent OS Event Log](Server-Settings#retention) card (it is on by default), these entries come
+through at any level:
+
+- **Windows** (System log): Kernel-Power 41 (restarted without a clean shutdown; a held power
+  button shows in its PowerButtonTimestamp) and 109 (shutdown begun), User32 1074 (who started
+  a shutdown or restart, and why) and 1076, and EventLog 6005 (started), 6006 (stopped cleanly)
+  and 6008 (the previous shutdown was unexpected).
+- **Linux**: systemd-logind's "Power key pressed" and "System is powering down / rebooting".
+
+Nothing else about the stream changes: it still needs the card's master switch and an asset
+whose Event Log stream is set to Agent, SSH or WinRM, and the hourly cap still applies. Agents
+need version 0.31.0 or later. A Linux host that loses power, or whose button is held down,
+writes nothing. The entries appear on the asset's [Events tab](Assets#events).
+
+### Rule 209
+
+**A storage system is a host, and a cloud API's outage is not its outage.** The
+[Cohesity](Integration-Cohesity) and [Pure Storage](Integration-Pure-Storage)
+integrations discover storage systems only — a Cohesity cluster and each of its
+nodes, each Pure array — as assets of the built-in type **Storage**, monitored
+through their integration's one class card. They are polled for response time,
+interfaces, storage and hardware sensors; performance, health and alert counts
+are sensors in the **Other** class, found by name. A Pure array is known by its
+name whether it is read from the array or through Pure1, so switching the
+transport keeps the same asset, and changing it asks for the credentials again
+([rule 111](#rule-111)). **When Pure1 cannot be reached, the arrays' checks are
+skipped, not failed**; an array Pure1 has heard nothing from for over an hour
+reads offline. An array the Pure1 array filter drops is left alone, never
+decommissioned.
+
+### Rule 210
+
+**A table widget shows what its rows' index means, never the raw index.** A table widget on
+the [Manufacturer](Assets#manufacturer) tab reads one column of an SNMP table, and the device
+addresses each row by a run of numbers built from the table's index objects: a fibre channel
+host-name table, for example, by a VSAN number and two WWNs. Polaris looks the index objects
+up in the widget's MIB (and in the other MIBs it has, for objects and types the MIB borrows)
+and shows each as its own column, under its MIB name, in its own form: a number, an
+enumerated name, an IP address, text, or a MAC address or WWN in colon hex. Hover a row for
+the raw index. If the MIBs do not describe the index, or a row does not fit it, the card shows
+the index as before.
 
 ### Rule 211
 

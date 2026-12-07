@@ -67,6 +67,7 @@ function renderAgentEventLogCard(cfg) {
   var linuxPri = (typeof c.linuxMinPriority === "number") ? c.linuxMinPriority : 3;
   var maxPush  = (typeof c.maxPerPush === "number") ? c.maxPerPush : 100;
   var hourlyCap = (typeof c.perAssetHourlyCap === "number") ? c.perAssetHourlyCap : 500;
+  var powerEvents = c.powerEvents !== false; // default on (rule 208)
   function lvlOpt(v, label) { return '<option value="' + v + '"' + (minLevel === v ? " selected" : "") + '>' + label + '</option>'; }
   return '<div class="settings-card" id="agent-event-log-card" style="margin-top:1rem">' +
     '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.5rem">' +
@@ -91,6 +92,12 @@ function renderAgentEventLogCard(cfg) {
         '<p class="hint" style="font-size:0.74rem">0 emerg … 7 debug (3 = err).</p>' +
       '</div>' +
     '</div>' +
+    // Rule 208: the fixed power-event set passes both filters above.
+    '<label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;user-select:none;margin-top:0.6rem">' +
+      '<input type="checkbox" id="ael-power-events" style="width:15px;height:15px;margin-top:2px"' + (powerEvents ? " checked" : "") + '>' +
+      '<span><span style="font-size:0.9rem">Also collect power events at any severity</span>' +
+        '<span class="hint" style="display:block;font-size:0.74rem">Shutdown, restart and power-button entries, most of which are informational: on Windows Kernel-Power 41 / 109, User32 1074 / 1076 and EventLog 6005 / 6006 / 6008; on Linux systemd-logind\'s "Power key pressed" and "System is powering down / rebooting". A few entries per restart.</span></span>' +
+    '</label>' +
     '<div class="form-group" style="margin-top:0.6rem"><label for="ael-win-channels">Windows channels</label>' +
       '<input type="text" id="ael-win-channels" value="' + escapeHtml(channels) + '" placeholder="System, Application" style="width:100%;max-width:420px">' +
       '<p class="hint" style="font-size:0.74rem">Comma-separated Windows Event Log channel names.</p>' +
@@ -118,6 +125,7 @@ function _wireAgentEventLogCard() {
       linuxMinPriority: parseInt(document.getElementById("ael-linux-pri").value, 10),
       maxPerPush: parseInt(document.getElementById("ael-max-push").value, 10),
       perAssetHourlyCap: parseInt(document.getElementById("ael-hourly-cap").value, 10),
+      powerEvents: document.getElementById("ael-power-events").checked === true,
     };
     saveBtn.disabled = true;
     try {

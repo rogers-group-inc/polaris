@@ -7,7 +7,7 @@
  *    its row id, and is NOT bundled (a vendor MIB is the vendor's file, often
  *    megabytes, and the importing install may already have its own copy);
  *  - an HTTP check's credential is named by its `name` only;
- *  - the Custom MIB layout names widgets by the file's own `key`, not their id.
+ *  - the Manufacturer layout names widgets by the file's own `key`, not their id.
  *
  * Import is two calls. `previewProfileImport` validates the file and lists
  * every importable item with what it would do — create, or REPLACE an existing
@@ -45,6 +45,7 @@ import {
   setWidgetLayout,
   refreshProfileCache,
   type ProfileFull,
+  type WidgetLayout,
 } from "./manufacturerProfileService.js";
 
 const PROFILE_FILE_FORMAT = "polaris.manufacturer-profile";
@@ -141,7 +142,41 @@ const LayoutSchema = z.object({
     width:   z.number(),
     widgets: z.array(z.object({ key: z.string().min(1).max(64), height: z.number() })).max(500),
   })).max(48),
+  // Widgets shown as table columns (business rule 202), by widget key. Optional:
+  // a file written before tables existed has none.
+  tables: z.array(z.object({
+    id:      z.string().min(1).max(64),
+    name:    z.string().max(80),
+    entity:  z.string().min(1).max(64).nullable(),
+    widgets: z.array(z.object({ key: z.string().min(1).max(64), label: z.string().max(60).nullable().optional() })).max(8),
+  })).max(24).optional(),
 });
+
+type FileTables = NonNullable<z.infer<typeof LayoutSchema>["tables"]>;
+
+/** A layout's tables as the file names them: widgets by key; a table whose widgets are not in the file is left out. */
+function tablesToFile(layout: WidgetLayout, keyById: Map<string, string>): { tables?: FileTables } {
+  const tables: FileTables = [];
+  for (const t of layout.tables ?? []) {
+    if (t.entity && !keyById.has(t.entity)) continue;
+    const widgets = t.widgets.filter((x) => keyById.has(x.id)).map((x) => ({ key: keyById.get(x.id) as string, label: x.label }));
+    if (widgets.length) tables.push({ id: t.id, name: t.name, entity: t.entity ? (keyById.get(t.entity) as string) : null, widgets });
+  }
+  return tables.length ? { tables } : {};
+}
+
+/** The reverse, onto this install's widget ids; `setWidgetLayout` sanitizes the result. */
+function tablesFromFile(tables: FileTables | undefined, idByKey: Map<string, string>): { tables?: unknown[] } {
+  if (!tables || !tables.length) return {};
+  return {
+    tables: tables
+      .filter((t) => !t.entity || idByKey.has(t.entity))
+      .map((t) => ({
+        id: t.id, name: t.name, entity: t.entity ? idByKey.get(t.entity) : null,
+        widgets: t.widgets.filter((x) => idByKey.has(x.key)).map((x) => ({ id: idByKey.get(x.key), label: x.label ?? null })),
+      })),
+  };
+}
 
 const ProfileFileSchema = z.object({
   format:       z.literal(PROFILE_FILE_FORMAT),
@@ -264,6 +299,7 @@ export async function exportProfile(profileId: string, opts: { withIds?: boolean
               .filter((x) => keyById.has(x.id))
               .map((x) => ({ key: keyById.get(x.id) as string, height: x.height })),
           })),
+          ...tablesToFile(profile.widgetLayout, keyById),
         }
       : null,
   };
@@ -388,9 +424,9 @@ export async function previewProfileImport(raw: unknown): Promise<ImportPreview>
     });
   }
 
-  if (file.layout && file.layout.columns.length) {
+  if (file.layout && (file.layout.columns.length || file.layout.tables?.length)) {
     items.push({
-      ...base, id: "layout", kind: "layout", label: "Custom MIB tab layout",
+      ...base, id: "layout", kind: "layout", label: "Manufacturer tab layout",
       action: existing?.widgetLayout ? "replace" : "create",
     });
   }
@@ -493,6 +529,7 @@ export async function applyProfileImport(raw: unknown, selected: string[], actor
         width: c.width,
         widgets: c.widgets.filter((x) => idByKey.has(x.key)).map((x) => ({ id: idByKey.get(x.key), height: x.height })),
       })),
+      ...tablesFromFile(file.layout!.tables, idByKey),
     }));
   }
 
@@ -641,6 +678,7 @@ export async function saveProfileCode(profileId: string, raw: unknown, actor?: s
             width: c.width,
             widgets: c.widgets.filter((x) => idByKey.has(x.key)).map((x) => ({ id: idByKey.get(x.key), height: x.height })),
           })),
+          ...tablesFromFile(file.layout.tables, idByKey),
         }
       : null);
   } catch (err) {

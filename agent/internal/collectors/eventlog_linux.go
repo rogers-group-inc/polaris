@@ -54,13 +54,8 @@ func readPlatformEvents(cursors map[string]string, filter EventLogFilter) ([]raw
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	args := []string{
-		"--after-cursor=" + saved,
-		"-p", strconv.Itoa(prio),
-		"-o", "json",
-		"--no-pager",
-		"-n", strconv.Itoa(maxN),
-	}
+	args := append([]string{"--after-cursor=" + saved}, journalFilterArgs(prio, filter.PowerEvents)...)
+	args = append(args, "-o", "json", "--no-pager", "-n", strconv.Itoa(maxN))
 	cmd := exec.CommandContext(ctx, "journalctl", args...)
 	stdout, err := cmd.Output()
 	if err != nil {

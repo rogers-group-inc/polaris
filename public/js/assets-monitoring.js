@@ -40,6 +40,8 @@ function _assetIntegrationLabelWithController(asset, joiner) {
     unraid:          "Unraid",
     truenas:         "TrueNAS SCALE",
     proxmox:         "Proxmox VE",
+    cohesity:        "Cohesity",
+    pure:            "Pure Storage",
     genericapi:      "Generic API",
   };
   var label = (typeLabels[integration.type] || integration.type) + joiner + integration.name;

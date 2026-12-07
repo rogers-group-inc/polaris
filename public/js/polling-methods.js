@@ -37,6 +37,8 @@ var _POLLING_LABELS = {
   unraid:   "Unraid",
   truenas:  "TrueNAS",
   proxmox:  "Proxmox",
+  cohesity: "Cohesity",
+  pure:     "Pure Storage",
   genericapi: "Generic API",
 };
 
@@ -70,6 +72,9 @@ var _POLLING_COMPAT = {
   unraid:          ["icmp", "snmp", "winrm", "ssh", "disabled", "unraid"],
   truenas:         ["icmp", "snmp", "winrm", "ssh", "disabled", "truenas"],
   proxmox:         ["icmp", "snmp", "winrm", "ssh", "disabled", "proxmox"],
+  // The storage platforms: no WinRM (an appliance, not a Windows host).
+  cohesity:        ["icmp", "snmp", "ssh", "disabled", "cohesity"],
+  pure:            ["icmp", "snmp", "ssh", "disabled", "pure"],
   // A Generic API record can be any device (pollingCompatibility.ts); its own
   // "genericapi" method reads the integration's monitor queries (rule 100(i)),
   // and rides the directory sources + manual for the merged-asset reason.
@@ -111,7 +116,14 @@ var _PROXMOX_STREAMS = ["responseTime", "cpuMemory", "telemetry", "interfaces", 
 // src/utils/pollingCompatibility.ts: every stream a monitor query can map.
 var _GENERICAPI_STREAMS = ["responseTime", "cpuMemory", "telemetry", "interfaces", "storage", "temperature", "lldp"];
 
-function _isWorkloadType(t) { return t === "unraid" || t === "truenas" || t === "proxmox"; }
+// "cohesity" / "pure" serve the storage-platform set — mirrors
+// STORAGE_PLATFORM_STREAMS: reachability, interfaces, capacity and the
+// performance / health / alert sensors. Neither publishes a CPU or memory
+// figure an operator would chart.
+var _STORAGE_PLATFORM_STREAMS = ["responseTime", "interfaces", "storage", "temperature"];
+
+function _isStorageType(t) { return t === "cohesity" || t === "pure"; }
+function _isWorkloadType(t) { return t === "unraid" || t === "truenas" || t === "proxmox" || _isStorageType(t); }
 
 // Source-default polling for one stream. Mirrors defaultPollingForSource() in
 // src/services/monitoringService.ts. Used to label the "Inherit" option.
@@ -154,6 +166,12 @@ function _polarisSourceDefaultPolling(source, stream, opts) {
     // an address (the server falls back to the platform's state check for one
     // without — a bridged container, a VM with no published IP — which this
     // per-source label cannot see); everything else but LLDP is the host's API.
+    // Storage: a Cohesity node is pinged; a Pure array's reachability is the
+    // API's own answer (Pure1 may be the only path to it).
+    if (_isStorageType(source)) {
+      if (stream === "responseTime") return source === "cohesity" ? "icmp" : source;
+      return _STORAGE_PLATFORM_STREAMS.indexOf(stream) !== -1 ? source : null;
+    }
     if (stream === "responseTime") return "icmp";
     // A container / App reports CPU/memory and its own network only — no
     // disks or sensors of its own.
@@ -262,6 +280,9 @@ function _streamAllowedMethods(source, stream, klass) {
   if (_PROXMOX_STREAMS.indexOf(stream) === -1) {
     allowed = allowed.filter(function (m) { return m !== "proxmox"; });
   }
+  if (_STORAGE_PLATFORM_STREAMS.indexOf(stream) === -1) {
+    allowed = allowed.filter(function (m) { return m !== "cohesity" && m !== "pure"; });
+  }
   if (_GENERICAPI_STREAMS.indexOf(stream) === -1) {
     allowed = allowed.filter(function (m) { return m !== "genericapi"; });
   }
@@ -293,6 +314,8 @@ function _polarisSourceLabel(source, opts) {
   if (source === "unraid")          return "Unraid";
   if (source === "truenas")         return "TrueNAS SCALE";
   if (source === "proxmox")         return "Proxmox VE";
+  if (source === "cohesity")        return "Cohesity";
+  if (source === "pure")            return "Pure Storage";
   if (source === "genericapi")      return "Generic API";
   return "Manual";
 }

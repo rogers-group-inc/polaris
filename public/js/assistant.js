@@ -1179,14 +1179,23 @@
   function renderAttach() {
     var box = S.els.attach;
     box.hidden = !S.pendingImages.length && !S.pendingSheet;
+    // The file name and the blob URLs come from the browser, so they are set as
+    // properties after the markup lands — never spliced into it (CodeQL #146).
     box.innerHTML = (S.pendingSheet
-      ? '<div class="asst-attach-sheet" title="' + esc(S.pendingSheet.name) + '">' + ICON_SHEET + '<span>' + esc(S.pendingSheet.name) + '</span>' +
+      ? '<div class="asst-attach-sheet">' + ICON_SHEET + '<span></span>' +
         '<button type="button" class="asst-attach-remove" data-unattach="sheet" title="Remove" aria-label="Remove the spreadsheet">×</button></div>'
       : "") +
       S.pendingImages.map(function (p, i) {
-        return '<div class="asst-attach-item"><img src="' + esc(p.url) + '" alt="Screenshot ' + (i + 1) + '">' +
+        return '<div class="asst-attach-item"><img alt="Screenshot ' + (i + 1) + '">' +
           '<button type="button" class="asst-attach-remove" data-unattach="' + i + '" title="Remove" aria-label="Remove screenshot ' + (i + 1) + '">×</button></div>';
       }).join("");
+    var sheet = box.querySelector(".asst-attach-sheet");
+    if (sheet) {
+      sheet.title = S.pendingSheet.name;
+      sheet.querySelector("span").textContent = S.pendingSheet.name;
+    }
+    var imgs = box.querySelectorAll(".asst-attach-item img");
+    for (var k = 0; k < imgs.length; k++) imgs[k].src = S.pendingImages[k].url;
   }
 
   function clearAttach(revoke) {
@@ -1304,7 +1313,9 @@
       body = '<div class="asst-sheet-using"><span class="asst-thinking">' + (sh.id ? "Checking against Polaris…" : "Uploading…") + '</span></div>';
     }
     return '<div class="asst-report asst-sheet">' +
-      '<div class="asst-report-head"><strong class="asst-sheet-name">' + ICON_SHEET + esc(sh.fileName || "Spreadsheet") + '</strong><span>' + esc(rows) + '</span></div>' +
+      '<div class="asst-report-head"><strong class="asst-sheet-name">' + ICON_SHEET + esc(sh.fileName || "Spreadsheet") +
+        (sh.sheetName ? ' <span class="asst-sheet-tab">· ' + esc(sh.sheetName) + '</span>' : "") +
+        '</strong><span>' + esc(rows) + '</span></div>' +
       body + '</div>';
   }
 
@@ -1745,9 +1756,12 @@
           if (userMsg && data.images && data.images.length) {
             userMsg.images = data.images.map(function (s, i) { return { id: s.id, url: userMsg.images[i] ? userMsg.images[i].url : null }; });
           }
-          // Rule 205: the stored spreadsheet; its totals follow in a `sheet` event.
-          if (userMsg && data.sheet) {
-            userMsg.sheets = [{ id: data.sheet.id, fileName: data.sheet.fileName, rowCount: data.sheet.rowCount }];
+          // Rule 205: the stored spreadsheet — one card per worksheet with
+          // data; each one's totals follow in its own `sheet` event.
+          if (userMsg && data.sheets && data.sheets.length) {
+            userMsg.sheets = data.sheets.map(function (s) {
+              return { id: s.id, fileName: s.fileName, sheetName: s.sheetName || null, rowCount: s.rowCount };
+            });
             renderOne(S.messages.indexOf(userMsg));
           }
         }

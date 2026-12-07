@@ -20,6 +20,7 @@
 
 import { prisma } from "../db.js";
 import { logEventsBatch } from "./eventLogService.js";
+import { isPowerEvent } from "../utils/osPowerEvents.js";
 
 /** Operator-tunable global config (Setting "agentEventLog"). */
 export interface AgentEventLogConfig {
@@ -35,6 +36,13 @@ export interface AgentEventLogConfig {
   maxPerPush: number;
   /** Max `os_event.*` audit rows written per asset per rolling hour. */
   perAssetHourlyCap: number;
+  /**
+   * Also collect shutdown / restart / power-button entries at ANY severity
+   * (most are informational, below every useful `minLevel`). The set is
+   * fixed — `utils/osPowerEvents.ts` (rule 208). Default on: it is a handful of rows per
+   * restart, and the stream itself stays behind `enabled`.
+   */
+  powerEvents: boolean;
 }
 
 const DEFAULT_AGENT_EVENT_LOG_CONFIG: AgentEventLogConfig = {
@@ -44,7 +52,9 @@ const DEFAULT_AGENT_EVENT_LOG_CONFIG: AgentEventLogConfig = {
   linuxMinPriority: 3, // err
   maxPerPush: 100,
   perAssetHourlyCap: 500,
+  powerEvents: true,
 };
+
 
 const SETTING_KEY = "agentEventLog";
 
@@ -138,6 +148,7 @@ export function buildAuditInputs(
         osLevel: e.level,
         count,
         source: "os-event-log",
+        ...(isPowerEvent(e) ? { powerEvent: true } : {}),
       },
     };
   });
@@ -156,6 +167,7 @@ export async function getAgentEventLogConfig(): Promise<AgentEventLogConfig> {
       linuxMinPriority: typeof v.linuxMinPriority === "number" ? v.linuxMinPriority : DEFAULT_AGENT_EVENT_LOG_CONFIG.linuxMinPriority,
       maxPerPush: typeof v.maxPerPush === "number" && v.maxPerPush > 0 ? v.maxPerPush : DEFAULT_AGENT_EVENT_LOG_CONFIG.maxPerPush,
       perAssetHourlyCap: typeof v.perAssetHourlyCap === "number" && v.perAssetHourlyCap > 0 ? v.perAssetHourlyCap : DEFAULT_AGENT_EVENT_LOG_CONFIG.perAssetHourlyCap,
+      powerEvents: typeof v.powerEvents === "boolean" ? v.powerEvents : DEFAULT_AGENT_EVENT_LOG_CONFIG.powerEvents,
     };
   } catch {
     return { ...DEFAULT_AGENT_EVENT_LOG_CONFIG };
@@ -191,6 +203,7 @@ export async function updateAgentEventLogConfig(
     linuxMinPriority: patch.linuxMinPriority === undefined ? current.linuxMinPriority : clampInt(patch.linuxMinPriority, 0, 7, current.linuxMinPriority),
     maxPerPush: patch.maxPerPush === undefined ? current.maxPerPush : clampInt(patch.maxPerPush, 1, 5000, current.maxPerPush),
     perAssetHourlyCap: patch.perAssetHourlyCap === undefined ? current.perAssetHourlyCap : clampInt(patch.perAssetHourlyCap, 1, 100000, current.perAssetHourlyCap),
+    powerEvents: typeof patch.powerEvents === "boolean" ? patch.powerEvents : current.powerEvents,
   };
   await prisma.setting.upsert({
     where: { key: SETTING_KEY },
@@ -220,7 +233,10 @@ export async function ingestOsEventLog(
   if (entries.length === 0) return { accepted: 0, suppressed: 0 };
 
   // Min-level filter (defense-in-depth — the agent already filtered) + dedupe.
-  const filtered = entries.filter((e) => meetsMinAuditLevel(mapOsLevelToAudit(e.level), cfg.minLevel));
+  // A power event passes at any level when the operator kept powerEvents on.
+  const filtered = entries.filter(
+    (e) => meetsMinAuditLevel(mapOsLevelToAudit(e.level), cfg.minLevel) || (cfg.powerEvents && isPowerEvent(e)),
+  );
   const deduped = dedupeEntries(filtered);
 
   // Per-push cap: keep the first N after dedupe.

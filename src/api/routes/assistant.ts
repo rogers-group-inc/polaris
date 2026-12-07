@@ -370,7 +370,10 @@ router.post("/conversations/:id/messages", askLimiter, uploadAttachments, async 
     if (sheetFile && !hasPermission(req, "assets", "read")) {
       throw new AppError(403, "Checking a spreadsheet against the inventory needs read access to Assets");
     }
-    const sheet = sheetFile ? { ...(await parseSpreadsheet(sheetFile.buffer)), fileName: cleanFileName(sheetFile.originalname) } : undefined;
+    // A workbook gives one table per worksheet with data; each is matched on its own.
+    const sheets = sheetFile
+      ? (await parseSpreadsheet(sheetFile.buffer)).map((t) => ({ ...t, fileName: cleanFileName(sheetFile.originalname) }))
+      : undefined;
     const integration = await resolveAssistantIntegration(body.integrationId);
     if (!integration) throw new AppError(409, "No AI Assistant integration is enabled. Add one under Integrations.");
     if (images.length && !acceptsImages(integration.config)) {
@@ -417,7 +420,7 @@ router.post("/conversations/:id/messages", askLimiter, uploadAttachments, async 
         content: body.content,
         regenerate: body.regenerate,
         images: body.regenerate ? undefined : images,
-        sheet,
+        sheets,
         signal: turn.signal,
         emit: (event, data) => {
           open();
