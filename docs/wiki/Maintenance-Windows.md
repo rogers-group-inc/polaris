@@ -89,6 +89,19 @@ Two tabs:
 A schedule selects devices either by a **filter** or by **explicit asset ids**
 (which is what the Assets right-click menu pins), and states a recurrence.
 
+The filter's rules are ANDed. Besides the asset's own fields (hostname, IP /
+subnet, model, manufacturer, OS, asset type) two rules read where a device came
+from:
+
+| Rule | Matches |
+|---|---|
+| **Integration** | every device that integration discovered — pick it from the list |
+| **Source** | every device carrying a discovery source of that kind, such as *Unraid (container)* |
+
+Put the two together to reach one server's workloads: *Integration is Tower*
+AND *Source is Unraid (container)* covers that server's Docker containers and
+leaves its VMs, its host and every other Unraid server out.
+
 Clicking a schedule (on the Schedules tab, the Active Maintenance widget or the
 Events calendar) loads it into the form: the tab reads **Edit Schedule**, and
 the banner above the form names the schedule and who created it, and when.

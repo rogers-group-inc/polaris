@@ -90,6 +90,13 @@ describe("normalizeCriteria", () => {
     expect(f.rules[0]).toEqual({ field: "fortigate", op: "contains", values: ["RIVERBEND"] });
     expect(() => normalizeCriteria({ rules: [{ field: "fortigate", op: "regex", values: ["x"] }] })).toThrow();
   });
+
+  it("source is exact-only, lowercases its kinds and refuses a malformed one", () => {
+    expect(() => normalizeCriteria({ rules: [{ field: "source", op: "contains", values: ["unraid-container"] }] })).toThrow();
+    const s = normalizeCriteria({ rules: [{ field: "source", op: "exact", values: ["Unraid-Container"] }] })!;
+    expect(s.rules[0]).toEqual({ field: "source", op: "exact", values: ["unraid-container"] });
+    expect(() => normalizeCriteria({ rules: [{ field: "source", op: "exact", values: ["unraid container"] }] })).toThrow();
+  });
 });
 
 describe("assetMatchesCriteria (predicate)", () => {
@@ -137,6 +144,21 @@ describe("assetMatchesCriteria (predicate)", () => {
     expect(assetMatchesCriteria(asset({ sources: [{ integrationId: "int-1" }] }), c)).toBe(true);
     expect(assetMatchesCriteria(asset({ discoveredByIntegrationId: "int-2", sources: [{ integrationId: null }] }), c)).toBe(false);
     expect(assetMatchesCriteria(asset({}), c)).toBe(false);
+  });
+
+  it("source matches any AssetSource row of that kind; ANDed with integration it picks one server's containers", () => {
+    const c = normalizeCriteria({ rules: [{ field: "source", op: "exact", values: ["unraid-container"] }] })!;
+    expect(assetMatchesCriteria(asset({ sources: [{ integrationId: "tower", sourceKind: "unraid-container" }] }), c)).toBe(true);
+    expect(assetMatchesCriteria(asset({ sources: [{ integrationId: "tower", sourceKind: "unraid-vm" }] }), c)).toBe(false);
+    expect(assetMatchesCriteria(asset({}), c)).toBe(false);
+
+    const both = normalizeCriteria({ rules: [
+      { field: "integration", op: "exact", values: ["tower"] },
+      { field: "source", op: "exact", values: ["unraid-container"] },
+    ] })!;
+    expect(assetMatchesCriteria(asset({ sources: [{ integrationId: "tower", sourceKind: "unraid-container" }] }), both)).toBe(true);
+    expect(assetMatchesCriteria(asset({ sources: [{ integrationId: "backup", sourceKind: "unraid-container" }] }), both)).toBe(false);
+    expect(assetMatchesCriteria(asset({ sources: [{ integrationId: "tower", sourceKind: "unraid-host" }] }), both)).toBe(false);
   });
 
   it("fortigate matches learnedLocation OR any sighting, with string ops", () => {
@@ -198,6 +220,11 @@ describe("buildPrefilterWhere (superset invariant)", () => {
     const flat = JSON.stringify(buildPrefilterWhere(c));
     expect(flat).toContain("discoveredByIntegrationId");
     expect(flat).toContain("sources");
+  });
+
+  it("source narrows on the source rows' kind", () => {
+    const c = normalizeCriteria({ rules: [{ field: "source", op: "exact", values: ["unraid-container"] }] })!;
+    expect(JSON.stringify(buildPrefilterWhere(c))).toContain('"sourceKind":{"in":["unraid-container"]}');
   });
 
   it("fortigate narrows on learnedLocation AND sightings for exact/contains; prefixless pattern adds nothing", () => {

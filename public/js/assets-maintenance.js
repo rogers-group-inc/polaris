@@ -40,7 +40,7 @@
  */
 
 /* global api, openModal, closeModal, showToast, showConfirm, escapeHtml,
-          tabbedBodyHTML, wireModalTabs, loadAssets */
+          tabbedBodyHTML, wireModalTabs, loadAssets, _assetSourceLabels */
 // The shared recurrence editor is reached as `window.PolarisRecurrence`, never
 // bare: the DOM tests eval these files against a happy-dom Window that is not
 // the module's global object, so a bare reference resolves in a browser and
@@ -57,6 +57,7 @@ var MAINT_CRITERIA_FIELDS = [
   { value: "osVersion",    label: "OS version",       kind: "string" },
   { value: "assetType",    label: "Asset type",       kind: "assetType" },
   { value: "integration",  label: "Integration",      kind: "integration" },
+  { value: "source",       label: "Source",           kind: "source" },
   { value: "fortigate",    label: "Behind FortiGate", kind: "fortigate" },
 ];
 var MAINT_STRING_OPS = [
@@ -363,6 +364,25 @@ function _maintRuleCellsHTML(field, op, valueStr) {
       '</select>';
   }
 
+  // Source: exact-only, picked from the discovery-source vocabulary
+  // (_assetSourceLabels, app.js) — an AssetSource.sourceKind such as
+  // "unraid-container". AND it with an Integration rule to reach one server's
+  // containers. The select carries the .maint-rule-input class, so the shared
+  // collectTagCriteria walker reads it as a single exact value.
+  if (kind === "source") {
+    var labels = (typeof _assetSourceLabels !== "undefined" && _assetSourceLabels) || {};
+    var kinds = Object.keys(labels).sort(function (a, b) { return labels[a].localeCompare(labels[b]); });
+    if (valueStr && kinds.indexOf(valueStr) === -1) kinds.push(valueStr);
+    return '<span style="flex:0 0 auto;align-self:center;color:var(--color-text-secondary);font-size:0.82rem">is</span>' +
+      '<select class="maint-rule-input" style="flex:1;width:auto">' +
+        '<option value="">Pick a source</option>' +
+        kinds.map(function (k) {
+          return '<option value="' + escapeHtml(k) + '"' + (k === valueStr ? " selected" : "") + '>' +
+            escapeHtml(labels[k] || k) + '</option>';
+        }).join("") +
+      '</select>';
+  }
+
   var opHtml;
   if (kind === "string" || kind === "fortigate") {
     // width:auto beats the global `select { width: 100% }` — with basis
@@ -393,7 +413,7 @@ function _maintRuleRowHTML(rule) {
   var valueStr = "";
   if (rule) {
     if (rule.field === "subnet") valueStr = (rule.cidrs || []).join(", ");
-    else if (rule.field === "integration") valueStr = (rule.values || [])[0] || ""; // select preselect (single id)
+    else if (rule.field === "integration" || rule.field === "source") valueStr = (rule.values || [])[0] || ""; // select preselect (single value)
     else valueStr = (rule.values || []).join(", ");
   }
   var fieldOpts = MAINT_CRITERIA_FIELDS.map(function (f) {
@@ -773,20 +793,31 @@ function _maintSyncExplicitLine() {
 // them left the whole editor inert (dead Save button) until three sequential
 // API calls returned — the "can't click Save Changes" bug.
 async function _maintLoadEditorLookups() {
+  // GET /asset-types answers `{ types: [...] }`, not a bare array. Calling
+  // .map on the object threw here, outside any try, and the rejected promise
+  // stopped this loader before the integrations fetch: the Integration rule
+  // sat at "Loading integrations…" for good. Each lookup is now unwrapped and
+  // painted inside its own try, so one bad lookup can't starve the others.
   if (!_maintAssetTypesCache) {
-    try { _maintAssetTypesCache = await api.assetTypes.list(); } catch (e) { _maintAssetTypesCache = []; }
+    try {
+      var at = await api.assetTypes.list();
+      _maintAssetTypesCache = Array.isArray(at) ? at : ((at && (at.types || at.assetTypes)) || []);
+    } catch (e) { _maintAssetTypesCache = []; }
   }
   var dl = document.getElementById("maint-assettype-list");
   if (dl) {
-    dl.innerHTML = (_maintAssetTypesCache || []).map(function (t) {
-      return '<option value="' + escapeHtml(t.name) + '">' + escapeHtml(t.label || t.name) + "</option>";
-    }).join("");
+    try {
+      dl.innerHTML = _maintAssetTypesCache.map(function (t) {
+        return '<option value="' + escapeHtml(t.name) + '">' + escapeHtml(t.label || t.name) + "</option>";
+      }).join("");
+    } catch (e) { /* the datalist is a typing aid only */ }
   }
 
   if (!_maintIntegrationsCache) {
     try {
       var ints = await api.integrations.list();
-      _maintIntegrationsCache = (ints.integrations || ints || []).map(function (i) {
+      var intList = Array.isArray(ints) ? ints : ((ints && ints.integrations) || []);
+      _maintIntegrationsCache = intList.map(function (i) {
         return { id: i.id, name: i.name, type: i.type };
       });
     } catch (e) { _maintIntegrationsCache = []; }

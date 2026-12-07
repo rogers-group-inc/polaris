@@ -97,6 +97,8 @@ describe("criteriaToCondition", () => {
       ],
     });
     expect(out.unconvertible).toEqual(["integration"]);
+    expect(criteriaToCondition({ rules: [{ field: "source", op: "exact", values: ["unraid-container"] }] }).unconvertible)
+      .toEqual(["source"]);
     // The convertible half still comes back, so a caller can show what it would
     // become — but a non-empty `unconvertible` is its signal not to store it.
     expect(out.condition).toEqual({
