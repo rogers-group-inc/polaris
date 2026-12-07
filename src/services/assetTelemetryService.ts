@@ -11,6 +11,7 @@
 import { tryCompileSafeRegex } from "../utils/safeRegex.js";
 import { prisma } from "../db.js";
 import { AppError } from "../utils/errors.js";
+import { logger } from "../utils/logger.js";
 import { logPathGlobProblem } from "../utils/logPathGlob.js";
 import { logEvent } from "./eventLogService.js";
 import { syncDescriptionsOnSave } from "./descriptionSyncService.js";
@@ -175,6 +176,27 @@ export async function getAssetCustomWidgets(id: string) {
     }
   }
 
+  // A table card shows its rows' INDEX objects as columns, never the raw OID
+  // suffix: decoded from the widget's MIB here, kept only when every row fits.
+  const decodedTables = new Map<string, { columns: string[]; rows: unknown[] }>();
+  const tableWidgets = applicableWidgets.filter((w) => w.widgetType === "table" && w.type === "table" && w.symbol && !("source" in w));
+  if (tableWidgets.length > 0) {
+    const { indexColumnsForWidget, decodeTableRows } = await import("./mibIndexService.js");
+    for (const w of tableWidgets) {
+      const latest = (byWidget.get(w.id) ?? [])[0];
+      const rows = Array.isArray(latest?.value) ? (latest.value as Array<{ index?: unknown }>) : null;
+      if (!rows?.length) continue;
+      try {
+        const cols = await indexColumnsForWidget(w.mibId, w.symbol);
+        if (!cols) continue;
+        const decoded = decodeTableRows(rows, cols);
+        if (decoded.every((r) => r.indexParts)) decodedTables.set(w.id, { columns: cols.map((c) => c.name), rows: decoded });
+      } catch (err) {
+        logger.debug({ err, widgetId: w.id }, "Table widget index decode failed");
+      }
+    }
+  }
+
   return {
     assetId:         asset.id,
     manufacturer:    asset.manufacturer,
@@ -189,6 +211,8 @@ export async function getAssetCustomWidgets(id: string) {
       const window = byWidget.get(w.id) ?? [];
       // Reverse so caller gets oldest-first for charts.
       window.reverse();
+      const decoded = decodedTables.get(w.id);
+      const newest = window.length ? window[window.length - 1]! : null;
       return {
         id:             w.id,
         name:           w.name,
@@ -201,7 +225,10 @@ export async function getAssetCustomWidgets(id: string) {
         order:          w.order,
         modelPattern:   w.modelPattern,
         samples:        window,
-        latest:         window.length ? window[window.length - 1] : null,
+        latest:         newest && decoded ? { ...newest, value: decoded.rows } : newest,
+        // Table widgets: the INDEX object names, one per `indexParts` entry on
+        // each row of `latest.value`; null when the MIBs could not decode it.
+        indexColumns:   decoded?.columns ?? null,
         // State probes only: the mapping (for labels/colour) + current rows.
         stateMap:       w.stateMap,
         labelSymbol:    w.labelSymbol,

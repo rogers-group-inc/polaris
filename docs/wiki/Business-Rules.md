@@ -4214,3 +4214,15 @@ Nothing else about the stream changes: it still needs the card's master switch a
 whose Event Log stream is set to Agent, SSH or WinRM, and the hourly cap still applies. Agents
 need version 0.31.0 or later. A Linux host that loses power, or whose button is held down,
 writes nothing. The entries appear on the asset's [Events tab](Assets#events).
+
+### Rule 210
+
+**A table widget shows what its rows' index means, never the raw index.** A table widget on
+the [Manufacturer](Assets#manufacturer) tab reads one column of an SNMP table, and the device
+addresses each row by a run of numbers built from the table's index objects: a fibre channel
+host-name table, for example, by a VSAN number and two WWNs. Polaris looks the index objects
+up in the widget's MIB (and in the other MIBs it has, for objects and types the MIB borrows)
+and shows each as its own column, under its MIB name, in its own form: a number, an
+enumerated name, an IP address, text, or a MAC address or WWN in colon hex. Hover a row for
+the raw index. If the MIBs do not describe the index, or a row does not fit it, the card shows
+the index as before.

@@ -162,6 +162,10 @@ export interface MibSymbol {
   description: string | null;     // first 4 KB, normalized whitespace
   isTableRow: boolean;
   indexNames: string[] | null;    // INDEX { ifIndex, ... } on row entries
+  /** The last INDEX object is IMPLIED (its length is not in the OID). */
+  indexImplied?: boolean;
+  /** AUGMENTS { otherEntry } — the row shares that entry's INDEX. */
+  augments?: string | null;
 }
 
 export interface MibTable {
@@ -374,6 +378,8 @@ export function parseMibStructured(raw: string): ParsedMibStructured {
     const status = parseStatus(clauseValue(body, "STATUS"));
     const description = parseDescription(body);
     const indexNames = parseIndexNames(body);
+    const indexImplied = indexNames !== null && /\bINDEX\s*\{[^{}]*\bIMPLIED\b/.test(body);
+    const augments = body.match(/\bAUGMENTS\s*\{\s*([A-Za-z][\w-]*)\s*\}/)?.[1] ?? null;
 
     // INDEX clause is the only definitive "this is a row" signal here —
     // matching by SYNTAX-is-CapitalizedName is unreliable (Counter32,
@@ -398,6 +404,8 @@ export function parseMibStructured(raw: string): ParsedMibStructured {
       description,
       isTableRow,
       indexNames,
+      ...(indexImplied ? { indexImplied } : {}),
+      ...(augments ? { augments } : {}),
     });
   }
 

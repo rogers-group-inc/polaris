@@ -1714,6 +1714,9 @@ named after the asset's manufacturer, or the one whose **Also applies when**
 matches it (see [Monitoring](Monitoring)). One card per widget,
 drawn as its type says — a gauge with its threshold ranges, a line over the
 last 60 samples, the latest value as text, a table, or a pass/fail state.
+A table's rows are named by their index objects, one column each (a VSAN and two WWNs,
+an interface number, a name), decoded from the widget's MIB
+([rule 210](Business-Rules#rule-210)).
 
 A **table with history** widget is not a card. It is a list under the cards,
 one line per row of the device's table: a load balancer's virtual servers, for
