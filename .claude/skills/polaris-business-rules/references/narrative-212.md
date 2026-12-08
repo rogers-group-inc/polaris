@@ -4,6 +4,24 @@
 
 ## Rule 212 — Device registration
 
+> **212(a), 2026-12-08 — thumbprint and network.** The owner asked "is there a device
+> thumbprint or something that could be added to the Devices slide-in?" Two rows reading
+> "Chrome on Windows" could not be told apart, so a person could not say which one was the
+> laptop in front of them. The answer is the device's own token hash, cut to eight hex digits
+> (`a3f9-1c22`): stable for as long as the browser keeps its cookie, and harmless to show,
+> since eight digits of a SHA-256 say nothing about the token. It is a property of a browser
+> profile, not of hardware: clearing cookies, a private window or another browser is a new
+> thumbprint. Rejected: browser fingerprinting (screen, fonts, canvas; drifts with updates,
+> easy to fake, and a privacy question for a FOSS install), and the Entra device id (hardware-
+> backed, but only on Entra sign-ins under Conditional Access, and SAML rarely carries it).
+> The owner's layout: the thumbprint in a hover card on the device's name, copied on click;
+> the last address copied on click; and a **Network** column naming the managed network that
+> holds the last address. The column names IPAM networks, so it rides on `subnets:read`,
+> including in a user's own My devices. Lookup is `subnetService.networksForAddresses` with
+> no gate: RFC1918 space repeats across sites, and an address two sites' networks both
+> contain names neither rather than the wrong one. The new-device Event carries the
+> thumbprint too (`deviceThumbprint`), so an alert can be matched to its row.
+
 **The ask (2026-12-07, owner).** "For the users, I want to add device registration. So a user logs in with their phone or laptop and I can see that session in users. I can revoke that session and force them to login again. I want to be able to create an automation for when a user logs in with a new device."
 
 **Decisions (owner, 2026-12-07).**
