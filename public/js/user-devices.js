@@ -13,6 +13,13 @@
  * and runs any new-device automation). The device the caller is on is never a
  * target — the server refuses it, and the menu says why.
  *
+ * Hovering a device's name shows its thumbprint (the first eight hex digits of
+ * its token hash, `a3f9-1c22` -- what tells two "Chrome on Windows" rows apart)
+ * in a hover card the pointer can move into; the thumbprint and the Last
+ * address cell copy on click (the shared .copy-cell look). The Network column
+ * (the managed network holding the last address) is drawn only when the
+ * response says the caller may read networks (`networks: true`).
+ *
  * Rows use the standard gestures (`tr[data-row-menu-row]` + a
  * `.row-menu-trigger` name; app-modals.js wires right click and double click).
  * Depends on api.js (api, escapeHtml, formatDateTime, timeAgo) and app.js /
@@ -62,6 +69,88 @@
       : '<span class="badge badge-released">Signed out</span>';
   }
 
+  function copyCellHTML(value) {
+    return '<span class="mono copy-cell" title="Click to copy" data-copy="' + esc(value) + '">' + esc(value) + "</span>";
+  }
+
+  /** Copy a .copy-cell's value: flash it and say so (the events-page affordance). */
+  function copyCell(el) {
+    var text = el.getAttribute("data-copy");
+    if (!text) return;
+    copyTextToClipboard(text).then(function (ok) {
+      if (!ok) { toast("Could not copy to the clipboard", "error"); return; }
+      el.classList.add("copy-cell-flash");
+      setTimeout(function () { el.classList.remove("copy-cell-flash"); }, 600);
+      toast("Copied " + text, "success");
+    });
+  }
+
+  function networkCell(d) {
+    if (!d.network) return "<td>—</td>";
+    return '<td title="' + esc(d.network.cidr) + '">' + esc(d.network.name) + "</td>";
+  }
+
+  // --- The name's hover card ------------------------------------------------
+  // One card on <body> (a slide-over's transform would otherwise re-anchor a
+  // position:fixed child), styled as the Assets page's MAC hover card. It shows
+  // after a short delay, stays while the pointer is on the name or the card,
+  // and goes 100 ms after it leaves both, so the thumbprint can be clicked.
+
+  var _tip = null, _tipShowTimer = null, _tipHideTimer = null;
+  var TIP_SHOW_DELAY = 300;
+
+  function tipHTML(d) {
+    return '<div class="mac-tooltip-header">Device</div>' +
+      '<div class="mac-tooltip-row"><span>Thumbprint</span>' + copyCellHTML(d.thumbprint || "") + "</div>" +
+      (d.name ? '<div class="mac-tooltip-row"><span>Detected as</span><span>' + esc(d.label) + "</span></div>" : "");
+  }
+
+  function ensureTip() {
+    if (_tip) return _tip;
+    _tip = document.createElement("div");
+    _tip.className = "mac-tooltip";
+    _tip.setAttribute("role", "tooltip");
+    _tip.style.minWidth = "0";
+    _tip.addEventListener("mouseenter", function () { clearTimeout(_tipHideTimer); });
+    _tip.addEventListener("mouseleave", scheduleHideTip);
+    _tip.addEventListener("click", function (e) {
+      var cell = e.target.closest(".copy-cell");
+      if (!cell) return;
+      // assets.js copies clicks in any body-level .mac-tooltip; one copy here.
+      e.stopPropagation();
+      copyCell(cell);
+    });
+    document.body.appendChild(_tip);
+    return _tip;
+  }
+
+  function showTip(trigger, d) {
+    if (!d.thumbprint || !trigger.isConnected) return;
+    clearTimeout(_tipHideTimer);
+    var tip = ensureTip();
+    tip.innerHTML = tipHTML(d);
+    tip.style.visibility = "hidden";
+    tip.classList.add("mac-tooltip-visible");
+    var r = trigger.getBoundingClientRect();
+    var h = tip.offsetHeight, w = tip.offsetWidth;
+    var above = r.top - h - 8;
+    tip.style.top = (above < 8 ? r.bottom + 8 : above) + "px";
+    tip.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
+    tip.style.visibility = "";
+  }
+
+  function scheduleHideTip() {
+    clearTimeout(_tipShowTimer);
+    clearTimeout(_tipHideTimer);
+    _tipHideTimer = setTimeout(hideTip, 100);
+  }
+
+  function hideTip() {
+    clearTimeout(_tipShowTimer);
+    clearTimeout(_tipHideTimer);
+    if (_tip) _tip.classList.remove("mac-tooltip-visible");
+  }
+
   /** The table. `ctxKey` names the container so the delegated menu finds its rows. */
   function tableHTML(devices, opts) {
     if (!devices.length) {
@@ -71,13 +160,15 @@
     }
     var rows = devices.map(function (d) {
       var current = d.isCurrent ? ' <span class="badge badge-readonly">This device</span>' : "";
-      var labelHint = d.name ? ' title="' + esc(d.label) + '"' : "";
+      // No title on the name: the hover card carries the thumbprint and, for
+      // a renamed device, the label it was detected as.
       return '<tr data-row-menu-row data-device-id="' + esc(d.id) + '">' +
-        '<td><button type="button" class="row-menu-trigger device-menu" data-device-id="' + esc(d.id) + '"' + labelHint +
+        '<td><button type="button" class="row-menu-trigger device-menu" data-device-id="' + esc(d.id) + '"' +
           ' aria-haspopup="menu" aria-expanded="false">' + esc(d.displayName) + "</button>" + current + "</td>" +
         "<td>" + statusBadge(d) + "</td>" +
         "<td>" + when(d.lastSeenAt) + "</td>" +
-        '<td class="mono">' + esc(d.lastIp || "—") + "</td>" +
+        "<td>" + (d.lastIp ? copyCellHTML(d.lastIp) : "—") + "</td>" +
+        (opts.showNetwork ? networkCell(d) : "") +
         (opts.showFirstSeen ? "<td>" + day(d.firstSeenAt) + "</td>" : "") +
         "</tr>";
     }).join("");
@@ -86,6 +177,7 @@
       '<th style="width:110px">Status</th>' +
       '<th style="width:120px">Last seen</th>' +
       '<th style="width:130px">Last address</th>' +
+      (opts.showNetwork ? '<th style="width:160px">Network</th>' : "") +
       (opts.showFirstSeen ? '<th style="width:110px">First seen</th>' : "") +
       "</tr></thead><tbody>" + rows + "</tbody></table></div>";
   }
@@ -127,12 +219,26 @@
     });
   }
 
+  /** The keyboard and touch route to the thumbprint the hover card shows. */
+  function copyThumbprintItem(device) {
+    return { label: "Copy thumbprint", onSelect: function () {
+      copyTextToClipboard(device.thumbprint).then(function (ok) {
+        toast(ok ? "Copied " + device.thumbprint : "Could not copy to the clipboard", ok ? "success" : "error");
+      });
+    } };
+  }
+
   function menuItems(device, ctx) {
     var currentTitle = "This is the device you are using. Sign out from the account menu instead.";
-    if (!ctx.canWrite) return [{ label: "Rename", disabled: true, title: "Needs Users Read-Write" }];
+    if (!ctx.canWrite) {
+      var ro = [{ label: "Rename", disabled: true, title: "Needs Users Read-Write" }];
+      if (device.thumbprint) ro.unshift(copyThumbprintItem(device));
+      return ro;
+    }
     var items = [
       { label: "Rename", onSelect: function () { promptRename(device, ctx.source, ctx.reload); } },
     ];
+    if (device.thumbprint) items.unshift(copyThumbprintItem(device));
     if (device.isCurrent) {
       items.push({ label: "Sign out", disabled: true, title: currentTitle });
     } else {
@@ -159,14 +265,35 @@
     if (container.__pdWired) { container.__pdCtx = ctx; return; }
     container.__pdWired = true;
     container.__pdCtx = ctx;
+    function deviceFor(trigger) {
+      var id = trigger.getAttribute("data-device-id");
+      return (container.__pdCtx.devices || []).find(function (x) { return x.id === id; }) || null;
+    }
     container.addEventListener("click", function (e) {
+      var cell = e.target.closest(".copy-cell");
+      if (cell) { copyCell(cell); return; }
       var trigger = e.target.closest(".device-menu");
       if (!trigger) return;
-      var c = container.__pdCtx;
-      var id = trigger.getAttribute("data-device-id");
-      var d = (c.devices || []).find(function (x) { return x.id === id; });
+      var d = deviceFor(trigger);
       if (!d) return;
-      showRowMenu(trigger, menuItems(d, c), { label: "Actions for " + d.displayName });
+      hideTip();
+      showRowMenu(trigger, menuItems(d, container.__pdCtx), { label: "Actions for " + d.displayName });
+    });
+    // mouseenter / mouseleave do not bubble: rebuild them from mouseover /
+    // mouseout on the one container (never a listener per row per paint).
+    container.addEventListener("mouseover", function (e) {
+      var trigger = e.target.closest(".device-menu");
+      if (!trigger || (e.relatedTarget && trigger.contains(e.relatedTarget))) return;
+      var d = deviceFor(trigger);
+      if (!d) return;
+      clearTimeout(_tipShowTimer);
+      clearTimeout(_tipHideTimer);
+      _tipShowTimer = setTimeout(function () { showTip(trigger, d); }, TIP_SHOW_DELAY);
+    });
+    container.addEventListener("mouseout", function (e) {
+      var trigger = e.target.closest(".device-menu");
+      if (!trigger || (e.relatedTarget && trigger.contains(e.relatedTarget))) return;
+      scheduleHideTip();
     });
   }
 
@@ -221,7 +348,8 @@
           (user.authProviderLabel ? "<span>" + esc(user.authProviderLabel) + "</span>" : "") +
           "<span>" + devices.length + " device" + (devices.length === 1 ? "" : "s") + "</span>" +
           (signedIn ? '<span class="badge badge-active">' + signedIn + " signed in</span>" : "");
-        content.innerHTML = tableHTML(devices, { showFirstSeen: true });
+        hideTip();
+        content.innerHTML = tableHTML(devices, { showFirstSeen: true, showNetwork: !!(res && res.networks) });
         wireMenus(content, ctx);
       }).catch(function (err) {
         content.innerHTML = '<p class="empty-state">Could not load devices: ' + esc(err && err.message || err) + "</p>";
@@ -259,7 +387,8 @@
     function load() {
       source.list().then(function (res) {
         ctx.devices = (res && res.devices) || [];
-        content.innerHTML = tableHTML(ctx.devices, { showFirstSeen: false });
+        hideTip();
+        content.innerHTML = tableHTML(ctx.devices, { showFirstSeen: false, showNetwork: !!(res && res.networks) });
         wireMenus(content, ctx);
       }).catch(function (err) {
         content.innerHTML = '<p class="empty-state">Could not load your devices: ' + esc(err && err.message || err) + "</p>";
@@ -282,5 +411,6 @@
     // Exposed for tests.
     _tableHTML: tableHTML,
     _menuItems: menuItems,
+    _tipHTML: tipHTML,
   };
 })();

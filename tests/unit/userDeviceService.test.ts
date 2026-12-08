@@ -8,6 +8,8 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 const logEvent = vi.hoisted(() => vi.fn());
 vi.mock("../../src/services/eventLogService.js", () => ({ logEvent }));
+const networksForAddresses = vi.hoisted(() => vi.fn());
+vi.mock("../../src/services/subnetService.js", () => ({ networksForAddresses }));
 vi.mock("../../src/utils/logger.js", () => ({ logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() } }));
 
 import {
@@ -20,6 +22,7 @@ import {
   signOutDevice,
   signOutOtherDevices,
   deviceSummaryByUser,
+  deviceThumbprint,
 } from "../../src/services/userDeviceService.js";
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
@@ -33,6 +36,7 @@ function base(overrides: Partial<Parameters<typeof attachSessionDevice>[0]> = {}
 beforeEach(() => {
   resetDbStub();
   logEvent.mockReset();
+  networksForAddresses.mockReset();
   stubbed(prisma.$executeRaw).mockResolvedValue(0);
 });
 
@@ -49,6 +53,11 @@ describe("tokens", () => {
     const t = newDeviceToken();
     expect(hashDeviceToken(t)).toMatch(/^[0-9a-f]{64}$/);
     expect(hashDeviceToken(t)).not.toContain(t);
+  });
+
+  it("shows the first eight hex digits of the hash as the thumbprint", () => {
+    expect(deviceThumbprint("A3F91C22deadbeef")).toBe("a3f9-1c22");
+    expect(deviceThumbprint("")).toBe("");
   });
 });
 
@@ -87,7 +96,7 @@ describe("attachSessionDevice", () => {
   it("no cookie: mints a token, creates the device and raises auth.device.new at warning", async () => {
     stubbed(prisma.userDevice.findFirst).mockResolvedValue(null);
     stubbed(prisma.userDevice.count).mockResolvedValue(2);
-    stubbed(prisma.userDevice.create).mockResolvedValue({ id: "d3", label: "Chrome on Windows" });
+    stubbed(prisma.userDevice.create).mockResolvedValue({ id: "d3", label: "Chrome on Windows", tokenHash: "0123456789abcdef" });
     const r = await attachSessionDevice(base());
     expect(r.created).toBe(true);
     expect(isWellFormedDeviceToken(r.mintedToken)).toBe(true);
@@ -99,7 +108,7 @@ describe("attachSessionDevice", () => {
     expect(ev.action).toBe("auth.device.new");
     expect(ev.level).toBe("warning");
     expect(ev.resourceType).toBe("user");
-    expect(ev.details).toMatchObject({ username: expect.any(String), deviceId: "d3", firstDeviceForAccount: false, authProvider: "azure", ip: "10.0.0.5" });
+    expect(ev.details).toMatchObject({ username: expect.any(String), deviceId: "d3", deviceThumbprint: "0123-4567", firstDeviceForAccount: false, authProvider: "azure", ip: "10.0.0.5" });
   });
 
   it("an account's first device is flagged and logged at info", async () => {
@@ -144,6 +153,30 @@ describe("listUserDevices", () => {
     const out = await listUserDevices("u1", "d1");
     expect(out[0]).toMatchObject({ id: "d1", signedIn: true, sessionCount: 2, isCurrent: true, displayName: "Chrome on Windows" });
     expect(out[1]).toMatchObject({ id: "d2", signedIn: false, sessionCount: 0, isCurrent: false, displayName: "Work phone" });
+    expect(out[0]).not.toHaveProperty("tokenHash");
+    // Without withNetworks there is no network key at all, and no lookup.
+    expect(out[0]).not.toHaveProperty("network");
+    expect(networksForAddresses).not.toHaveBeenCalled();
+  });
+
+  it("gives a thumbprint and, with withNetworks, the managed network of the last address", async () => {
+    const t = new Date("2026-12-07T10:00:00Z");
+    stubbed(prisma.userDevice.findMany).mockResolvedValue([
+      { id: "d1", tokenHash: "a3f91c22ffff", label: "Chrome on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: "::ffff:10.0.0.5" },
+      { id: "d2", tokenHash: "bbbbcccc0000", label: "Edge on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: "203.0.113.9" },
+      { id: "d3", tokenHash: "ddddeeee0000", label: "Safari on iPhone", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: null },
+    ]);
+    stubbed(prisma.$queryRaw).mockResolvedValue([]);
+    networksForAddresses.mockResolvedValue(new Map([
+      ["10.0.0.5|", { subnetId: "s1", cidr: "10.0.0.0/24", name: "HQ Users", vlan: 20, gate: "fw1" }],
+      ["203.0.113.9|", null],
+    ]));
+    const out = await listUserDevices("u1", undefined, { withNetworks: true });
+    // An IPv4-mapped address is unwrapped before both the lookup and display.
+    expect(networksForAddresses).toHaveBeenCalledWith([{ ip: "10.0.0.5" }, { ip: "203.0.113.9" }]);
+    expect(out[0]).toMatchObject({ lastIp: "10.0.0.5", thumbprint: "a3f9-1c22", network: { id: "s1", name: "HQ Users", cidr: "10.0.0.0/24" } });
+    expect(out[1]).toMatchObject({ thumbprint: "bbbb-cccc", network: null });
+    expect(out[2]).toMatchObject({ lastIp: null, network: null });
   });
 });
 

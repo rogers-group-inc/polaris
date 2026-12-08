@@ -37,33 +37,41 @@
         <div style="padding: 1rem 1.25rem 1rem 2.5rem" class="demo-menu-host">
           <div class="table-wrapper">
             <table>
-              <thead><tr><th>Device</th><th style="width:110px">Status</th><th style="width:120px">Last seen</th><th style="width:130px">Last address</th><th style="width:110px">First seen</th></tr></thead>
+              <thead><tr><th>Device</th><th style="width:110px">Status</th><th style="width:120px">Last seen</th><th style="width:130px">Last address</th><th style="width:160px">Network</th><th style="width:110px">First seen</th></tr></thead>
               <tbody>
                 <tr data-row-menu-row>
                   <td><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="true">Work laptop</button> <span class="badge badge-readonly">This device</span></td>
                   <td><span class="badge badge-active">Signed in</span></td>
                   <td>just now</td>
-                  <td class="mono">10.20.4.18</td>
+                  <td><span class="mono copy-cell" title="Click to copy">10.20.4.18</span></td>
+                  <td title="10.20.4.0/24">HQ Users</td>
                   <td>2026-06-18</td>
                 </tr>
                 <tr data-row-menu-row>
                   <td><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">Safari on iPhone</button></td>
                   <td><span class="badge badge-active">Signed in</span></td>
                   <td>12 min ago</td>
-                  <td class="mono">172.16.9.44</td>
+                  <td><span class="mono copy-cell" title="Click to copy">172.16.9.44</span></td>
+                  <td>—</td>
                   <td>2026-11-02</td>
                 </tr>
                 <tr data-row-menu-row>
                   <td><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">Edge on Windows</button></td>
                   <td><span class="badge badge-released">Signed out</span></td>
                   <td>3 days ago</td>
-                  <td class="mono">10.20.7.3</td>
+                  <td><span class="mono copy-cell" title="Click to copy">10.20.7.3</span></td>
+                  <td title="10.20.7.0/24">Branch 7 Users</td>
                   <td>2026-09-30</td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <div class="mac-tooltip mac-tooltip-visible" role="tooltip" style="position:absolute; left:2.5rem; top:9.5rem; min-width:0">
+            <div class="mac-tooltip-header">Device</div>
+            <div class="mac-tooltip-row"><span>Thumbprint</span><span class="mono copy-cell" title="Click to copy">7c0e-b14a</span></div>
+          </div>
           <div class="btn-dropdown-menu row-context-menu open" role="menu">
+            <button type="button">Copy thumbprint</button>
             <button type="button">Rename</button>
             <button type="button" disabled>Sign out</button>
             <hr class="dropdown-divider">

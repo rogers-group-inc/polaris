@@ -17,10 +17,12 @@ import { join } from "node:path";
 type Device = {
   id: string; label: string; name: string | null; displayName: string; signedIn: boolean;
   sessionCount: number; isCurrent: boolean; lastSeenAt: string; firstSeenAt: string; lastIp: string | null;
+  thumbprint?: string; network?: { id: string; name: string; cidr: string } | null;
 };
 type Item = { label?: string; disabled?: boolean; danger?: boolean; separator?: boolean; title?: string };
 interface Api {
-  _tableHTML(devices: Device[], opts: { showFirstSeen?: boolean; emptyText?: string }): string;
+  _tableHTML(devices: Device[], opts: { showFirstSeen?: boolean; showNetwork?: boolean; emptyText?: string }): string;
+  _tipHTML(d: Device): string;
   _menuItems(d: Device, ctx: Record<string, unknown>): Item[];
 }
 
@@ -61,6 +63,28 @@ describe("tableHTML", () => {
     expect(PD._tableHTML([dev({ signedIn: false, sessionCount: 0 })], {})).toContain("Signed out");
   });
 
+  it("makes the last address a click-to-copy cell and keeps the name free of a native title", () => {
+    const html = PD._tableHTML([dev({ name: "Work laptop", displayName: "Work laptop" })], {});
+    expect(html).toContain('class="mono copy-cell" title="Click to copy" data-copy="10.0.0.5"');
+    expect(html).not.toMatch(/device-menu"[^>]*title=/);
+  });
+
+  it("draws the Network column only when asked, with the CIDR on hover", () => {
+    const d = dev({ network: { id: "s1", name: "HQ <Users>", cidr: "10.0.0.0/24" } });
+    expect(PD._tableHTML([d], {})).not.toContain("Network");
+    const html = PD._tableHTML([d, dev({ id: "d2", network: null })], { showNetwork: true });
+    expect(html).toContain("<th style=\"width:160px\">Network</th>");
+    expect(html).toContain('title="10.0.0.0/24">HQ &lt;Users&gt;</td>');
+  });
+
+  it("the hover card shows a copyable thumbprint and, for a renamed device, its detected label", () => {
+    const tip = PD._tipHTML(dev({ thumbprint: "a3f9-1c22", name: "Work laptop", displayName: "Work laptop" }));
+    expect(tip).toContain('data-copy="a3f9-1c22"');
+    expect(tip).toContain("copy-cell");
+    expect(tip).toContain("Detected as");
+    expect(PD._tipHTML(dev({ thumbprint: "a3f9-1c22" }))).not.toContain("Detected as");
+  });
+
   it("draws an empty state with no devices", () => {
     expect(PD._tableHTML([], {})).toContain("empty-state");
   });
@@ -72,6 +96,13 @@ describe("menuItems", () => {
   it("offers Rename, Sign out and Remove device", () => {
     const labels = PD._menuItems(dev(), ctx).filter((i) => !i.separator).map((i) => i.label);
     expect(labels).toEqual(["Rename", "Sign out", "Remove device"]);
+  });
+
+  it("offers Copy thumbprint first when the device has one, read-only viewers too", () => {
+    expect(PD._menuItems(dev({ thumbprint: "a3f9-1c22" }), ctx)[0].label).toBe("Copy thumbprint");
+    const ro = PD._menuItems(dev({ thumbprint: "a3f9-1c22" }), { ...ctx, canWrite: false });
+    expect(ro[0]).toMatchObject({ label: "Copy thumbprint" });
+    expect(ro[0].disabled).toBeFalsy();
   });
 
   it("the device you are on can be renamed but neither signed out nor removed", () => {

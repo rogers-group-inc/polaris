@@ -39,7 +39,7 @@ import {
 import { openValue } from "../../utils/secretBox.js";
 import { AppError } from "../../utils/errors.js";
 import { requireAuth, requireSessionUser } from "../middleware/auth.js";
-import { requirePermission, snapshotFromRole } from "../middleware/permissions.js";
+import { requirePermission, hasPermission, ensureRoleSnapshot, snapshotFromRole } from "../middleware/permissions.js";
 import {
   isAzureSsoConfiguredAsync,
   getSamlLoginUrl,
@@ -1638,7 +1638,11 @@ function selfDeviceActor(req: Request) {
 // GET /api/v1/auth/devices
 router.get("/devices", requireSessionUser, async (req, res, next) => {
   try {
-    res.json({ devices: await listUserDevices(req.session.userId!, req.session.deviceId) });
+    // The Network column names IPAM networks, so it rides on subnets:read.
+    // No requirePermission ran on this route, so resolve the snapshot first.
+    await ensureRoleSnapshot(req);
+    const networks = hasPermission(req, "subnets", "read");
+    res.json({ devices: await listUserDevices(req.session.userId!, req.session.deviceId, { withNetworks: networks }), networks });
   } catch (err) {
     next(err);
   }
