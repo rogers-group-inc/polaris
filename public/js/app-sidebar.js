@@ -160,6 +160,16 @@ function openUserMenu(anchor) {
   var passkeys = _passkeyMenuItem();
   if (passkeys) items.push(passkeys);
 
+  // Business rule 212: every signed-in user, every auth provider.
+  if (window.PolarisDevices) {
+    items.push({
+      label: "My devices",
+      icon: ICONS.monitor,
+      title: "Browsers and apps you have signed in from; sign out one you lost",
+      onSelect: function () { PolarisDevices.openMine(); },
+    });
+  }
+
   // Help is no longer here: it is its own button left of this badge
   // (_renderHelpButton), opening the wiki page for the page it is on.
 

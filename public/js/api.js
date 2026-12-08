@@ -727,6 +727,12 @@ const api = {
     resetTotp:     (id)     => request("DELETE", `/users/${id}/totp`),
     passkeys:      (id)     => request("GET", `/users/${id}/passkeys`),
     revokePasskeys:(id)     => request("DELETE", `/users/${id}/passkeys`),
+    // Business rule 212 — the account's devices (user-devices.js).
+    devices:           (id)        => request("GET", `/users/${id}/devices`),
+    signOutDevice:     (id, devId) => request("POST", `/users/${id}/devices/${encodeURIComponent(devId)}/sign-out`, {}),
+    removeDevice:      (id, devId) => request("DELETE", `/users/${id}/devices/${encodeURIComponent(devId)}`),
+    renameDevice:      (id, devId, name) => request("PATCH", `/users/${id}/devices/${encodeURIComponent(devId)}`, { name: name }),
+    signOutAllDevices: (id)        => request("POST", `/users/${id}/devices/sign-out-all`, {}),
     // Business rule 140 — Disable account / Enable account.
     disablePreview:(id)     => request("GET", `/users/${id}/disable-preview`),
     disable:       (id)     => request("POST", `/users/${id}/disable`, {}),
@@ -2039,6 +2045,13 @@ const api = {
     passkeyRegister: (body) => request("POST", "/auth/passkeys/register", body),
     renamePasskey: (id, name) => request("PATCH", "/auth/passkeys/" + encodeURIComponent(id), { name: name }),
     deletePasskey: (id) => request("DELETE", "/auth/passkeys/" + encodeURIComponent(id)),
+
+    // My devices (business rule 212).
+    devices: () => request("GET", "/auth/devices"),
+    signOutDevice: (id) => request("POST", "/auth/devices/" + encodeURIComponent(id) + "/sign-out", {}),
+    removeDevice: (id) => request("DELETE", "/auth/devices/" + encodeURIComponent(id)),
+    renameDevice: (id, name) => request("PATCH", "/auth/devices/" + encodeURIComponent(id), { name: name }),
+    signOutOtherDevices: () => request("POST", "/auth/devices/sign-out-others", {}),
   },
 };
 
