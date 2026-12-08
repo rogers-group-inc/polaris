@@ -1,7 +1,7 @@
 /**
  * tests/integration/interfaceMacSighting.test.ts
  *
- * Business rule 211 through the real `syncDhcpSubnets`. A switch Polaris
+ * Business rule 213 through the real `syncDhcpSubnets`. A switch Polaris
  * polls reports its interface MACs, and the interface-scrape fold stores a
  * sequential run as ONE range row. When the gate sees one of those ports as a
  * DHCP client (a reservation) or in its detected-device inventory, that is the
@@ -115,7 +115,7 @@ const run = (dhcpEntries: any[], deviceInventory: any[]) =>
 const family = () =>
   prisma.asset.findMany({ where: { hostname: { startsWith: HOST } }, select: { id: true, hostname: true, macAddress: true } });
 
-d("a device's own interface MAC is not a new endpoint (business rule 211)", () => {
+d("a device's own interface MAC is not a new endpoint (business rule 213)", () => {
   it("a reservation and an inventory row on two of the switch's ports mint nothing and change nothing", async () => {
     const id = await seedSwitch();
     await run([reservation(PORT_A, IP)], [inv(PORT_A, IP), inv(PORT_B, IP)]);

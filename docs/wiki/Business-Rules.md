@@ -4245,7 +4245,7 @@ enumerated name, an IP address, text, or a MAC address or WWN in colon hex. Hove
 the raw index. If the MIBs do not describe the index, or a row does not fit it, the card shows
 the index as before.
 
-### Rule 211
+### Rule 213
 
 **A device's own interface MAC is the device, not a new endpoint.** When Polaris polls a switch
 (or any device) and reads its interfaces, it keeps a run of sequential port MACs as one range on

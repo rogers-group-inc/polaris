@@ -60,7 +60,7 @@
  *      discovery-time sweep. Policy: `decideSerialHostnameGhost`. Needed
  *      because the sweep runs only when a later discovery re-processes the
  *      switch, and the hostname pass can't group the pair (different names).
- *   2b. **Interface MAC** (business rule 211) — a "fortigate-endpoint"
+ *   2b. **Interface MAC** (business rule 213) — a "fortigate-endpoint"
  *      placeholder whose primary MAC lies inside another asset's own
  *      interface MAC range (the interface-scrape fold's `monitor-interface`
  *      range rows) is one of that device's ports, seen by the gate as a DHCP
@@ -368,7 +368,7 @@ defineJob({
       logger.info(serialHostStats, dryRun ? "serial-hostname-merge dry-run complete" : "serial-hostname-merge complete");
     }
 
-    // ── Pass 2b: INTERFACE MAC (business rule 211) ─────────────────────
+    // ── Pass 2b: INTERFACE MAC (business rule 213) ─────────────────────
     // An endpoint placeholder whose MAC is one of another device's own
     // interface ports. Before the hostname pass so a ghost whose suffixed
     // name still matches nothing is gone before names are grouped.
