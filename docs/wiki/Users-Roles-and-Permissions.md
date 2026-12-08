@@ -481,6 +481,31 @@ so nothing may hard-require a `Secure` cookie.
   sign-in response that has already been used. Sign-in started from the Azure My
   Apps portal is still accepted.
 
+### Devices
+
+([rule 212](Business-Rules#rule-212))
+
+Polaris remembers each browser an account signs in from as a **device**, named
+from the browser and system ("Chrome on Windows", "Safari on iPhone"). A browser
+is recognised by a long-lived cookie Polaris gives it on first sign-in, so
+clearing cookies or using a private window counts as a new device. Every sign-in
+path is covered: local, LDAP, SAML, OIDC and App Proxy.
+
+- The Users list's **Devices** column shows how many devices an account has and
+  how many are signed in now. **Devices** in a user's row menu opens the list:
+  status, last seen, last address and first seen.
+- **Sign out** ends that device's sessions; it has to sign in again but stays
+  known. **Remove device** also forgets it, so its next sign-in counts as a new
+  device. **Sign out everywhere** ends every session of the account. These need
+  `users` Read-Write; with Read you can see the list but not act on it.
+- Each user manages their own from **My devices** in the account menu (desktop
+  and phone): rename, sign out, remove, or **Sign out all other devices**.
+- The device you are using can be renamed but not signed out or removed from a
+  list; use **Sign out** in the account menu for that.
+- A new device writes an `auth.device.new` event. To be told about it, build an
+  automation from **User signs in from a new device**
+  ([Automation-Triggers](Automation-Triggers#event)).
+
 ### Entra App Proxy header SSO
 
 For installs published through Entra Application Proxy with pre-authentication.

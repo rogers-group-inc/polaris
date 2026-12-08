@@ -489,6 +489,13 @@ there.
 **An all-clear carries no Acknowledge action** — there is nothing to
 acknowledge.
 
+## My devices
+
+**More → My devices** lists the browsers your account is signed in from
+([rule 212](Business-Rules#rule-212)). The phone you are using is marked. A
+signed-in device can be signed out and a signed-out one removed; **Sign out all
+other devices** ends every session but this one.
+
 ## Signing out
 
 An explicit **Sign out** draws the login form once, even where a silent SSO

@@ -169,7 +169,7 @@ function renderUsersBody() {
   var tbody = document.getElementById("users-tbody");
   var rows = _usersSF ? _usersSF.apply(_usersRaw) : _usersRaw;
   if (!rows || rows.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No users match the current filters.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No users match the current filters.</td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(function (u) {
@@ -244,6 +244,7 @@ function renderUsersBody() {
       '<td>' + authBadge + '</td>' +
       '<td>' + roleBadge + '</td>' +
       '<td>' + totpCell + '</td>' +
+      '<td>' + _devicesCellHtml(u) + '</td>' +
       '<td>' + lastLogin + '</td>' +
       '<td>' + formatDate(u.createdAt) + '</td>' +
       '</tr>';
@@ -301,6 +302,14 @@ function userTagPillsHtml(u) {
  * Returning [] is impossible — the disable verb or Delete is always there — so
  * the trigger never opens an empty menu.
  */
+/** The Devices column (business rule 212): "4 · 2 signed in", or "None yet". */
+function _devicesCellHtml(u) {
+  var total = u.deviceCount || 0;
+  if (!total) return '<span style="color:var(--color-text-tertiary)">None yet</span>';
+  var live = u.signedInDeviceCount || 0;
+  return escapeHtml(String(total)) + ' <span style="color:var(--color-text-tertiary)">· ' + escapeHtml(String(live)) + ' signed in</span>';
+}
+
 function _userMenuItems(u) {
   var isSelf = currentUsername === u.username;
   var items = [];
@@ -331,6 +340,20 @@ function _userMenuItems(u) {
       // can only widen the way in.
       items.push({ label: "Revoke passkeys", title: "Remove every passkey on this account (e.g. lost device)", onSelect: function () { confirmPasskeyRevoke(u.id, u.username, u.passkeyCount); } });
     }
+  }
+  // Business rule 212: the browsers and apps this account signed in from.
+  // Every auth provider — devices are Polaris's own, not the IdP's.
+  if (window.PolarisDevices) {
+    items.push({
+      label: "Devices",
+      title: "Browsers and apps this account has signed in from; sign one out or remove it",
+      onSelect: function () {
+        PolarisDevices.openForUser(
+          { id: u.id, username: u.username, authProviderLabel: isIdpManaged(u) ? idpProviderLabel(u.authProvider) : "Local" },
+          { canWrite: typeof permAtLeast !== "function" || permAtLeast("users", "write"), isSelf: isSelf, onChange: loadUsers }
+        );
+      },
+    });
   }
   if (items.length) items.push({ separator: true });
   // Business rule 140. Never on yourself — the server refuses that too.

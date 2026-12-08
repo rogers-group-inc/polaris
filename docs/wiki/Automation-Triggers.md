@@ -552,6 +552,19 @@ it alerts on the way up and stays quiet on the way back down. **Platform
 end-of-life warning** carries the same condition. Open either rule's trigger
 step to see the row, change it, or take it off.
 
+### Start from a common event
+
+The **Start from a common event** picker fills the event fields in for you. Change
+anything it fills before you save; it is a shortcut, not a separate kind of
+trigger.
+
+- **User signs in from a new device** ([rule 212](Business-Rules#rule-212)) —
+  `auth.device.new` on `user` resources, with the condition
+  `firstDeviceForAccount` `is` `false`, so an account's very first sign-in does not
+  alert. Remove that row to alert on first devices too, or add `username` `is`
+  `jsmith` to watch one account. Leave the **Devices** step on all assets: a
+  device filter never matches a user event.
+
 ### Capacity alert hold
 
 When the action pattern matches a capacity event (`capacity.severity_changed`,

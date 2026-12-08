@@ -520,7 +520,15 @@ function makeAutomationSentences(s) {
       // one that fires on everything unless the sentence says the word.
       var dmt = (tr.detailsMatch && typeof tr.detailsMatch === "object") ? tr.detailsMatch : {};
       var dmKeys = Object.keys(dmt);
-      out = "When an audit event matching <strong>" + escapeHtml(tr.actionPattern || "…") + "</strong>" +
+      // Business rule 212: the new-device preset reads as what it means.
+      var plainDevice = tr.actionPattern === "auth.device.new" && !tr.minLevel &&
+        dmKeys.every(function (k) { return k === "firstDeviceForAccount"; });
+      if (plainDevice) {
+        out = "When <strong>a user signs in from a new device</strong>" +
+          (String(dmt.firstDeviceForAccount) === "false" ? " (not an account’s first device)"
+            : String(dmt.firstDeviceForAccount) === "true" ? " (an account’s first device only)" : "");
+      } else {
+        out = "When an audit event matching <strong>" + escapeHtml(tr.actionPattern || "…") + "</strong>" +
         (tr.resourceType ? " on <strong>" + escapeHtml(tr.resourceType) + "</strong> resources" : "") +
         (tr.minLevel ? " at level <strong>" + escapeHtml(tr.minLevel) + "</strong> or above" : "") +
         (dmKeys.length
@@ -528,6 +536,7 @@ function makeAutomationSentences(s) {
               return "<strong>" + escapeHtml(k) + " = " + escapeHtml(String(dmt[k])) + "</strong>";
             }).join(" and ")
           : "") + " occurs";
+      }
     } else if (tr.type === "change") {
       out = "When <strong>" + escapeHtml(changeLabel(tr.changeType)) + "</strong> is detected";
     } else {

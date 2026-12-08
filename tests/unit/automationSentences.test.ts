@@ -435,6 +435,18 @@ describe("makeAutomationSentences", () => {
     expect(s.triggerSentence({ type: "event", actionPattern: "agent.disconnected" })).not.toContain("saying");
   });
 
+  it("the new-device preset reads as a sentence (business rule 212)", () => {
+    const s = make(SCHEMA as never);
+    const base = { type: "event", actionPattern: "auth.device.new", resourceType: "user" };
+    expect(s.triggerSentence({ ...base, detailsMatch: { firstDeviceForAccount: "false" } }))
+      .toContain("a user signs in from a new device</strong> (not an account’s first device)");
+    expect(s.triggerSentence(base)).toContain("a user signs in from a new device</strong>");
+    expect(s.triggerSentence(base)).not.toContain("first device");
+    // Any other condition (a username) falls back to the full audit sentence.
+    expect(s.triggerSentence({ ...base, detailsMatch: { firstDeviceForAccount: "false", username: "jsmith" } }))
+      .toContain("<strong>username = jsmith</strong>");
+  });
+
   it("an event reset says which event clears it, and that it is the same subject", () => {
     const s = make(SCHEMA as never);
     const out = s.resetSentence(
