@@ -210,7 +210,10 @@
     "wireTagPicker",
     "wireTotpState",
     "_modalTitleNameField",
-    "_wireModalTitleName"
+    "_wireModalTitleName",
+    "_themeBannerHTML",
+    "_themesMenuItem",
+    "openThemesDialog"
   ],
   "vars": [
     "AZURE_TAG_PREFIX",

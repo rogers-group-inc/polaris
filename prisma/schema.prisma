@@ -4194,6 +4194,16 @@ model User {
   // Validation is normalizeHiddenMapRegionIds() in userMapViewService.
   hiddenMapRegionIds String[] @default([]) @map("hidden_map_region_ids")
 
+  // The theme this account chose in the account menu's Themes dialog
+  // (business rule 216): { set: "default", variant: "dark"|"light" },
+  // { set: "erdtree", hour: "morning"|"noon"|"nightfall" } or
+  // { set: "custom", base: "dark"|"light", colors: { five #rrggbb } }.
+  // On the USER, not per browser, so the desktop and the phone paint the same
+  // theme. NULL = never chosen: the server default (the `ui.defaultTheme`
+  // setting) applies, and with none set the browser's old behaviour does.
+  // Validation is normalizeThemePreference() in userThemeService.
+  themePreference Json? @map("theme_preference")
+
   // What this user last sent a firmware upgrade's / a reboot's notifications
   // to — the To / Cc / Bcc picker's spec and the email channels (rules 93 /
   // 115(e), 2026-11-09) — which the next upgrade or reboot dialog pre-fills

@@ -18,6 +18,11 @@ var DEFAULT_LOGO_URLS = ["/img/brand/polaris-symbol-dark.png", "/logo.png"];
 var _brandingData = { appName: "Polaris", subtitle: "Network Management Tool", logoUrl: "/img/brand/polaris-symbol-dark.png" };
 
 var _rebootSettingsData = null;
+// The Default theme card (business rule 216): what was loaded, and the card's
+// unsaved state. null = no server default (accounts keep their browser's
+// time-of-day theme).
+var _defaultThemeData = null;
+var _defaultThemeDraft = null;
 
 async function loadCustomizationTab() {
   var container = document.getElementById("tab-customization");
@@ -30,10 +35,13 @@ async function loadCustomizationTab() {
       api.serverSettings.getBranding(),
       api.serverSettings.rebootGet().then(function (r) { return r.reboot; }, function () { return null; }),
       api.serverSettings.satelliteGet().then(function (r) { return r.satellite; }, function () { return null; }),
+      api.serverSettings.defaultThemeGet().then(function (r) { return { theme: r.theme || null }; }, function () { return null; }),
     ]);
     _brandingData = both[0];
     _rebootSettingsData = both[1];
     _satelliteSettingsData = both[2];
+    _defaultThemeData = both[3];
+    _defaultThemeDraft = _defaultThemeData && _defaultThemeData.theme ? JSON.parse(JSON.stringify(_defaultThemeData.theme)) : null;
     _brandingLoaded = true;
     renderCustomizationTab();
   } catch (err) {
@@ -155,9 +163,11 @@ function renderCustomizationTab() {
       '</div>' +
       '<button class="btn btn-primary" id="btn-tempunit-save">Save</button>' +
     '</div>' +
+    '<div class="settings-card" id="default-theme-card">' + _defaultThemeCardInnerHtml() + '</div>' +
     _rebootSettingsCardHtml(_rebootSettingsData) +
     _satelliteSettingsCardHtml(_satelliteSettingsData) +
     '</div>';
+  _wireDefaultThemeCard();
 
   // Wire save buttons — every card PUTs the whole branding payload, so any one
   // of them persists whatever the operator changed on this tab.
@@ -189,6 +199,126 @@ function renderCustomizationTab() {
   if (resetBtn) {
     resetBtn.addEventListener("click", resetLogo);
   }
+}
+
+/**
+ * The Default theme card (business rule 216): the theme an account paints
+ * with until it chooses one in the account menu's Themes dialog — new users,
+ * and anyone who never saved a theme. Default may also "follow the device"
+ * (dark or light by the OS). Reset clears the default, which puts those
+ * accounts back on each browser's own time-of-day theme. Redraws only its own
+ * card, so a half-edited card elsewhere on the tab is left alone.
+ */
+function _defaultThemeCardInnerHtml() {
+  if (!_defaultThemeData) {
+    return '<h4>Default Theme</h4><p class="empty-state">Could not load the default theme.</p>';
+  }
+  var d = _defaultThemeDraft;
+  var set = d ? d.set : null;
+  var btn = function (attr, id, label, on) {
+    return '<button type="button" class="btn ' + (on ? "btn-primary" : "btn-secondary") + '" ' + attr + '="' + id +
+      '" aria-pressed="' + (on ? "true" : "false") + '">' + label + '</button>';
+  };
+  var opt = function (value, label, on) {
+    return '<option value="' + value + '"' + (on ? " selected" : "") + '>' + label + '</option>';
+  };
+  var html = '<h4>Default Theme</h4>' +
+    '<p style="font-size:0.82rem;color:var(--color-text-secondary);margin-bottom:1rem">' +
+      'What a new user sees, and anyone who has never saved a theme of their own. ' +
+      'A user\'s own choice in Themes (the account menu) always wins.' +
+    '</p>' +
+    '<div class="form-group"><label>Theme set</label><div class="theme-pick-row">' +
+      btn("data-dt-set", "default", "Default", set === "default") +
+      btn("data-dt-set", "erdtree", "Erdtree", set === "erdtree") +
+      btn("data-dt-set", "custom", "Custom", set === "custom") +
+    '</div>' +
+    (set ? '' : '<p class="hint">No default: each browser keeps its own time-of-day theme.</p>') +
+    '</div>';
+  if (set === "default") {
+    html += '<div class="form-group"><label for="f-dt-variant">Appearance</label><select id="f-dt-variant">' +
+      opt("dark", "Dark", d.variant === "dark") + opt("light", "Light", d.variant === "light") +
+      opt("auto", "Follow the device (dark or light)", d.variant === "auto") + '</select></div>';
+  } else if (set === "erdtree") {
+    html += '<div class="form-group"><label for="f-dt-hour">Starting hour</label><select id="f-dt-hour">' +
+      opt("nightfall", "Nightfall", d.hour === "nightfall") + opt("morning", "Morning", d.hour === "morning") +
+      opt("noon", "Noon", d.hour === "noon") + '</select>' +
+      '<p class="hint">Users can still step through the day with the band; their pick is remembered on their account.</p></div>';
+  } else if (set === "custom") {
+    html += '<div class="form-group"><label for="f-dt-base">Base</label><select id="f-dt-base">' +
+      opt("dark", "Dark", d.base === "dark") + opt("light", "Light", d.base === "light") + '</select>' +
+      '<p class="hint">Switching base resets the five colours.</p></div>';
+    var names = { "bg-secondary": "Page ground", "bg-tertiary": "Chrome", "bg-primary": "Panels", "surface": "Raised", "bg-elevated": "Elevated" };
+    for (var i = 0; i < THEME_CUSTOM_KEYS.length; i++) {
+      var k = THEME_CUSTOM_KEYS[i];
+      html += '<div class="theme-ground-row">' +
+        '<input type="color" id="f-dt-' + k + '" data-dt-ground="' + k + '" value="' + escapeHtml(d.colors[k]) + '">' +
+        '<label for="f-dt-' + k + '" class="theme-ground-text"><span class="theme-ground-label">' + names[k] + '</span></label>' +
+        '<code class="theme-ground-hex" data-dt-hex="' + k + '">' + escapeHtml(d.colors[k]) + '</code></div>';
+    }
+  }
+  html += '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:0.9rem">' +
+    '<button type="button" class="btn btn-secondary" id="btn-dt-reset" title="No server default">Reset</button>' +
+    '<button type="button" class="btn btn-primary" id="btn-dt-save">Save</button></div>';
+  return html;
+}
+
+function _redrawDefaultThemeCard() {
+  var card = document.getElementById("default-theme-card");
+  if (!card) return;
+  card.innerHTML = _defaultThemeCardInnerHtml();
+  _wireDefaultThemeCard();
+}
+
+function _wireDefaultThemeCard() {
+  var card = document.getElementById("default-theme-card");
+  if (!card || !_defaultThemeData) return;
+  var d = _defaultThemeDraft;
+  card.querySelectorAll("[data-dt-set]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var set = b.getAttribute("data-dt-set");
+      if (d && d.set === set) return;
+      if (set === "default") _defaultThemeDraft = { set: "default", variant: "dark" };
+      else if (set === "erdtree") _defaultThemeDraft = { set: "erdtree", hour: "nightfall" };
+      else _defaultThemeDraft = { set: "custom", base: "dark", colors: Object.assign({}, THEME_PLAIN_GROUNDS.dark) };
+      _redrawDefaultThemeCard();
+    });
+  });
+  var variant = document.getElementById("f-dt-variant");
+  if (variant) variant.addEventListener("change", function () { d.variant = variant.value; });
+  var hour = document.getElementById("f-dt-hour");
+  if (hour) hour.addEventListener("change", function () { d.hour = hour.value; });
+  var base = document.getElementById("f-dt-base");
+  if (base) base.addEventListener("change", function () {
+    d.base = base.value;
+    d.colors = Object.assign({}, THEME_PLAIN_GROUNDS[d.base]);
+    _redrawDefaultThemeCard();
+  });
+  card.querySelectorAll("[data-dt-ground]").forEach(function (inp) {
+    inp.addEventListener("input", function () {
+      var k = inp.getAttribute("data-dt-ground");
+      d.colors[k] = String(inp.value).toLowerCase();
+      var hex = card.querySelector('[data-dt-hex="' + k + '"]');
+      if (hex) hex.textContent = d.colors[k];
+    });
+  });
+  document.getElementById("btn-dt-reset").addEventListener("click", function () {
+    _defaultThemeDraft = null;
+    _redrawDefaultThemeCard();
+  });
+  document.getElementById("btn-dt-save").addEventListener("click", async function () {
+    var btn = this;
+    btn.disabled = true;
+    try {
+      var res = await api.serverSettings.defaultThemePut(_defaultThemeDraft);
+      _defaultThemeData = { theme: res.theme || null };
+      _defaultThemeDraft = _defaultThemeData.theme ? JSON.parse(JSON.stringify(_defaultThemeData.theme)) : null;
+      showToast(_defaultThemeDraft ? "Default theme saved" : "Default theme cleared", "success");
+      _redrawDefaultThemeCard();
+    } catch (err) {
+      btn.disabled = false;
+      showToast(err.message || "Couldn't save the default theme", "error");
+    }
+  });
 }
 
 /**

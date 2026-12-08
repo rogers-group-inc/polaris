@@ -146,7 +146,10 @@ describe("status bar colour", () => {
     // the host paints the status bar from it before the app boots.
     expect(CORE_JS).toContain('document.documentElement.setAttribute("data-theme", saved);\n  return saved;'.replace(/\n/g, CORE_JS.includes("\r\n") ? "\r\n" : "\n"));
     const boot = MOBILE_APP_JS.slice(0, MOBILE_APP_JS.indexOf("window.PolarisTheme = {"));
-    expect(boot).toContain("_syncStatusBar(_getTheme(_applySavedTheme()));");
+    // Business rule 216: the account's remembered theme first, which falls
+    // back to _applySavedTheme when the account has none.
+    expect(boot).toContain("_syncStatusBar(_getTheme(applyRememberedThemePref()));");
+    expect(CORE_JS).toContain("return _applySavedTheme();");
   });
 });
 

@@ -203,7 +203,7 @@
    topology node colors in topology-render.js) deliberately stay literal
    in their component blocks — they're status colors, not theme colors,
    and need the same hue regardless of basemap. */
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) {
   --md-primary:                 #005ac1;
   --md-on-primary:              #ffffff;
   --md-primary-container:       #d8e2ff;
@@ -478,6 +478,43 @@
   --night-glow-c: rgba(109,151,255,.25);
   --night-glow-w: 180vw;
   --night-glow-h: 66vh;
+}
+/* Default Dark / Default Light (business rule 216) — the desktop's plain
+   neutral grays (styles.css), mapped onto the container ladder the same way
+   as nightfall (dark) and noon (light) above. No glow. A CUSTOM theme is one
+   of these with the ladder replaced inline by theme-core.js
+   (themeCustomVars), from the five desktop grounds by the same mapping. */
+[data-theme="default-dark"] {
+  --status-bar-color:           #1e1e1e;
+  --md-primary:                 #4fc3f7;
+  --md-on-primary:              #00293d;
+  --md-surface:                 #1e1e1e;
+  --md-surface-cont-lowest:     #121212;
+  --md-surface-cont-low:        #272727;
+  --md-surface-cont:            #2b2b2b;
+  --md-surface-cont-high:       #303030;
+  --md-surface-cont-highest:    #383838;
+  --md-on-surface:              #e6e6e6;
+  --md-on-surface-variant:      #a3a3a3;
+  --md-outline:                 #8a8a8a;
+  --md-outline-variant:         #383838;
+  --page-glow-strength: 0%;
+}
+[data-theme="default-light"] {
+  --status-bar-color:           #ffffff;
+  --md-primary:                 #0277bd;
+  --md-on-primary:              #ffffff;
+  --md-surface:                 #ffffff;
+  --md-surface-cont-lowest:     #ffffff;
+  --md-surface-cont-low:        #f4f4f4;
+  --md-surface-cont:            #f0f0f0;
+  --md-surface-cont-high:       #ebebeb;
+  --md-surface-cont-highest:    #e4e4e4;
+  --md-on-surface:              #1f1f1f;
+  --md-on-surface-variant:      #575757;
+  --md-outline:                 #6e6e6e;
+  --md-outline-variant:         #d6d6d6;
+  --page-glow-strength: 0%;
 }
 
 * { box-sizing: border-box; }
@@ -1217,7 +1254,7 @@ input, select, textarea { font-family: inherit; }
 /* A lighter dim on the daylight palettes, the desktop's .modal-overlay /
    .slideover-overlay values. The sheets are glass, and 45% black seen
    through a 40% parchment tint turned every daylight sheet a muddy grey. */
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .scrim {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .scrim {
   background: rgba(0,0,0,.18);
 }
 
@@ -1597,7 +1634,7 @@ input, select, textarea { font-family: inherit; }
    but has its lightness clamped into a band that reads on the live theme, so a
    white or yellow tag survives daylight and a navy or black one survives dark. */
 :root { --hue-label-l-min: 0.78; --hue-label-l-max: 1; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) {
   --hue-label-l-min: 0; --hue-label-l-max: 0.5;
 }
 .chip.hue-pill {

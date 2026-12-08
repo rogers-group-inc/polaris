@@ -25,7 +25,8 @@ search box and your user badge on the right, and the page's own content below.
 the server-side page gate are kept in lockstep, so a typed URL for a page your
 role lacks bounces rather than loading an empty list.
 
-Below Server Settings sits the **theme band** and the version line.
+Below Server Settings sits the **theme band** (or, with a Default or Custom
+theme, the theme's name — see [Themes](#themes)) and the version line.
 
 Slide-over panels (an asset, a network, the Events page's Alerts, and the
 rest) open from the right and can be **resized by dragging their left edge**.
@@ -134,6 +135,7 @@ probe said before polling paused.
 
 ### The theme band
 
+The band is the **Erdtree** set's control (see [Themes](#themes) for the others).
 Three selectable themes in two families: **Morning** and **Noon** (light),
 **Nightfall** (dark). The control is a band, not a menu — one click steps to the
 next theme and slides a 24-hour clockface along to bring that theme's hour to
@@ -183,6 +185,7 @@ Click your username, top right. What appears depends on your account:
 | **Notifications: …** | always — names your current delivery preference and opens the three-way chooser |
 | **Timezone: …** | always |
 | **Layout: …** | always — names the page layout in force and opens the three-way chooser |
+| **Themes: …** | always — names your theme set and opens the [Themes](#themes) dialog |
 | **Change password** | local accounts only |
 | **Set up two-factor auth** | local accounts only |
 | **Passkeys** | local accounts, where the install allows them and the browser can host one |
@@ -257,6 +260,27 @@ The choice applies straight away and is kept **per browser**, not per account.
 The right answer depends on the monitor, so you can use Auto on an ultrawide
 at your desk and 16:9 on a laptop. The Dash wallboard and the phone app ignore
 this setting.
+
+### Themes
+
+**Themes: …** names the set you are using and opens the **Themes** dialog. A
+click on the words **Dark Theme**, **Light Theme** or **Custom Theme** in the
+navigation bar opens it too. Three sets:
+
+| Set | What you get |
+|---|---|
+| **Default** | a plain **Dark** (dark grey and grey) or **Light** (white and light grey) theme: still backgrounds, no moving band, no page glow. The navigation bar shows the words **Dark Theme** or **Light Theme** |
+| **Erdtree** | the Morning, Noon and Nightfall themes and the [theme band](#the-theme-band). Pick the hour to start on; a click on the band still moves through the day |
+| **Custom** | a Dark or Light base with your own five background colours (side panel, inset panel, page, card and raised surface). Text, borders and status colours stay the base's. Changing the base resets the five colours to that base's, and **Reset** does the same. The navigation bar shows **Custom Theme** |
+
+Each pick shows straight away so you can see it before you keep it. **Cancel**,
+the **×**, **Escape** or a click outside the dialog puts back what you had;
+only **Save** keeps it. The choice is saved to your **account**, not the browser,
+so the phone app shows the same theme and it follows you to any other computer.
+Until you save one, you get the default an administrator sets in
+[Server Settings → Customization](Server-Settings#default-theme). With Erdtree
+showing, the hour the band is on is saved to your account as you click it
+([rule 216](Business-Rules#rule-216)).
 
 ### Change password
 
