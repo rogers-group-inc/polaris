@@ -496,8 +496,10 @@ path is covered: local, LDAP, SAML, OIDC and App Proxy.
 - The Users list's **Devices** column shows how many devices an account has and
   how many are signed in now. **Devices** in a user's row menu opens the list:
   status, last seen, last address and first seen. If the last address is in a
-  network Polaris manages, a **Network** column names it (only for people who
-  can read networks).
+  network Polaris manages and belongs to an asset, an **Asset** column names
+  that asset; click it to open the asset's details. It shows only for people
+  who can read assets, and stays empty when the address is not in a managed
+  network or more than one asset could own it.
 - Each device has a **thumbprint**, a short code such as `a3f9-1c22` taken from
   its cookie. Hover over a device's name to see it, and click it to copy it.
   The same code shows in **My devices** on the user's own laptop or phone, so
