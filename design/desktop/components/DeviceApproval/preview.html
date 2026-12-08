@@ -1,0 +1,62 @@
+<!-- @dsCard group="Pages" page -->
+<!DOCTYPE html>
+<html lang="en" data-theme="nightfall">
+<head>
+<meta charset="UTF-8">
+<title>Device approval</title>
+<style>
+  body { padding: 24px; }
+  /* device-approve.html's own shell (the alert-ack page's shape): the app
+     stylesheet has no standalone-card classes. */
+  .demo-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; align-items: start; }
+  .da-card { background: var(--color-bg-primary); border: 1px solid var(--color-border); border-top: 4px solid var(--da-accent, var(--color-border)); border-radius: var(--radius-lg); padding: 1.5rem; box-shadow: var(--shadow-md); }
+  .da-brand { font-size: 1.15rem; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; text-align: center; margin: 0 0 1rem; }
+  .da-title { font-size: 1.05rem; font-weight: 600; margin: 0 0 .35rem; color: var(--color-text-primary); }
+  .da-lead { margin: 0 0 1rem; color: var(--color-text-secondary); font-size: .875rem; line-height: 1.5; }
+  .da-thumb { font-family: var(--font-mono, monospace); font-size: 1.5rem; font-weight: 700; letter-spacing: 2px; text-align: center; padding: .7rem; border: 1px dashed var(--color-border); border-radius: var(--radius-md); margin: .25rem 0 .4rem; }
+  .da-hint { font-size: .8rem; color: var(--color-text-tertiary); margin: 0 0 1rem; text-align: center; }
+  .da-actions { display: flex; gap: .6rem; margin-top: 1rem; flex-wrap: wrap; }
+  .da-actions .btn { min-height: 44px; flex: 1 1 auto; justify-content: center; }
+  .da-foot { margin: 1rem 0 0; text-align: center; font-size: .75rem; color: var(--color-text-tertiary); }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>Device approval</h2></div>
+  <p class="hint" style="max-width:640px">
+    /device-approve.html (business rule 212(c)): the page a "device waiting" email's Review request button
+    opens. Waiting, approved, and the not-an-approver answer.
+  </p>
+  <div class="demo-row">
+    <div class="da-card" style="--da-accent: var(--color-warning)">
+      <p class="da-brand">Polaris</p>
+      <h1 class="da-title">Approve a device?</h1>
+      <p class="da-lead">jsmith asked to register a new device. It sees nothing in Polaris until it is approved.</p>
+      <table class="ack-facts">
+        <tr><th>User</th><td>jsmith (Jane Smith)</td></tr>
+        <tr><th>Device name</th><td>Work laptop</td></tr>
+        <tr><th>Browser</th><td>Chrome on Windows</td></tr>
+        <tr><th>Requested</th><td>Dec 8, 2026, 2:14 PM · 3 minutes ago</td></tr>
+        <tr><th>From address</th><td>203.0.113.40</td></tr>
+        <tr><th>Signed in with</th><td>Azure SAML</td></tr>
+      </table>
+      <div class="da-thumb">7c0e-b14a</div>
+      <p class="da-hint">Ask jsmith to read you the thumbprint on their screen. It must match.</p>
+      <div class="da-actions"><button class="btn btn-secondary">Reject</button><button class="btn btn-primary">Approve</button></div>
+      <p class="da-foot">Signed in as mlopez · <a href="#">Polaris home</a></p>
+    </div>
+    <div class="da-card" style="--da-accent: var(--color-success)">
+      <p class="da-brand">Polaris</p>
+      <h1 class="da-title">Device approved</h1>
+      <p class="da-lead">Work laptop can now use Polaris as jsmith. They, and the other approvers, get an email saying you approved it.</p>
+      <div class="da-actions"><a class="btn btn-secondary" href="#">Open jsmith's devices</a></div>
+      <p class="da-foot">Signed in as mlopez · <a href="#">Polaris home</a></p>
+    </div>
+    <div class="da-card">
+      <p class="da-brand">Polaris</p>
+      <h1 class="da-title">You're not an approver</h1>
+      <p class="da-lead">Only the approvers set in Users › Settings › Device Registration can approve devices. Ask one of them to approve this request.</p>
+      <p class="da-foot">Signed in as tward · <a href="#">Polaris home</a></p>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,16 +1,16 @@
 # Users, roles and permissions
 
 **Users** in the sidebar (admin only). Three sections: **Users**, **Roles**
-and **Group Mappings**, plus an **Authentication** button in the page header
+and **Group Mappings**, plus a **Settings** button in the page header
 that opens the sign-in configuration (tabs **SAML**, **OIDC**, **LDAP**,
-**App Proxy** and **Settings**).
+**App Proxy**, **Authentication** and **Device Registration**).
 
 ---
 
 ## The model
 
 Every route declares a **function key** plus a required **level**. A role is a
-matrix over the 40 keys:
+matrix over the 39 keys:
 
 ```
 none  <  read  <  write  <  fullwrite
@@ -103,7 +103,7 @@ silently revoke.
 
 ---
 
-## The 40 function keys
+## The 39 function keys
 
 **Top rung** names the highest level the key offers. Where that is Full
 Read-Write, the last column says what it buys over Read-Write — because that is
@@ -193,7 +193,6 @@ tab in the asset panel, says **Also used on** in both places.
 | `users` | Full RW | user CRUD, role assignment, TOTP and passkey reset. **Full RW = IdP group mappings** |
 | `roles` | Full RW | **the matrix itself** — Full RW here plus Full RW on Users is admin-equivalent |
 | `authentication` | Read-Write | how operators sign in: the SAML / OIDC / LDAP / App Proxy providers, the passkey policy and the password policy |
-| `devices` | Read-Write | **registered devices** ([rule 212](Business-Rules#rule-212)): Read = the waiting requests in each user's **Devices** (the Users row menu) and the yellow pending dot beside the username and on the Users nav entry; Read-Write = approve, reject and revoke devices and issue one-time enrollment codes. Seeded Read-Write only where `users` was Full Read-Write; a role at `users` Read-Write or Read gets Read |
 
 ### Server Settings
 
@@ -549,14 +548,14 @@ and can:
   device's **thumbprint** (like `7c0e-b14a`) to read to whoever approves it, and
   opens Polaris by itself once approved. A person can have at most 3 requests
   waiting.
-- **Enter an enrollment code**. Someone with `devices` Read-Write issues a code
+- **Enter an enrollment code**. A device approver issues a code
   from the user's **Devices** (the **Issue enrollment code** button at its top).
   It is shown once, works once, only for that user, and expires after 15
   minutes. It registers the browser at once, with no approval step.
 
 **Approving a request.** While a device is waiting, a flashing yellow dot shows
 next to **Users** in the navigation bar and next to the user's name on the Users
-page. This is only for people with `devices` Read access. Open the user's
+page. This is only for device approvers (see below). Open the user's
 **Devices** from the row menu. Waiting requests are listed first, marked
 **Pending**. Click the device's name to **Approve** it: the confirmation shows
 the thumbprint, so check it matches the one on the person's screen. Right-click
@@ -570,6 +569,28 @@ refusal the browser also clears what it had stored for Polaris (cached pages,
 session data and saved list settings; the theme is kept). Requests, approvals,
 rejections, revocations and enrollment codes are all recorded on the Events
 page. A record is never deleted.
+
+**Who approves.** Approvers are set in Users › **Settings** › **Device
+Registration**, not in a role. Tick **Administrators** (on by default; it can
+be turned off), tick roles, use **Choose tags** to add everyone whose account
+carries a tag, and **Choose people** to add named accounts. The summary under
+the list says how many people that is and how many have no email address.
+Approvers can approve, reject and revoke devices and issue enrollment codes.
+**Save** stays off until at least one approver has an email address. Editing
+the list needs `authentication` Read-Write; Read shows it.
+
+**The emails.** When a device is waiting, every approver with an email address
+gets one, except the person asking. It shows who asked, the device name,
+browser, thumbprint, address and sign-in method, and a **Review request**
+button. The button opens an approval page that works on a phone. You sign in
+as usual, on a registered device of your own; the page shows the request and
+its thumbprint, and nothing happens until you press **Approve** or **Reject**.
+If someone else already acted, or the request ran out, the page says so (an
+expired request offers an enrollment code instead). When a device is approved,
+or registered with an enrollment code, its owner and the other approvers get
+an email naming who approved it or who issued the code. The button needs
+`POLARIS_PUBLIC_URL` to be set; without it the emails go out with no button.
+An email that could not be sent is recorded on the Events page as a warning.
 
 **Renewal and expiry.** A device's registration renews itself while it is used.
 One left unused for 90 days expires and has to register again.

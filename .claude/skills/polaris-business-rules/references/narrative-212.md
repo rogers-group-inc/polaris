@@ -4,6 +4,25 @@
 
 ## Rule 212 — Device registration
 
+> **212(c), 2026-12-08 — device approvers and their emails.** The owner's request: "when there
+> is a waiting approval thing, send an email to the admins … when a device registration is
+> successful then send an email saying who approved it. in the email saying that an approval
+> is waiting, include a button to open a page to perform the approval process that works on
+> mobile as well." A per-role checkbox in the role editor was proposed and refused: "no, don't
+> put it here because then it seems like it's all devices need registration instead of the
+> admin devices accessing the GUI. instead in users > authentication > … a new tab called
+> Device Registration. then put which roles or tags or specific users can do the device
+> registration approvals. Also, rename the button from Authentication to Settings and the
+> Settings tab in the modal to Authentication." Decisions on the canvas: the list DECIDES who
+> approves (so the one-day-old `devices` key is retired, its holders carried onto the list);
+> tags are picked with a **Choose tags** chooser and people with the address book limited to
+> Polaris accounts; the approved email has no "Approved for" row ("i don't think i need the
+> approved for in the email"); and "allow deselect of administrators. require that at least 1
+> person will be emailed before it can be saved though". The link is a plain page URL: the
+> reader signs in normally, on an approved device of their own, and approving is a POST, so a
+> mail gateway's prefetch never approves anything (the alert-ack precedent, rule 25). Without
+> `POLARIS_PUBLIC_URL` the email has no button.
+
 > **212(b), 2026-12-08 — the registered-device gate (the parked approval).** The owner's
 > request: "After a person signs in (by any method the app supports), they can do nothing and
 > see no data unless the device they are on is registered. This is a second layer on top of
