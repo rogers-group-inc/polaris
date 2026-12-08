@@ -38,6 +38,7 @@ import { GENERIC_API_TYPE } from "../../utils/genericApiSource.js";
 import { integrationAdapter, type IntegrationType } from "../integrationAdapters.js";
 import { clearStaleMacDeviceStamps } from "./dhcp/staleMacDeviceStamps.js";
 import { persistRunArpTables, stampArpPresence } from "./dhcp/arpTables.js";
+import { persistFirewallTranslations } from "../firewallTranslationService.js";
 import { reverseDnsForAssets, applyOuiManufacturers } from "./dhcp/dnsOui.js";
 import { INTEGRATION_DNS_TYPES, runIntegrationDnsPass } from "./integrationDns.js";
 import { flushChangeEvents, type ChangeBaseline, type ChangeBaselineFields } from "./dhcp/changeEvents.js";
@@ -3181,6 +3182,32 @@ export async function syncDhcpSubnets(integrationId: string, integrationName: st
 
   // Body: discovery/dhcp/arpTables.ts (CQ-B060).
   await persistRunArpTables({ result, integrationId, integrationType, assetIdx, syncLog });
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // Phase 7.5c — Record each FortiGate's address translations (business rule 215)
+  phaseMark("7.5c");
+  //
+  // The same firewall/vip read Phase 3c reserved addresses from, kept whole for
+  // the gate's Translations tab — including objects whose addresses fall in no
+  // known network, which 3c skips. Replace-scoped to `vipInventoriedDevices`
+  // (the gates whose VIP read ANSWERED), so a failed read keeps what was stored.
+  // ══════════════════════════════════════════════════════════════════════════════
+  if (isFortinetIntegrationType(integrationType) && (result.vipInventoriedDevices?.length ?? 0) > 0) {
+    const deviceSerials = new Map<string, string>();
+    for (const dev of result.devices || []) {
+      if (dev?.name && dev?.serial) deviceSerials.set(dev.name, dev.serial);
+    }
+    const tr = await persistFirewallTranslations({
+      integrationId,
+      vips: result.vips || [],
+      answeredDevices: result.vipInventoriedDevices || [],
+      deviceSerials,
+      log: syncLog,
+    });
+    if (tr.unresolvedDevices.length > 0) {
+      syncLog("info", `Translations: ${tr.unresolvedDevices.length} answering FortiGate(s) had no resolvable firewall asset — skipped`);
+    }
+  }
 
   // ══════════════════════════════════════════════════════════════════════════════
   // Phase 7.6 — ARP presence evidence for DHCP reservations

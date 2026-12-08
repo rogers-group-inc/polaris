@@ -428,7 +428,7 @@ switch and FortiGate above it are skipped.
 ## The asset slide-over
 
 Click a row. Tabs, in order, each shown only where it applies: **General ·
-System · SD-WAN · IPsec · ARP Table · MAC Table · Wireless · Paths · Services ·
+System · SD-WAN · IPsec · Translations · ARP Table · MAC Table · Wireless · Paths · Services ·
 Software · Quarantine · Events · Alerts · Manufacturer · Device Query · Sources**.
 General, System and Sources are always there.
 
@@ -443,6 +443,8 @@ The rest are conditional:
 - **SD-WAN** — on a FortiGate that has reported SD-WAN data.
 - **IPsec** — on a FortiGate that has reported IPsec tunnels or connected
   peers.
+- **Translations** — on a FortiGate that has VIPs or virtual servers (see
+  [Translations](#translations-fortigate-firewalls)).
 - **Paths** — on a host that runs at least one [path check](Path-Monitor).
 - **Services** and **Software** — only when something is actually pulling
   that information in for this asset: **Services** when the Polaris Agent
@@ -2199,6 +2201,37 @@ address, when each session was first and last seen, the tunnel's phase-2
 selector count and whether it is polled every minute. Byte counts are plain
 numbers so a spreadsheet can add them up. The format and section choices are
 remembered for next time.
+
+### Translations (FortiGate firewalls)
+
+A FortiGate's own **VIPs and virtual servers** — every address translation it
+publishes, as the last discovery run read it from FortiManager or from the
+gate directly. The tab appears only on a FortiGate that has at least one.
+
+Columns: **Name**, **Type** (*VIP* with *port forward*, *static NAT* or
+*range* under it, or *Virtual server* with its server type and load-balance
+method), **External** (address, and port on a port forward), **Interface**,
+**Protocol**, **Maps to**, **Device**, **Network** and **Comment**. A VIP with
+several mapped ranges lists each on its own line.
+
+**Device** and **Network** are Polaris's lookups, not the gate's
+configuration. Device is the asset in the inventory at the mapped address (or
+*N devices* across a small range). Network is the IP-management network that
+holds the address, chosen for this gate, so the same private range at two
+sites resolves to the right one. An address no network holds reads **Not in
+IP management** in amber: these are the VIPs that point somewhere IP
+management does not know about. Without permission to read networks, the
+Network column is not shown.
+
+A virtual server's real servers sit under it: click **▶** to open them. Each
+shows its address and port, whether it is *active* or *disabled*, and its own
+Device and Network. Sorting or filtering lists every row on its own, each real
+server naming its virtual server. Click a name to open its device, or its
+network when there is no device.
+
+The tab is read on every discovery run, so it has no Poll button. If a gate's
+VIP read fails, the tab keeps what it showed before. Adding or removing VIPs is
+recorded as an event on the gate. See [rule 215](Business-Rules#rule-215).
 
 ### SD-WAN (FortiGate firewalls)
 

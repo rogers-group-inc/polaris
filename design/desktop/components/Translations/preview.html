@@ -1,0 +1,115 @@
+<!-- @dsCard group="Overlays" page -->
+<!DOCTYPE html>
+<html lang="en" data-theme="nightfall">
+<head>
+<meta charset="UTF-8">
+<title>Translations tab</title>
+<style>
+  body { padding: 24px; min-height: 640px; }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>Translations</h2></div>
+  <p class="hint" style="max-width:560px">
+    A FortiGate's own VIPs and virtual servers (business rule 215), on the asset slide-over. Device and
+    Network are Polaris's lookups of the mapped address; an address no network holds reads
+    <strong>Not in IP management</strong>.
+  </p>
+
+  <div class="slideover-overlay open">
+    <div class="slideover open">
+      <div class="slideover-resize-handle"></div>
+      <div class="slideover-header">
+        <div class="slideover-header-top">
+          <h3>EDGE-FGT-1</h3>
+          <button class="btn-icon" aria-label="Close">&times;</button>
+        </div>
+      </div>
+      <div class="slideover-body">
+        <div style="padding: 1rem 1.25rem 1rem 2.5rem">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin:0 0 0.5rem">
+            <div style="display:flex;align-items:baseline;gap:0.5rem;flex-wrap:wrap">
+              <h4 style="margin:0">Translations</h4>
+              <span style="font-weight:400;color:var(--color-text-secondary)">(3 VIPs · 1 virtual server)</span>
+              <span style="font-size:0.75rem;padding:2px 6px;border-radius:10px;background:var(--color-bg-primary);border:1px solid var(--color-border);color:var(--color-text-secondary);white-space:nowrap">every discovery run</span>
+              <span style="font-size:0.72rem;color:var(--color-text-tertiary)">updated 12m ago</span>
+            </div>
+          </div>
+          <div class="empty-state" style="margin:0 0 0.6rem;padding:6px 9px;border-radius:4px;background:var(--color-bg-primary);border:1px solid var(--color-border);font-size:0.78rem;line-height:1.5;text-align:left">
+            The gate's own VIPs and virtual servers, from FortiManager. <strong>Device</strong> and <strong>Network</strong> are looked up by Polaris from the mapped address — an address no network holds reads <span style="color:var(--color-warning)">Not in IP management</span>.
+          </div>
+          <div class="table-wrapper">
+            <table style="font-size:0.82rem">
+              <thead><tr><th>Name</th><th>Type</th><th>External</th><th>Interface</th><th>Protocol</th><th>Maps to</th><th>Device</th><th>Network</th><th>Comment</th></tr></thead>
+              <tbody>
+                <tr data-row-menu-row>
+                  <td class="mono" style="font-weight:600;white-space:nowrap"><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">web-portal</button></td>
+                  <td style="white-space:nowrap">VIP<div style="font-size:0.72rem;color:var(--color-text-secondary)">port forward</div></td>
+                  <td class="mono">203.0.113.10:443</td>
+                  <td class="mono">wan1</td>
+                  <td>TCP</td>
+                  <td class="mono">10.0.0.5:8443</td>
+                  <td><a href="#">web-srv-01</a></td>
+                  <td><a href="#" class="mono">10.0.0.0/24</a></td>
+                  <td style="color:var(--color-text-secondary)">portal</td>
+                </tr>
+                <tr>
+                  <td class="mono" style="font-weight:600">cams</td>
+                  <td style="white-space:nowrap">VIP<div style="font-size:0.72rem;color:var(--color-text-secondary)">static NAT</div></td>
+                  <td class="mono">203.0.113.20</td>
+                  <td class="mono">wan1</td>
+                  <td><span style="color:var(--color-text-secondary)">—</span></td>
+                  <td class="mono">172.31.9.10</td>
+                  <td><span style="color:var(--color-text-secondary)">—</span></td>
+                  <td><span style="color:var(--color-warning);white-space:nowrap">Not in IP management</span></td>
+                  <td><span style="color:var(--color-text-secondary)">—</span></td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td class="mono" style="font-weight:600;white-space:nowrap"><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">plant-cams</button></td>
+                  <td style="white-space:nowrap">VIP<div style="font-size:0.72rem;color:var(--color-text-secondary)">range</div></td>
+                  <td class="mono">203.0.113.40-203.0.113.43</td>
+                  <td class="mono">wan2</td>
+                  <td><span style="color:var(--color-text-secondary)">—</span></td>
+                  <td class="mono">10.0.2.10-10.0.2.13</td>
+                  <td><span style="color:var(--color-text-secondary)">3 devices</span></td>
+                  <td><a href="#" class="mono">10.0.2.0/24</a></td>
+                  <td><span style="color:var(--color-text-secondary)">—</span></td>
+                </tr>
+                <tr>
+                  <td class="mono" style="font-weight:600;white-space:nowrap"><span style="color:var(--color-text-secondary);font-size:0.75rem;padding-right:3px">▼</span>app-lb</td>
+                  <td style="white-space:nowrap">Virtual server<div style="font-size:0.72rem;color:var(--color-text-secondary)">https · round-robin</div></td>
+                  <td class="mono">203.0.113.30</td>
+                  <td class="mono">wan2</td>
+                  <td><span style="color:var(--color-text-secondary)">—</span></td>
+                  <td>2 real servers</td>
+                  <td><span style="color:var(--color-text-secondary)">—</span></td>
+                  <td><span style="color:var(--color-text-secondary)">—</span></td>
+                  <td><span style="color:var(--color-text-secondary)">—</span></td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td class="mono" style="padding-left:1.4rem;white-space:nowrap"><span style="color:var(--color-text-secondary);margin-right:4px">├─</span><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">10.0.0.11:443</button></td>
+                  <td style="white-space:nowrap">Real server <span class="badge badge-monitored">active</span></td>
+                  <td>—</td><td>—</td><td>—</td>
+                  <td class="mono">10.0.0.11:443</td>
+                  <td><a href="#">app-01</a></td>
+                  <td><a href="#" class="mono">10.0.0.0/24</a></td>
+                  <td>—</td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td class="mono" style="padding-left:1.4rem;white-space:nowrap"><span style="color:var(--color-text-secondary);margin-right:4px">└─</span><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">10.0.0.12:443</button></td>
+                  <td style="white-space:nowrap">Real server <span class="badge badge-monitor-passive">disabled</span></td>
+                  <td>—</td><td>—</td><td>—</td>
+                  <td class="mono">10.0.0.12:443</td>
+                  <td>—</td>
+                  <td><a href="#" class="mono">10.0.0.0/24</a></td>
+                  <td>—</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -16,7 +16,7 @@ sections — each an `.asset-sect-header` button (`.sect-title`, `.sect-sub`) ov
 - **One Views button.** The hero carries a single `.btn.btn-tonal.btn-block.asset-views-btn`
   — an icon, the `.views-label` ("Views"), a `.views-count` of the views this device has
   (hidden while empty) and a down chevron. It opens the [ViewsSheet](../ViewsSheet/README.md):
-  Dependency Tree, SD-WAN, IPsec, the gate's FortiAP / FortiSwitch tables, the ARP / MAC /
+  Dependency Tree, SD-WAN, IPsec, Translations, the gate's FortiAP / FortiSwitch tables, the ARP / MAC /
   Wireless tables. There is no row of separate "View …" buttons.
 - **Sections that need data.** Hardware Sensors, Interfaces and
   [Storage](../StorageSection/README.md) each sit in an `.asset-sect-group` drawn `hidden`

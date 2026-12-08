@@ -1390,6 +1390,7 @@ model Asset {
   // back-link for the endpoint each ARP row's MAC resolved to.
   arpEntries             AssetArpEntry[]          @relation("AssetArpEntries")
   arpMatches             AssetArpEntry[]          @relation("AssetArpMatch")
+  firewallTranslations   FirewallTranslation[]    @relation("AssetFirewallTranslations")
 
   trunkMembers       AssetTrunkMember[]       @relation("AssetTrunkMembers")
   trunkMemberMatches AssetTrunkMember[]       @relation("AssetTrunkMemberMatch")
@@ -2908,6 +2909,60 @@ model AssetArpEntry {
   @@index([ipAddress])
   @@index([matchedAssetId])
   @@map("asset_arp_entries")
+}
+
+/// A FortiGate's address translations (business rule 215): each firewall/vip
+/// object — a static NAT / port-forward VIP or a load-balance virtual server —
+/// as configured, for the gate's Translations tab. Written by discovery
+/// (FortiManager or standalone FortiGate, same fields) on every run whose VIP
+/// read ANSWERED for that gate; a gate whose read failed keeps its rows.
+/// Independent of the per-address `Reservation.vipInfo` stamps (Phase 3c),
+/// which only exist where an address falls in a known network.
+model FirewallTranslation {
+  id      String @id @default(uuid())
+  /// The gate — resolved through its fortigate-firewall AssetSource serial.
+  assetId String
+  asset   Asset  @relation("AssetFirewallTranslations", fields: [assetId], references: [id], onDelete: Cascade)
+  /// The integration whose run wrote the row.
+  integrationId String
+  /// FortiManager's device name for the gate, as discovery saw it.
+  device String
+  vdom   String @default("root")
+  /// The object's name on the gate.
+  name   String
+  /// "vip" | "virtual-server".
+  kind   String
+  /// FortiOS `type` as reported ("static-nat", "server-load-balance", …).
+  vipType String?
+  /// First external address — what an address search matches on.
+  extip      String
+  /// `extip` as configured: one address or "a-b".
+  extipRange String
+  extintf    String  @default("")
+  /// Each `mappedip` range as configured.
+  mappedRanges String[] @default([])
+  /// The first address of each mapped range — the lookup key.
+  mappedIps    String[] @default([])
+  protocol    String?
+  portforward Boolean @default(false)
+  extport     String?
+  mappedport  String?
+  serverType  String?
+  ldbMethod   String?
+  /// [{ ip, port, status }] — a virtual server's pool as configured.
+  realservers   Json     @default("[]")
+  realserverIps String[] @default([])
+  comment       String?
+
+  firstSeen DateTime @default(now())
+  lastSeen  DateTime @default(now())
+
+  @@unique([assetId, vdom, name])
+  @@index([integrationId])
+  @@index([extip])
+  @@index([mappedIps], type: Gin)
+  @@index([realserverIps], type: Gin)
+  @@map("firewall_translations")
 }
 
 // FortiSwitch trunk -> local physical port, from the vendor OctetString at

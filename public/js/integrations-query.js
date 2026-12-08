@@ -75,7 +75,7 @@ var _FMG_PROXY_PRESET_QUERIES = [
   _fmgNativePreset("DHCPv6 servers on device", { url: "/pm/config/device/<device-name>/vdom/root/system/dhcp6/server" }),
   _fmgNativePreset("Firewall VIPs on device", {
     url: "/pm/config/device/<device-name>/vdom/root/firewall/vip",
-    fields: ["name", "extip", "mappedip", "extintf", "type", "realservers"],
+    fields: ["name", "extip", "mappedip", "extintf", "type", "realservers", "portforward", "protocol", "extport", "mappedport", "comment", "server-type", "ldb-method"],
   }),
   _fmgNativePreset("Configured FortiSwitches on device", {
     url: "/pm/config/device/<device-name>/global/switch-controller/managed-switch", fields: ["switch-id", "sn", "name"], loadsub: 0,
@@ -128,7 +128,7 @@ var _FGT_PRESET_QUERIES = [
   { name: "DHCPv6 servers", method: "GET", path: "/api/v2/cmdb/system.dhcp6/server", query: "vdom=root" },
   // Discovery adds ipv6=true when IPv6 is on for the install.
   { name: "DHCP leases", method: "GET", path: "/api/v2/monitor/system/dhcp", query: "vdom=root\nformat=ip|mac|hostname|interface|reserved|expire_time|access_point|ssid|vci|type" },
-  { name: "Firewall VIPs", method: "GET", path: "/api/v2/cmdb/firewall/vip", query: "vdom=root\nformat=name|extip|mappedip|extintf|type|realservers" },
+  { name: "Firewall VIPs", method: "GET", path: "/api/v2/cmdb/firewall/vip", query: "vdom=root\nformat=name|extip|mappedip|extintf|type|realservers|portforward|protocol|extport|mappedport|comment|server-type|ldb-method" },
   { name: "Endpoint devices", method: "GET", path: "/api/v2/monitor/user/device/query", query: "vdom=root\nformat=mac|ipv4_address|ip|hostname|host|os_name|os|type|os_version|hardware_vendor|hardware_family|detected_interface|interface|switch_fortilink|fortiswitch|fortiswitch_id|switch_port|fortiswitch_port_id|fortiswitch_port_name|ap_name|fortiap|user|detected_user|unauth_user|is_online|last_seen|ipv6_address" },
   { name: "Authenticated users", method: "GET", path: "/api/v2/monitor/user/firewall", query: "vdom=root" },
   { name: "ARP table", method: "GET", path: "/api/v2/monitor/network/arp", query: "vdom=root" },

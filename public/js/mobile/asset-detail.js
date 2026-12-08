@@ -62,6 +62,9 @@
 //     current-state lists and a Performance SLA section. See renderSdwanPage.
 //   - IPsec, on a Fortinet firewall that reported tunnels or peers. See the
 //     IPsec block.
+//   - Translations, on a Fortinet firewall with VIPs or virtual servers
+//     (rule 215): each with the device and network Polaris looked up for its
+//     mapped address. See the Translations block.
 //   - Wireless / MAC Table for a gate's managed FortiAPs / FortiSwitches.
 //   - ARP Table on a firewall, MAC Table on a switch, Wireless on a monitored
 //     access point (the desktop's tabs): read-only pages, see renderTablePage.
@@ -1014,6 +1017,9 @@
     // Both re-read on Refresh; IPsec draws from the gate's copy otherwise.
     ipsec:    { render: function (el, p) { renderIpsecPage(el, p); },
                 refresh: function (p) { saveScroll(); p.refetch = true; showPage(); } },
+    // Read by discovery, not polled: Refresh re-reads the stored copy.
+    translations: { render: function (el, p) { renderTranslationsPage(el, p); },
+                    refresh: function (p) { saveScroll(); p.refetch = true; showPage(); } },
     deptree:  { render: function (el, p) { renderDepTreePage(el, p); } },
     arp:      { render: function (el, p) { renderTablePage(el, "arp", p.assetId); loadArpSheet(p.assetId); },
                 refresh: function (p) { loadArpSheet(p.assetId); },
@@ -2805,6 +2811,177 @@
     return sec + " s";
   }
 
+  // ─── Translations (business rule 215) ────────────────────────────────────
+  // The desktop Translations tab as a page: a Fortinet firewall's own VIPs
+  // and virtual servers, as the last discovery run read them, with the
+  // device and network Polaris looked up for each mapped address. A virtual
+  // server's real servers nest under it behind a toggle; the filter box
+  // finds a row by any of its words.
+  var _translationsCache = Object.create(null);
+
+  // Gate: a firewall from FortiManager / standalone FortiGate, and the Views
+  // row only once the read returns a translation — the desktop's rule.
+  function loadTranslationsGate(id, asset, report) {
+    if (!isFortinetFirewall(asset)) return;
+    api.assets.translations(id).then(function (data) {
+      var list = (data && data.translations) || [];
+      if (!list.length) { report("translations", false); return; }
+      _translationsCache[id] = data;
+      report("translations", true, translationsSummary(list));
+    }).catch(function () { report("translations", false); });
+  }
+
+  // "6 VIPs · 1 virtual server" — the Views row's line.
+  function translationsSummary(list) {
+    var vs = list.filter(function (t) { return t.kind === "virtual-server"; }).length;
+    var vips = list.length - vs;
+    var bits = [vips + " VIP" + (vips === 1 ? "" : "s")];
+    if (vs) bits.push(vs + " virtual server" + (vs === 1 ? "" : "s"));
+    return bits.join(" · ");
+  }
+
+  function renderTranslationsPage(el, p) {
+    var cached = _translationsCache[p.assetId];
+    if (cached && !p.refetch) { drawTranslationsPage(el, cached, p); return; }
+    p.refetch = false;
+    el.innerHTML = '<div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div>';
+    var seq = _pageSeq;
+    api.assets.translations(p.assetId).then(function (data) {
+      if (seq !== _pageSeq || currentPage() !== p) return;
+      _translationsCache[p.assetId] = data;
+      drawTranslationsPage(el, data, p);
+      restoreScroll(p);
+    }).catch(function (err) {
+      if (seq !== _pageSeq || currentPage() !== p) return;
+      el.innerHTML = '<div class="muted" style="font-size:13px;padding:8px 0 16px;">Couldn’t load translations: ' + escapeHtml((err && err.message) || "error") + '</div>';
+    });
+  }
+
+  function drawTranslationsPage(el, data, p) {
+    var list = (data && data.translations) || [];
+    if (!list.length) {
+      el.innerHTML = '<div class="muted" style="font-size:13px;padding:8px 0 16px;">This firewall reported no VIPs or virtual servers.</div>';
+      return;
+    }
+    var withNetworks = !!(data && data.networksIncluded);
+    var opened = p.openServers || (p.openServers = Object.create(null));
+
+    function ep(addr, port, on) { return addr ? (on && port ? addr + ":" + port : addr) : ""; }
+    function mono(v) { return v ? '<span class="mono">' + escapeHtml(v) + '</span>' : ""; }
+    function deviceHtml(m) {
+      if (m.device) return linkHtml(m.device.id, m.device.hostname || m.ip);
+      return m.deviceCount > 1 ? escapeHtml(m.deviceCount + " devices") : "";
+    }
+    function networkHtml(m) {
+      if (!withNetworks) return "";
+      return m.network
+        ? mono(m.network.cidr)
+        : '<span style="color:var(--md-warning, var(--color-warning));">Not in IP management</span>';
+    }
+    function typeText(t) {
+      if (t.kind === "virtual-server") return ["Virtual server", t.serverType, t.ldbMethod].filter(Boolean).join(" · ");
+      if (t.portforward) return "VIP · port forward" + (t.protocol ? " · " + t.protocol.toUpperCase() : "");
+      return "VIP · " + (t.extipRange && t.extipRange.indexOf("-") !== -1 ? "range" : "static NAT");
+    }
+    // Every word a row can be found by — its own and its pool's.
+    function words(t) {
+      var bits = [t.name, t.vdom, typeText(t), t.extipRange || t.extip, t.extintf, t.protocol, t.comment];
+      t.mapped.concat(t.realservers).forEach(function (m) {
+        bits.push(m.ip, m.range, m.device && m.device.hostname, m.network && m.network.cidr, m.network && m.network.name);
+        if (withNetworks && !m.network) bits.push("not in ip management");
+      });
+      return bits.filter(Boolean).join(" ").toLowerCase();
+    }
+    function row(dotCls, headHtml, lines, opts) {
+      opts = opts || {};
+      var body = lines.filter(Boolean).map(function (l) { return '<div class="supporting">' + l + '</div>'; }).join("");
+      return ''
+        + '<div class="list-item two-line translation-row' + (opts.nested ? ' translation-real' : '') + '"' + (opts.attrs || '')
+        + ' style="padding-left:' + (opts.nested ? '20px' : '0') + ';padding-right:0;align-items:flex-start;' + (opts.hidden ? 'display:none;' : '') + '">'
+        + '  <span class="leading" style="margin-top:4px;"><span class="dot ' + dotCls + '"></span></span>'
+        + '  <div class="content" style="min-width:0;">'
+        + '    <div class="headline">' + headHtml + '</div>'
+        + body
+        + '  </div>'
+        + (opts.trailing ? '  <span class="trailing">' + opts.trailing + '</span>' : '')
+        + '</div>';
+    }
+
+    function bodyHtml(filter) {
+      var shown = list.filter(function (t) { return !filter || words(t).indexOf(filter) !== -1; });
+      if (!shown.length) return '<div class="muted" style="font-size:13px;padding:8px 0 16px;">No translations match the filter.</div>';
+      var html = "";
+      shown.forEach(function (t, i) {
+        var isVs = t.kind === "virtual-server";
+        // A filter opens every pool it matched, so the match is on screen.
+        var isOpen = !!filter || !!opened[t.name];
+        var ext = ep(t.extipRange || t.extip, t.extport, t.portforward);
+        var lines = [
+          escapeHtml(typeText(t)) + (t.vdom && t.vdom !== "root" ? " · VDOM " + escapeHtml(t.vdom) : ""),
+          [mono(ext), t.extintf ? "on " + mono(t.extintf) : ""].filter(Boolean).join(" "),
+        ];
+        if (!isVs) {
+          t.mapped.forEach(function (m) {
+            lines.push(["→ " + mono(ep(m.range, t.mappedport, t.portforward)), deviceHtml(m), networkHtml(m)].filter(Boolean).join(" · "));
+          });
+        }
+        if (t.comment) lines.push('<span class="muted">' + escapeHtml(t.comment) + '</span>');
+        var toggle = isVs && t.realservers.length
+          ? '<button type="button" class="btn btn-text translation-toggle" data-parent="' + escapeHtml(t.name) + '" aria-expanded="' + isOpen + '"'
+            + ' aria-label="' + (isOpen ? "Hide" : "Show") + ' real servers" style="padding:4px 8px;min-height:0;">'
+            + '<svg viewBox="0 0 24 24" width="20" height="20"><use href="' + (isOpen ? "#i-chev-down" : "#i-chev-right") + '"/></svg>' + t.realservers.length + '</button>'
+          : "";
+        html += (i ? '<div class="list-divider"></div>' : '')
+          + row("passive", '<span class="mono" style="font-weight:600;">' + escapeHtml(t.name) + '</span>', lines, { trailing: toggle });
+        if (isVs) {
+          t.realservers.forEach(function (r) {
+            var status = r.status === "disable" ? "disabled" : r.status;
+            html += row(r.status === "active" ? "up" : r.status ? "passive" : "unk",
+              '<span class="mono">' + escapeHtml(ep(r.ip, r.port, true)) + '</span>', [
+                ["Real server", status ? escapeHtml(status) : ""].filter(Boolean).join(" · "),
+                [deviceHtml(r), networkHtml(r)].filter(Boolean).join(" · "),
+              ], { nested: true, hidden: !isOpen, attrs: ' data-parent="' + escapeHtml(t.name) + '"' });
+          });
+        }
+      });
+      return html;
+    }
+
+    var src = data && data.source === "fortigate" ? "the FortiGate" : data && data.source === "fortimanager" ? "FortiManager" : "";
+    el.innerHTML = ''
+      + '<input type="search" id="translations-filter" placeholder="Filter by name, address, device or network" value="' + escapeHtml(p.filterText || "") + '" autocomplete="off" '
+      + 'style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid var(--md-outline);background:var(--md-surface-cont-high);color:var(--md-on-surface);font-size:14px;margin:8px 0;">'
+      + '<div id="translations-body">' + bodyHtml((p.filterText || "").trim().toLowerCase()) + '</div>'
+      + '<div class="muted" style="font-size:12px;margin:16px 0 8px;">Read every discovery run' + (src ? " from " + src : "")
+      + (data && data.collectedAt ? ", last " + escapeHtml(timeAgo(data.collectedAt)) : "") + '. Device'
+      + (withNetworks ? " and network are" : " is") + ' looked up by Polaris from the mapped address.</div>';
+
+    var bodyEl = el.querySelector("#translations-body");
+    bodyEl.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest(".translation-toggle") : null;
+      if (!b) return;
+      var name = b.getAttribute("data-parent");
+      var on = b.getAttribute("aria-expanded") !== "true";
+      opened[name] = on;
+      b.setAttribute("aria-expanded", String(on));
+      b.setAttribute("aria-label", (on ? "Hide" : "Show") + " real servers");
+      var use = b.querySelector("use");
+      if (use) use.setAttribute("href", on ? "#i-chev-down" : "#i-chev-right");
+      bodyEl.querySelectorAll(".translation-real").forEach(function (r) {
+        if (r.getAttribute("data-parent") === name) r.style.display = on ? "" : "none";
+      });
+    });
+    var box = el.querySelector("#translations-filter");
+    var timer = null;
+    box.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        p.filterText = box.value;
+        bodyEl.innerHTML = bodyHtml(box.value.trim().toLowerCase());
+      }, 150);
+    });
+  }
+
   // ─── Dependency Tree ─────────────────────────────────────────────────────
   // "View Dependency Tree" (top of the hero, above SD-WAN) opens the desktop
   // General tab's Dependency Tree as a page: the parents this device hangs
@@ -3649,6 +3826,8 @@
     { key: "sdwan", label: "SD-WAN", icon: "i-router",
       gate: function (a) { return !!a.monitored && isFortinetFirewall(a); } },
     { key: "ipsec", label: "IPsec", icon: "i-shield", gate: isFortinetFirewall },
+    // The gate's VIPs and virtual servers (rule 215) — only once it has some.
+    { key: "translations", label: "Translations", icon: "i-balance", gate: isFortinetFirewall },
     // A FortiGate's managed FortiAPs' clients / FortiSwitches' forwarding
     // databases — waits on a count (the desktop draws those tabs only then).
     { key: "childwireless", label: "Wireless", icon: "i-wifi",
@@ -3709,6 +3888,7 @@
     };
     loadSdwanGate(id, asset, report);
     loadIpsecGate(id, asset, report);
+    loadTranslationsGate(id, asset, report);
     loadChildTablesGate(id, asset, report);
   }
 
