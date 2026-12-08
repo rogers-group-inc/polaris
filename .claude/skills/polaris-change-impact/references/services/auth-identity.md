@@ -705,6 +705,20 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **Invariants:** rule 108(e). Pinned by `tests/integration/sessionRevocation.test.ts` and `tests/unit/sessionHardening.test.ts`.
 
+## services/userDeviceService.ts
+
+**What it owns:** Device registration (business rule 212): the `UserDevice` rows, the `polaris_device` cookie token (`newDeviceToken`, `isWellFormedDeviceToken`, `hashDeviceToken` — only the SHA-256 is stored), resolving a session's device, the `auth.device.new` Event, and the device verbs. A device's "signed in" state is read live from connect-pg-simple's `session` table (`sess->>'deviceId'`), never stored.
+
+**Public API:** `attachSessionDevice` (lastSessionId → cookie → create, under `pg_advisory_xact_lock(hashtext('user-device:'+userId))`; returns `{ deviceId, mintedToken, created, firstDeviceForAccount }`), `touchDevice`, `listUserDevices(userId, currentDeviceId)`, `deviceSummaryByUser(userIds)` (one GROUP BY for the Users list), `signOutDevice`, `removeDevice`, `renameDevice`, `signOutOtherDevices(userId, { actor, keepSid, keepDeviceId? })`; constants `DEVICE_COOKIE`, `DEVICE_COOKIE_MAX_AGE_MS` (400 days), `DEVICE_TOUCH_MS` (5 min).
+
+**Cross-service deps:** `prisma.userDevice`, raw SQL on `session`, `eventLogService.logEvent`, `utils/deviceLabel`.
+
+**Used by:** `middleware/deviceRegistration.ts` (`registerSessionDevice` — attach + touch), `routes/users.ts` (`/users/:id/devices*`, the list's `deviceCount` / `signedInDeviceCount`), `routes/auth.ts` (`/auth/devices*`, self-service). The Event feeds automations through `notifications/eventTail.ts` like any audit event.
+
+**Invariants:** rule 212. `auth.device.new` is `warning` (info for `firstDeviceForAccount`) so the event level floor never drops it. Sign out keeps the row; remove deletes it. Routes refuse to sign out or remove the caller's own current device. Writes `user.device.signed_out` / `.removed` / `.renamed` and `user.devices.signed_out` Events. Pinned by `tests/unit/userDeviceService.test.ts`.
+
+**When changing this:** a new detail on `auth.device.new` is part of the automation vocabulary (detailsMatch rows, the wizard preset in `automations-wizard.js → eventPresets`); keep the session-table queries set-based (one GROUP BY, never per user) — the Users list reads every account's summary.
+
 ## services/writeScopeService.ts
 
 **What it owns:** What a Read-Write caller may CHANGE on a tag-scoped key (business rule 141 (e)). Resolves one `WriteScope` per request + key — `all` (fullwrite), `none` (no actor: the Dash wallboard, an unauthenticated read), or `scoped` (the actor plus the caller's region and other tags, normalized) — and the pure predicate that judges a record on `{ createdBy, tags }`: owned by the actor, or carrying a `region:<r>` tag whose `r` is in the caller's regions, or any other tag in the caller's other tags. The two dimensions are never pooled (the "Atlanta" collision the recipient index's own comment warns about). Owner-only mode keeps contacts / credentials / networkScan at "rows you created".

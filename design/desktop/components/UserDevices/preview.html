@@ -1,0 +1,77 @@
+<!-- @dsCard group="Overlays" page -->
+<!DOCTYPE html>
+<html lang="en" data-theme="nightfall">
+<head>
+<meta charset="UTF-8">
+<title>User devices</title>
+<style>
+  body { padding: 24px; min-height: 640px; }
+  .demo-menu-host { position: relative; }
+  .demo-menu-host .row-context-menu { position: absolute; left: 24px; top: 30px; min-width: 190px; }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>User devices</h2></div>
+  <p class="hint" style="max-width:520px">
+    The browsers an account has signed in from (business rule 212). The same table and row menu appear in
+    the Users row menu's <strong>Devices</strong> slide-over (with First seen and <strong>Sign out everywhere</strong>)
+    and in the account menu's <strong>My devices</strong> modal. The device you are on is marked and can be renamed
+    but not signed out or removed; a signed-out device's Sign out is greyed.
+  </p>
+
+  <div class="slideover-overlay open">
+    <div class="slideover open">
+      <div class="slideover-resize-handle"></div>
+      <div class="slideover-header">
+        <div class="slideover-header-top">
+          <h3>Devices · jsmith</h3>
+          <button class="btn-icon" aria-label="Close">&times;</button>
+        </div>
+        <div class="slideover-meta">
+          <span>Azure SAML</span>
+          <span>3 devices · 2 signed in</span>
+          <button class="btn btn-sm btn-secondary">Sign out everywhere</button>
+        </div>
+      </div>
+      <div class="slideover-body">
+        <div style="padding: 1rem 1.25rem 1rem 2.5rem" class="demo-menu-host">
+          <div class="table-wrapper">
+            <table>
+              <thead><tr><th>Device</th><th style="width:110px">Status</th><th style="width:120px">Last seen</th><th style="width:130px">Last address</th><th style="width:110px">First seen</th></tr></thead>
+              <tbody>
+                <tr data-row-menu-row>
+                  <td><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="true">Work laptop</button> <span class="badge badge-readonly">This device</span></td>
+                  <td><span class="badge badge-active">Signed in</span></td>
+                  <td>just now</td>
+                  <td class="mono">10.20.4.18</td>
+                  <td>2026-06-18</td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">Safari on iPhone</button></td>
+                  <td><span class="badge badge-active">Signed in</span></td>
+                  <td>12 min ago</td>
+                  <td class="mono">172.16.9.44</td>
+                  <td>2026-11-02</td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">Edge on Windows</button></td>
+                  <td><span class="badge badge-released">Signed out</span></td>
+                  <td>3 days ago</td>
+                  <td class="mono">10.20.7.3</td>
+                  <td>2026-09-30</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="btn-dropdown-menu row-context-menu open" role="menu">
+            <button type="button">Rename</button>
+            <button type="button" disabled>Sign out</button>
+            <hr class="dropdown-divider">
+            <button type="button" class="danger" disabled>Remove device</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
