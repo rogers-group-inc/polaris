@@ -68,7 +68,7 @@
   // because this file loads BEFORE app.js and also runs on surfaces that never
   // load it at all (login.html, the mobile SPA, the dash wallboard). Where
   // app.js is present it is the authority, so defer to its isLightTheme.
-  var LIGHT_THEMES = ["morning", "noon"];
+  var LIGHT_THEMES = ["morning", "noon", "afternoon", "default-light"];
   // The theme id to hand the OS-preference path per family. `light` picks
   // morning (the softer of the two) to match theme-init.js.
   var FAMILY_DEFAULT = { light: "morning", dark: "nightfall" };

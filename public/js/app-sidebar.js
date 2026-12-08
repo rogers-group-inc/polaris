@@ -150,6 +150,9 @@ function openUserMenu(anchor) {
   var layout = _layoutMenuItem(anchor);
   if (layout) items.push(layout);
 
+  // Business rule 216: every signed-in user, every auth provider.
+  if (typeof _themesMenuItem === "function") items.push(_themesMenuItem());
+
   // Credentials group: password first, then the second factor on it.
   var pw = _changePasswordMenuItem();
   if (pw) items.push(pw);
