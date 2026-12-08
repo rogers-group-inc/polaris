@@ -175,8 +175,9 @@ describe("mobile asset sheet — phone Back", () => {
     const page = () => (document.querySelector("#asset-host .asset-page") as HTMLElement | null)?.dataset.page ?? "asset";
     const backBtn = () => document.getElementById("asset-sheet-back") as HTMLButtonElement;
     const fwdBtn = () => document.getElementById("asset-sheet-fwd") as HTMLButtonElement;
-    const openStorage = async () => {
-      (document.getElementById("asset-storage-btn") as HTMLButtonElement).click();
+    const openDepTree = async () => {
+      (document.getElementById("asset-views-btn") as HTMLButtonElement).click();
+      (document.querySelector('#asset-views-sheet [data-view="deptree"]') as HTMLButtonElement).click();
       await flush();
     };
 
@@ -184,9 +185,9 @@ describe("mobile asset sheet — phone Back", () => {
       g.PolarisAssetDetail.open("a1");
       await flush();
       expect(backBtn().disabled).toBe(true);
-      await openStorage();
-      expect(page()).toBe("storage");
-      expect(document.getElementById("asset-sheet-page-title")!.textContent).toBe("Storage");
+      await openDepTree();
+      expect(page()).toBe("deptree");
+      expect(document.getElementById("asset-sheet-page-title")!.textContent).toBe("Dependency Tree");
       expect(document.getElementById("asset-sheet-page-sub")!.textContent).toBe("SW-1");
       expect(backBtn().getAttribute("aria-label")).toBe("Back to SW-1");
       expect(fwdBtn().disabled).toBe(true);
@@ -195,17 +196,17 @@ describe("mobile asset sheet — phone Back", () => {
       await flush();
       expect(page()).toBe("asset");
       expect(fwdBtn().disabled).toBe(false);
-      expect(fwdBtn().getAttribute("aria-label")).toBe("Forward to Storage");
+      expect(fwdBtn().getAttribute("aria-label")).toBe("Forward to Dependency Tree");
 
       fwdBtn().click();
       await flush();
-      expect(page()).toBe("storage");
+      expect(page()).toBe("deptree");
     });
 
     it("the phone's Back walks the pages, then shrinks, then closes", async () => {
       g.PolarisAssetDetail.open("a1");
       await flush();
-      await openStorage();
+      await openDepTree();
 
       window.history.back();
       await flush();
@@ -236,7 +237,7 @@ describe("mobile asset sheet — phone Back", () => {
     it("opening a page from a back position drops the pages ahead", async () => {
       g.PolarisAssetDetail.open("a1");
       await flush();
-      await openStorage();
+      await openDepTree();
       backBtn().click();
       await flush();
       g.PolarisAssetDetail.open("a2");
@@ -271,7 +272,7 @@ describe("mobile asset sheet — phone Back", () => {
     it("a fresh open after a close starts a new history", async () => {
       g.PolarisAssetDetail.open("a1");
       await flush();
-      await openStorage();
+      await openDepTree();
       (document.getElementById("asset-sheet-close") as HTMLButtonElement).click();
       await flush();
       g.PolarisAssetDetail.open("a2");

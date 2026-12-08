@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Storage page</title>
+<title>Storage section</title>
 <style>
   /* Preview frame only, not part of the component. The phone sheet locks html/body to the
      viewport; that is undone here; .pv-stage contains the fixed-position sheet inside a
@@ -21,20 +21,21 @@
   <div class="sheet-handle"></div>
   <div class="asset-sheet-header">
     <div class="asset-sheet-toolbar">
-      <button class="icon-btn" aria-label="Back to nas-backup-01"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button class="icon-btn" aria-label="Back" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
       <button class="icon-btn" aria-label="Forward" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
       <span class="asset-sheet-toolbar-gap"></span>
       <button class="icon-btn" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 5V2L8 6l4 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
       <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg></button>
     </div>
-    <div class="asset-sheet-title-row">
-      <div class="asset-sheet-page">
-        <div class="asset-sheet-page-title">Storage</div>
-        <div class="asset-sheet-page-sub">nas-backup-01</div>
-      </div>
-    </div>
+    <div class="asset-sheet-title-row"><span class="dot up"></span><button class="asset-sheet-name-btn"><span class="asset-sheet-name">nas-backup-01</span></button></div>
   </div>
-  <div>
+  <div class="asset-sect-group" data-group="interfaces">
+    <button class="asset-sect-header"><div><div class="sect-title">Interfaces</div><div class="sect-sub">2 up of 4</div></div></button>
+    <div class="sect-body" hidden></div>
+  </div>
+  <div class="asset-sect-group" data-group="storage">
+  <button class="asset-sect-header"><div><div class="sect-title">Storage</div><div class="sect-sub bad">2 arrays · 3 drives · 2 volumes · 1 degraded</div></div></button>
+  <div class="sect-body">
     <div class="section-head storage-head">Arrays <span class="count">2</span></div>
     <div class="card-filled pool-card">
       <button class="pool-head" aria-expanded="true">
@@ -80,6 +81,8 @@
     </button>
     <div class="storage-note">Arrays and drives are as of the last discovery run; volumes as of the last poll. Tap a drive for its details.</div>
   </div>
+  </div>
+  <button class="asset-sect-header"><div><div class="sect-title">Discovery sources</div><div class="sect-sub">TrueNAS SCALE</div></div></button>
 </div>
 </div>
 </body>

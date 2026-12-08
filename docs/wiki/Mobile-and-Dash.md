@@ -271,30 +271,43 @@ colour while they are inside it, as on the desktop. On a fibre-channel port the 
 also shows the port's **WWN**, its **FC errors**, an **FC errors per minute** chart
 (CRC errors and invalid words as bars, a diamond for each link failure or loss of
 sync or signal), and **Logged in**: each device logged into the port, with a link to
-the matched server ([rule 159a](Business-Rules#rule-159a)). Under the status pill, a device
-with a table to read carries a button for it, below **View SD-WAN** on a
-firewall that reports SD-WAN:
+the matched server ([rule 159a](Business-Rules#rule-159a)).
 
-| Device | Button | What it shows |
+*Hardware Sensors*, *Interfaces* and *Storage* appear only when the device
+reports something for them, each with a summary in its header (*3 sensors*,
+*46 up of 52*). If Polaris can't read them, all three appear with *Couldn't
+load*, so a failure never looks like "this device has none".
+
+**Views.** Under the status pill, one **Views** button opens a list of every
+other way to look at the device, with a one-line summary each and a count on
+the button. **Dependency Tree** is always there; **SD-WAN** and **IPsec**
+appear on a FortiGate that reports them; then the tables below. A row reads
+*Checking* until Polaris has answered whether the device has that view, and
+leaves the list if it doesn't. Pick one and it opens as the next page; **Back**
+returns to the device exactly as you left it — scroll position, open sections
+and all — without reloading. The refresh button re-reads.
+
+| Device | View | What it shows |
 |---|---|---|
-| Firewall managing FortiAPs | **View Wireless** | every managed AP's clients, one group per AP (name, IP, model, last poll and an **Open access point** link), as the desktop firewall's Wireless tab. The filter also matches an AP's hostname, IP or model |
-| Firewall managing FortiSwitches | **View MAC Table** | every managed switch's forwarding database, one group per switch, each entry's port followed by its configured Native / Tagged VLANs, trunk / LAG pseudo-port entries hidden until you tap **Show**. The filter also matches a switch's hostname, IP or model |
-| Firewall | **View ARP Table** | the neighbour cache by interface, with the same **Current / Last hour … Last 30 days** range as the desktop tab (ranges past retention are greyed) and a filter over IP, MAC, interface and hostname |
-| Switch | **View MAC Table** | the forwarding database by port, each port marked access port or uplink / trunk, with the port's configured **Native** / **Tagged** VLANs as its first line; entries on trunk / LAG pseudo-ports are hidden until you tap **Show** |
-| Monitored access point | **View Wireless** | each radio (band, channel, width), the SSIDs it broadcasts, and the clients on each. Clients that match no broadcast SSID are listed under their own heading, not dropped. An AP in a wireless mesh is labelled above the radios: **Mesh root** with the leaf APs it serves, **Mesh leaf** with its parent AP's serial (both on a mesh hop) — the desktop Wireless tab's labels |
+| Firewall managing FortiAPs | **Wireless** | every managed AP's clients, one group per AP (name, IP, model, last poll and an **Open access point** link), as the desktop firewall's Wireless tab. The filter also matches an AP's hostname, IP or model |
+| Firewall managing FortiSwitches | **MAC Table** | every managed switch's forwarding database, one group per switch, each entry's port followed by its configured Native / Tagged VLANs, trunk / LAG pseudo-port entries hidden until you tap **Show**. The filter also matches a switch's hostname, IP or model |
+| Firewall | **ARP Table** | the neighbour cache by interface, with the same **Current / Last hour … Last 30 days** range as the desktop tab (ranges past retention are greyed) and a filter over IP, MAC, interface and hostname |
+| Switch | **MAC Table** | the forwarding database by port, each port marked access port or uplink / trunk, with the port's configured **Native** / **Tagged** VLANs as its first line; entries on trunk / LAG pseudo-ports are hidden until you tap **Show** |
+| Monitored access point | **Wireless** | each radio (band, channel, width), the SSIDs it broadcasts, and the clients on each. Clients that match no broadcast SSID are listed under their own heading, not dropped. An AP in a wireless mesh is labelled above the radios: **Mesh root** with the leaf APs it serves, **Mesh leaf** with its parent AP's serial (both on a mesh hop) — the desktop Wireless tab's labels |
 
 Every one of these pages has a **filter box**, even when its table is empty. It matches
 partial text: middle octets of an IP (`41.30`), and part of a MAC with or
 without separators (`a0:12`, `a0-12`, `a012`). The filter is kept when you tap
-refresh or change the ARP range. The firewall's View Wireless / View MAC Table
-buttons appear only when it manages at least one AP / switch.
+refresh or change the ARP range. The firewall's Wireless / MAC Table views
+appear only when it manages at least one AP / switch.
 
 A client or neighbour Polaris matched to a known device links to it, and tapping
 it opens that asset as the next page. The tables are read-only; the refresh
 button re-reads what Polaris has stored, not the device itself.
 
-**View Storage**, between *Interfaces* and *Discovery sources*, opens what the
-device stores on. Every device shows its **volumes** — each mount with a usage
+**Storage**, a section between *Interfaces* and *Discovery sources*, shows what
+the device stores on; a device with no volumes and no arrays has no Storage
+section. Volumes come first: each mount with a usage
 bar (amber from 75 %, red from 90 %, as on the desktop), what is used and free,
 and *Poll 1m* on a volume polled every minute; tapping one shows its usage over
 **1h · 12h · 24h · 7d · 30d**. An Unraid, TrueNAS or Proxmox host also shows its **arrays**:
@@ -304,11 +317,10 @@ degraded array opens by itself; a healthy one stays closed until tapped. Tapping
 a drive shows its model, serial, SMART result and error counts. Arrays and
 drives are as of the last discovery run. Other devices report only their
 mounted volumes — Polaris has no physical-drive data for them — and a vCenter
-host shows its datastores' type and backing on each volume. The line under the
-button summarises the page, for example *2 arrays · 8 drives · 1 degraded*.
+host shows its datastores' type and backing on each volume. The section's
+header summarises it, for example *2 arrays · 8 drives · 1 degraded*.
 
-**View Dependency Tree** is the first button under the status pill, on every
-device. It shows the device's place in the dependency tree, as the desktop
+**Dependency Tree**, the first row of **Views** on every device, shows the device's place in the dependency tree, as the desktop
 *General* tab does: the devices it hangs off (**Upstream**), the device itself
 and its HA peer (**This device**), and the switches and access points below it
 with theirs (**Downstream**). Each row has its monitor-status dot, type, level
@@ -317,9 +329,8 @@ page, so you can walk up or down the tree. A device with no upstream says why
 dependency suppression can't apply to it. The override and the Dependency Test
 are set on the desktop.
 
-**View IPsec**, directly above *Interfaces*, appears on a FortiGate that reports
-IPsec tunnels or VPN connections — the desktop *IPsec* tab. The line under it
-counts them (for example *6 tunnels · 1 down · 42 peers · 3 users*). The page
+**IPsec**, in **Views** on a FortiGate that reports IPsec tunnels or VPN
+connections — the desktop *IPsec* tab. Its row counts them (for example *6 tunnels · 1 down · 42 peers · 3 users*). The page
 lists each tunnel with its status, remote gateway, interface and traffic; under
 a dial-up template, the spokes and peers connected through it, closed until you
 tap the count; then the FortiClient users under **Remote access**. A peer
