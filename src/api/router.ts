@@ -62,6 +62,7 @@ import rolesRouter from "./routes/roles.js";
 import groupMappingsRouter from "./routes/groupMappings.js";
 import { requireAuth, attachApiToken } from "./middleware/auth.js";
 import { revalidateSessionUser } from "./middleware/sessionRevalidate.js";
+import { registerSessionDevice } from "./middleware/deviceRegistration.js";
 import { requirePermission } from "./middleware/permissions.js";
 
 export const router = Router();
@@ -72,6 +73,9 @@ router.use(attachApiToken);
 // A session is only as good as the account behind it: once a minute per session,
 // confirm the user still exists and still holds the role the session carries.
 router.use(revalidateSessionUser);
+// Tie the session to the browser or app it is on (business rule 212). After the
+// revalidation, so an ended session never registers a device.
+router.use(registerSessionDevice);
 
 // Auth routes are public (login, logout, session check)
 router.use("/auth", authRouter);
