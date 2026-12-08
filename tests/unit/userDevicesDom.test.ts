@@ -17,11 +17,11 @@ import { join } from "node:path";
 type Device = {
   id: string; label: string; name: string | null; displayName: string; signedIn: boolean;
   sessionCount: number; isCurrent: boolean; lastSeenAt: string; firstSeenAt: string; lastIp: string | null;
-  thumbprint?: string; network?: { id: string; name: string; cidr: string } | null;
+  thumbprint?: string; asset?: { id: string; name: string } | null;
 };
 type Item = { label?: string; disabled?: boolean; danger?: boolean; separator?: boolean; title?: string };
 interface Api {
-  _tableHTML(devices: Device[], opts: { showFirstSeen?: boolean; showNetwork?: boolean; emptyText?: string }): string;
+  _tableHTML(devices: Device[], opts: { showFirstSeen?: boolean; showAsset?: boolean; emptyText?: string }): string;
   _tipHTML(d: Device): string;
   _menuItems(d: Device, ctx: Record<string, unknown>): Item[];
 }
@@ -69,12 +69,15 @@ describe("tableHTML", () => {
     expect(html).not.toMatch(/device-menu"[^>]*title=/);
   });
 
-  it("draws the Network column only when asked, with the CIDR on hover", () => {
-    const d = dev({ network: { id: "s1", name: "HQ <Users>", cidr: "10.0.0.0/24" } });
-    expect(PD._tableHTML([d], {})).not.toContain("Network");
-    const html = PD._tableHTML([d, dev({ id: "d2", network: null })], { showNetwork: true });
-    expect(html).toContain("<th style=\"width:160px\">Network</th>");
-    expect(html).toContain('title="10.0.0.0/24">HQ &lt;Users&gt;</td>');
+  it("draws the Asset column only when asked, the name a button that opens the asset", () => {
+    const d = dev({ asset: { id: "a1", name: "LT-<0042>" } });
+    expect(PD._tableHTML([d], {})).not.toContain("Asset");
+    const html = PD._tableHTML([d, dev({ id: "d2", asset: null })], { showAsset: true });
+    expect(html).toContain("<th style=\"width:160px\">Asset</th>");
+    expect(html).toContain('class="dep-tree-link device-asset" data-asset-id="a1"');
+    expect(html).toContain("LT-&lt;0042&gt;</button>");
+    // Not a .row-menu-trigger: a right click on it must still open the ROW's menu.
+    expect(html).not.toMatch(/row-menu-trigger[^"]*device-asset/);
   });
 
   it("the hover card shows a copyable thumbprint and, for a renamed device, its detected label", () => {

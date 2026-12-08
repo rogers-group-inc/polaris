@@ -205,38 +205,111 @@ export interface DeviceView {
   /** `deviceThumbprint(tokenHash)` — the hash itself never leaves the server. */
   thumbprint: string;
   /**
-   * The managed (IPAM) network holding `lastIp`, or null when none does or
-   * overlapping networks leave it ambiguous. Absent unless the caller asked
-   * for networks (`withNetworks`, which the routes tie to subnets:read).
+   * The asset `lastIp` belongs to (rule 212(a)), or null. Only an address
+   * inside a managed (IPAM) network counts, and only when exactly one live
+   * asset holds it — see `resolveDeviceAssets`. Absent unless the caller
+   * asked (`withAssets`, which the routes tie to assets:read).
    */
-  network?: { id: string; name: string; cidr: string } | null;
+  asset?: { id: string; name: string } | null;
   signedIn: boolean;
   sessionCount: number;
   isCurrent: boolean;
+}
+
+/** One asset that may hold a device's last address. */
+export interface AssetCandidate {
+  id: string;
+  name: string;
+  /** The address is the asset's own `ipAddress` (else one of its listed addresses). */
+  primary: boolean;
+  /** `Asset.learnedLocation`: the FortiGate the asset was last seen behind. */
+  gate: string | null;
+}
+
+/**
+ * Which asset an address belongs to, from every live asset holding it. Pure.
+ * An asset whose primary address it is beats one that only lists it; among
+ * several, the one behind the network's own gate wins. Anything still tied
+ * names no one: RFC1918 space repeats across sites, and a wrong asset is
+ * worse than an empty cell.
+ */
+export function pickDeviceAsset(
+  candidates: readonly AssetCandidate[],
+  networkGate: string | null,
+): { id: string; name: string } | null {
+  const byId = new Map<string, AssetCandidate>();
+  for (const c of candidates) {
+    const prev = byId.get(c.id);
+    if (!prev || (c.primary && !prev.primary)) byId.set(c.id, c);
+  }
+  const all = [...byId.values()];
+  const primaries = all.filter((c) => c.primary);
+  const tier = primaries.length > 0 ? primaries : all;
+  if (tier.length === 1) return { id: tier[0].id, name: tier[0].name };
+  if (tier.length > 1 && networkGate) {
+    const onGate = tier.filter((c) => c.gate === networkGate);
+    if (onGate.length === 1) return { id: onGate[0].id, name: onGate[0].name };
+  }
+  return null;
+}
+
+/**
+ * The asset each address belongs to, for the device lists' Asset column
+ * (rule 212(a)). An address counts only when it sits in exactly one managed
+ * network (`networksForAddresses`, gate-less) — an address Polaris does not
+ * manage, or one two sites' networks both contain, names no asset. Then
+ * every non-decommissioned asset holding it as its primary or a listed
+ * address (`AssetAssociatedIp`) is weighed by `pickDeviceAsset`. Three
+ * queries for the whole list, never one per device.
+ */
+export async function resolveDeviceAssets(ips: readonly string[]): Promise<Map<string, { id: string; name: string }>> {
+  const out = new Map<string, { id: string; name: string }>();
+  const distinct = [...new Set(ips.filter((ip) => !!ip && isValidIpAddress(ip)))];
+  if (distinct.length === 0) return out;
+  const networks = await networksForAddresses(distinct.map((ip) => ({ ip })));
+  const managed = distinct.filter((ip) => networks.get(`${ip}|`));
+  if (managed.length === 0) return out;
+  const live = { status: { not: "decommissioned" as const } };
+  const select = { id: true, hostname: true, ipAddress: true, learnedLocation: true } as const;
+  const [byPrimary, byListed] = await Promise.all([
+    prisma.asset.findMany({ where: { ...live, ipAddress: { in: managed } }, select }),
+    prisma.assetAssociatedIp.findMany({
+      where: { ip: { in: managed }, asset: live },
+      select: { ip: true, asset: { select } },
+    }),
+  ]);
+  const candidates = new Map<string, AssetCandidate[]>();
+  const add = (ip: string, a: { id: string; hostname: string | null; ipAddress: string | null; learnedLocation: string | null }, primary: boolean) => {
+    const list = candidates.get(ip) ?? [];
+    list.push({ id: a.id, name: a.hostname || a.ipAddress || ip, primary, gate: a.learnedLocation });
+    candidates.set(ip, list);
+  };
+  for (const a of byPrimary) if (a.ipAddress) add(a.ipAddress, a, true);
+  for (const r of byListed) add(r.ip, r.asset, false);
+  for (const ip of managed) {
+    const hit = pickDeviceAsset(candidates.get(ip) ?? [], networks.get(`${ip}|`)?.gate ?? null);
+    if (hit) out.set(ip, hit);
+  }
+  return out;
 }
 
 /** A user's devices, newest activity first, with live-session state. */
 export async function listUserDevices(
   userId: string,
   currentDeviceId?: string,
-  opts: { withNetworks?: boolean } = {},
+  opts: { withAssets?: boolean } = {},
 ): Promise<DeviceView[]> {
   const [rows, live] = await Promise.all([
     prisma.userDevice.findMany({ where: { userId }, orderBy: { lastSeenAt: "desc" } }),
     liveSessionsByDevice(userId),
   ]);
   const addressOf = (raw: string | null) => (raw ? unwrapMappedIpv4(raw) : null);
-  // One query for the whole list. No gate to settle overlapping RFC1918 space
-  // with, so an address two sites' networks both contain names neither.
-  const networks = opts.withNetworks
-    ? await networksForAddresses(
-        rows.map((d) => addressOf(d.lastIp)).filter((ip): ip is string => !!ip && isValidIpAddress(ip)).map((ip) => ({ ip })),
-      )
+  const assets = opts.withAssets
+    ? await resolveDeviceAssets(rows.map((d) => addressOf(d.lastIp)).filter((ip): ip is string => !!ip))
     : null;
   return rows.map((d) => {
     const sessionCount = live.get(d.id) ?? 0;
     const lastIp = addressOf(d.lastIp);
-    const net = networks && lastIp ? networks.get(`${lastIp}|`) ?? null : null;
     return {
       id: d.id,
       label: d.label,
@@ -249,7 +322,7 @@ export async function listUserDevices(
       lastSeenAt: d.lastSeenAt,
       lastIp,
       thumbprint: deviceThumbprint(d.tokenHash),
-      ...(networks ? { network: net ? { id: net.subnetId, name: net.name, cidr: net.cidr } : null } : {}),
+      ...(assets ? { asset: (lastIp && assets.get(lastIp)) || null } : {}),
       signedIn: sessionCount > 0,
       sessionCount,
       isCurrent: !!currentDeviceId && d.id === currentDeviceId,
