@@ -32,6 +32,7 @@ const h = vi.hoisted(() => ({
   deliver: vi.fn(),
   prepareNotify: vi.fn(),
   targetFor: vi.fn(),
+  policyRequiresNotices: vi.fn(),
 }));
 
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
@@ -48,7 +49,7 @@ vi.mock("../../src/services/rebootSettingsService.js", () => ({ resolveRebootNot
 // its own heavy imports are cut off here.
 vi.mock("../../src/services/firmwareUpgradeService.js", () => ({ FirmwareRunConflictError: class extends Error {}, checkSchedulableUpgrade: vi.fn(), startFirmwareUpgrade: vi.fn() }));
 vi.mock("../../src/services/firmwareEmailService.js", () => ({ firmwareEmailAsset: vi.fn(), sendFirmwareEmail: vi.fn() }));
-vi.mock("../../src/services/operationNotifyService.js", () => ({ deliverOperationEmail: h.deliver, prepareNotify: h.prepareNotify, targetFor: h.targetFor }));
+vi.mock("../../src/services/operationNotifyService.js", () => ({ deliverOperationEmail: h.deliver, prepareNotify: h.prepareNotify, targetFor: h.targetFor, policyRequiresNotices: h.policyRequiresNotices }));
 
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
@@ -113,6 +114,7 @@ beforeEach(() => {
   h.checkSchedulable.mockResolvedValue({ plan: { method: "fortigate-rest", authority: "admin-cred" }, warnings: [] });
   h.resolveNote.mockImplementation(async (n: unknown) => (typeof n === "string" && n.trim() ? n.trim() : null));
   h.deliver.mockResolvedValue(null);
+  h.policyRequiresNotices.mockResolvedValue(false);
   h.recordCred.mockResolvedValue(undefined);
   h.targetFor.mockImplementation(async (r: { notifyEmails: string[]; notifyCc?: string[] | null; notifyBcc?: string[] | null; notifyChannelIds?: string[] | null }) => ({
     to: r.notifyEmails, cc: r.notifyCc ?? [], bcc: r.notifyBcc ?? [], channelIds: r.notifyChannelIds ?? [],
@@ -230,6 +232,13 @@ describe("createRebootSchedule", () => {
     await createRebootSchedule({ ...base, actor: "automation:Leak" });
     await flush();
     expect(h.deliver).not.toHaveBeenCalled();
+  });
+
+  it("rule 217: with the install's policy on, an automation's booking sends its 'scheduled' notice too", async () => {
+    h.policyRequiresNotices.mockResolvedValue(true);
+    await createRebootSchedule({ ...base, actor: "automation:Leak" });
+    await flush();
+    expect(h.deliver).toHaveBeenCalledTimes(1);
   });
 
   it("a notice that cannot be sent is asset.reboot_schedule_email_failed; one that throws is swallowed", async () => {
@@ -624,6 +633,13 @@ describe("notifyRebootRunStarted", () => {
     await notifyRebootRunStarted("run-1");
     expect(h.targetFor.mock.calls[0][0]).toMatchObject({ assetId: "a-1", notifyEmails: ["book@x.io"], notifyChannelIds: ["ch-1"] });
     expect(h.deliver.mock.calls[0][0].to).toEqual(["book@x.io"]);
+  });
+
+  it("rule 217: with the install's policy on, an automation booking's run emails 'started'", async () => {
+    h.policyRequiresNotices.mockResolvedValue(true);
+    stubbed(prisma.rebootRun.findUnique).mockResolvedValue(runRow({ schedule: { id: "rs-1", scheduledFor: LATER, createdBy: "automation:R", notifyEmails: ["a@x.io"], notifyRecipients: null, notifyChannelIds: [] } }));
+    await notifyRebootRunStarted("run-1");
+    expect(h.deliver.mock.calls[0][0].to).toEqual(["a@x.io"]);
   });
 
   it("a reboot-now emails its own list", async () => {

@@ -35,7 +35,7 @@ import mibsRouter from "./routes/mibs.js";
 import manufacturerProfilesRouter from "./routes/manufacturerProfiles.js";
 import { firmwareRouter, firmwareAssetRouter, firmwareGroupRouter, firmwareRunsRouter } from "./routes/firmware.js";
 import { workloadAssetRouter } from "./routes/workloads.js";
-import { rebootAssetRouter } from "./routes/reboot.js";
+import { rebootAssetRouter, operationNotifyPolicyRouter } from "./routes/reboot.js";
 import deviceIconsRouter from "./routes/deviceIcons.js";
 import searchRouter from "./routes/search.js";
 import mapRouter from "./routes/map.js";
@@ -228,6 +228,9 @@ router.use("/assets/firmware-runs", firmwareRunsRouter);
 // "firmware-groups" is never read as an asset id. assets:read / assets:write
 // per route, like the per-asset surface above.
 router.use("/assets/firmware-groups", firmwareGroupRouter);
+// The reboot / firmware notification policy (business rule 217), before
+// /assets so "operation-notify-policy" is never read as an asset id.
+router.use("/assets/operation-notify-policy", operationNotifyPolicyRouter);
 // Unraid / TrueNAS VM + container control (business rule 94), mounted before
 // /assets for the same first-match reason. assets:read to read, assets:write
 // to act — gated per route.
