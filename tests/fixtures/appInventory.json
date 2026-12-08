@@ -135,6 +135,7 @@
     "initAutoLogout",
     "initSlideoverResize",
     "isAdmin",
+    "isRestrictedRole",
     "isAdminEquivalent",
     "isPickerHiddenTag",
     "isTopmostSlideover",

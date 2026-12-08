@@ -511,6 +511,10 @@ other devices** ends every session but this one.
 
 ## Signing out
 
+An account on the built-in **`restricted`** role gets no tabs: the app shows a
+notice to contact a Polaris administrator and a **Sign out** button
+([rule 214](Business-Rules#rule-214)).
+
 An explicit **Sign out** draws the login form once, even where a silent SSO
 provider would otherwise sign you straight back in. The desktop counterpart is a
 form-less signed-out page.

@@ -58,7 +58,7 @@ d("provisionExternalUser", () => {
       groups: [],
     });
     expect(u.username).toBe(`${PFX}.alex`);
-    expect(u.role.name).toBe("readonly");
+    expect(u.role.name).toBe("restricted");
     expect(u.needsRoleReview).toBe(true);
     expect(u.authProvider).toBe("oidc");
   });
@@ -107,7 +107,7 @@ d("findOrProvisionSamlUser (folded onto provisionExternalUser)", () => {
     expect(u.username).toBe(`${PFX}.saml`);
     expect(u.authProvider).toBe("azure");
     expect(u.azureOid).toBe(`${PFX}-oid-1`);
-    expect(u.role.name).toBe("readonly");
+    expect(u.role.name).toBe("restricted");
     expect(u.needsRoleReview).toBe(true);
   });
 
