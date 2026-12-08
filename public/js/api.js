@@ -2140,12 +2140,17 @@ const api = {
     enrollDevice: (code) => request("POST", "/auth/device/enroll", { code: code }),
   },
 
-  // Registered-device approval (business rule 212(b)) — devices:read / write.
+  // Registered-device approval (business rule 212(b)); the approver list (212(c)) gates it.
   devices: {
     pendingCount: () => request("GET", "/devices/pending-count"),
     approve: (id) => request("POST", "/devices/" + encodeURIComponent(id) + "/approve", {}),
     reject: (id) => request("POST", "/devices/" + encodeURIComponent(id) + "/reject", {}),
     issueEnrollmentCode: (userId) => request("POST", "/devices/enrollment-codes", { userId: userId }),
+    // Rule 212(c): one device for /device-approve.html, and the approver list.
+    get: (id) => request("GET", "/devices/" + encodeURIComponent(id)),
+    approvers: () => request("GET", "/devices/approvers"),
+    previewApprovers: (body) => request("POST", "/devices/approvers/preview", body),
+    saveApprovers: (body) => request("PUT", "/devices/approvers", body),
   },
 };
 

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="/js/theme-init.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Polaris — Approve a device</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/png" href="/img/brand/polaris-symbol-light.png">
+  <link rel="icon" type="image/png" href="/img/brand/polaris-symbol-dark.png" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="/css/styles.css">
+  <style>
+    /* The page's own shell: one centred card, no sidebar — the shape of the
+       alert-ack page, because it is reached the same way (a button in an
+       email, often on a phone). Business rule 212(c). */
+    .da-wrapper {
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+    }
+    .da-card {
+      background: var(--color-bg-primary);
+      border: 1px solid var(--color-border);
+      border-top: 4px solid var(--da-accent, var(--color-border));
+      border-radius: var(--radius-lg);
+      padding: 1.5rem;
+      width: 100%;
+      max-width: 460px;
+      box-shadow: var(--shadow-md);
+    }
+    .da-brand { display: flex; justify-content: center; margin-bottom: 1rem; }
+    .da-brand img { max-height: 40px; max-width: 190px; }
+    .da-title { font-size: 1.05rem; font-weight: 600; margin: 0 0 .35rem; color: var(--color-text-primary); }
+    .da-lead { margin: 0 0 1rem; color: var(--color-text-secondary); font-size: .875rem; line-height: 1.5; }
+    .da-thumb {
+      font-family: var(--font-mono, monospace);
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: 2px;
+      text-align: center;
+      padding: .7rem;
+      border: 1px dashed var(--color-border);
+      border-radius: var(--radius-md);
+      color: var(--color-text-primary);
+      margin: .25rem 0 .4rem;
+    }
+    .da-hint { font-size: .8rem; color: var(--color-text-tertiary); margin: 0 0 1rem; text-align: center; }
+    .da-code { font-family: var(--font-mono, monospace); font-size: 1.35rem; font-weight: 700; letter-spacing: 2px; text-align: center; padding: .6rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); user-select: all; word-break: break-all; }
+    /* Touch targets: opened from a phone more often than not. */
+    .da-actions { display: flex; gap: .6rem; margin-top: 1rem; flex-wrap: wrap; }
+    .da-actions .btn { min-height: 44px; flex: 1 1 auto; justify-content: center; }
+    .da-foot { margin: 1rem 0 0; text-align: center; font-size: .75rem; color: var(--color-text-tertiary); }
+    .da-foot a { color: var(--color-accent); }
+  </style>
+</head>
+<body>
+  <div class="da-wrapper">
+    <div class="da-card" id="da-card">
+      <div class="da-brand" id="da-brand" style="display:none"></div>
+      <!-- Rendered by device-approve.js; the static copy is the pre-fetch state. -->
+      <h1 class="da-title" id="da-title">Loading request…</h1>
+      <p class="da-lead" id="da-lead"></p>
+      <div id="da-body"></div>
+    </div>
+  </div>
+  <script src="/js/api.js"></script>
+  <script src="/js/brand-logo.js"></script>
+  <script src="/js/device-approve.js"></script>
+</body>
+</html>

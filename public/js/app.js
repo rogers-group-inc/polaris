@@ -206,6 +206,9 @@ var currentServerTimezone = null;
 // simply shows no IPv6, which is the safe answer.
 var polarisIpv6Enabled = false;
 var polarisIpv6Dialable = false; // IPv6 on AND this server can reach it (rule 128)
+// Rule 212(c): on the device approver list (and the gate is on)? Drives the
+// pending dots and the Approve / Reject / Issue enrollment code controls.
+var currentDeviceApprover = false;
 var _userReadyResolve = null;
 var userReady = new Promise(function (resolve) { _userReadyResolve = resolve; });
 
@@ -226,6 +229,7 @@ async function fetchCurrentUser() {
       currentServerTimezone = data.serverTimezone || null;
       polarisIpv6Enabled = data.ipv6Enabled === true;
       polarisIpv6Dialable = data.ipv6Dialable === true;
+      currentDeviceApprover = data.deviceApprover === true;
       _tzPref = data.timezone || "auto";
       // Hand the account's zone to the formatters in api.js, which read it
       // synchronously from localStorage at load — this call is what keeps that
@@ -1528,11 +1532,11 @@ function renderNav() {
   pollVisible(refreshConflictDot, 30000);
   window.refreshConflictDot = refreshConflictDot;
 
-  // Devices waiting for approval (business rule 212(b)). Only a role that can
-  // see devices asks; the server answers 0 while the gate is off.
+  // Devices waiting for approval (business rule 212(b)). Only a device
+  // approver asks (rule 212(c)); currentDeviceApprover is false while the gate is off.
   async function refreshDeviceDot() {
     var dot = document.getElementById("nav-device-dot");
-    if (!dot || typeof permAtLeast !== "function" || !permAtLeast("devices", "read")) return;
+    if (!dot || !currentDeviceApprover) return;
     try {
       var res = await api.devices.pendingCount();
       var n = (res && res.count) || 0;
@@ -1542,7 +1546,7 @@ function renderNav() {
       dot.title = label;
     } catch (_) {}
   }
-  refreshDeviceDot();
+  userReady.then(refreshDeviceDot);
   pollVisible(refreshDeviceDot, 30000);
   window.refreshDeviceDot = refreshDeviceDot;
 
