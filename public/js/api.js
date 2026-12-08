@@ -1718,8 +1718,6 @@ const api = {
     ipv6Get:              ()      => request("GET",  "/server-settings/ipv6"),
     ipv6Put:              (body)  => request("PUT",  "/server-settings/ipv6", body),
     // Whether every reboot must say why (business rule 115(d)).
-    rebootGet:            ()      => request("GET",  "/server-settings/reboot"),
-    rebootPut:            (body)  => request("PUT",  "/server-settings/reboot", body),
     satelliteGet:         ()      => request("GET",  "/server-settings/satellite"),
     satellitePut:         (body)  => request("PUT",  "/server-settings/satellite", body),
     satelliteTest:        (body)  => request("POST", "/server-settings/satellite/test", body),

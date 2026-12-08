@@ -35,7 +35,7 @@ import {
   getOperationNotifyPolicy, saveOperationNotifyPolicy, operationNotifyPolicyInputSchema, notifyPickerCatalog,
 } from "../../services/operationNotifyService.js";
 import { setAgentRebootEnabled } from "../../services/agentRebootPermissionService.js";
-import { getRebootSettings } from "../../services/rebootSettingsService.js";
+import { getRebootSettings, saveRebootSettings } from "../../services/rebootSettingsService.js";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -175,23 +175,33 @@ rebootAssetRouter.put("/agent", requirePermission("agentDeploy", "write"), handl
   res.json(await setAgentRebootEnabled({ assetId: String(req.params.id), enabled: body.data.enabled, actor: requestActor(req) ?? "unknown" }));
 }));
 
-// ─── /assets/operation-notify-policy (business rule 217) ─────────────────────
-// The install's "every reboot and firmware upgrade emails someone" switch and
-// its always-notify list — the Assets page Settings modal. Read at
-// `assetMonitorSettings:read` (the modal's own gate); the picker's catalogue
-// (users, roles, regions, tags) only to whoever may change it. Changing it is
-// `assetMonitorSettings:fullwrite` — an administrator's act, fleet-wide.
+// ─── /assets/operation-notify-policy (business rules 217, 115(d)) ─────────────
+// The Assets page Settings modal's "Reboots & Firmware Upgrades" section: the
+// install's "every reboot and firmware upgrade emails someone" switch and its
+// always-notify list (rule 217), and "Require a reason for every reboot"
+// (`rebootConfig.requireNote`, rule 115(d) — moved here from Server Settings →
+// Customization on 2026-12-08). Read at `assetMonitorSettings:read` (the
+// modal's own gate); the picker's catalogue (users, roles, regions, tags) only
+// to whoever may change it. Changing either is `assetMonitorSettings:fullwrite`
+// — an administrator's act, fleet-wide.
 
 export const operationNotifyPolicyRouter: Router = Router();
 
+// The policy fields, plus the reboot-reason switch when sent.
+const OperationSettingsSchema = operationNotifyPolicyInputSchema.extend({ requireNote: z.boolean().optional() }).strict();
+
 operationNotifyPolicyRouter.get("/", requirePermission("assetMonitorSettings", "read"), handle(async (req, res) => {
-  const policy = await getOperationNotifyPolicy();
+  const [policy, reboot] = await Promise.all([getOperationNotifyPolicy(), getRebootSettings()]);
   const canEdit = hasPermission(req, "assetMonitorSettings", "fullwrite");
-  res.json({ policy, canEdit, ...(canEdit ? await notifyPickerCatalog() : {}) });
+  res.json({ policy, reboot, canEdit, ...(canEdit ? await notifyPickerCatalog() : {}) });
 }));
 
 operationNotifyPolicyRouter.put("/", requirePermission("assetMonitorSettings", "fullwrite"), handle(async (req, res) => {
-  const body = operationNotifyPolicyInputSchema.safeParse(req.body ?? {});
+  const body = OperationSettingsSchema.safeParse(req.body ?? {});
   if (!body.success) throw new AppError(400, firstIssue(body.error));
-  res.json({ policy: await saveOperationNotifyPolicy(body.data, requestActor(req) ?? "unknown") });
+  const { requireNote, ...policyInput } = body.data;
+  const actor = requestActor(req) ?? "unknown";
+  const policy = await saveOperationNotifyPolicy(policyInput, actor);
+  const reboot = requireNote === undefined ? await getRebootSettings() : await saveRebootSettings({ requireNote }, actor);
+  res.json({ policy, reboot });
 }));
