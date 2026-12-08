@@ -4129,11 +4129,20 @@ tables of this kind.
 - History is kept as long as interface detail history
   ([Server Settings](Server-Settings) → Maintenance → retention).
 
-When the definition names an **address column**, a firewall VIP that maps to a row's address
-belongs to that row ([rule 77](Business-Rules#rule-77)), which is how a published virtual
-server is tied to the firewall in front of it. The match is by address only. While the widget
-is switched on for the device, such a VIP is shown on its row and not on the asset's General
-tab. A VIP that matches no row stays on the General tab.
+**(a) What Polaris looks up about a row is your choice, and marked as Polaris's.** When the
+definition names an **address column**, the widget can tick any of four lookups. None is on
+until ticked. Each adds a column under a **Looked up by Polaris** heading, after the device's
+own columns under **From the device**, and a line on the row's page:
+
+- **DNS name**: the address's reverse DNS name, asked through the DNS server set in Server
+  Settings. Polaris asks again when the address changes and once a day.
+- **Published by**: the firewall that publishes the row, and the outside address and port
+  ([rule 77](Business-Rules#rule-77)). A firewall VIP or virtual server matches on the row's
+  address and, when both have one, its port. While the widget is switched on and ticks this
+  lookup, the VIP is shown on its row and not on the asset's General tab.
+- **Network**: the network in IP management that holds the address, by its name. Users who
+  cannot read networks do not see this column.
+- **Asset**: another asset in the inventory that has the same address.
 
 An automation can alert on a row. **Table row state** fires for each row in a problem state;
 a row switched off on purpose is not a problem, and a row whose state could not be read

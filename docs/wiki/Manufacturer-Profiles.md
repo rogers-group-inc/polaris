@@ -130,8 +130,11 @@ servers, a PDU's outlets, a router's BGP peers. The form asks for:
 
 - **Name column**: the column that names each row. Rows are tracked by name.
 - **Address column** and **Port column** (optional): the row's own IP address
-  and port. With an address column, a firewall VIP that maps to that address is
-  shown on the row.
+  and port.
+- **Polaris lookups** (need an address column, all off by default): tick
+  **DNS name**, **Published by**, **Network** or **Asset** to add that column
+  under *Looked up by Polaris*. Published by matches a firewall VIP or virtual
+  server on the address and, when both have one, the port.
 - **Rows to include**: every row, only rows with an address, or only rows with
   no address (empty or `0.0.0.0`). Use it to split one table between two
   widgets. A NetScaler lists its GSLB virtual servers in the same table as the

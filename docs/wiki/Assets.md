@@ -1743,15 +1743,21 @@ its title, how the row is polled: the method, the credential's name, how often,
 and where that interval is set. Drag across a chart to zoom to that window;
 pick a range to return. The camera at a chart's top right copies it as an
 image. The back arrow at the top of the
-panel returns to the list. A value at or past its warning or critical level is
-marked amber or red. A row the device no longer returns stays in the list,
+panel returns to the list. Values are plain text: a column's warning and
+critical levels feed its automations and never colour the list. A row the device no longer returns stays in the list,
 dimmed and marked *not reported*, until its history ages out.
 
-When the list has an address column, a firewall VIP that maps to a row's
-address is shown on that row, under **Published by**, and no longer on the
-**General** tab. The General tab then has one **Firewall VIPs** line saying how
-many moved, with a link to the list. A VIP that matches no row stays on the
-General tab.
+Columns Polaris works out itself sit under a **Looked up by Polaris**
+heading, after the device's own columns under **From the device**. They appear
+only when the widget ticks them ([rule 202](Business-Rules#rule-202)):
+**DNS name**, **Published by** (the firewall that publishes the row, with the
+outside address and port), **Network** (the IP management network by name; hover
+for its range; *Not in IP management* when none holds the address) and **Asset**
+(another asset with the same address). A row's page lists them in a **Looked up
+by Polaris** box. When Published by is ticked, a firewall VIP shown on a row is
+no longer listed on the **General** tab, which has one **Firewall VIPs** line
+saying how many moved, with a link to the list. A VIP that matches no row stays
+on the General tab.
 
 A gauge, line or value widget can have a **Warning at** and a **Critical at**
 level. Each is marked (a tick on the gauge, a dashed line on the chart — amber
