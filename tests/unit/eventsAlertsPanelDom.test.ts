@@ -48,7 +48,12 @@ interface Fixture {
 type Win = Window & Record<string, any>;
 
 async function boot(f: Fixture): Promise<{ win: Win; calls: string[] }> {
+  return bootWithStorage({}, f);
+}
+
+async function bootWithStorage(storage: Record<string, string>, f: Fixture): Promise<{ win: Win; calls: string[] }> {
   const win = new Window() as Win;
+  for (const [k, v] of Object.entries(storage)) win.localStorage.setItem(k, v);
   const calls: string[] = [];
   win.document.body.innerHTML = button + overlay;
   win.escapeHtml = (s: unknown) => String(s ?? "");
@@ -58,7 +63,7 @@ async function boot(f: Fixture): Promise<{ win: Win; calls: string[] }> {
   win.api = {
     conflicts: {
       count: async () => { calls.push("conflicts.count"); return { count: f.conflicts }; },
-      list: async (q: { status: string }) => { calls.push(`conflicts.list:${q.status}`); return { conflicts: [] }; },
+      list: async (q: { status: string; mine?: number }) => { calls.push(`conflicts.list:${q.status}${q.mine ? ":mine" : ""}`); return { conflicts: [] }; },
     },
     reservations: {
       pushQueueCount: async () => ({ count: f.queued, failed: f.failed }),
@@ -119,6 +124,34 @@ describe("Events Alerts panel", () => {
     const sel = win.document.getElementById("alerts-panel-filter") as unknown as HTMLSelectElement;
     const labels = Array.from(sel.options).map((o) => o.textContent);
     expect(labels).toEqual(["Conflicts (2)", "Push queue (3)", "Stale reservations (4)", "Ignored stale (2)"]);
+  });
+
+  it("switches between All conflicts and My conflicts, remembers the choice, shown only on the Conflicts view (rule 141 (g))", async () => {
+    const { win, calls } = await boot({ conflicts: 1, queued: 1, failed: 0, stale: 0 });
+    await openAlerts(win);
+    const scope = win.document.getElementById("alerts-conflict-scope") as unknown as HTMLSelectElement;
+    expect(scope.style.display).toBe("");
+    expect(scope.value).toBe("all");
+    expect(calls).toContain("conflicts.list:pending");
+    scope.value = "mine";
+    scope.dispatchEvent(new win.Event("change") as unknown as Event);
+    await settle();
+    expect(calls).toContain("conflicts.list:pending:mine");
+    expect(win.localStorage.getItem("polaris.conflicts.scope")).toBe("mine");
+    expect(win.document.getElementById("alerts-panel-body")!.textContent).toContain("No conflicts on devices carrying your tags");
+
+    const sel = win.document.getElementById("alerts-panel-filter") as unknown as HTMLSelectElement;
+    sel.value = "push-queue";
+    sel.dispatchEvent(new win.Event("change") as unknown as Event);
+    await settle();
+    expect(scope.style.display).toBe("none");
+  });
+
+  it("opens on My conflicts when that was the operator's last choice", async () => {
+    const { win, calls } = await bootWithStorage({ "polaris.conflicts.scope": "mine" }, { conflicts: 1, queued: 0, failed: 0, stale: 0 });
+    await openAlerts(win);
+    expect((win.document.getElementById("alerts-conflict-scope") as unknown as HTMLSelectElement).value).toBe("mine");
+    expect(calls).toContain("conflicts.list:pending:mine");
   });
 
   it("switches conflict status with its own selector, shown only on the Conflicts view", async () => {

@@ -28,6 +28,8 @@ import {
   assertAllInWriteScope,
   assertFleetWide,
   reservationScopeRecord,
+  resolveCallerTags,
+  carriesCallerTag,
   type WriteScope,
 } from "../../src/services/writeScopeService.js";
 
@@ -166,5 +168,29 @@ describe("reservationScopeRecord", () => {
     expect(rec.createdBy).toBe("bob");
     expect(rec.tags).toEqual(["region:Nashville", "pci"]);
     expect(reservationScopeRecord({ createdBy: null, subnet: null }).tags).toEqual([]);
+  });
+});
+
+describe("resolveCallerTags / carriesCallerTag — rule 141 (g): what 'tagged on' means for a view filter", () => {
+  it("reads a Full Read-Write caller's tags too (a grant does not erase tags)", async () => {
+    const t = await resolveCallerTags(req("fullwrite", { regions: ["Atlanta"], tags: [" Core "] }) as never);
+    expect([...t.regions]).toEqual(["atlanta"]);
+    expect([...t.tags]).toEqual(["core"]);
+  });
+
+  it("a request with no signed-in user has no tags and reads nothing", async () => {
+    const t = await resolveCallerTags({ apiToken: { name: "t", roleId: "r" } } as never);
+    expect(t.regions.size + t.tags.size).toBe(0);
+    expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  it("compares region and other tags separately, case-blind, never pooled", () => {
+    const caller = { regions: new Set(["atlanta"]), tags: new Set(["core"]) };
+    expect(carriesCallerTag(caller, ["region:ATLANTA"])).toBe(true);
+    expect(carriesCallerTag(caller, ["Core"])).toBe(true);
+    expect(carriesCallerTag(caller, ["atlanta"])).toBe(false);
+    expect(carriesCallerTag(caller, ["region:core"])).toBe(false);
+    expect(carriesCallerTag(caller, null)).toBe(false);
+    expect(carriesCallerTag({ regions: new Set(), tags: new Set() }, ["core"])).toBe(false);
   });
 });

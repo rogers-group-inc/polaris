@@ -11,6 +11,24 @@ Each rule records the decision *and the incident or constraint that forced it*. 
 
 ## Rule 141 — A dangerous act is its own key, a tag is an administrator's grant, a role carries no tags, and Read-Write reaches what you own or what carries your tags
 
+> **141(g), 2026-12-08 — My conflicts.** The owner asked: "on the conflicts slide-in, add a
+> drop down menu to change between my conflicts and all conflicts. with my conflicts you only
+> see conflicts between assets where you are tagged on at least one." Decisions taken from
+> the wording: (1) *tagged on* means the asset carries one of the operator's tags — region
+> tags against `region:<r>`, other tags against the rest, the same comparison as 141(e), never
+> pooled — and ownership (`createdBy`) does NOT count, because the ask names tags alone;
+> (2) the operator's tags are read whatever their grant, since the operators most likely to
+> want the filter hold Full Read-Write and therefore reach everything — the write scope
+> (`resolveWriteScope` → `all`) would have made "mine" equal "all" for them; (3) only ASSETS
+> count — the conflicted asset and duplicate-IP / duplicate-serial members — so a
+> reservation-only card or a chassis swap is never "mine"; (4) it is a view filter: the
+> server narrows the paged query (two narrow reads, then `id IN`), the per-row `canResolve`
+> is computed exactly as before, and a caller with no tags (or a bearer token) sees an empty
+> My view with a hint to pick All conflicts. The choice persists per browser
+> (`polaris.conflicts.scope`), default All conflicts so nothing changes for anyone who never
+> touches it. Rejected: filtering in the browser (the page would have to fetch every member
+> asset's tags) and folding it into the write scope (wrong for Full Read-Write callers).
+
 **What prompted it (2026-11-03).** The owner asked whether resolving a DHCP
 duplicate-reservation conflict had RBAC, and whether it could be regional: "could we say
 that asset write permissions means that user's region allows them to resolve the conflicts

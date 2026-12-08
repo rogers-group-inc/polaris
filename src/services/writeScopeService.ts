@@ -83,19 +83,7 @@ export async function resolveWriteScope(req: Request, key: string, opts: { owner
     if (!actor) {
       scope = { kind: "none" };
     } else {
-      let regions = new Set<string>();
-      let tags = new Set<string>();
-      if (!opts.ownerOnly && req.session?.userId) {
-        const u = await prisma.user.findUnique({
-          where: { id: req.session.userId },
-          select: { regionTags: true, otherTags: true, ssoGroups: true, authProvider: true },
-        });
-        if (u) {
-          const scopes = await resolveTagScopesForUser(u);
-          regions = new Set(scopes.regionTags.effective.map(norm));
-          tags = new Set(scopes.otherTags.effective.map(norm));
-        }
-      }
+      const { regions, tags } = opts.ownerOnly ? { regions: new Set<string>(), tags: new Set<string>() } : await resolveCallerTags(req);
       scope = { kind: "scoped", actor, regions, tags };
     }
   }
@@ -109,13 +97,50 @@ export function inWriteScope(scope: WriteScope, rec: ScopeRecord): boolean {
   if (scope.kind === "all") return true;
   if (scope.kind === "none") return false;
   if (rec.createdBy != null && rec.createdBy === scope.actor) return true;
-  if (scope.regions.size === 0 && scope.tags.size === 0) return false;
-  for (const raw of rec.tags ?? []) {
+  return carriesCallerTag(scope, rec.tags);
+}
+
+/** The caller's own tags, per dimension, normalised (trimmed, lower-case). */
+export interface CallerTags {
+  regions: ReadonlySet<string>;
+  tags: ReadonlySet<string>;
+}
+
+/**
+ * The signed-in user's effective tags — `union(user, group-derived)` per
+ * dimension — WHATEVER their grant: a Full Read-Write caller still has tags.
+ * This is what "tagged on" means for a view filter (rule 141 (g), the
+ * Conflicts panel's My conflicts); `resolveWriteScope` reads the same sets
+ * for the write half. A bearer token or a session with no user has none.
+ */
+export async function resolveCallerTags(req: Request): Promise<CallerTags> {
+  const empty: CallerTags = { regions: new Set(), tags: new Set() };
+  if (!req.session?.userId) return empty;
+  const u = await prisma.user.findUnique({
+    where: { id: req.session.userId },
+    select: { regionTags: true, otherTags: true, ssoGroups: true, authProvider: true },
+  });
+  if (!u) return empty;
+  const scopes = await resolveTagScopesForUser(u);
+  return {
+    regions: new Set(scopes.regionTags.effective.map(norm)),
+    tags: new Set(scopes.otherTags.effective.map(norm)),
+  };
+}
+
+/**
+ * Pure: does a record's tag list carry one of the caller's tags? `region:<r>`
+ * is compared with the caller's regions, every other tag with their other
+ * tags — never pooled (an other-tag "Atlanta" never reaches `region:Atlanta`).
+ */
+export function carriesCallerTag(caller: CallerTags, recTags: readonly string[] | null | undefined): boolean {
+  if (caller.regions.size === 0 && caller.tags.size === 0) return false;
+  for (const raw of recTags ?? []) {
     const t = norm(raw);
     if (!t) continue;
     if (t.startsWith(REGION_TAG_PREFIX)) {
-      if (scope.regions.has(norm(stripRegionPrefix(t)))) return true;
-    } else if (scope.tags.has(t)) {
+      if (caller.regions.has(norm(stripRegionPrefix(t)))) return true;
+    } else if (caller.tags.has(t)) {
       return true;
     }
   }

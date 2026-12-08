@@ -3271,6 +3271,12 @@ FortiGate. See
 [Users, Roles and Permissions](Users-Roles-and-Permissions#tags-are-an-administrators-grant)
 and [Conflict resolution](Conflict-Resolution#two-dhcp-reservations-on-one-device).
 
+**My conflicts is a view, not a permission.** The Conflicts view's **My
+conflicts** choice shows only the conflicts naming a device that carries one
+of your tags — region or other, whatever your access level. A conflict that
+names no device (a reservation on its own, a FortiGate chassis swap) is never
+in it. What you may resolve is decided exactly as above.
+
 ### Rule 142
 
 **Discover Now on a FortiGate is that gate's full discovery.** Every step the

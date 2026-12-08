@@ -31,7 +31,7 @@ import { AppError } from "../../utils/errors.js";
 import { requireAuth, requestActor } from "../middleware/auth.js";
 import { hasPermission, ensureRoleSnapshot } from "../middleware/permissions.js";
 import { prisma } from "../../db.js";
-import { resolveWriteScope, inWriteScope, assertInWriteScope, assertFleetWide, reservationScopeRecord, type ScopeRecord } from "../../services/writeScopeService.js";
+import { resolveWriteScope, inWriteScope, assertInWriteScope, assertFleetWide, reservationScopeRecord, resolveCallerTags, carriesCallerTag, type ScopeRecord } from "../../services/writeScopeService.js";
 import {
   listConflicts,
   countPendingConflicts,
@@ -235,12 +235,16 @@ async function assertCanReactivate(req: Request, conflict: { proposedAssetFields
   }
 }
 
-// GET /api/v1/conflicts — list conflicts visible to the current role
+// GET /api/v1/conflicts — list conflicts visible to the current role.
+// `mine=1` (business rule 141 (g)) narrows it to conflicts naming an asset
+// that carries one of the caller's tags — a view filter, never a gate: the
+// caller's grant still decides what they may resolve.
 router.get("/", async (req, res, next) => {
   try {
     const status = (req.query.status as string) || "pending";
     const limit = intQuery(req.query.limit, { fallback: 100, max: 5000 })!;
     const offset = intQuery(req.query.offset, { fallback: 0 })!;
+    const mine = req.query.mine === "1" || req.query.mine === "true";
 
     const entityTypes = visibleEntityTypes(req);
     if (entityTypes.length === 0) {
@@ -248,7 +252,12 @@ router.get("/", async (req, res, next) => {
       return;
     }
 
-    const { conflicts, total } = await listConflicts(entityTypes, status, limit, offset);
+    let onlyTouchingTags: ((tags: readonly string[]) => boolean) | undefined;
+    if (mine) {
+      const caller = await resolveCallerTags(req);
+      onlyTouchingTags = (tags) => carriesCallerTag(caller, tags);
+    }
+    const { conflicts, total } = await listConflicts(entityTypes, status, limit, offset, { onlyTouchingTags });
     res.json({ conflicts: await decorateConflictScope(req, conflicts as any[]), total, limit, offset });
   } catch (err) {
     next(err);

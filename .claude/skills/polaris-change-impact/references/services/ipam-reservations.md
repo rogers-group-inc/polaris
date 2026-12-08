@@ -496,6 +496,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **When changing this:**
 - Rule 157: the ghost absorb on accept calls `assetRemovalService.afterAssetMerged(ghost, target)` after its transaction commits.
+- Rule 141 (g): `listConflicts(..., { onlyTouchingTags })` narrows through `conflictIdsTouchingTaggedAssets` — the asset references it reads are `assetId` + `proposedAssetFields.members[].assetId`. A new conflict flavour that names its assets anywhere else must be read there too, or its cards never appear under My conflicts.
 
 ## services/subnetChassisConflictService.ts
 

@@ -206,9 +206,13 @@ export async function listConflicts(
   status: string,
   limit: number,
   offset: number,
+  opts: { onlyTouchingTags?: (tags: readonly string[]) => boolean } = {},
 ): Promise<{ conflicts: any[]; total: number }> {
   const where: any = { entityType: { in: entityTypes } };
   if (status !== "all") where.status = status;
+  if (opts.onlyTouchingTags) {
+    where.id = { in: await conflictIdsTouchingTaggedAssets(where, opts.onlyTouchingTags) };
+  }
 
   const [conflicts, total] = await Promise.all([
     prisma.conflict.findMany({
@@ -244,6 +248,44 @@ export async function listConflicts(
   }
 
   return { conflicts, total };
+}
+
+/**
+ * Business rule 141 (g) — the Conflicts panel's "My conflicts": the ids of the
+ * conflicts (within `where`) that name at least one ASSET whose tags satisfy
+ * `matches` — the conflicted asset, or any member of a duplicate-IP /
+ * duplicate-serial group. A conflict that names no asset (a reservation-only
+ * card, a chassis swap) is never "mine". Two narrow reads — the conflicts'
+ * asset references, then those assets' tags — so the paged list query that
+ * follows stays one query whatever the fleet size.
+ */
+export async function conflictIdsTouchingTaggedAssets(
+  where: Record<string, unknown>,
+  matches: (tags: readonly string[]) => boolean,
+): Promise<string[]> {
+  const rows = await prisma.conflict.findMany({
+    where,
+    select: { id: true, assetId: true, proposedAssetFields: true },
+  });
+  const assetIdsByConflict = new Map<string, string[]>();
+  const allIds = new Set<string>();
+  for (const r of rows) {
+    const ids: string[] = [];
+    if (r.assetId) ids.push(r.assetId);
+    const members = (r.proposedAssetFields as { members?: unknown } | null)?.members;
+    if (Array.isArray(members)) {
+      for (const m of members as { assetId?: unknown }[]) if (m && typeof m.assetId === "string") ids.push(m.assetId);
+    }
+    if (!ids.length) continue;
+    assetIdsByConflict.set(r.id, ids);
+    for (const id of ids) allIds.add(id);
+  }
+  if (!allIds.size) return [];
+  const assets = await prisma.asset.findMany({ where: { id: { in: [...allIds] } }, select: { id: true, tags: true } });
+  const tagged = new Set(assets.filter((a) => matches(a.tags ?? [])).map((a) => a.id));
+  const out: string[] = [];
+  for (const [conflictId, ids] of assetIdsByConflict) if (ids.some((id) => tagged.has(id))) out.push(conflictId);
+  return out;
 }
 
 // Pending count for GET /api/v1/conflicts/count (nav badge), scoped by the
