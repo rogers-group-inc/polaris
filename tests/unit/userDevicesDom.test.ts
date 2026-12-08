@@ -17,11 +17,12 @@ import { join } from "node:path";
 type Device = {
   id: string; label: string; name: string | null; displayName: string; signedIn: boolean;
   sessionCount: number; isCurrent: boolean; lastSeenAt: string; firstSeenAt: string; lastIp: string | null;
-  thumbprint?: string; asset?: { id: string; name: string } | null;
+  thumbprint?: string; asset?: { id: string; name: string } | null; status?: string; expired?: boolean;
 };
-type Item = { label?: string; disabled?: boolean; danger?: boolean; separator?: boolean; title?: string };
+type Item = { label?: string; disabled?: boolean; danger?: boolean; separator?: boolean; title?: string; primary?: boolean };
 interface Api {
-  _tableHTML(devices: Device[], opts: { showFirstSeen?: boolean; showAsset?: boolean; emptyText?: string }): string;
+  _tableHTML(devices: Device[], opts: { showFirstSeen?: boolean; showAsset?: boolean; showThumbprint?: boolean; emptyText?: string }): string;
+  _sortPendingFirst(devices: Device[]): Device[];
   _tipHTML(d: Device): string;
   _menuItems(d: Device, ctx: Record<string, unknown>): Item[];
 }
@@ -124,5 +125,57 @@ describe("menuItems", () => {
   it("a read-only viewer gets no live verbs", () => {
     const items = PD._menuItems(dev(), { ...ctx, canWrite: false });
     expect(items.every((i) => i.disabled)).toBe(true);
+  });
+});
+
+// ─── Rule 212(b): a device waiting for approval ──────────────────────────────
+
+describe("pending devices (rule 212(b))", () => {
+  const admin = { canWrite: true, admin: true, canApprove: true, source: {}, reload: () => {}, whoText: "jsmith", whoseText: "jsmith's" };
+  const pending = (over: Partial<Device> = {}) =>
+    dev({ status: "pending", expired: false, signedIn: false, sessionCount: 0, thumbprint: "7c0e-b14a", ...over });
+
+  it("badges a pending request, and an expired one differently", () => {
+    expect(PD._tableHTML([pending()], {})).toContain('class="badge badge-reserved"');
+    expect(PD._tableHTML([pending()], {})).toContain("Pending");
+    expect(PD._tableHTML([pending({ expired: true })], {})).toContain("Request expired");
+  });
+
+  it("draws a Thumbprint column, copyable, when asked (the gate is on)", () => {
+    const html = PD._tableHTML([pending()], { showThumbprint: true });
+    expect(html).toContain(">Thumbprint</th>");
+    expect(html).toContain('data-copy="7c0e-b14a"');
+    expect(PD._tableHTML([pending()], {})).not.toContain(">Thumbprint</th>");
+  });
+
+  it("an approver's menu: Approve is the primary verb, then Copy thumbprint, then Reject", () => {
+    const items = PD._menuItems(pending(), admin);
+    expect(items.filter((i) => !i.separator).map((i) => i.label)).toEqual(["Approve", "Copy thumbprint", "Reject"]);
+    expect(items[0]).toMatchObject({ label: "Approve", primary: true });
+    expect(items.find((i) => i.label === "Reject")).toMatchObject({ danger: true });
+  });
+
+  it("without devices:write, Approve and Reject are greyed and nothing is primary", () => {
+    const items = PD._menuItems(pending(), { ...admin, canApprove: false });
+    expect(items.find((i) => i.label === "Approve")).toMatchObject({ disabled: true });
+    expect(items.find((i) => i.label === "Reject")).toMatchObject({ disabled: true });
+    expect(items.some((i) => i.primary)).toBe(false);
+  });
+
+  it("an expired request cannot be approved but can be rejected", () => {
+    const items = PD._menuItems(pending({ expired: true }), admin);
+    expect(items.find((i) => i.label === "Approve")).toMatchObject({ disabled: true });
+    expect(items.find((i) => i.label === "Reject")!.disabled).toBeFalsy();
+  });
+
+  it("My devices (not the admin slide-over) treats its own pending browser like any device", () => {
+    const labels = PD._menuItems(pending(), { ...admin, admin: false }).filter((i) => !i.separator).map((i) => i.label);
+    expect(labels).not.toContain("Approve");
+    expect(labels).toContain("Remove device");
+  });
+
+  it("puts waiting requests first, then expired ones, then the rest in the server's order", () => {
+    const rows = [dev({ id: "a" }), pending({ id: "x", expired: true }), dev({ id: "b" }), pending({ id: "p" })];
+    expect(PD._sortPendingFirst(rows).map((d) => d.id)).toEqual(["p", "x", "a", "b"]);
   });
 });

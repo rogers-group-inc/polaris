@@ -145,6 +145,36 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
     expect((await get("/api/v1/assets")).status).toBe(200);
   });
 
+  it("a second browser's request is pending: its own screen shows it, and the approver's counts and slide-over see it", async () => {
+    // A second browser: no device cookie, its own session.
+    const saved = new Map(jar);
+    jar.clear();
+    absorb(await get("/api/v1/auth/me"));
+    absorb(await post("/api/v1/auth/login", { username: `${PFX}-user`, password: PASSWORD }));
+    absorb(await get("/api/v1/auth/device"));
+    const asked = await post("/api/v1/auth/device/request", { label: "Second laptop" });
+    expect(asked.status).toBe(201);
+    absorb(asked);
+    const status = await get("/api/v1/auth/device");
+    expect(status.body).toMatchObject({ state: "pending", request: { displayName: "Second laptop" } });
+    expect(status.body.request.thumbprint).toMatch(/^[0-9a-f]{4}-[0-9a-f]{4}$/);
+    // Still nothing else.
+    expect((await get("/api/v1/assets")).status).toBe(403);
+    jar.clear();
+    for (const [k, v] of saved) jar.set(k, v);
+
+    // The approver (this account holds devices:read and an active device).
+    const count = await get("/api/v1/devices/pending-count");
+    expect(count.body).toEqual({ gate: true, count: 1 });
+    const users = await get("/api/v1/users");
+    expect(users.body.find((u: { username: string }) => u.username === `${PFX}-user`)).toMatchObject({ pendingDeviceCount: 1 });
+    const devices = await get(`/api/v1/users/${userId}/devices`);
+    expect(devices.body.gate).toBe(true);
+    expect(devices.body.devices.find((d: { status: string }) => d.status === "pending")).toMatchObject({
+      displayName: "Second laptop", expired: false, thumbprint: status.body.request.thumbprint,
+    });
+  });
+
   it("revoking the device ends its sessions at once", async () => {
     const row = await prisma.userDevice.findFirstOrThrow({ where: { userId, status: "active" } });
     const before = await prisma.$queryRaw<{ n: bigint }[]>`

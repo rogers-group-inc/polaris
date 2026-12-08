@@ -18,6 +18,7 @@ import {
   deviceOwnerForAct,
   issueEnrollmentCode,
   listAllDevices,
+  pendingDeviceCount,
   revokeDevice,
 } from "../../services/deviceGateService.js";
 import { assertNoPrivilegeEscalation, requirePermission } from "../middleware/permissions.js";
@@ -53,6 +54,18 @@ router.get("/", async (req, res, next) => {
       enrollCodeMinutes: Math.round(cfg.enrollCodeMs / 60_000),
       devices: await listAllDevices({ status }),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/v1/devices/pending-count — the Users nav entry's flashing dot.
+// Zero while the gate is off: a request left from when it was on waits for
+// nothing until it is switched back on.
+router.get("/pending-count", async (_req, res, next) => {
+  try {
+    const gate = deviceGateConfig().enabled;
+    res.json({ gate, count: gate ? await pendingDeviceCount() : 0 });
   } catch (err) {
     next(err);
   }

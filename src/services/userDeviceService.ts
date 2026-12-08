@@ -208,6 +208,8 @@ export interface DeviceView {
   displayName: string;
   userAgent: string | null;
   status: string;
+  /** Past `expiresAt` (rule 212(b)): an expired pending request can no longer be approved. */
+  expired: boolean;
   authProvider: string | null;
   firstSeenAt: Date;
   lastSeenAt: Date;
@@ -311,11 +313,12 @@ export async function listUserDevices(
   opts: { withAssets?: boolean } = {},
 ): Promise<DeviceView[]> {
   const [rows, live] = await Promise.all([
-    // A revoked device is history (Users › Devices shows it), not a device.
+    // A revoked device is history (GET /devices lists it), not a device.
     prisma.userDevice.findMany({ where: { userId, status: { not: "revoked" } }, orderBy: { lastSeenAt: "desc" } }),
     liveSessionsByDevice(userId),
   ]);
   const addressOf = (raw: string | null) => (raw ? unwrapMappedIpv4(raw) : null);
+  const now = Date.now();
   const assets = opts.withAssets
     ? await resolveDeviceAssets(rows.map((d) => addressOf(d.lastIp)).filter((ip): ip is string => !!ip))
     : null;
@@ -329,6 +332,7 @@ export async function listUserDevices(
       displayName: d.name || d.label,
       userAgent: d.userAgent,
       status: d.status,
+      expired: d.expiresAt.getTime() <= now,
       authProvider: d.authProvider,
       firstSeenAt: d.firstSeenAt,
       lastSeenAt: d.lastSeenAt,

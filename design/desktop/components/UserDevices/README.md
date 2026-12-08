@@ -23,4 +23,20 @@ The browsers an account has signed in from (business rule 212), drawn by
 - **Row menu.** Copy thumbprint (live for read-only viewers too), Rename (a stacked dialog at z 1300), Sign out, a divider, Remove device
   (`.danger`, a stacked confirm). On the current device only Copy thumbprint and Rename are live; on a
   signed-out device Sign out is greyed; a read-only viewer gets every item greyed.
+- **Registered devices required (rule 212(b), `POLARIS_DEVICE_GATE=on`).**
+  - **The flashing dot.** While a device waits for approval, a flashing dot appears in
+    the warning colour, for a caller holding `devices:read`. In the Users list it is an
+    `.alert-strobe-dot` with `--strobe-color: var(--color-warning)` beside the username,
+    and the Devices cell reads "N · M pending". In the nav it is the yellow
+    `.nav-conflict-dot` beside Users, refreshed every 30 s from
+    `GET /devices/pending-count`.
+  - **The slide-over.** Pending requests sort first. Status reads `.badge-reserved`
+    Pending, or `.badge-expired` Request expired. A Thumbprint column replaces First
+    seen.
+  - **A pending row's menu.** Approve is the primary item, so a click on the name runs
+    it. It opens a stacked confirmation that repeats the thumbprint to match against the
+    device screen. Then Copy thumbprint, a divider, and Reject (`.danger`, confirmed).
+    Without `devices:write` both are greyed. An expired request cannot be approved.
+  - **Issue enrollment code.** In the header meta, for `devices:write`: a confirmation,
+    then the code shown ONCE in a `.device-enroll-code` box with Copy code and Done.
 - **Phone.** The phone's sheet is [MyDevices](../../../mobile/components/MyDevices/README.md).

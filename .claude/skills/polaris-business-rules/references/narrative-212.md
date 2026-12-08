@@ -26,8 +26,14 @@
 > upgrades must not be locked out; an install opts in with `POLARIS_DEVICE_GATE=on`.
 > (2) Existing devices are **grandfathered** as active (each expires 90 days after it was
 > last seen), so turning the gate on locks out nobody who used Polaris recently; the docs
-> advise reviewing Users › Devices first. (3) The admin screen is a Devices tab on the Users
-> page; the per-user slide-over stays (this supersedes 212's "per-user slide-over only").
+> advise reviewing each user's Devices first. (3) First chosen as a Devices tab on the Users
+> page; on the design canvas the owner replaced it: "there's already a devices slide-in, if
+> there is a device pending approval, then show a flashing yellow dot next to the username.
+> also show this flashing yellow dot next to the Users navigation in the nav bar." So
+> approval, rejection and enrollment codes live in the existing per-user Devices slide-over,
+> and the dot (the app's alert strobe dot in the warning colour; the nav's yellow dot) marks
+> where to look. 212's "per-user slide-over only" stands. `GET /devices` (every account's
+> devices) remains as API only.
 > (4) No per-role or per-group scoping: when on, the gate applies to everyone. (5) No in-app
 > off switch: turning it off needs the host, which a stolen web login never has; the way
 > back in is the host command `npm run device:enroll-code -- <username>`.

@@ -4265,8 +4265,9 @@ A browser update does not.
 environment, signing in is not enough: a person sees nothing and can do nothing until the
 browser they are on is a registered device of their account. On a new browser they get one
 screen, **This device is not registered**, where they ask for registration (an administrator
-approves it on **Users › Devices**) or enter a one-time enrollment code an administrator
-issued them. A pending, rejected, revoked or expired device is refused the same way. Revoking
+approves it from that user's **Devices** on the Users page, where a flashing yellow dot
+marks the user, and Users in the navigation bar) or enter a one-time enrollment code an
+administrator issued them. A pending, rejected, revoked or expired device is refused the same way. Revoking
 a device signs it out at once. A device's registration renews itself while it is used; one
 unused for 90 days must register again. Devices registered before the gate was switched on
 stay registered. The gate needs Polaris to be reached over HTTPS. To turn it off, set
