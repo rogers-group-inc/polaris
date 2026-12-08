@@ -17,6 +17,7 @@ import { readAssetIpsec } from "../../../services/ipsecConnectionService.js";
 import { resolveSdwanPollIntervalForAsset } from "../../../services/monitoringService.js";
 import { resolveAssetUpstream } from "../../../services/assetUpstreamService.js";
 import { resolveAssetVips } from "../../../services/assetVipService.js";
+import { readFirewallTranslations } from "../../../services/firewallTranslationService.js";
 import { getAssetEntityTable, getAssetEntityRow, entityRowsByAddress } from "../../../services/entityTableService.js";
 import { setInterfaceTags } from "../../../services/interfaceTagService.js";
 import { pickSampleTierForAsset } from "../../../services/sampleQueryRouter.js";
@@ -425,6 +426,22 @@ router.get(
     } catch (err) { next(err); }
   },
 );
+
+// GET /assets/:id/translations — the gate's address translations (business
+// rule 215): every firewall/vip object as configured, with the device at each
+// mapped / real-server address and, for a caller who may read networks, the
+// network it sits in. The objects are the device's own configuration, so
+// assets:read is the gate; the Network lookup is IPAM content and is left out
+// (networksIncluded: false) rather than refused without subnets:read.
+router.get("/:id/translations", requirePermission("assets", "read"), async (req, res, next) => {
+  try {
+    const result = await readFirewallTranslations(req.params.id as string, {
+      includeNetworks: hasPermission(req, "subnets", "read"),
+    });
+    if (!result) throw new AppError(404, "Asset not found");
+    res.json(result);
+  } catch (err) { next(err); }
+});
 
 // GET /assets/:id/virtualization — current-state vCenter facts for the
 // asset-details Virtualization section. Assembled per role from the

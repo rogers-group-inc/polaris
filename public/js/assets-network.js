@@ -2504,6 +2504,331 @@ function _renderAssetIpsec(assetId, data, asset) {
   _wireCurrentStateRefresh(refreshId, assetId, function () { return _reloadAssetIpsec(assetId); });
 }
 
+// ─── Asset slide-over → Translations tab (business rule 215) ────────
+//
+// A FortiGate's own VIPs and virtual servers, as the last discovery run read
+// them (GET /assets/:id/translations). Name, Type, External, Interface,
+// Protocol and Comment are the gate's configuration; Device and Network are
+// Polaris's lookups of the mapped addresses — the inventory asset at the
+// address, and the IP-management network holding it (gate-aware, so one
+// RFC1918 range at two sites resolves to the right one). A mapped address no
+// network holds says so in amber: that is the gap the tab exists to show.
+// Network is left out entirely for a caller without subnets:read.
+//
+// A virtual server's pool nests under it (▶ / ▼, starts collapsed, the open
+// set persisted per user per asset like the IPsec tab's templates). Sorting
+// or filtering flattens the table, each real server naming its server.
+
+function _translationsTabEligible(payload) {
+  return !!(payload && payload.translations && payload.translations.length);
+}
+
+function _assetTranslationsTabHTML(assetId) {
+  return '<div id="asset-translations-mount-' + escapeHtml(assetId) + '">' +
+    '<span class="empty-state">Loading…</span></div>';
+}
+
+// "VIP" / "Virtual server", and the quiet second line under it: how the VIP
+// maps (port forward, a range, a one-to-one static NAT) or how the virtual
+// server balances.
+function _translationTypeLabel(t) {
+  return t.kind === "virtual-server" ? "Virtual server" : "VIP";
+}
+function _translationTypeDetail(t) {
+  if (t.kind === "virtual-server") {
+    return [t.serverType, t.ldbMethod].filter(Boolean).join(" · ");
+  }
+  if (t.portforward) return "port forward";
+  if (t.extipRange && t.extipRange.indexOf("-") !== -1) return "range";
+  return "static NAT";
+}
+
+// "203.0.113.10:443" — the port only when the VIP forwards one.
+function _translationEndpoint(addr, port, portforward) {
+  if (!addr) return "";
+  return portforward && port ? addr + ":" + port : addr;
+}
+
+/**
+ * A translation row's menu (standard row gestures — click the name runs the
+ * primary item, right-click lists them all). Pure: `h` = { openAsset(id),
+ * openNetwork(subnetId, ip) }. The first mapped address (or real server) that
+ * resolved to a device / network gives the verbs; a row with neither has no
+ * menu and its name is plain text.
+ */
+function _translationRowMenuItems(addrs, h) {
+  var items = [];
+  var dev = null, net = null;
+  (addrs || []).forEach(function (m) {
+    if (!dev && m.device) dev = m;
+    if (!net && m.network) net = m;
+  });
+  if (dev) items.push({ label: "Open device", primary: true, onSelect: function () { h.openAsset(dev.device.id); } });
+  if (net) items.push({ label: "Open network " + net.network.cidr, primary: !dev, onSelect: function () { h.openNetwork(net.network.subnetId, net.ip); } });
+  return items;
+}
+
+async function _reloadAssetTranslations(assetId) {
+  try {
+    _renderAssetTranslations(assetId, await api.assets.translations(assetId));
+  } catch (err) {
+    var mount = document.getElementById("asset-translations-mount-" + assetId);
+    if (mount) mount.innerHTML = '<span class="empty-state">Error: ' + escapeHtml((err && err.message) || "failed to load") + '</span>';
+  }
+}
+
+function _renderAssetTranslations(assetId, data) {
+  var mount = document.getElementById("asset-translations-mount-" + assetId);
+  if (!mount) return;
+  var dash = '<span style="color:var(--color-text-secondary)">—</span>';
+  var list = (data && data.translations) || [];
+  var withNetworks = !!(data && data.networksIncluded);
+  var tbodyId = "translations-tbody-" + assetId;
+  var COLS = withNetworks ? 9 : 8;
+  var vipCount = list.filter(function (t) { return t.kind !== "virtual-server"; }).length;
+  var vsCount = list.length - vipCount;
+
+  function subLine(text) {
+    return '<div style="font-family:var(--font-sans, inherit);font-size:0.72rem;font-weight:400;color:var(--color-text-secondary);white-space:nowrap">' + text + '</div>';
+  }
+  function mono(v) { return v ? '<span class="mono" style="white-space:nowrap">' + escapeHtml(v) + '</span>' : dash; }
+  function lines(parts) { return parts.length ? parts.join("") : dash; }
+  function line(html) { return '<div style="white-space:nowrap">' + html + '</div>'; }
+
+  function deviceHTML(m) {
+    if (m.device) {
+      return '<a href="#" class="asset-link" data-asset-id="' + escapeHtml(m.device.id) + '">' +
+        escapeHtml(m.device.hostname || m.ip) + '</a>';
+    }
+    if (m.deviceCount && m.deviceCount > 1) {
+      return '<span style="color:var(--color-text-secondary)" title="Inventory assets inside this range">' + m.deviceCount + ' devices</span>';
+    }
+    return dash;
+  }
+  function networkHTML(m) {
+    if (m.network) {
+      return '<a href="#" class="translation-net-link mono" data-subnet-id="' + escapeHtml(m.network.subnetId) + '" data-ip="' + escapeHtml(m.ip) + '"' +
+        (m.network.name ? ' title="' + escapeHtml(m.network.name) + '"' : '') + '>' + escapeHtml(m.network.cidr) + '</a>';
+    }
+    return '<span style="color:var(--color-warning);white-space:nowrap" title="No network in IP management holds this address">Not in IP management</span>';
+  }
+  function deviceText(m) { return m.device ? (m.device.hostname || m.ip) : (m.deviceCount > 1 ? m.deviceCount + " devices" : ""); }
+  function networkText(m) { return m.network ? m.network.cidr : (withNetworks ? "Not in IP management" : ""); }
+
+  // ── row model ── Field names double as the columns' data-sf-key; arrays
+  // let one box find a row by any of its values (TableSF joins them).
+  var opened = _getCollapsedIfaces(assetId, "translations-open");
+  var entries = [];
+  list.forEach(function (t, ti) {
+    var isVs = t.kind === "virtual-server";
+    var addrs = isVs ? t.realservers : t.mapped;
+    entries.push({
+      kind: "translation", raw: t, ti: ti,
+      name: [t.name, t.vdom !== "root" ? t.vdom : ""].filter(Boolean),
+      type: [_translationTypeLabel(t), _translationTypeDetail(t)].filter(Boolean),
+      ext: _translationEndpoint(t.extipRange || t.extip, t.extport, t.portforward),
+      intf: t.extintf || "",
+      proto: t.protocol || "",
+      maps: isVs ? t.realservers.map(function (r) { return r.ip; }) : t.mapped.map(function (m) { return m.range; }),
+      device: addrs.map(deviceText).filter(Boolean),
+      network: addrs.map(networkText).filter(Boolean),
+      comment: t.comment || "",
+    });
+    if (isVs) {
+      t.realservers.forEach(function (r, ri) {
+        entries.push({
+          kind: "real", raw: r, parent: t, ti: ti, ri: ri, isLast: ri === t.realservers.length - 1,
+          name: [r.ip, t.name],
+          type: ["Real server", r.status || ""].filter(Boolean),
+          ext: "", intf: "", proto: "",
+          maps: [r.ip],
+          device: [deviceText(r)].filter(Boolean),
+          network: [networkText(r)].filter(Boolean),
+          comment: "",
+        });
+      });
+    }
+  });
+
+  function statusBadge(status) {
+    if (!status) return "";
+    var kind = status === "active" ? "monitored" : status === "disable" || status === "disabled" ? "monitor-passive" : "monitor-warning";
+    return ' <span class="badge badge-' + kind + '" style="white-space:nowrap">' + escapeHtml(status === "disable" ? "disabled" : status) + '</span>';
+  }
+
+  function nameButton(label, ti, ri, addrs) {
+    var hasMenu = _translationRowMenuItems(addrs, { openAsset: function () {}, openNetwork: function () {} }).length > 0;
+    return hasMenu
+      ? '<button type="button" class="row-menu-trigger asset-translation-menu" data-ti="' + ti + '"' + (ri != null ? ' data-ri="' + ri + '"' : '') +
+          ' aria-haspopup="menu" aria-expanded="false">' + escapeHtml(label) + '</button>'
+      : escapeHtml(label);
+  }
+
+  function translationRowHTML(e, tree) {
+    var t = e.raw;
+    var isVs = t.kind === "virtual-server";
+    var addrs = isVs ? t.realservers : t.mapped;
+    var toggle = "";
+    if (tree && isVs && t.realservers.length) {
+      var isOpen = opened.has(t.name);
+      toggle = '<button type="button" class="translation-expand-toggle" data-parent="' + escapeHtml(t.name) + '" style="background:none;border:none;cursor:pointer;color:var(--color-text-secondary);padding:0 3px 0 0;font-size:0.75rem;vertical-align:middle;line-height:1" title="' +
+        (isOpen ? "Collapse real servers" : "Expand real servers") + '">' + (isOpen ? "▼" : "▶") + '</button>';
+    }
+    var detail = _translationTypeDetail(t);
+    var mapsCell = isVs
+      ? '<span style="white-space:nowrap">' + t.realservers.length + ' real server' + (t.realservers.length === 1 ? "" : "s") + '</span>'
+      : lines(t.mapped.map(function (m) { return line(mono(_translationEndpoint(m.range, t.mappedport, t.portforward))); }));
+    return '<tr class="translation-row"' + (_translationRowMenuItems(addrs, {}).length ? " data-row-menu-row" : "") + '>' +
+      '<td class="mono" style="font-weight:600;white-space:nowrap">' + toggle + nameButton(t.name, e.ti, null, addrs) +
+        (t.vdom && t.vdom !== "root" ? subLine("VDOM " + escapeHtml(t.vdom)) : "") + '</td>' +
+      '<td style="white-space:nowrap">' + escapeHtml(_translationTypeLabel(t)) + (detail ? subLine(escapeHtml(detail)) : "") + '</td>' +
+      '<td>' + mono(_translationEndpoint(t.extipRange || t.extip, t.extport, t.portforward)) + '</td>' +
+      '<td>' + mono(t.extintf) + '</td>' +
+      '<td>' + (t.protocol ? escapeHtml(t.protocol.toUpperCase()) : dash) + '</td>' +
+      '<td>' + mapsCell + '</td>' +
+      '<td>' + (isVs ? dash : lines(t.mapped.map(function (m) { return line(deviceHTML(m)); }))) + '</td>' +
+      (withNetworks ? '<td>' + (isVs ? dash : lines(t.mapped.map(function (m) { return line(networkHTML(m)); }))) + '</td>' : '') +
+      '<td style="color:var(--color-text-secondary)">' + (t.comment ? escapeHtml(t.comment) : dash) + '</td>' +
+    '</tr>';
+  }
+
+  function realRowHTML(e, flat) {
+    var r = e.raw, t = e.parent;
+    var label = nameButton(_translationEndpoint(r.ip, r.port, true), e.ti, e.ri, [r]);
+    var nameCell = flat
+      ? '<td class="mono" style="white-space:nowrap">' + label + subLine("real server &middot; " + escapeHtml(t.name)) + '</td>'
+      : '<td class="mono" style="padding-left:1.4rem;white-space:nowrap">' + _treeElbow(e.isLast) + label + '</td>';
+    var attrs = _translationRowMenuItems([r], {}).length ? " data-row-menu-row" : "";
+    if (!flat) {
+      attrs += ' data-parent="' + escapeHtml(t.name) + '"';
+      if (!opened.has(t.name)) attrs += ' style="display:none"';
+    }
+    return '<tr class="translation-real"' + attrs + '>' +
+      nameCell +
+      '<td style="white-space:nowrap">Real server' + statusBadge(r.status) + '</td>' +
+      '<td>' + dash + '</td><td>' + dash + '</td><td>' + dash + '</td>' +
+      '<td>' + mono(_translationEndpoint(r.ip, r.port, true)) + '</td>' +
+      '<td>' + deviceHTML(r) + '</td>' +
+      (withNetworks ? '<td>' + networkHTML(r) + '</td>' : '') +
+      '<td>' + dash + '</td>' +
+    '</tr>';
+  }
+
+  var counts = vipCount + ' VIP' + (vipCount === 1 ? "" : "s") +
+    (vsCount ? ' · ' + vsCount + ' virtual server' + (vsCount === 1 ? "" : "s") : "");
+  var source = (data && data.source) === "fortigate" ? "from the FortiGate" : (data && data.source) === "fortimanager" ? "from FortiManager" : "";
+
+  mount.innerHTML =
+    _currentStateStripHTML({
+      title: "Translations",
+      suffixHTML: '<span style="font-weight:400;color:var(--color-text-secondary)">(' + escapeHtml(counts) + ')</span>',
+      chipHTML: '<span style="font-size:0.75rem;padding:2px 6px;border-radius:10px;background:var(--color-bg-primary);' +
+        'border:1px solid var(--color-border);color:var(--color-text-secondary);white-space:nowrap" ' +
+        'title="Read by every discovery run of the integration that manages this gate">every discovery run</span>',
+      lastAt: (data && data.collectedAt) || null,
+      cadenceSec: null,
+      neverText: "never read",
+    }) +
+    '<div class="empty-state" style="margin:0 0 0.6rem;padding:6px 9px;border-radius:4px;' +
+      'background:var(--color-bg-primary);border:1px solid var(--color-border);font-size:0.78rem;' +
+      'line-height:1.5;text-align:left">' +
+      'The gate\'s own VIPs and virtual servers' + (source ? ', ' + source : '') + '. <strong>Device</strong>' +
+      (withNetworks ? ' and <strong>Network</strong> are' : ' is') + ' looked up by Polaris from the mapped address' +
+      (withNetworks ? ' — an address no network holds reads <span style="color:var(--color-warning)">Not in IP management</span>.' : '.') +
+    '</div>' +
+    '<div class="table-wrapper"><table class="data-table" id="translations-table-' + escapeHtml(assetId) + '" style="font-size:0.82rem"><thead><tr>' +
+      '<th data-col-id="name" data-col-required="true" data-sf-key="name" data-sf-type="string">Name</th>' +
+      '<th data-col-id="type" data-sf-key="type" data-sf-type="string">Type</th>' +
+      '<th data-col-id="ext" data-sf-key="ext" data-sf-type="ip">External</th>' +
+      '<th data-col-id="intf" data-sf-key="intf" data-sf-options="">Interface</th>' +
+      '<th data-col-id="proto" data-sf-key="proto" data-sf-options="">Protocol</th>' +
+      '<th data-col-id="maps" data-sf-key="maps" data-sf-type="ip">Maps to</th>' +
+      '<th data-col-id="device" data-sf-key="device" data-sf-type="string" title="Looked up by Polaris: the inventory asset at the mapped address">Device</th>' +
+      (withNetworks ? '<th data-col-id="network" data-sf-key="network" data-sf-type="string" title="Looked up by Polaris: the IP-management network holding the mapped address">Network</th>' : '') +
+      '<th data-col-id="comment" data-sf-key="comment" data-sf-type="string">Comment</th>' +
+    '</tr></thead><tbody id="' + tbodyId + '"></tbody></table></div>';
+
+  var sf = null;
+  function render() {
+    var tbody = document.getElementById(tbodyId);
+    if (!tbody) return;
+    var st = sf ? sf.getPrefs() : null;
+    var active = !!(st && (st.sortKey || Object.keys(st.sfFilters || {}).length > 0));
+    if (!active) {
+      tbody.innerHTML = entries.map(function (e) { return e.kind === "translation" ? translationRowHTML(e, true) : realRowHTML(e, false); }).join("");
+      return;
+    }
+    var shown = sf.apply(entries);
+    tbody.innerHTML = shown.length === 0
+      ? '<tr><td colspan="' + COLS + '" class="empty-state">No translations match the current filters.</td></tr>'
+      : shown.map(function (e) { return e.kind === "translation" ? translationRowHTML(e, false) : realRowHTML(e, true); }).join("");
+  }
+
+  if (typeof TableSF !== "undefined" && document.getElementById(tbodyId)) {
+    sf = new TableSF(tbodyId, function () {
+      if (typeof PolarisPrefs !== "undefined") PolarisPrefs.save("asset-translations", currentUsername, sf.getPrefs());
+      render();
+    });
+    sf.addClearButton();
+    ["intf", "proto"].forEach(function (k) {
+      sf.setColumnOptions(k, _distinctSorted(entries.map(function (e) { return e[k]; })));
+    });
+    var saved = typeof PolarisPrefs !== "undefined" ? PolarisPrefs.load("asset-translations", currentUsername) : null;
+    if (saved) sf.applyState({ sortKey: saved.sortKey, sortDir: saved.sortDir, sfFilters: saved.sfFilters || {} });
+  }
+  render();
+  if (typeof applyTableLayout === "function") {
+    var tbl = document.getElementById("translations-table-" + assetId);
+    if (tbl) applyTableLayout(tbl, "asset-translations", { onScreenshot: function (t) { _screenshotTableEl(t, "Translations", { hiddenNoun: "row" }); } });
+  }
+
+  // ── wiring — delegated, since a sort or filter rewrites the tbody ──
+  var body = document.getElementById(tbodyId);
+  if (!body) return;
+  body.addEventListener("click", function (ev) {
+    var tg = ev.target;
+    if (!tg || !tg.closest) return;
+    var tog = tg.closest(".translation-expand-toggle");
+    if (tog) {
+      ev.stopPropagation();
+      var parentName = tog.getAttribute("data-parent");
+      var isOpen = tog.textContent.trim() === "▼";
+      tog.textContent = isOpen ? "▶" : "▼";
+      tog.title = isOpen ? "Expand real servers" : "Collapse real servers";
+      body.querySelectorAll("tr.translation-real").forEach(function (row) {
+        if (row.getAttribute("data-parent") === parentName) row.style.display = isOpen ? "none" : "";
+      });
+      if (isOpen) opened.delete(parentName); else opened.add(parentName);
+      _setCollapsedIfaces(assetId, opened, "translations-open");
+      return;
+    }
+    var trig = tg.closest(".asset-translation-menu");
+    if (trig) {
+      var t = list[parseInt(trig.getAttribute("data-ti"), 10)];
+      if (!t) return;
+      var riAttr = trig.getAttribute("data-ri");
+      var addrs = riAttr != null ? [t.realservers[parseInt(riAttr, 10)]] : (t.kind === "virtual-server" ? t.realservers : t.mapped);
+      showRowMenu(trig, _translationRowMenuItems(addrs, {
+        openAsset: function (id) { openViewModal(id); },
+        openNetwork: function (subnetId, ip) { PolarisPanels.openNetwork(subnetId, { focusIp: ip }); },
+      }), { label: "Actions for " + (riAttr != null ? addrs[0].ip : t.name) });
+      return;
+    }
+    var pivot = tg.closest(".asset-link");
+    if (pivot) {
+      ev.preventDefault();
+      var id = pivot.getAttribute("data-asset-id");
+      if (id) openViewModal(id);
+      return;
+    }
+    var net = tg.closest(".translation-net-link");
+    if (net) {
+      ev.preventDefault();
+      PolarisPanels.openNetwork(net.getAttribute("data-subnet-id"), { focusIp: net.getAttribute("data-ip") });
+    }
+  });
+}
+
 // ─── Asset slide-over → IPsec tab → Export ──────────────────────────
 //
 // On the IPsec tab the header's Export button opens this dialog instead of
