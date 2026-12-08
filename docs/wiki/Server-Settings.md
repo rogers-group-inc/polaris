@@ -11,7 +11,7 @@ only to an administrator.
 | **Identification** | `serverSettingsSystem` | DNS, MAC & vendor identification, device icons, device types, tags |
 | **Credentials** | `credentials` | stored SNMP / SSH / WinRM / REST / HTTP secrets, plus the MIB Database (`mibDatabase`) and Manufacturer Profiles (`manufacturerProfiles`) cards |
 | **Repository** | `firmware` | firmware images for switches, access points and FortiGates, and the device logins or API tokens that apply them |
-| **Customization** | `serverSettingsSystem` | application name and subtitle, logo, display units, reboots |
+| **Customization** | `serverSettingsSystem` | application name and subtitle, logo, display units, satellite imagery |
 | **Web Server** | `serverSettingsSystem` | HTTPS certificate, nginx, Dash wallboard, IPv6, the server timezone, trusted CAs |
 | **Maintenance** | `serverSettingsSystem` to look; `serverSettingsData` for backup, restore, download, updates and restart | database and capacity, updates, lifecycle, backups |
 | **Retention** | `serverSettingsSystem` | sample retention and agent OS event-log collection |
@@ -334,23 +334,15 @@ Four cards: **Application Name** (name and subtitle — the name shows in browse
 tabs and PDF exports), **Logo** (upload, where it appears — `logoOnLogin` /
 `logoOnSidebar` — and an optional Polaris-star accent on its corner),
 **Display Units** (Celsius or Fahrenheit for hardware-sensor temperatures;
-display only — samples and automation thresholds stay in °C), **Reboots** and
+display only — samples and automation thresholds stay in °C) and
 **Satellite imagery**.
 The unit rides the branding payload and applies to every operator and the
 wallboard.
 
 ### Reboots
 
-The [Reboot](Assets#reboot) dialog always has a **Reason** field. Tick
-**Require a reason for every reboot** to make it mandatory: a reboot or a
-scheduled reboot without a reason is then refused — in the dialog, on the phone
-and over the API (`POST /assets/:id/reboot` and its `/schedules` answer 400).
-Off by default. Reboots booked before you turned it on still run as booked, and
-a reboot an automation books always gives the automation's name as its reason,
-so the switch never stops an automation. Turning it on or off is recorded as an
-Event. Saving needs **Read-Write** on `serverSettingsSystem`; the people who
-reboot devices only need **Read-Write on Assets** to see whether the field is
-required ([rule 115](Business-Rules#rule-115)).
+The **Require a reason for every reboot** switch moved to the Assets page:
+**Settings → Reboots & Firmware Upgrades** ([Assets](Assets#reboots--firmware-upgrades)).
 
 ### Satellite imagery
 
