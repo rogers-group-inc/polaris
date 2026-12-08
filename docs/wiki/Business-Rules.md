@@ -4318,3 +4318,17 @@ mapped address: the device in the inventory there, and, for someone allowed to r
 networks, the IP-management network that holds it. An address no network holds reads
 **Not in IP management**. The tab and page appear only on a FortiGate that has some. See
 [Assets](Assets#translations-fortigate-firewalls).
+
+### Rule 217
+
+**An install may require every reboot and firmware upgrade to email someone, and name
+who always hears.** The Assets page **Settings → Reboot & Firmware Notifications**
+section (an administrator's setting) has a switch and an optional **Always notify**
+To / Cc / Bcc list. While the switch is on, a reboot or upgrade started now must email
+someone (the dialogs lock **Email notifications** on; over the API, no recipients means
+the list's, or a refusal), and a reboot an automation books sends its scheduled and
+started emails too. The list is added to every reboot and firmware upgrade email,
+worked out when each one is sent, each address once, on the operation's own email
+channels; a group upgrade's summary goes to it as well. A settings read that fails
+counts as off, so it never stops a reboot. See
+[Assets](Assets#reboot--firmware-notifications).

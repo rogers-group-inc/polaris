@@ -1,0 +1,54 @@
+# Business rule 217 — full narrative
+
+<a id="rule-217"></a>
+
+## Rule 217 — An install may require every reboot and firmware upgrade to email someone, and name who always hears
+
+**The gap.** Rules 93 and 115(e) gave every booked reboot and firmware upgrade a recipient list
+(a booking without one is refused), but whether anyone heard was still the booker's choice:
+a reboot or flash started NOW emailed nobody unless the operator ticked **Email
+notifications**, an automation's reboot booking sent only its result (never the scheduled or
+started notice), and nothing let the install say "the change board hears about every one of
+these". The owner asked (2026-12-08) for a setting an administrator sets once, in the Assets
+page's Settings modal, that makes a reboot or firmware upgrade send an email.
+
+**The owner's decisions (2026-12-08).**
+
+1. **Both a switch and a list.** "Require an email for every reboot and firmware upgrade", plus
+   an optional **Always notify** To / Cc / Bcc built with the same picker the dialogs use
+   (users, addresses, roles, regions, tags, the device's region users and contacts).
+2. **Every operation.** Booked by a person (single device or a group), started now, and booked
+   by an automation's reboot action.
+3. **Install-wide, in the Assets page Settings modal**, not per asset or per tag.
+4. **The administrator sets it.** Gated at `assetMonitorSettings:fullwrite` — the key that
+   already guards that modal, which the built-in admin role holds. The built-in networkadmin role
+   holds only Read there; an install that wants it to edit the policy raises that key.
+
+**How it is built, and why.**
+
+- **Merged at send, not copied at booking.** Every reboot and firmware email already passed
+  through `operationNotifyService.targetFor`, so the policy's recipients are resolved and
+  merged there. One place covers operator bookings, run-now, automation bookings and the
+  booking emails; a booking made before the policy was switched on hears it on its next email,
+  and a role or region on the list reaches whoever holds it when each email goes.
+- **Never into a send with no readers.** The merge skips a target whose To is empty, so the
+  policy never starts an email the operation itself would not send; a run started now is made
+  to have readers up front instead (`enforceRunNotifyPolicy`: the policy's To, or a 400 when
+  the policy names nobody — "tick Email notifications and add a recipient").
+- **One line per address.** An address already on the To is not repeated on the Cc or Bcc
+  (rule 60: a footer must never name a Bcc, and a Bcc that is also on To would be named).
+- **No channels of its own.** The list rides each operation's chosen email channels; a second
+  channel choice in the policy would have to win or lose against the operator's, and either
+  answer surprises someone.
+- **Automation bookings speak when required.** Rule 115(e) kept them quiet because their notify
+  action speaks for them; while the policy is on they send the scheduled and started notices
+  too, since "every reboot emails" is the point.
+- **A group upgrade's summary** goes to the policy's addresses as well (each its own message,
+  as the group's own recipients are). The group still sends only its summary.
+- **A settings outage reads as OFF**, the `rebootSettingsService` precedent: a failed settings
+  read must not be the reason a device cannot be rebooted or upgraded.
+
+**Rejected.** A per-asset field (the owner chose the install-wide modal); a new permission key
+(the owner named the administrator, who already holds the modal's key); merging at booking time
+(would miss automation bookings' plain lists, freeze a role's membership, and leave bookings made
+before the switch unchanged).
