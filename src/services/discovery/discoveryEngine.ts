@@ -1827,7 +1827,7 @@ export async function upsertFortinetInfraAssetSource(
 // ─── Asset index — multi-key lookup for MAC, serial, hostname, IP ───────────
 /**
  * Which `AssetIndex.findByEntryWithRung` key matched; "serial" is rule 91(c),
- * "interface" rule 211 (the MAC sits inside a device's own interface MAC range).
+ * "interface" rule 213 (the MAC sits inside a device's own interface MAC range).
  */
 export type AssetIndexRung = "mac" | "interface" | "serial" | "hostname" | "ip";
 
@@ -1863,7 +1863,7 @@ export const DISCOVERY_ASSET_OMIT = {
 export class AssetIndex {
   private byId = new Map<string, any>();
   private byMac = new Map<string, any>();       // normalized MAC → asset
-  // Business rule 211: a device's interface-fold RANGE rows ([mac, macEnd],
+  // Business rule 213: a device's interface-fold RANGE rows ([mac, macEnd],
   // source monitor-interface). byMac holds only each range's first MAC.
   private byIfaceRange = new InterfaceMacRangeIndex<any>();
   private bySerial = new Map<string, any>();
@@ -1937,7 +1937,7 @@ export class AssetIndex {
   findByMac(mac: string) { return this.byMac.get(mac.toUpperCase()); }
 
   /**
-   * The asset whose own interface MAC range holds `mac` (business rule 211),
+   * The asset whose own interface MAC range holds `mac` (business rule 213),
    * when exactly one does. Not identity for adoption: Phases 6 and 7 skip a
    * row it resolves rather than writing it onto the device.
    */

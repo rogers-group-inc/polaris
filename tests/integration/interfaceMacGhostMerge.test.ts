@@ -2,7 +2,7 @@
  * tests/integration/interfaceMacGhostMerge.test.ts
  *
  * The interface-MAC pass of the mergeDuplicateHostnameAssets job
- * (`mergeInterfaceMacGhosts`, business rule 211), against a real database so
+ * (`mergeInterfaceMacGhosts`, business rule 213), against a real database so
  * the raw range-containment query runs. Prod 2026-12-04: a core switch
  * reporting eleven sequential interface MACs sat beside two endpoint assets
  * minted for two of its own ports, all three on one address.

@@ -1,8 +1,8 @@
-# Business rule 211 — full narrative
+# Business rule 213 — full narrative
 
-<a id="rule-211"></a>
+<a id="rule-213"></a>
 
-## Rule 211 — A device's own interface MAC is the device, not a new endpoint
+## Rule 213 — A device's own interface MAC is the device, not a new endpoint
 
 **The incident (prod, 2026-12-04).** A duplicate-IP card listed three assets on one address: a core switch Polaris monitored over SNMP, and two "other" assets named after it with a MAC suffix (`<switch>-6D9035`, `<switch>-6D903C`). The switch's own Interfaces table listed eleven sequential port MACs, `…:90:34` to `…:90:3E`. One ghost carried `…:90:35`, which the gate held a DHCP reservation for. The other carried `…:90:3C`, from the gate's detected-device inventory. The owner asked: "the switch that is being monitored has the mac addresses of the other switches that were discovered. can these auto-merge or be superceded or something?"
 

@@ -1,7 +1,7 @@
 /**
  * src/utils/interfaceMacRanges.ts
  *
- * Business rule 211: a MAC inside the contiguous run of interface MACs a
+ * Business rule 213: a MAC inside the contiguous run of interface MACs a
  * device reports about ITSELF (the interface-scrape fold's range rows —
  * `AssetMacAddress` with `source = "monitor-interface"` and `macEnd` set) is
  * that device's own port. When the device's gate sees the port as a DHCP
