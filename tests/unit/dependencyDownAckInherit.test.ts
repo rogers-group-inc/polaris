@@ -64,9 +64,18 @@ describe("inheritableRootCauseId", () => {
 
 describe("ackInheritedFromOf / inheritedAckData", () => {
   it("round-trips the root cause's name through the stored snapshot", () => {
-    const data = inheritedAckData({ notificationId: "n1", assetId: "fg", hostname: "FG-PLANT", acknowledgedBy: "jsmith", acknowledgeNote: "fibre cut" });
+    const data = inheritedAckData({ notificationId: "n1", assetId: "fg", hostname: "FG-PLANT", acknowledgedBy: "jsmith", acknowledgeNote: "fibre cut", acknowledgedAt: null });
     expect(data).toMatchObject({ acknowledged: true, acknowledgedBy: "jsmith", acknowledgeNote: "fibre cut" });
     expect(ackInheritedFromOf(data.acknowledgedVia)).toBe("FG-PLANT");
+  });
+  it("keeps the source acknowledgement's time, not the time the new alert fired", () => {
+    const original = new Date("2026-12-01T08:00:00Z");
+    const fired = new Date("2026-12-08T15:30:00Z");
+    const data = inheritedAckData({ notificationId: "n1", assetId: "fg", hostname: null, acknowledgedBy: "jsmith", acknowledgeNote: null, acknowledgedAt: original }, fired);
+    expect(data.acknowledgedAt).toEqual(original);
+    // Only a source with no recorded time falls back to the write time.
+    const fallback = inheritedAckData({ notificationId: "n1", assetId: "fg", hostname: null, acknowledgedBy: "jsmith", acknowledgeNote: null, acknowledgedAt: null }, fired);
+    expect(fallback.acknowledgedAt).toEqual(fired);
   });
   it("falls back to the asset id, and is null on a direct acknowledgement", () => {
     expect(ackInheritedFromOf({ notificationId: "n1", assetId: "fg", hostname: null })).toBe("fg");

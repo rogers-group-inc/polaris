@@ -352,6 +352,11 @@ marker in the note: the note is the operator's text and is quoted back verbatim.
   78) still need to hear their PLC is down; the acknowledgement says the NOC owns the outage, not
   that nobody else should be told. Reminders and escalation were already paused for a
   dependency alert while its device is suppressed.
+- **The time is the original acknowledgement's.** `inheritedAckData` copies the source's
+  `acknowledgedAt`, so an alert born acknowledged — a tag change handing the outage to a more
+  specific automation, a hold finishing later — shows WHEN the outage was acknowledged, not when
+  the new alert fired. Stamping the fire time made a days-old acknowledgement read as fresh
+  (reported 2026-12-08). The write time is only the fallback for a source with no recorded time.
 - **One way only.** Acknowledging a dependency alert acknowledges nothing upstream: a plant
   operator seeing their PLC alert does not own the gate.
 - **The cascade is best-effort.** It runs after the operator's own write and its failure is
@@ -404,8 +409,8 @@ The newest acknowledgement wins.
   acknowledge it; the request was only about the new alert undoing an acknowledgement.
 - **The single-alert path only.** A grouped alert (rule 75) can fold many devices, and one
   device's acknowledged outage does not cover the rest.
-- **Same columns as 78a, worded differently.** `inheritedAckData` copies `acknowledgedBy` and
-  the note and stamps `acknowledgedVia`; because its `assetId` is the alert's own, the feed sets
+- **Same columns as 78a, worded differently.** `inheritedAckData` copies `acknowledgedBy`,
+  the note and `acknowledgedAt` and stamps `acknowledgedVia`; because its `assetId` is the alert's own, the feed sets
   `AlertRow.ackInheritedSameAsset` and the ack pill hover reads "Carried over from another
   automation's down alert on this device" instead of naming a root cause. The audit Event says
   the outage was already acknowledged on another automation's alert.
