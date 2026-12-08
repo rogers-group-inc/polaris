@@ -748,13 +748,16 @@ function openEventAssetTrigger(trigger) {
   var countEl = document.getElementById("alerts-panel-count");
   if (!body) return;
   var status = null;
+  // "My conflicts" (business rule 141 (g)): only conflicts naming an asset
+  // that carries one of the operator's tags. A view filter, not a gate.
+  var mine = false;
 
   function refreshBadge() {
     if (typeof window.refreshEventsAlertsBadge === "function") window.refreshEventsAlertsBadge();
   }
 
   window.PolarisEventsConflicts = {
-    load: function (st) { status = st; return loadConflicts(); },
+    load: function (st, onlyMine) { status = st; mine = !!onlyMine; return loadConflicts(); },
     deactivate: function () { status = null; },
   };
 
@@ -1176,17 +1179,20 @@ function openEventAssetTrigger(trigger) {
     if (!silent) body.innerHTML = '<div class="empty-state" style="padding:2rem">Loading...</div>';
     try {
       var requested = status;
-      var data = await api.conflicts.list({ status: requested, limit: 5000 });
-      // The operator moved to another view (or another status) while this was
-      // in flight; that view owns the body now.
-      if (status !== requested) return;
+      var requestedMine = mine;
+      var data = await api.conflicts.list({ status: requested, limit: 5000, mine: requestedMine ? 1 : undefined });
+      // The operator moved to another view (or another status or scope) while
+      // this was in flight; that view owns the body now.
+      if (status !== requested || mine !== requestedMine) return;
       var conflicts = data.conflicts || [];
       // One FortiGate swap raises one row per subnet; it is one decision, so
       // it is one card (business rule 41(a)) and one in the count.
       var items = groupChassisSwaps(conflicts);
       countEl.textContent = items.length + " conflict" + (items.length !== 1 ? "s" : "") + (status !== "all" ? " (" + status + ")" : "");
       if (!items.length) {
-        body.innerHTML = '<div class="empty-state" style="padding:2rem">No conflicts found.</div>';
+        body.innerHTML = '<div class="empty-state" style="padding:2rem">' +
+          (mine ? "No conflicts on devices carrying your tags. Choose All conflicts to see every one." : "No conflicts found.") +
+          '</div>';
         return;
       }
       body.innerHTML = items.map(function (it) {
@@ -2241,7 +2247,16 @@ function openEventAssetTrigger(trigger) {
   var badge = document.getElementById("alerts-badge");
   var btn = document.getElementById("btn-alerts");
   var statusSel = document.getElementById("alerts-conflict-status");
+  var scopeSel = document.getElementById("alerts-conflict-scope");
   if (!btn || !overlay) return;
+  // My conflicts / All conflicts — the operator's last choice is kept.
+  var SCOPE_KEY = "polaris.conflicts.scope";
+  if (scopeSel) {
+    try { if (localStorage.getItem(SCOPE_KEY) === "mine") scopeSel.value = "mine"; } catch (_) { /* storage blocked */ }
+    scopeSel.addEventListener("change", function () {
+      try { localStorage.setItem(SCOPE_KEY, scopeSel.value); } catch (_) { /* storage blocked */ }
+    });
+  }
 
   // The Conflicts view needs the conflicts gate; without it the Alerts panel is
   // the reservation views only. Removed rather than hidden: a hidden <option>
@@ -2337,6 +2352,7 @@ function openEventAssetTrigger(trigger) {
   if (typeof wireSlideoverEscape === "function") wireSlideoverEscape(overlay, closePanel);
   if (filterSel) filterSel.addEventListener("change", loadAlerts);
   if (statusSel) statusSel.addEventListener("change", loadAlerts);
+  if (scopeSel) scopeSel.addEventListener("change", loadAlerts);
 
   // The push-queue and stale-reservation card verbs, delegated from the body
   // and bound once (CQ-F042): the list repaints after every verb, and the
@@ -2425,7 +2441,8 @@ function openEventAssetTrigger(trigger) {
     var filterVal = filterSel && filterSel.value;
     var onConflicts = filterVal === "conflicts" && !!window.PolarisEventsConflicts;
     if (statusSel) statusSel.style.display = onConflicts ? "" : "none";
-    if (onConflicts) return window.PolarisEventsConflicts.load(statusSel ? statusSel.value : "pending");
+    if (scopeSel) scopeSel.style.display = onConflicts ? "" : "none";
+    if (onConflicts) return window.PolarisEventsConflicts.load(statusSel ? statusSel.value : "pending", !!scopeSel && scopeSel.value === "mine");
     if (window.PolarisEventsConflicts) window.PolarisEventsConflicts.deactivate();
     body.innerHTML = '<div class="empty-state" style="padding:2rem">Loading...</div>';
     var show = filterVal === "ignored" ? "ignored"

@@ -77,6 +77,7 @@ import {
   listConflicts, countPendingConflicts, loadPendingConflict,
   acceptConflict, mergeAssetConflict, rejectConflict,
   dismissLinkedIdentityConflicts, assetConflictSourceDescriptor,
+  conflictIdsTouchingTaggedAssets,
 } from "../../src/services/conflictResolutionService.js";
 
 const NOW = new Date("2026-06-10T12:00:00Z");
@@ -136,6 +137,45 @@ describe("listConflicts", () => {
     expect(out.total).toBe(3);
     expect((out.conflicts[0].proposedAssetFields as { manufacturer: string }).manufacturer).toBe("Dell");
     expect((out.conflicts[1].proposedAssetFields as { manufacturer: string }).manufacturer).toBe("Dell Inc.");
+  });
+});
+
+describe("My conflicts — rule 141 (g): conflicts naming an asset carrying the caller's tag", () => {
+  const isCore = (tags: readonly string[]) => tags.includes("core");
+
+  it("keeps a conflict whose asset OR any duplicate-group member is tagged; drops asset-less ones", async () => {
+    stubbed(prisma.conflict.findMany).mockResolvedValueOnce([
+      { id: "c-asset", assetId: "a-tagged", proposedAssetFields: null },
+      { id: "c-member", assetId: "a-plain", proposedAssetFields: { members: [{ assetId: "a-plain" }, { assetId: "a-tagged2" }] } },
+      { id: "c-untagged", assetId: "a-plain", proposedAssetFields: { members: [{ assetId: "a-plain" }, { junk: 1 }] } },
+      { id: "c-subnet", assetId: null, proposedAssetFields: null },
+    ]);
+    stubbed(prisma.asset.findMany).mockResolvedValueOnce([
+      { id: "a-tagged", tags: ["core"] },
+      { id: "a-tagged2", tags: ["core", "x"] },
+      { id: "a-plain", tags: [] },
+    ]);
+    const ids = await conflictIdsTouchingTaggedAssets({ status: "pending" }, isCore);
+    expect(ids.sort()).toEqual(["c-asset", "c-member"]);
+    expect(vi.mocked(prisma.asset.findMany).mock.calls[0][0]!.select).toEqual({ id: true, tags: true });
+  });
+
+  it("reads no assets when no conflict names one", async () => {
+    stubbed(prisma.conflict.findMany).mockResolvedValueOnce([{ id: "c1", assetId: null, proposedAssetFields: null }]);
+    expect(await conflictIdsTouchingTaggedAssets({}, isCore)).toEqual([]);
+    expect(prisma.asset.findMany).not.toHaveBeenCalled();
+  });
+
+  it("listConflicts narrows the paged query to those ids, total included", async () => {
+    stubbed(prisma.conflict.findMany)
+      .mockResolvedValueOnce([{ id: "c1", assetId: "a1", proposedAssetFields: null }])
+      .mockResolvedValueOnce([]);
+    stubbed(prisma.asset.findMany).mockResolvedValueOnce([{ id: "a1", tags: ["core"] }]);
+    stubbed(prisma.conflict.count).mockResolvedValue(1);
+    await listConflicts(["asset"], "pending", 10, 0, { onlyTouchingTags: isCore });
+    const where = { entityType: { in: ["asset"] }, status: "pending", id: { in: ["c1"] } };
+    expect(vi.mocked(prisma.conflict.findMany).mock.calls[1][0]!.where).toEqual(where);
+    expect(vi.mocked(prisma.conflict.count).mock.calls[0][0]!.where).toEqual(where);
   });
 });
 

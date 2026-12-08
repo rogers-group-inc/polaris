@@ -160,7 +160,7 @@ shows how many items it holds, for example *Push queue (2)*:
 
 | View | Holds |
 |---|---|
-| **Conflicts** | the discovery conflict queue; its count is the pending conflicts. A second selector beside it switches between **Pending**, **Accepted**, **Rejected** and **All**. See [Conflict resolution](Conflict-Resolution). Offered only to a role holding `discoveryConflicts` at Read |
+| **Conflicts** | the discovery conflict queue; its count is the pending conflicts. A second selector beside it switches between **Pending**, **Accepted**, **Rejected** and **All**, and a third between **All conflicts** and **My conflicts** (those naming a device that carries one of your tags). See [Conflict resolution](Conflict-Resolution). Offered only to a role holding `discoveryConflicts` at Read |
 | **Push queue** | reservations Polaris still owes a FortiGate: ones being retried, and ones that failed for good (shown red, with the gate's error, **Retry** and **Free**) |
 | **Stale reservations** / **Ignored stale** | DHCP reservations whose client has not been seen in the configured number of days |
 
