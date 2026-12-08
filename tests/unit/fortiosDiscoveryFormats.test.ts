@@ -47,9 +47,10 @@ const CMDB: Record<string, unknown[] | Record<string, unknown>> = {
       "ip-range": [{ id: 1, "start-ip": "10.30.0.100", "end-ip": "10.30.0.250" }], "reserved-address": [] },
   ],
   "/api/v2/cmdb/firewall/vip": [
-    { ...NOISE, name: "web-nat", type: "static-nat", extip: "203.0.113.10", extintf: "wan1", "arp-reply": "enable", portforward: "disable",
+    { ...NOISE, name: "web-nat", type: "static-nat", extip: "203.0.113.10", extintf: "wan1", "arp-reply": "enable", portforward: "enable",
+      protocol: "tcp", extport: "443", mappedport: "8443", comment: "portal",
       mappedip: [{ range: "192.168.10.20", q_origin_key: "192.168.10.20" }] },
-    { ...NOISE, name: "web-slb", type: "server-load-balance", extip: "203.0.113.11", extintf: "wan1", "ldb-method": "round-robin",
+    { ...NOISE, name: "web-slb", type: "server-load-balance", extip: "203.0.113.11", extintf: "wan1", "ldb-method": "round-robin", "server-type": "http",
       mappedip: [], realservers: [{ id: 1, ip: "192.168.10.21", port: 80, status: "active" }, { id: 2, ip: "192.168.10.22", port: 80, status: "active" }] },
   ],
   "/api/v2/cmdb/switch-controller/managed-switch": [
@@ -129,6 +130,9 @@ describe("standalone discovery's format= lists carry everything discovery reads"
     expect(whole.dhcpEntries.find((e) => e.type === "dhcp-reservation")).toMatchObject({ ipAddress: "192.168.10.50", hostname: "printer", scopeId: 1, entryId: 7 });
     expect(whole.vips.find((v) => v.name === "web-nat")?.mappedips).toEqual(["192.168.10.20"]);
     expect(whole.vips.find((v) => v.name === "web-slb")).toMatchObject({ isVirtualServer: true, realservers: ["192.168.10.21", "192.168.10.22"] });
+    // Business rule 215: the whole object rides the same read — ports, protocol, comment, the pool.
+    expect(whole.vips.find((v) => v.name === "web-nat")?.detail).toMatchObject({ portforward: true, protocol: "tcp", extport: "443", mappedport: "8443", comment: "portal" });
+    expect(whole.vips.find((v) => v.name === "web-slb")?.detail).toMatchObject({ ldbMethod: "round-robin", serverType: "http", realservers: [{ ip: "192.168.10.21", port: 80, status: "active" }, { ip: "192.168.10.22", port: 80, status: "active" }] });
     expect(whole.fortiSwitches[0]).toMatchObject({ uplinkPhysicalPort: "port47", description: "b:HQ f:2" });
     expect(whole.devices[0]).toMatchObject({ latitude: 36.1627, longitude: -86.7816 });
     expect(whole.interfaceIps).toEqual(expect.arrayContaining([expect.objectContaining({ ipAddress: "192.168.250.1", role: "secondary" })]));

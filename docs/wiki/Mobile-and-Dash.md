@@ -280,8 +280,8 @@ load*, so a failure never looks like "this device has none".
 
 **Views.** Under the status pill, one **Views** button opens a list of every
 other way to look at the device, with a one-line summary each and a count on
-the button. **Dependency Tree** is always there; **SD-WAN** and **IPsec**
-appear on a FortiGate that reports them; then the tables below. A row reads
+the button. **Dependency Tree** is always there; **SD-WAN**, **IPsec** and
+**Translations** appear on a FortiGate that reports them; then the tables below. A row reads
 *Checking* until Polaris has answered whether the device has that view, and
 leaves the list if it doesn't. Pick one and it opens as the next page; **Back**
 returns to the device exactly as you left it — scroll position, open sections
@@ -337,6 +337,14 @@ tap the count; then the FortiClient users under **Remote access**. A peer
 matched to a known device links to it. Because the tunnels have their own page,
 *Interfaces* no longer lists their tunnel interfaces; a line there points to the
 IPsec page. Pinning a tunnel and its history are on the desktop.
+
+**Translations**, in **Views** on a FortiGate with VIPs or virtual servers — the
+desktop *Translations* tab. Its row counts them (for example *6 VIPs · 1 virtual server*).
+Each translation shows its type, external address and interface, and for each
+mapped address the device and network Polaris found there; an address no network
+holds reads **Not in IP management**. A virtual server's real servers are closed
+until you tap the count. The filter box at the top finds a translation by name,
+address, device or network, and opens any pool it matches.
 
 **A switch, access point or FortiGate can be upgraded from its sheet.** When the
 [Repository](Server-Settings#repository) holds newer firmware for the device,

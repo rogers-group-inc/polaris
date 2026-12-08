@@ -4285,3 +4285,16 @@ app, tell them they have restricted access and to contact their Polaris administ
 administrator then gives them a real role on the **Users** page. An existing user whose groups
 match nothing keeps the role they already have, and a group mapping still decides the role of a
 new user it matches. See [Users, roles and permissions](Users-Roles-and-Permissions).
+
+### Rule 215
+
+**A FortiGate's VIPs and virtual servers are kept as the gate configured them.** Each
+discovery run reads every VIP and virtual server from FortiManager or the FortiGate (the
+same fields either way: addresses and ranges, interface, protocol, ports, comment, the
+real-server pool) and stores them per gate. A gate whose VIP read failed keeps what it had.
+Adding or removing one writes an event on the gate. The asset's **Translations** tab, and
+the phone's **Translations** page, list them beside two lookups Polaris makes for each
+mapped address: the device in the inventory there, and, for someone allowed to read
+networks, the IP-management network that holds it. An address no network holds reads
+**Not in IP management**. The tab and page appear only on a FortiGate that has some. See
+[Assets](Assets#translations-fortigate-firewalls).

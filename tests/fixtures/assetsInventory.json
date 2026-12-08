@@ -873,7 +873,15 @@
     "_cmibWidgetReadings",
     "_cmibTablePreviewHTML",
     "_cmibTableRemove",
-    "_cmibOpenTableModal"
+    "_cmibOpenTableModal",
+    "_translationsTabEligible",
+    "_assetTranslationsTabHTML",
+    "_translationTypeLabel",
+    "_translationTypeDetail",
+    "_translationEndpoint",
+    "_translationRowMenuItems",
+    "_reloadAssetTranslations",
+    "_renderAssetTranslations"
   ],
   "vars": [
     "ASSET_HISTORY_MAX",

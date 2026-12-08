@@ -618,6 +618,14 @@ async function openViewModal(id, opts) {
       if (!(asset.assetType === "firewall" && (sk === "fortimanager" || sk === "fortigate"))) return null;
       return api.assets.ipsec(asset.id).catch(function (err) { console.warn("Failed to load IPsec", err); return null; });
     });
+    // Translations (business rule 215) — the gate's VIPs and virtual servers,
+    // as discovery last read them. Prefetched so the tab is present on first
+    // paint or absent, and drawn only on a gate that has some.
+    var translationsP = assetP.then(function (asset) {
+      var sk = (asset.discoveredByIntegration && asset.discoveredByIntegration.type) || "manual";
+      if (!(asset.assetType === "firewall" && (sk === "fortimanager" || sk === "fortigate"))) return null;
+      return api.assets.translations(asset.id).catch(function (err) { console.warn("Failed to load translations", err); return null; });
+    });
     // A FortiGate's managed FortiAP / FortiSwitch counts — decide whether its
     // Wireless and MAC Table tabs (the children's clients and forwarding
     // databases) are drawn. Awaited beside the wave rather than given a slot
@@ -691,6 +699,8 @@ async function openViewModal(id, opts) {
     var inventoryPresence = wave[15] || { services: true, software: true };
     var childCounts = await childCountsP;
     var fcPayload = await fcP;
+    // Beside the wave, like the two above: wave slots are positional.
+    var translationsPayload = await translationsP;
 
     _currentAssetForRefresh = a;
     // Name the entry now that the hostname is known, so the tooltips read
@@ -752,6 +762,11 @@ async function openViewModal(id, opts) {
     var showIpsecTab = _ipsecTabEligible(ipsecPayload);
     if (showIpsecTab) {
       tabs.push({ key: "ipsec", label: "IPsec", html: _assetIpsecTabHTML(a.id) });
+    }
+    // Translations tab — the gate's VIPs and virtual servers (rule 215).
+    var showTranslationsTab = _translationsTabEligible(translationsPayload);
+    if (showTranslationsTab) {
+      tabs.push({ key: "translations", label: "Translations", html: _assetTranslationsTabHTML(a.id) });
     }
     // Paths tab — agent-run path checks this host runs.
     if (_pathTabEligible(pathPayload)) {
@@ -971,6 +986,7 @@ async function openViewModal(id, opts) {
     if (a.assetType === "firewall") _wireAssetArpTableTab(a.id);
     if (a.assetType === "firewall") _wireAssetChildTabs(a.id);
     if (showIpsecTab) _renderAssetIpsec(a.id, ipsecPayload, a);
+    if (showTranslationsTab) _renderAssetTranslations(a.id, translationsPayload);
     if (showServicesTab) _wireAssetServicesTab(a);
     if (showSoftwareTab) _wireAssetSoftwareTab(a);
     if (permAtLeast("events", "read")) _wireAssetEventsTab(a.id);
@@ -3247,7 +3263,7 @@ function dateInputVal(isoStr) {
 // switches and APs, so they share their own-device siblings' slots.
 var _ASSET_VIEW_TAB_ORDER = [
   "general", "system", "workloads",
-  "sdwan", "ipsec",
+  "sdwan", "ipsec", "translations",
   "arptable", "mactable", "childmactable", "fibrechannel",
   "stations", "childwireless",
   "pathCheck", "services", "software", "quarantine",
