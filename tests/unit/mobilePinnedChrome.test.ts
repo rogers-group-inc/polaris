@@ -144,7 +144,7 @@ describe("pinned sheet header (PolarisTabs.pinSheetHead)", () => {
 
   it("is applied by every sheet that has a header row", () => {
     const sites: [string, number][] = [
-      ["asset-detail.js", 1],   // asset sheet (interface, SD-WAN and the tables are its pages)
+      ["asset-detail.js", 2],   // asset sheet (interface, SD-WAN and the tables are its pages) + the Views sheet
       ["subnet-detail.js", 1],  // network address sheet
       ["alerts.js", 1],         // per-asset alerts sheet
       ["asset-edit.js", 2],     // edit menu + each edit sheet

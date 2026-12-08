@@ -1,0 +1,39 @@
+<!-- @dsCard group="Assets" page height=760 width=390 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Views sheet</title>
+<style>
+  /* Preview frame only, not part of the component. The phone sheet locks html/body to the
+     viewport; that is undone here; .pv-stage contains the fixed-position sheet and scrim
+     inside a box. Glyphs are plain stand-ins. */
+  html, body { height: auto !important; overflow: visible !important; }
+  body { padding: 16px; }
+  .pv-stage { position: relative; transform: translateZ(0); overflow: hidden; background: var(--md-surface);
+              border: 1px solid var(--md-outline-variant); border-radius: var(--shape-md); margin-bottom: 16px; }
+  .pv-stage .scrim { display: block !important; position: absolute; inset: 0; }
+  .pv-stage .sheet { display: block !important; position: absolute; left: 0; right: 0; bottom: 0; max-height: none; }
+</style>
+</head>
+<body>
+<div class="pv-stage" style="height:720px">
+<div class="scrim"></div>
+<div class="sheet ae-sheet" role="dialog" aria-label="Views">
+  <div class="sheet-handle"></div>
+  <div class="ae-head">
+    <div class="ae-head-text"><h3 class="sheet-title">Views</h3><div class="ae-sub">hub-fw-01</div></div>
+    <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg></button>
+  </div>
+  <div class="ae-menu" role="menu" aria-label="Views">
+    <button class="list-item two-line ae-menu-item" role="menuitem"><div class="leading tonal"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M11 3h2v5h-2zM5 9h14v2H5zm0 2h2v5H5zm12 0h2v5h-2zM3 16h6v5H3zm12 0h6v5h-6z"/></svg></div><div class="content"><div class="headline">Dependency Tree</div><div class="supporting">2 upstream · 31 downstream</div></div><div class="trailing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></div></button>
+    <button class="list-item two-line ae-menu-item" role="menuitem"><div class="leading tonal"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg></div><div class="content"><div class="headline">SD-WAN</div><div class="supporting">3 members · 4 rules</div></div><div class="trailing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></div></button>
+    <button class="list-item two-line ae-menu-item" role="menuitem" disabled aria-disabled="true"><div class="leading tonal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/></svg></div><div class="content"><div class="headline">IPsec</div><div class="supporting">Checking</div></div><div class="trailing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></div></button>
+    <button class="list-item two-line ae-menu-item" role="menuitem"><div class="leading tonal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18a2 2 0 1 1 0 .1zM5 11a10 10 0 0 1 14 0l-1.5 1.5a8 8 0 0 0-11 0z"/></svg></div><div class="content"><div class="headline">Wireless</div><div class="supporting">Clients of 8 FortiAPs</div></div><div class="trailing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></div></button>
+    <button class="list-item two-line ae-menu-item" role="menuitem"><div class="leading tonal"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M3 7h18v10H3zm3 3v4h2v-4zm4 0v4h2v-4zm4 0v4h2v-4z"/></svg></div><div class="content"><div class="headline">MAC Table</div><div class="supporting">Forwarding databases of 3 FortiSwitches</div></div><div class="trailing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></div></button>
+    <button class="list-item two-line ae-menu-item" role="menuitem"><div class="leading tonal"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M4 5h16v2H4zm0 6h16v2H4zm0 6h16v2H4z"/></svg></div><div class="content"><div class="headline">ARP Table</div><div class="supporting">What this gate has resolved</div></div><div class="trailing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></div></button>
+  </div>
+</div>
+</div>
+</body>
+</html>

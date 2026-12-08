@@ -13,11 +13,21 @@ sections — each an `.asset-sect-header` button (`.sect-title`, `.sect-sub`) ov
 `.sect-body`, hidden with the `hidden` attribute when collapsed. Detail rows are
 `.kv-row`; charts sit in `.chart-wrap`.
 
-- The sheet shows one PAGE at a time — the asset, or a page opened from it (SD-WAN, a
-  table, an interface, the alerts list, Storage, a volume, a drive, another asset). Opening
-  one goes forward; back and forward walk the list, a disabled one at `.38` opacity. See
-  [StoragePage](../StoragePage/README.md) for the Storage pages and the `.asset-storage-entry`
-  button that opens them, between the Interfaces and Discovery sources sections.
+- **One Views button.** The hero carries a single `.btn.btn-tonal.btn-block.asset-views-btn`
+  — an icon, the `.views-label` ("Views"), a `.views-count` of the views this device has
+  (hidden while empty) and a down chevron. It opens the [ViewsSheet](../ViewsSheet/README.md):
+  Dependency Tree, SD-WAN, IPsec, the gate's FortiAP / FortiSwitch tables, the ARP / MAC /
+  Wireless tables. There is no row of separate "View …" buttons.
+- **Sections that need data.** Hardware Sensors, Interfaces and
+  [Storage](../StorageSection/README.md) each sit in an `.asset-sect-group` drawn `hidden`
+  and revealed only when the device reports something for it; the header's `.sect-sub`
+  then summarises it ("46 up of 52", "3 sensors"). A failed read reveals all three with
+  "Couldn't load" (`.sect-sub.bad`), so a failure never reads as "none".
+- The sheet shows one PAGE at a time — the asset, or a page opened from it (a view, an
+  interface, the alerts list, a volume, a drive, another asset). Opening one goes
+  forward; back and forward walk the list, a disabled one at `.38` opacity. Back returns
+  to the asset page **exactly as it was left** — scroll, open sections, open arrays —
+  with nothing re-read; the refresh button is the way to re-read.
 - Add `.peek` to collapse it to its header; the app's script sets `--asset-peek-y` to say
   how far. The refresh button hides while peeking.
 - Unlike an ordinary sheet it stops at `navbar-h` and tucks *under* the navigation bar

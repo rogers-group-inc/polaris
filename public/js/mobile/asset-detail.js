@@ -2,9 +2,11 @@
 //
 // The sheet shows ONE PAGE at a time (see "Page history"): the asset, or a
 // page opened from it — the Dependency Tree, SD-WAN, IPsec, the ARP / MAC /
-// Wireless tables, an interface, the alerts list, Storage, a volume, a drive,
+// Wireless tables, an interface, the alerts list, a volume, a drive,
 // another asset.
-// Opening one goes forward; the header's back / forward walk the list.
+// Opening one goes forward; the header's back / forward walk the list. Back
+// shows the asset page exactly as it was left — kept, not redrawn (see
+// showAssetPage); the header's refresh is what re-reads.
 //
 // Header, two rows: back, forward, then camera (screenshot — see
 // screenshotSheet), refresh and close; under them the status dot and the
@@ -20,18 +22,18 @@
 //   - Telemetry section (CPU+Memory chart, when supported; its own
 //     1h / 12h / 24h / 7d / 30d range)
 //   - General section (IP/MAC/type/model/OS/location/last seen)
-//   - Temperatures section — current per-sensor reading + 1h min/avg/max
-//   - "View IPsec" — on a Fortinet firewall that reported tunnels or peers;
-//     opens the IPsec page (tunnels with their dial-up peers, remote-access
-//     users). See the IPsec block.
+//   - Hardware Sensors section — current per-sensor reading + 1h min/avg/max
 //   - Interfaces section — IPsec tunnel twins left out (they are the IPsec
 //     page's, with a line pointing there); a PoE summary (delivering / searching / fault,
 //     faulted ports named) when any port reports PoE, then the list,
 //     operStatus=="up" only, each row with its PoE state; tap a row opens its
 //     page: status / speed / ip / mac / PoE / errors / LLDP neighbor(s), plus
 //     throughput + error charts for a MONITORED interface
-//   - "View Storage" — opens the Storage page (volumes; a hypervisor's arrays
-//     and drives). See the Storage block.
+//   - Storage section — volumes; a hypervisor's arrays and drives. See the
+//     Storage block.
+//   Hardware Sensors, Interfaces and Storage are drawn hidden and shown only
+//   when /system-info reports something for them (or fails — then all three
+//   show, saying so). See loadSystemInfo / showSectGroup.
 //
 // The four monitoring sections carry a polling-method chip beside the title
 // (loadPollingChips, from /effective-monitor-settings).
@@ -51,23 +53,20 @@
 // quarantine tab (non-infra + has a MAC to push, or already quarantined →
 // Release). See quarantineButtonHtml / wireQuarantineButton.
 //
-// Hero's first button is "View Dependency Tree" (every asset): upstream /
-// this device / downstream, each other device a link a page forward. See the
-// Dependency Tree block.
-//
-// Hero also carries a "View SD-WAN" button for FortiGate firewalls that
-// reported SD-WAN data (perf-SLA links / rules / members exist). Tapping it
-// opens the SD-WAN page: Members + Rules current-state lists and a
-// Performance SLA section (per-member latency / jitter / packet-loss charts
-// over a selectable health-check + range). See renderSdwanPage.
-//
-// Below it, one current-state table button per device class — "View ARP
-// Table" on a firewall, "View MAC Table" on a switch, "View Wireless" on a
-// monitored access point (the desktop's ARP Table / MAC Table / Wireless
-// tabs). Each opens a read-only page: ARP with a range + filter, MAC grouped
-// by port, Wireless as radio → SSID → client. A matched device in any of
-// them opens that asset a page forward. See renderTablePage and the
-// loadArpSheet / loadMacSheet / loadWirelessSheet loaders.
+// Hero's other button is "Views": a bottom-sheet list of every other view of
+// this device (see the Views block, VIEW_ITEMS). Rows, in the desktop's tab
+// order:
+//   - Dependency Tree (every asset): upstream / this device / downstream,
+//     each other device a link a page forward. See the Dependency Tree block.
+//   - SD-WAN, on a FortiGate that reported SD-WAN data: Members + Rules
+//     current-state lists and a Performance SLA section. See renderSdwanPage.
+//   - IPsec, on a Fortinet firewall that reported tunnels or peers. See the
+//     IPsec block.
+//   - Wireless / MAC Table for a gate's managed FortiAPs / FortiSwitches.
+//   - ARP Table on a firewall, MAC Table on a switch, Wireless on a monitored
+//     access point (the desktop's tabs): read-only pages, see renderTablePage.
+// A row whose check has not answered reads "Checking"; one that answers
+// "none" leaves the list.
 //
 // A switch or access point's OS row in General carries the firmware upgrade
 // verb (business rule 87): "Upgrade to <version>" when the Repository holds a
@@ -227,6 +226,7 @@
           general: false,
           temperatures: false,
           interfaces: false,
+          storage: false,
           sources: false,
           sightings: false,
           ipHistory: false,
@@ -480,6 +480,7 @@
     // Tear down any stacked child sheets first so they don't orphan over the
     // backdrop once the asset sheet is gone.
     if (window.PolarisAssetEdit) PolarisAssetEdit.closeAll();
+    closeViewsSheet();
     leavePage(currentPage());
     _pages = [];
     _pageIdx = -1;
@@ -874,6 +875,55 @@
     if (s) s.textContent = [pageAssetName(p), p.sub].filter(Boolean).join(" · ");
   }
 
+  // ─── Kept asset pages ──────────────────────────────────────────────────
+  // An asset page draws into its own `.asset-main` element, kept on its page
+  // entry (`p.kept`) so Back shows it exactly as it was left — open sections,
+  // charts, the Views count, scroll — with nothing re-fetched (operator
+  // decision 2026-12-08; the header's Refresh re-reads). While a page opened
+  // FROM it shows, the element stays in the document, hidden, so a loader
+  // that lands late (they find their slots by id) still fills it. Only one
+  // `.asset-main` is ever attached: opening another asset detaches the
+  // first, whose late loaders then bail on `_openId`; a detached page caught
+  // mid-load (a spinner left in it) is drawn afresh on return instead.
+  var KEPT_ASSET_PAGES = 5;
+
+  // The element the current asset page draws into (renderShell's host).
+  function assetMainEl() {
+    var p = currentPage();
+    return p && p.kind === "asset" && p.kept ? p.kept : null;
+  }
+
+  // Detach every `.asset-main` but `keep` (which stays attached; hidden when
+  // `hideKeep`), and drop the sub-page drawn last.
+  function settleHost(host, keep, hideKeep) {
+    Array.prototype.slice.call(host.children).forEach(function (c) {
+      if (c === keep) return;
+      host.removeChild(c);
+    });
+    if (keep) {
+      if (keep.parentNode !== host) host.appendChild(keep);
+      keep.hidden = !!hideKeep;
+    }
+  }
+
+  // The asset page a sub-page belongs to: the nearest asset entry behind it
+  // for the same asset.
+  function ownerAssetPage(p) {
+    for (var i = _pageIdx - 1; i >= 0; i--) {
+      var q = _pages[i];
+      if (q && q.kind === "asset") return q.assetId === p.assetId ? q : null;
+    }
+    return null;
+  }
+
+  // At most KEPT_ASSET_PAGES kept pages: the oldest go (and draw afresh).
+  function pruneKept() {
+    var kept = _pages.filter(function (q) { return q && q.kept; });
+    for (var i = 0; i < kept.length - KEPT_ASSET_PAGES; i++) {
+      if (kept[i] !== currentPage()) { kept[i].kept = null; kept[i].asset = null; }
+    }
+  }
+
   function showPage() {
     var p = currentPage();
     var host = hostEl();
@@ -883,30 +933,55 @@
     paintNav();
     paintTitleRow(p);
     var refreshBtn = document.getElementById("asset-sheet-refresh");
-    if (p.kind === "asset") { renderAssetPage(p); return; }
+    if (p.kind === "asset") { showAssetPage(p, host); return; }
     _openAsset = null;
     if (refreshBtn) refreshBtn.style.display = "";
+    var owner = ownerAssetPage(p);
+    settleHost(host, owner && owner.kept, true);
     // Each page draws into a fresh element: a listener a page delegates from
-    // it goes when the page does, never piling up on #asset-host.
-    host.innerHTML = '<div class="asset-page" data-page="' + escapeHtml(p.kind) + '"></div>';
-    var el = host.firstChild;
+    // it goes when the page does, never piling up on #asset-host. It goes
+    // FIRST, ahead of the hidden asset page.
+    var el = document.createElement("div");
+    el.className = "asset-page";
+    el.setAttribute("data-page", p.kind);
+    host.insertBefore(el, host.firstChild);
     var s = sheetEl();
     if (s) s.scrollTop = 0;
     PAGE_KINDS[p.kind].render(el, p);
     restoreScroll(p);
   }
 
+  function showAssetPage(p, host) {
+    var kept = p.kept;
+    var usable = kept && p.asset &&
+      (kept.parentNode === host || !kept.querySelector(".loading-screen"));
+    if (usable) {
+      settleHost(host, kept, false);
+      setHeader(p.asset);
+      // A gate may have answered while the page was put away.
+      paintViewsCount(p.asset, mountState(p.assetId), kept);
+      restoreScroll(p);
+      return;
+    }
+    p.kept = document.createElement("div");
+    p.kept.className = "asset-main";
+    p.asset = null;
+    settleHost(host, p.kept, false);
+    pruneKept();
+    renderAssetPage(p);
+  }
+
   function renderAssetPage(p) {
     var id = p.assetId;
     resetAssetHeader(p);
-    var host = hostEl();
-    if (host) host.innerHTML = '<div class="loading-screen"><div class="spinner"></div></div>';
+    var main = p.kept;
+    if (main) main.innerHTML = '<div class="loading-screen"><div class="spinner"></div></div>';
     loadAsset(id, mountState(id)).then(function () {
       restoreScroll(p);
     }).catch(function (err) {
       if (currentPage() !== p) return;
       var msg = (err && err.message) ? err.message : "Failed to load asset";
-      var h = hostEl();
+      var h = p.kept;
       if (!h) return;
       h.innerHTML = ''
         + '<div class="empty-state" style="padding-top:64px;">'
@@ -963,9 +1038,6 @@
                 refresh: function (p) { refetchIfacePage(p); } },
     alerts:   { render: function (el, p) { renderAlertsPage(el, p); },
                 leave: function () { if (window.PolarisMobileAlerts && PolarisMobileAlerts.close) PolarisMobileAlerts.close(); } },
-    storage:  { render: function (el, p) { renderStoragePage(el, p); },
-                // Re-read system-info rather than the copy the asset page cached.
-                refresh: function (p) { saveScroll(); p.refetch = true; showPage(); } },
     volume:   { render: function (el, p) { renderVolumePage(el, p); } },
     drive:    { render: function (el, p) { renderDrivePage(el, p); } },
   };
@@ -1014,8 +1086,12 @@
     return api.assets.get(id).then(function (asset) {
       if (_openId !== id || seq !== _pageSeq) return;
       if (!asset) throw new Error("Asset not found");
-      // The name the sub-pages show under their titles, and the Back label.
-      if (page && page.kind === "asset") page.hostname = asset.hostname || asset.assetTag || "";
+      // The name the sub-pages show under their titles, and the Back label;
+      // the row, for setHeader when Back returns to this kept page.
+      if (page && page.kind === "asset") {
+        page.hostname = asset.hostname || asset.assetTag || "";
+        page.asset = asset;
+      }
       paintNav();
       setHeader(asset);
       renderShell(asset, st);
@@ -1027,11 +1103,7 @@
       loadSources(id, st);
       loadSightings(id, st);
       loadIpHistory(id, st);
-      loadSdwanGate(id, st, asset);
-      loadIpsecGate(id, asset);
-      wireDepTreeButton(id);
-      wireTableButtons(id, asset);
-      loadChildTablesGate(id, asset);
+      startViewGates(id, st, asset);
       loadAlerts(id, asset);
       loadFirmwareRow(id, asset);
       loadRebootRow(id, asset);
@@ -1093,8 +1165,8 @@
     if (dotEl) { dotEl.className = "dot"; dotEl.style.display = "none"; }
     var refreshBtn = document.getElementById("asset-sheet-refresh");
     if (refreshBtn) refreshBtn.style.display = "none"; // setHeader re-shows it once the row loads
-    var host = document.getElementById("asset-host");
-    if (host) host.innerHTML = '<div class="loading-screen"><div class="spinner"></div></div>';
+    // The body's spinner is the page's own (renderAssetPage draws it into the
+    // page's element; #asset-host may hold a kept page).
   }
 
   // Deep-link shim: `#asset/<id>` routes still resolve (e.g. a pasted URL).
@@ -1112,7 +1184,7 @@
   }
 
   function renderShell(asset, st) {
-    var host = document.getElementById("asset-host");
+    var host = assetMainEl();
     if (!host) return;
 
     // The sheet header already shows the status dot + asset name, so the hero
@@ -1137,22 +1209,18 @@
       + '    <div id="asset-hero-pill">' + monitorPillHtml + '</div>'
       + '    <span id="asset-hero-alerts"></span>'
       + '  </div>'
-      // Dependency Tree — drawn for every asset, as the desktop General tab
-      // draws its block for every asset: the page explains an empty tree.
+      // Views — ONE button for every page opened from this asset (Dependency
+      // Tree, SD-WAN, IPsec, the ARP / MAC / Wireless tables), listed in a
+      // bottom sheet (openViewsSheet). Always drawn: Dependency Tree applies to
+      // every asset. The count says how many views this device has; it grows
+      // as the gates answer. See the Views block (VIEW_ITEMS).
       + '  <div style="margin-top:12px;">'
-      + '    <button class="btn btn-tonal btn-block" id="asset-deptree-btn"><svg viewBox="0 0 24 24"><use href="#i-subnet"/></svg>View Dependency Tree</button>'
+      + '    <button class="btn btn-tonal btn-block asset-views-btn" id="asset-views-btn" aria-haspopup="dialog">'
+      + '<svg viewBox="0 0 24 24"><use href="#i-list"/></svg>'
+      + '<span class="views-label">Views</span>'
+      + '<span class="views-count" id="asset-views-count"></span>'
+      + '<svg viewBox="0 0 24 24"><use href="#i-chev-down"/></svg></button>'
       + '  </div>'
-      // SD-WAN entry button — hidden until loadSdwanGate confirms this
-      // FortiGate firewall actually reported SD-WAN data, then revealed +
-      // wired to open the SD-WAN page.
-      + '  <div id="asset-sdwan-btn-wrap" style="margin-top:12px;display:none;">'
-      + '    <button class="btn btn-tonal btn-block" id="asset-sdwan-btn"><svg viewBox="0 0 24 24"><use href="#i-router"/></svg>View SD-WAN</button>'
-      + '  </div>'
-      // Current-state table buttons — one per device class, the same classes
-      // the desktop gives the ARP Table / MAC Table / Wireless tabs to. Shown
-      // from the asset type alone (no prefetch): the sheet itself explains an
-      // empty table, which is the answer the operator tapped for.
-      + tableButtonsHtml(asset)
       // Quarantine action — rendered synchronously from the asset row (status +
       // MACs + type are all present). Empty string when the caller lacks the
       // assetsQuarantine:write permission or the asset isn't eligible; the wrap
@@ -1187,32 +1255,32 @@
       + renderGeneralBody(asset)
       + '</div>'
 
-      // Hardware Sensors section — populated by loadSystemInfo.
-      + sectionHeader("temperatures", "Hardware Sensors", "", st.sections.temperatures, null, "temperature")
+      // Hardware Sensors, Interfaces and Storage — each in a group drawn
+      // HIDDEN and revealed by loadSystemInfo only when /system-info reports
+      // something for it (a device with no sensors has no sensors section). A
+      // failed read reveals all three with the error, so a failure never reads
+      // as "this device has none".
+      + '<div class="asset-sect-group" data-group="temperatures" hidden>'
+      + sectionHeader("temperatures", "Hardware Sensors", "", st.sections.temperatures, "asset-temperatures-sub", "temperature")
       + '<div class="sect-body" data-sect="temperatures"' + (st.sections.temperatures ? '' : ' hidden') + '>'
       + '  <div id="asset-temperatures-host"><div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div></div>'
-      + '</div>'
+      + '</div></div>'
 
-      // IPsec — hidden until loadIpsecGate finds tunnels or peers on this
-      // Fortinet firewall (the desktop IPsec tab's prefetch-then-show).
-      + '<div class="asset-storage-entry" id="asset-ipsec-btn-wrap" hidden>'
-      + '  <button class="btn btn-tonal btn-block" id="asset-ipsec-btn"><svg viewBox="0 0 24 24"><use href="#i-shield"/></svg>View IPsec</button>'
-      + '  <div class="asset-storage-sub" id="asset-ipsec-sub"></div>'
-      + '</div>'
-
-      // Interfaces section — populated by loadSystemInfo (operStatus=="up" only).
-      + sectionHeader("interfaces", "Interfaces", "", st.sections.interfaces, null, "interfaces")
+      // Interfaces — the list is operStatus=="up" (or the monitored subset).
+      + '<div class="asset-sect-group" data-group="interfaces" hidden>'
+      + sectionHeader("interfaces", "Interfaces", "", st.sections.interfaces, "asset-interfaces-sub", "interfaces")
       + '<div class="sect-body" data-sect="interfaces"' + (st.sections.interfaces ? '' : ' hidden') + '>'
       + '  <div id="asset-interfaces-host"><div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div></div>'
-      + '</div>'
+      + '</div></div>'
 
-      // Storage — a page of its own (volumes; a hypervisor's arrays and
-      // drives). Drawn for every asset: the page explains an empty answer.
-      // The line under it is filled by loadSystemInfo / storageSummaryFor.
-      + '<div class="asset-storage-entry">'
-      + '  <button class="btn btn-tonal btn-block" id="asset-storage-btn"><svg viewBox="0 0 24 24"><use href="#i-storage"/></svg>View Storage</button>'
-      + '  <div class="asset-storage-sub" id="asset-storage-sub"></div>'
-      + '</div>'
+      // Storage — volumes, and on a hypervisor its arrays and drives, drawn
+      // inline (paintStorageBody); a volume or a drive opens its own page.
+      // The subtitle is paintStorageSummary's line.
+      + '<div class="asset-sect-group" data-group="storage" hidden>'
+      + sectionHeader("storage", "Storage", "", st.sections.storage, "asset-storage-sub", "storage")
+      + '<div class="sect-body" data-sect="storage"' + (st.sections.storage ? '' : ' hidden') + '>'
+      + '  <div id="asset-storage-host"><div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div></div>'
+      + '</div></div>'
 
       // Discovery sources — which integrations independently reported this
       // asset. Header subtitle shows the source count once loaded.
@@ -1234,18 +1302,16 @@
       + '  <div id="asset-ip-history-host"><div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div></div>'
       + '</div>';
 
-    var storageBtn = document.getElementById("asset-storage-btn");
-    if (storageBtn) storageBtn.onclick = function () {
-      goToPage({ kind: "storage", assetId: asset.id, title: "Storage", asset: asset });
-    };
     paintStorageSummary(asset, null);
+    wireViewsButton(asset, st);
 
-    // Section toggles
-    document.querySelectorAll(".asset-sect-header").forEach(function (h) {
+    // Section toggles — this page's own headers (another asset's page may be
+    // kept, detached, for Back).
+    host.querySelectorAll(".asset-sect-header").forEach(function (h) {
       h.addEventListener("click", function () {
         var key = h.dataset.key;
         st.sections[key] = !st.sections[key];
-        var body = document.querySelector('.sect-body[data-sect="' + key + '"]');
+        var body = host.querySelector('.sect-body[data-sect="' + key + '"]');
         var caret = h.querySelector(".caret");
         if (body) {
           if (st.sections[key]) body.removeAttribute("hidden");
@@ -1665,14 +1731,44 @@
   // Fetch system-info (current interfaces + temperatures + LLDP) and 1h
   // temperature samples for per-sensor min/avg/max. The two requests are
   // independent so they fly in parallel.
+  // Reveal (or keep hidden) one of the three data-only sections — Hardware
+  // Sensors, Interfaces, Storage — from the element it draws into, so a page
+  // that is hidden behind a sub-page still settles. `sub` (optional) is the
+  // header's summary line.
+  function showSectGroup(host, on, sub) {
+    var group = host && host.closest ? host.closest(".asset-sect-group") : null;
+    if (!group) return;
+    group.hidden = !on;
+    if (sub != null) {
+      var subEl = group.querySelector(".sect-sub");
+      if (subEl) subEl.textContent = sub;
+    }
+  }
+
+  // The interfaces the Interfaces section lists from: every one but an IPsec
+  // tunnel's tunnel-type twin (FortiGate reports each tunnel twice; the tunnel
+  // is the IPsec view's). Mirrors the desktop's _renderInterfacesTable.
+  function listableInterfaces(info) {
+    var ipsecNames = Object.create(null);
+    ((info && info.ipsecTunnels) || []).forEach(function (tn) {
+      if (tn && tn.tunnelName) ipsecNames[tn.tunnelName] = true;
+    });
+    return ((info && info.interfaces) || []).filter(function (i) {
+      return !(i.ifType === "tunnel" && ipsecNames[i.ifName]);
+    });
+  }
+
   function loadSystemInfo(id, st, asset) {
     if (asset) _assetCache[id] = asset;
     var resolvedAsset = asset || _assetCache[id] || null;
-    var tempsHost  = document.getElementById("asset-temperatures-host");
-    var ifacesHost = document.getElementById("asset-interfaces-host");
-    if (!tempsHost && !ifacesHost) return;
-    if (tempsHost)  tempsHost.innerHTML  = '<div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div>';
-    if (ifacesHost) ifacesHost.innerHTML = '<div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div>';
+    // Every slot is taken NOW, before the reads: the page may be put away
+    // behind a sub-page by the time they land, and must still fill.
+    var tempsHost   = document.getElementById("asset-temperatures-host");
+    var ifacesHost  = document.getElementById("asset-interfaces-host");
+    var storageHost = document.getElementById("asset-storage-host");
+    if (!tempsHost && !ifacesHost && !storageHost) return;
+    var spin = '<div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div>';
+    [tempsHost, ifacesHost, storageHost].forEach(function (h) { if (h) h.innerHTML = spin; });
 
     Promise.all([
       api.assets.systemInfo(id).catch(function (e) { return { error: e }; }),
@@ -1683,17 +1779,35 @@
       var tempHist = results[1] || null;
 
       if (info.error) {
+        // A failure shows all three, each saying so: hiding them would read
+        // as "this device has none".
         var msg = (info.error && info.error.message) ? info.error.message : "error";
-        if (tempsHost)  tempsHost.innerHTML  = '<div class="muted" style="padding:8px 16px 16px;font-size:13px;">Couldn’t load hardware sensors: ' + escapeHtml(msg) + '</div>';
-        if (ifacesHost) ifacesHost.innerHTML = '<div class="muted" style="padding:8px 16px 16px;font-size:13px;">Couldn’t load interfaces: ' + escapeHtml(msg) + '</div>';
+        var errHtml = function (what) {
+          return '<div class="muted" style="padding:8px 16px 16px;font-size:13px;">Couldn’t load ' + what + ': ' + escapeHtml(msg) + '</div>';
+        };
+        if (tempsHost)   { tempsHost.innerHTML   = errHtml("hardware sensors"); showSectGroup(tempsHost, true, "Couldn’t load"); }
+        if (ifacesHost)  { ifacesHost.innerHTML  = errHtml("interfaces"); showSectGroup(ifacesHost, true, "Couldn’t load"); }
+        if (storageHost) { storageHost.innerHTML = errHtml("storage"); showSectGroup(storageHost, true, "Couldn’t load"); }
         return;
       }
 
       // Cache for the interface-sheet open path so we don't re-fetch.
       _systemInfoCache[id] = info;
 
-      if (tempsHost)  renderTemperatures(tempsHost, info, tempHist);
-      if (ifacesHost) renderInterfaces(ifacesHost, info, id, st, resolvedAsset);
+      if (tempsHost) {
+        var sensors = info.hardwareSensors || [];
+        showSectGroup(tempsHost, sensors.length > 0, sensors.length + (sensors.length === 1 ? " sensor" : " sensors"));
+        if (sensors.length) renderTemperatures(tempsHost, info, tempHist);
+        else tempsHost.innerHTML = "";
+      }
+      if (ifacesHost) {
+        var ifaces = listableInterfaces(info);
+        var up = ifaces.filter(function (i) { return (i.operStatus || "").toLowerCase() === "up"; }).length;
+        showSectGroup(ifacesHost, ifaces.length > 0, up + " up of " + ifaces.length);
+        if (ifaces.length) renderInterfaces(ifacesHost, info, id, st, resolvedAsset);
+        else ifacesHost.innerHTML = "";
+      }
+      if (storageHost) loadStorageSection(storageHost, id, st, resolvedAsset, info);
       paintStorageSummary(resolvedAsset, info);
     });
   }
@@ -2516,27 +2630,19 @@
   var _ipsecCache = Object.create(null);
 
   // Gate: the desktop's — a firewall from FortiManager / standalone FortiGate,
-  // and the button only once the read returns a tunnel or a connection.
-  function loadIpsecGate(id, asset) {
-    if (!asset || asset.assetType !== "firewall") return;
-    var srcType = (asset.discoveredByIntegration && asset.discoveredByIntegration.type) || "manual";
-    if (srcType !== "fortimanager" && srcType !== "fortigate") return;
+  // and the Views row only once the read returns a tunnel or a connection.
+  function loadIpsecGate(id, asset, report) {
+    if (!isFortinetFirewall(asset)) return;
     api.assets.ipsec(id).then(function (data) {
-      if (_openId !== id) return;
       var tunnels = (data && data.tunnels) || [];
       var conns = (data && data.connections) || [];
-      if (!tunnels.length && !conns.length) return;
+      if (!tunnels.length && !conns.length) { report("ipsec", false); return; }
       _ipsecCache[id] = data;
-      var wrap = document.getElementById("asset-ipsec-btn-wrap");
-      var btn = document.getElementById("asset-ipsec-btn");
-      var sub = document.getElementById("asset-ipsec-sub");
-      if (wrap) wrap.hidden = false;
-      if (btn) btn.onclick = function () { goToPage({ kind: "ipsec", assetId: id, title: "IPsec" }); };
-      if (sub) sub.textContent = ipsecSummary(tunnels, conns);
-    }).catch(function () { /* gate is best-effort — no button on failure */ });
+      report("ipsec", true, ipsecSummary(tunnels, conns));
+    }).catch(function () { report("ipsec", false); });
   }
 
-  // "6 tunnels · 1 down · 42 peers · 3 users" — the line under the button.
+  // "6 tunnels · 1 down · 42 peers · 3 users" — the Views row's line.
   function ipsecSummary(tunnels, conns) {
     var down = tunnels.filter(function (t) { return t.status === "down"; }).length;
     var users = conns.filter(ipsecIsRemoteAccess).length;
@@ -2711,11 +2817,6 @@
     subnet: "owning firewall (from IPAM)", hypervisor: "hypervisor placement", manual: "operator override",
   };
 
-  function wireDepTreeButton(id) {
-    var btn = document.getElementById("asset-deptree-btn");
-    if (btn) btn.onclick = function () { goToPage({ kind: "deptree", assetId: id, title: "Dependency Tree" }); };
-  }
-
   function renderDepTreePage(el, p) {
     el.innerHTML = '<div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div>';
     var seq = _pageSeq;
@@ -2837,15 +2938,15 @@
   }
 
   // ─── Storage ─────────────────────────────────────────────────────────────
-  // "View Storage" (between Interfaces and Discovery sources) opens the
-  // Storage page: the storage stream's volumes for every asset, and on a
+  // The Storage SECTION (between Interfaces and Discovery sources; it was a
+  // page of its own until 2026-12-08): the storage stream's volumes, and on a
   // hypervisor its arrays — an Unraid / TrueNAS / Proxmox host's pools with
   // their device groups and member drives (the desktop System tab's Storage
   // table + Pool devices), a vCenter host's datastores with their type and
-  // backing. A volume opens its usage chart, a drive its details — each a
-  // page forward. Volumes are as fresh as the last poll; pools and drives as
-  // the last discovery run. Physical drives exist only on those platforms:
-  // nothing else reports them, so every other device shows volumes alone.
+  // backing. Drawn only when the device reports some. A volume opens its usage
+  // chart, a drive its details — each a page forward. Volumes are as fresh as
+  // the last poll; pools and drives as the last discovery run. Physical drives
+  // exist only on those platforms: nothing else reports them.
 
   // The desktop's _STORAGE_PCT_THRESHOLDS — a volume reads the same on both.
   var STORAGE_PCT_WARN = 75, STORAGE_PCT_CRIT = 90;
@@ -2917,31 +3018,32 @@
     el.classList.toggle("bad", bad > 0);
   }
 
-  function renderStoragePage(el, p) {
-    var id = p.assetId;
-    var seq = _pageSeq;
-    var asset = p.asset || _assetCache[id] || null;
+  // The Storage section, from the /system-info read loadSystemInfo made: shown
+  // only when the device reports a volume or (a hypervisor) an array. A host's
+  // datastore facts (type, backing) come from a second read and repaint it.
+  // `view` is what paintStorageBody draws from; its `open` (which arrays are
+  // expanded) lives on the mount state, so it survives a Refresh.
+  function loadStorageSection(el, id, st, asset, info) {
+    var pools = hostPools(asset && asset.virtualization);
+    var poolNames = {};
+    pools.forEach(function (pool) { poolNames[pool.name] = true; });
+    var volumes = (info.storage || []).filter(function (r) { return !poolNames[r.mountPath]; });
+    var any = pools.length > 0 || volumes.length > 0;
+    showSectGroup(el, any, null);
+    if (!any) { el.innerHTML = ""; return; }
+    if (!st.storageOpen) st.storageOpen = {};
+    var view = { assetId: id, asset: asset, data: { info: info, virt: null }, open: st.storageOpen };
+    paintStorageBody(el, view);
     var isHost = !!(asset && asset.virtualization && asset.virtualization.role === "host");
-    var cachedInfo = !p.refetch && _systemInfoCache[id];
-    p.refetch = false;
-    el.innerHTML = '<div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div>';
-    Promise.all([
-      cachedInfo ? Promise.resolve(cachedInfo) : api.assets.systemInfo(id),
-      isHost && api.assets.virtualization ? api.assets.virtualization(id).catch(function () { return null; }) : Promise.resolve(null),
-    ]).then(function (r) {
-      if (seq !== _pageSeq) return;
-      var info = r[0] || {};
-      _systemInfoCache[id] = info;
-      p.data = { info: info, virt: r[1] };
-      paintStoragePage(el, p);
-      restoreScroll(p);
-    }).catch(function (err) {
-      if (seq !== _pageSeq) return;
-      el.innerHTML = '<div class="muted" style="font-size:13px;padding:8px 0 16px;">Couldn’t load storage: ' + escapeHtml((err && err.message) || "error") + '</div>';
-    });
+    if (!isHost || !api.assets.virtualization) return;
+    api.assets.virtualization(id).then(function (virt) {
+      if (!virt) return;
+      view.data.virt = virt;
+      paintStorageBody(el, view);
+    }).catch(function () { /* the datastore facts are extra; the volumes stand */ });
   }
 
-  function paintStoragePage(el, p) {
+  function paintStorageBody(el, p) {
     var info = p.data.info || {}, virt = p.data.virt;
     var asset = p.asset || _assetCache[p.assetId] || {};
     var v = (virt && virt.virtualization) || asset.virtualization || {};
@@ -3040,13 +3142,10 @@
       }).join("");
     }
 
-    if (!pools.length && !volumes.length) {
-      html += '<div class="empty-state" style="padding:24px 0;">'
-        + '<div class="icon"><svg viewBox="0 0 24 24"><use href="#i-storage"/></svg></div>'
-        + '<div class="ttl">No storage reported</div>'
-        + '<div class="desc">Volumes come from this device’s Storage stream. Check its polling method under Monitoring in the edit menu (tap the asset’s name).</div></div>';
-    } else if (!pools.length) {
-      html += '<div class="storage-note">Tap a volume for its usage over time. Physical drives are reported only by Unraid, TrueNAS and Proxmox hosts; this device reports its mounted volumes.</div>';
+    // No empty state: the section is not shown for a device with no storage
+    // (loadStorageSection).
+    if (!pools.length) {
+      if (volumes.length) html += '<div class="storage-note">Tap a volume for its usage over time.</div>';
     } else {
       html += '<div class="storage-note">Arrays and drives are as of the last discovery run; volumes as of the last poll. Tap a drive for its details.</div>';
     }
@@ -3058,7 +3157,7 @@
         var bad = pools.some(function (x) { return x.name === name && poolUnhealthy(x); });
         var was = p.open[name] != null ? p.open[name] : bad;
         p.open[name] = !was;
-        paintStoragePage(el, p);
+        paintStorageBody(el, p);
       });
     });
     el.querySelectorAll(".pool-drive").forEach(function (b) {
@@ -3227,29 +3326,27 @@
   // streams), fetch the three current-state endpoints, and reveal the hero
   // button only when the device actually reported data — mirroring the
   // prefetch-then-conditional pattern of the desktop SD-WAN tab.
-  function loadSdwanGate(id, st, asset) {
-    if (!asset || !asset.monitored || asset.assetType !== "firewall") return;
-    // Only FortiManager / standalone-FortiGate firewalls can carry SD-WAN
-    // sample streams — skip the gate fetch for any other discovery source
-    // (mirrors the desktop SD-WAN tab's type check).
-    var srcType = (asset.discoveredByIntegration && asset.discoveredByIntegration.type) || "manual";
-    if (srcType !== "fortimanager" && srcType !== "fortigate") return;
+  // Only FortiManager / standalone-FortiGate firewalls can carry SD-WAN
+  // sample streams — the Views item's gate skips every other source (mirrors
+  // the desktop SD-WAN tab's type check). Reports "yes" with a count line.
+  function loadSdwanGate(id, asset, report) {
+    if (!asset || !asset.monitored || !isFortinetFirewall(asset)) return;
     Promise.all([
       api.assets.sdwanMembers(id).catch(function () { return { members: [] }; }),
       api.assets.sdwanRules(id).catch(function () { return { rules: [] }; }),
       api.assets.perfSlaLinks(id).catch(function () { return { links: [] }; }),
     ]).then(function (r) {
-      if (_openId !== id) return;   // bail if a newer asset replaced us
       var members = (r[0] && r[0].members) || [];
       var rules   = (r[1] && r[1].rules) || [];
       var links   = (r[2] && r[2].links) || [];
-      if (!members.length && !rules.length && !links.length) return;
+      if (!members.length && !rules.length && !links.length) { report("sdwan", false); return; }
       _sdwanCache[id] = { members: members, rules: rules, links: links };
-      var wrap = document.getElementById("asset-sdwan-btn-wrap");
-      var btn  = document.getElementById("asset-sdwan-btn");
-      if (wrap) wrap.style.display = "";
-      if (btn) btn.onclick = function () { goToPage({ kind: "sdwan", assetId: id, title: "SD-WAN" }); };
-    }).catch(function () { /* gate is best-effort — no button on failure */ });
+      var bits = [];
+      if (members.length) bits.push(members.length + (members.length === 1 ? " member" : " members"));
+      if (rules.length) bits.push(rules.length + (rules.length === 1 ? " rule" : " rules"));
+      if (!bits.length) bits.push("Performance SLA");
+      report("sdwan", true, bits.join(" · "));
+    }).catch(function () { report("sdwan", false); });
   }
 
   // Holds the open SD-WAN page's perf-SLA selection (health-check grouping +
@@ -3530,61 +3627,184 @@
     });
   }
 
-  // ─── Current-state tables (ARP / MAC / Wireless) ───────────────────────
-  // One button per device class, mirroring which assets get the desktop's
-  // ARP Table / MAC Table / Wireless tabs: every firewall, every switch, and
-  // monitored access points. All three endpoints sit behind assets:read — the
-  // gate the asset sheet itself already needed — so no permission check here.
-  var TABLE_BUTTONS = [
-    { key: "arp",      label: "View ARP Table", title: "ARP Table", icon: "i-list",        applies: function (a) { return a.assetType === "firewall"; } },
-    { key: "mac",      label: "View MAC Table", title: "MAC Table", icon: "i-switch-icon", applies: function (a) { return a.assetType === "switch"; } },
-    { key: "wireless", label: "View Wireless",  title: "Wireless",  icon: "i-wifi",        applies: function (a) { return a.assetType === "access_point" && !!a.monitored; } },
+  // ─── Views ───────────────────────────────────────────────────────────────
+  // ONE "Views" button in the hero opens a bottom sheet listing every page
+  // this asset opens to — the desktop's per-type tabs (operator decision
+  // 2026-12-08: one button, not five or six). An item either applies from
+  // the asset row alone (`applies`) or waits on a GATE that reads whether the
+  // device has any (`gate` says whether the gate runs for this asset; its
+  // loader reports through setView). A gated row shows "Checking" until its
+  // gate answers and leaves the sheet if the answer is none. The answers live
+  // on the mount state (`st.views`), so a kept page and the sheet read one
+  // copy. Order: the desktop tab order. The table endpoints sit behind
+  // assets:read — the gate the asset sheet itself needed.
+  function isFortinetFirewall(a) {
+    var src = (a && a.discoveredByIntegration && a.discoveredByIntegration.type) || "manual";
+    return !!a && a.assetType === "firewall" && (src === "fortimanager" || src === "fortigate");
+  }
+  var VIEW_ITEMS = [
+    { key: "deptree", label: "Dependency Tree", icon: "i-subnet",
+      applies: function () { return true; },
+      summary: function () { return "Upstream and downstream devices"; } },
+    { key: "sdwan", label: "SD-WAN", icon: "i-router",
+      gate: function (a) { return !!a.monitored && isFortinetFirewall(a); } },
+    { key: "ipsec", label: "IPsec", icon: "i-shield", gate: isFortinetFirewall },
+    // A FortiGate's managed FortiAPs' clients / FortiSwitches' forwarding
+    // databases — waits on a count (the desktop draws those tabs only then).
+    { key: "childwireless", label: "Wireless", icon: "i-wifi",
+      gate: function (a) { return a.assetType === "firewall"; } },
+    { key: "childmac", label: "MAC Table", icon: "i-switch-icon",
+      gate: function (a) { return a.assetType === "firewall"; } },
+    { key: "arp", label: "ARP Table", icon: "i-list",
+      applies: function (a) { return a.assetType === "firewall"; },
+      summary: function () { return "Addresses this firewall has resolved"; } },
+    { key: "mac", label: "MAC Table", icon: "i-switch-icon",
+      applies: function (a) { return a.assetType === "switch"; },
+      summary: function () { return "Forwarding database, by port"; } },
+    { key: "wireless", label: "Wireless", icon: "i-wifi",
+      applies: function (a) { return a.assetType === "access_point" && !!a.monitored; },
+      summary: function () { return "Radios, SSIDs and clients"; } },
   ];
 
-  // A FortiGate's Wireless / MAC Table buttons (its managed FortiAPs' clients,
-  // its FortiSwitches' forwarding databases). Unlike the per-device buttons
-  // these wait on a count: hidden until loadChildTablesGate confirms the gate
-  // controls at least one AP / switch, as the desktop draws those tabs. Ahead
-  // of ARP Table, in the desktop tab order.
-  var CHILD_TABLE_BUTTONS = [
-    { key: "childwireless", label: "View Wireless",  title: "Wireless",  icon: "i-wifi",        count: "accessPoints" },
-    { key: "childmac",      label: "View MAC Table", title: "MAC Table", icon: "i-switch-icon", count: "switches" },
-  ];
-
-  function tableButtonsHtml(asset) {
-    var child = asset.assetType !== "firewall" ? "" : CHILD_TABLE_BUTTONS.map(function (b) {
-      return ''
-        + '  <div id="asset-' + b.key + '-btn-wrap" style="margin-top:12px;display:none;">'
-        + '    <button class="btn btn-tonal btn-block" id="asset-' + b.key + '-btn"><svg viewBox="0 0 24 24"><use href="#' + b.icon + '"/></svg>' + escapeHtml(b.label) + '</button>'
-        + '  </div>';
-    }).join("");
-    return child + TABLE_BUTTONS.filter(function (b) { return b.applies(asset); }).map(function (b) {
-      return ''
-        + '  <div style="margin-top:12px;">'
-        + '    <button class="btn btn-tonal btn-block" id="asset-' + b.key + '-btn"><svg viewBox="0 0 24 24"><use href="#' + b.icon + '"/></svg>' + escapeHtml(b.label) + '</button>'
-        + '  </div>';
-    }).join("");
+  // The rows the sheet lists now: { item, state: "ready"|"checking", summary }.
+  function viewRows(asset, st) {
+    var views = (st && st.views) || {};
+    var out = [];
+    VIEW_ITEMS.forEach(function (it) {
+      if (it.applies) {
+        if (it.applies(asset)) out.push({ item: it, state: "ready", summary: it.summary(asset) });
+        return;
+      }
+      if (!it.gate(asset)) return;
+      var v = views[it.key];
+      if (!v || v.state === "checking") out.push({ item: it, state: "checking", summary: "Checking" });
+      else if (v.state === "yes") out.push({ item: it, state: "ready", summary: v.summary || "" });
+    });
+    return out;
   }
 
-  function wireTableButtons(id) {
-    TABLE_BUTTONS.forEach(function (b) {
-      var btn = document.getElementById("asset-" + b.key + "-btn");
-      if (btn) btn.onclick = function () { goToPage({ kind: b.key, assetId: id, title: b.title }); };
+  // The count on the button: the views this asset has for certain.
+  function paintViewsCount(asset, st, root) {
+    var el = root ? root.querySelector(".views-count") : document.getElementById("asset-views-count");
+    if (!el) return;
+    var n = viewRows(asset, st).filter(function (r) { return r.state === "ready"; }).length;
+    el.textContent = n ? String(n) : "";
+  }
+
+  // Start the gates for a freshly read asset. A token per read, so an answer
+  // from an earlier read (a Refresh mid-gate) is not taken.
+  function startViewGates(id, st, asset) {
+    st.views = {};
+    st.viewsToken = (st.viewsToken || 0) + 1;
+    var token = st.viewsToken;
+    VIEW_ITEMS.forEach(function (it) {
+      if (it.gate && it.gate(asset)) st.views[it.key] = { state: "checking" };
+    });
+    paintViewsCount(asset, st);
+    var report = function (key, yes, summary) {
+      if (st.viewsToken !== token) return;
+      st.views[key] = { state: yes ? "yes" : "no", summary: summary || "" };
+      if (_openId === id) paintViewsCount(asset, st);
+      refreshViewsSheet(id);
+    };
+    loadSdwanGate(id, asset, report);
+    loadIpsecGate(id, asset, report);
+    loadChildTablesGate(id, asset, report);
+  }
+
+  function wireViewsButton(asset, st) {
+    var btn = document.getElementById("asset-views-btn");
+    if (btn) btn.onclick = function () { openViewsSheet(asset, st); };
+  }
+
+  var VIEWS_SHEET_ID = "asset-views-sheet";
+  var _viewsSheet = null;   // { assetId, asset, st } while the sheet is open
+
+  function closeViewsSheet() {
+    _viewsSheet = null;
+    var s = document.getElementById(VIEWS_SHEET_ID);
+    var sc = document.getElementById(VIEWS_SHEET_ID + "-scrim");
+    if (s) s.remove();
+    if (sc) sc.remove();
+  }
+
+  // A sheet over the asset sheet, like the Asset actions menu
+  // (mobile/asset-edit.js → openMenu): its scrim is what the phone's Back
+  // closes (closeStackedSheet).
+  function openViewsSheet(asset, st) {
+    if (_state !== "expanded") return;
+    closeViewsSheet();
+    var scrim = document.createElement("div");
+    scrim.className = "scrim";
+    scrim.id = VIEWS_SHEET_ID + "-scrim";
+    var sheet = document.createElement("div");
+    sheet.className = "sheet ae-sheet";
+    sheet.id = VIEWS_SHEET_ID;
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-label", "Views");
+    document.body.appendChild(scrim);
+    document.body.appendChild(sheet);
+    scrim.addEventListener("click", closeViewsSheet);
+    if (window.PolarisTabs && PolarisTabs.attachSwipeToDismiss) PolarisTabs.attachSwipeToDismiss(sheet, closeViewsSheet);
+    _viewsSheet = { assetId: asset.id, asset: asset, st: st };
+    paintViewsSheet();
+  }
+
+  function refreshViewsSheet(id) {
+    if (_viewsSheet && _viewsSheet.assetId === id) paintViewsSheet();
+  }
+
+  function paintViewsSheet() {
+    var sheet = document.getElementById(VIEWS_SHEET_ID);
+    var ctx = _viewsSheet;
+    if (!sheet || !ctx) return;
+    var asset = ctx.asset;
+    var rows = viewRows(asset, ctx.st);
+    sheet.innerHTML = '<div class="sheet-handle"></div>'
+      + '<div class="ae-head">'
+      + '  <div class="ae-head-text"><h3 class="sheet-title">Views</h3>'
+      + '    <div class="ae-sub">' + escapeHtml(asset.hostname || asset.assetTag || "") + '</div></div>'
+      + '  <button class="icon-btn" id="asset-views-close" aria-label="Close"><svg viewBox="0 0 24 24"><use href="#i-close"/></svg></button>'
+      + '</div>'
+      + '<div class="ae-menu" role="menu" aria-label="Views">'
+      + rows.map(function (r) {
+        var ready = r.state === "ready";
+        return '<button type="button" class="list-item two-line ae-menu-item" role="menuitem" data-view="' + r.item.key + '"'
+          + (ready ? '' : ' disabled aria-disabled="true"') + '>'
+          + '<div class="leading tonal"><svg viewBox="0 0 24 24"><use href="#' + r.item.icon + '"/></svg></div>'
+          + '<div class="content"><div class="headline">' + escapeHtml(r.item.label) + '</div>'
+          + '<div class="supporting">' + escapeHtml(r.summary) + '</div></div>'
+          + '<div class="trailing"><svg viewBox="0 0 24 24"><use href="#i-chev-right"/></svg></div>'
+          + '</button>';
+      }).join("")
+      + '</div>';
+    if (window.PolarisTabs && PolarisTabs.pinSheetHead) PolarisTabs.pinSheetHead(sheet);
+    var close = document.getElementById("asset-views-close");
+    if (close) close.addEventListener("click", closeViewsSheet);
+    sheet.querySelectorAll("[data-view]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (b.disabled) return;
+        var key = b.getAttribute("data-view");
+        var it = VIEW_ITEMS.filter(function (x) { return x.key === key; })[0];
+        closeViewsSheet();
+        if (it) goToPage({ kind: key, assetId: ctx.assetId, title: it.label });
+      });
     });
   }
 
-  function loadChildTablesGate(id, asset) {
+  // Gate: a FortiGate controls at least one FortiAP / FortiSwitch.
+  function loadChildTablesGate(id, asset, report) {
     if (!asset || asset.assetType !== "firewall") return;
     api.assets.childCounts(id).then(function (counts) {
-      if (_openId !== id || !counts) return;   // bail if a newer asset replaced us
-      CHILD_TABLE_BUTTONS.forEach(function (b) {
-        if (!(counts[b.count] > 0)) return;
-        var wrap = document.getElementById("asset-" + b.key + "-btn-wrap");
-        var btn  = document.getElementById("asset-" + b.key + "-btn");
-        if (wrap) wrap.style.display = "";
-        if (btn) btn.onclick = function () { goToPage({ kind: b.key, assetId: id, title: b.title }); };
-      });
-    }).catch(function () { /* gate is best-effort — no buttons on failure */ });
+      var aps = (counts && counts.accessPoints) || 0;
+      var sws = (counts && counts.switches) || 0;
+      report("childwireless", aps > 0, "Clients of " + aps + (aps === 1 ? " FortiAP" : " FortiAPs"));
+      report("childmac", sws > 0, "Forwarding databases of " + sws + (sws === 1 ? " FortiSwitch" : " FortiSwitches"));
+    }).catch(function () {
+      // Best effort: no rows on failure.
+      report("childwireless", false);
+      report("childmac", false);
+    });
   }
 
   // The open table page: which asset + which table, and a token bumped on

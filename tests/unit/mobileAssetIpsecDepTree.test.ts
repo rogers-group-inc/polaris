@@ -2,13 +2,14 @@
  * tests/unit/mobileAssetIpsecDepTree.test.ts — the asset sheet's IPsec and
  * Dependency Tree pages.
  *
- *   • "View Dependency Tree" is the first hero button (above SD-WAN) on every
- *     asset; its page lists upstream / this device / downstream, and every
- *     other device's name is a link that opens it a page forward.
- *   • "View IPsec" sits directly above the Interfaces section, only on a
- *     Fortinet firewall whose read returned tunnels or peers. Its page lists
- *     tunnels with a dial-up template's peers collapsed under it, then the
- *     remote-access users.
+ *   • Both open from the hero's one Views button (a bottom-sheet list).
+ *   • Dependency Tree is the Views sheet's first row on every asset; its page
+ *     lists upstream / this device / downstream, and every other device's
+ *     name is a link that opens it a page forward.
+ *   • IPsec is a row only on a Fortinet firewall whose read returned tunnels
+ *     or peers ("Checking" until it answers, gone if it found none). Its page
+ *     lists tunnels with a dial-up template's peers collapsed under it, then
+ *     the remote-access users.
  *   • The Interfaces list no longer repeats an IPsec tunnel's interface twin;
  *     a line points at the IPsec page instead. A tunnel interface with no
  *     IPsec twin stays.
@@ -102,19 +103,27 @@ const pageEl = () => document.querySelector("#asset-host .asset-page") as HTMLEl
 const text = () => (pageEl()?.textContent || "").replace(/\s+/g, " ");
 async function open(id: string) { g.PolarisAssetDetail.open(id); await flush(); }
 
-describe("the View Dependency Tree button", () => {
-  it("is the first hero button, above SD-WAN, on every asset", async () => {
+const viewsSheet = () => document.getElementById("asset-views-sheet");
+const viewRow = (key: string) => viewsSheet()?.querySelector('[data-view="' + key + '"]') as HTMLButtonElement | null;
+async function openView(key: string) {
+  document.getElementById("asset-views-btn")!.click();
+  viewRow(key)!.click();
+  await flush();
+}
+
+describe("Dependency Tree in the Views menu", () => {
+  it("is the Views sheet's first row, on every asset", async () => {
     await open("pc");
-    const btn = document.getElementById("asset-deptree-btn")!;
-    expect(btn).not.toBeNull();
-    const sdwan = document.getElementById("asset-sdwan-btn-wrap")!;
-    expect(btn.compareDocumentPosition(sdwan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    document.getElementById("asset-views-btn")!.click();
+    const rows = Array.from(viewsSheet()!.querySelectorAll("[data-view]")).map((b) => b.getAttribute("data-view"));
+    expect(rows[0]).toBe("deptree");
+    expect(rows).toEqual(["deptree"]);
   });
 
   it("opens a page of upstream, this device and downstream, each other device a link", async () => {
     await open("sw");
-    document.getElementById("asset-deptree-btn")!.click();
-    await flush();
+    await openView("deptree");
+    expect(viewsSheet()).toBeNull();
     expect(pageEl().dataset.page).toBe("deptree");
     expect(getDependencies).toHaveBeenCalledWith("sw");
     const t = text();
@@ -131,8 +140,7 @@ describe("the View Dependency Tree button", () => {
 
   it("a tapped name opens that asset a page forward", async () => {
     await open("sw");
-    document.getElementById("asset-deptree-btn")!.click();
-    await flush();
+    await openView("deptree");
     (pageEl().querySelector('[data-open-asset="fw"]') as HTMLElement).click();
     await flush();
     expect(document.getElementById("asset-sheet-name")!.textContent).toBe("HUB-1");
@@ -140,34 +148,52 @@ describe("the View Dependency Tree button", () => {
 
   it("says why an endpoint has no tree", async () => {
     await open("pc");
-    document.getElementById("asset-deptree-btn")!.click();
-    await flush();
+    await openView("deptree");
     expect(text()).toContain("No upstream device identified");
   });
 });
 
-describe("the View IPsec button", () => {
-  it("shows above Interfaces on a Fortinet firewall with tunnels, with a summary", async () => {
+describe("IPsec in the Views menu", () => {
+  it("is a row on a Fortinet firewall with tunnels, with a summary, and counts on the button", async () => {
     await open("fw");
-    const wrap = document.getElementById("asset-ipsec-btn-wrap")!;
-    expect(wrap.hidden).toBe(false);
-    expect(document.getElementById("asset-ipsec-sub")!.textContent).toBe("2 tunnels · 1 down · 1 peer · 1 user");
-    const sensors = document.querySelector('.sect-body[data-sect="temperatures"]')!;
-    const ifaces = document.querySelector('.asset-sect-header[data-key="interfaces"]')!;
-    expect(sensors.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(wrap.compareDocumentPosition(ifaces) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    document.getElementById("asset-views-btn")!.click();
+    const row = viewRow("ipsec")!;
+    expect(row.disabled).toBe(false);
+    expect(row.querySelector(".supporting")!.textContent).toBe("2 tunnels · 1 down · 1 peer · 1 user");
+    // No separate IPsec button any more.
+    expect(document.getElementById("asset-ipsec-btn")).toBeNull();
+    expect(Number(document.getElementById("asset-views-count")!.textContent)).toBeGreaterThan(1);
   });
 
   it("is never asked for on a non-firewall", async () => {
     await open("sw");
     expect(ipsec).not.toHaveBeenCalled();
-    expect(document.getElementById("asset-ipsec-btn-wrap")!.hidden).toBe(true);
+    document.getElementById("asset-views-btn")!.click();
+    expect(viewRow("ipsec")).toBeNull();
+  });
+
+  it("shows Checking until the read answers, then the row", async () => {
+    let release: (v: any) => void = () => {};
+    ipsec.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    await open("fw");
+    document.getElementById("asset-views-btn")!.click();
+    expect(viewRow("ipsec")!.disabled).toBe(true);
+    expect(viewRow("ipsec")!.textContent).toContain("Checking");
+    release(IPSEC);
+    await flush();
+    expect(viewRow("ipsec")!.disabled).toBe(false);
+  });
+
+  it("leaves the menu when the gate has no tunnels", async () => {
+    ipsec.mockImplementationOnce(async () => ({ pollIntervalSec: 600, tunnels: [], connections: [] }));
+    await open("fw");
+    document.getElementById("asset-views-btn")!.click();
+    expect(viewRow("ipsec")).toBeNull();
   });
 
   it("opens tunnels with the template's peers collapsed, then remote access", async () => {
     await open("fw");
-    document.getElementById("asset-ipsec-btn")!.click();
-    await flush();
+    await openView("ipsec");
     expect(pageEl().dataset.page).toBe("ipsec");
     const t = text();
     expect(t).toContain("Dial-up template · 2 connected");
