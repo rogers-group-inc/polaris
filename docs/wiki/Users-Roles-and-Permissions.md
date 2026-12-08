@@ -193,7 +193,7 @@ tab in the asset panel, says **Also used on** in both places.
 | `users` | Full RW | user CRUD, role assignment, TOTP and passkey reset. **Full RW = IdP group mappings** |
 | `roles` | Full RW | **the matrix itself** — Full RW here plus Full RW on Users is admin-equivalent |
 | `authentication` | Read-Write | how operators sign in: the SAML / OIDC / LDAP / App Proxy providers, the passkey policy and the password policy |
-| `devices` | Read-Write | **registered devices** ([rule 212](Business-Rules#rule-212)): Read = the **Devices** tab on Users, every account's devices and the pending queue; Read-Write = approve, reject and revoke devices and issue one-time enrollment codes. Seeded Read-Write only where `users` was Full Read-Write; a role at `users` Read-Write or Read gets Read |
+| `devices` | Read-Write | **registered devices** ([rule 212](Business-Rules#rule-212)): Read = the waiting requests in each user's **Devices** (the Users row menu) and the yellow pending dot beside the username and on the Users nav entry; Read-Write = approve, reject and revoke devices and issue one-time enrollment codes. Seeded Read-Write only where `users` was Full Read-Write; a role at `users` Read-Write or Read gets Read |
 
 ### Server Settings
 

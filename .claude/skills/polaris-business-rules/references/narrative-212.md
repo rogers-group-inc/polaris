@@ -33,7 +33,10 @@
 > approval, rejection and enrollment codes live in the existing per-user Devices slide-over,
 > and the dot (the app's alert strobe dot in the warning colour; the nav's yellow dot) marks
 > where to look. 212's "per-user slide-over only" stands. `GET /devices` (every account's
-> devices) remains as API only.
+> devices) remains as API only. The PHONE has no approval surface yet: its More tab's
+> My devices lists only the caller's own devices (a phone "Device requests" sheet was proposed
+> 2026-12-08 as a follow-up, unbuilt). An admin's phone must itself be approved first, from
+> desktop or the host CLI.
 > (4) No per-role or per-group scoping: when on, the gate applies to everyone. (5) No in-app
 > off switch: turning it off needs the host, which a stolen web login never has; the way
 > back in is the host command `npm run device:enroll-code -- <username>`.
