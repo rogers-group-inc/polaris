@@ -104,7 +104,23 @@ SESSION_SECRET=changeme
 # secure context, so with this unset behind a TLS-terminating proxy the Passkeys
 # modal calls the install insecure and draws no button (business rule 64 — the
 # message names this variable whenever a forwarded proto header was present).
+# The registered-device gate (below) needs it too: with req.secure false the
+# gate refuses every browser and the device screen shows a server notice.
 TRUST_PROXY=
+
+# Registered-device gate (business rule 212(b); utils/deviceGateConfig.ts,
+# validated at boot — a bad value refuses to start). "on" = a signed-in
+# browser sees nothing until it is an approved device of its account. Off by
+# default; env-only on purpose (no in-app switch, so a stolen web login can't
+# turn it off). Break-glass: `npm run device:enroll-code -- <username>`.
+# The boot log warns when it is on and no administrator has an active device.
+POLARIS_DEVICE_GATE=
+POLARIS_DEVICE_TOKEN_LIFETIME_DAYS=     # 90 (1-400); renew at half-life, expire when unused this long
+POLARIS_DEVICE_TOKEN_GRACE_SECONDS=     # 600 (30-86400); a replaced token's grace
+POLARIS_DEVICE_PENDING_MAX=             # 3 (1-50) pending requests per account
+POLARIS_DEVICE_ENROLL_CODE_MINUTES=     # 15
+POLARIS_DEVICE_GATE_INTERNAL_EXEMPT=    # off until IT confirms detection; never exempts Entra App Proxy
+POLARIS_DEVICE_GATE_INTERNAL_CIDRS=     # required when the exemption is on
 
 # Active-instance heartbeat kill switch (HA). Production-only guard: the web
 # role refuses to boot when another INSTALL holds a <90s-old

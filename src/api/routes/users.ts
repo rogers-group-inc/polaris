@@ -47,6 +47,8 @@ import {
   signOutDevice,
   signOutOtherDevices,
 } from "../../services/userDeviceService.js";
+import { pendingDevicesByUser } from "../../services/deviceGateService.js";
+import { deviceGateConfig } from "../../utils/deviceGateConfig.js";
 import { findUserWithRoleById } from "../../services/loginUserService.js";
 import { requestActor } from "../middleware/auth.js";
 
@@ -154,7 +156,7 @@ router.delete("/:id/role-review", requirePermission("users", "write"), async (re
 });
 
 // GET /api/v1/users
-router.get("/", async (_req, res, next) => {
+router.get("/", async (req, res, next) => {
   try {
     const [users, onlineUserIds] = await Promise.all([
       prisma.user.findMany({
@@ -167,9 +169,14 @@ router.get("/", async (_req, res, next) => {
     // few hundred accounts the N+1 would be the most expensive thing on this
     // endpoint, and the answer is a single indexed group-by.
     const ids = users.map((u) => u.id);
-    const [passkeyCounts, deviceSummary] = await Promise.all([
+    // Rule 212(b): devices waiting for approval, for the flashing dot beside a
+    // username — only to a caller who can see devices, and only while the gate
+    // is on (a request left from when it was on waits for nothing).
+    const showPending = deviceGateConfig().enabled && hasPermission(req, "devices", "read");
+    const [passkeyCounts, deviceSummary, pendingDevices] = await Promise.all([
       countPasskeysByUser(ids),
       deviceSummaryByUser(ids),
+      showPending ? pendingDevicesByUser(ids) : Promise.resolve(new Map<string, number>()),
     ]);
     res.json(users.map((u) => {
       const { totpEnabledAt, ...rest } = u;
@@ -181,6 +188,7 @@ router.get("/", async (_req, res, next) => {
         passkeyCount: passkeyCounts.get(u.id) ?? 0,
         deviceCount: devices?.total ?? 0,
         signedInDeviceCount: devices?.signedIn ?? 0,
+        ...(showPending ? { pendingDeviceCount: pendingDevices.get(u.id) ?? 0 } : {}),
       };
     }));
   } catch (err) {
@@ -497,7 +505,9 @@ router.get("/:id/devices", requirePermission("users", "read"), async (req, res, 
     const current = req.session?.userId === id ? req.session.deviceId : undefined;
     // The Asset column names and opens assets, so it rides on assets:read.
     const assets = hasPermission(req, "assets", "read");
-    res.json({ devices: await listUserDevices(id, current, { withAssets: assets }), assets });
+    // `gate` (rule 212(b)): the slide-over offers Approve / Reject and the
+    // enrollment code only while registered devices are required.
+    res.json({ devices: await listUserDevices(id, current, { withAssets: assets }), assets, gate: deviceGateConfig().enabled });
   } catch (err) {
     next(err);
   }

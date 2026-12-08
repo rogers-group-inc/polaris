@@ -7667,6 +7667,22 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
   background: rgba(2, 136, 209, 0.18) !important;
 }
 
+/* A one-time device enrollment code (business rule 212(b)), shown once in
+   the Devices slide-over's Issue enrollment code dialog. Large and spaced so
+   it can be read aloud; user-select:all so one click selects the whole code. */
+.device-enroll-code {
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-align: center;
+  padding: 0.9rem;
+  margin: 0.25rem 0 0.75rem;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  user-select: all;
+}
+
 .slideover-pagination {
   display: flex;
   align-items: center;

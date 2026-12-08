@@ -391,6 +391,7 @@ function _uploadWithProgress(path, formData, onProgress) {
       var text = xhr.responseText || "";
       var data = null;
       if (text) { try { data = JSON.parse(text); } catch (_e) { data = null; } }
+      if (_isDeviceRefusal(xhr.status, data)) _polarisDeviceLock();
       if (data === null && text) {
         var perr = new Error(xhr.status >= 200 && xhr.status < 300
           ? "Server returned a non-JSON response (" + xhr.status + ")"
@@ -411,6 +412,74 @@ function _uploadWithProgress(path, formData, onProgress) {
     xhr.onerror = function () { reject(new Error("Network error during upload")); };
     xhr.send(formData);
   });
+}
+
+// ─── Registered-device gate (business rule 212(b)) ──────────────────────────
+// With POLARIS_DEVICE_GATE=on the server answers every data request from a
+// browser that is not an approved device of the signed-in account with ONE
+// refusal: 403 {code:"device_not_registered"}. On it, the page drops what it
+// holds — Cache Storage, sessionStorage, and every localStorage key but the
+// appearance ones (theme, branding, the two map themes) — and goes to the
+// device screen. The check sits on window.fetch so every caller is covered,
+// `request()`, the raw blob / upload fetches and the assistant's stream
+// alike; the XHR upload checks it itself. The device screen calls
+// clearLocalData() on load too: a protected PAGE is refused by a redirect,
+// which no script sees.
+var _DEVICE_GATE_KEEP_KEYS = { "polaris-theme": 1, "polaris-branding": 1, "polaris-devicemap-theme": 1, "polaris-sitemap-theme": 1 };
+var _deviceLockStarted = false;
+
+function _isDeviceRefusal(status, data) {
+  return status === 403 && !!data && data.code === "device_not_registered";
+}
+
+function _clearDeviceLocalData() {
+  var jobs = [];
+  try { sessionStorage.clear(); } catch (_e) { /* storage blocked */ }
+  try {
+    for (var i = localStorage.length - 1; i >= 0; i--) {
+      var key = localStorage.key(i);
+      if (key && !_DEVICE_GATE_KEEP_KEYS[key]) localStorage.removeItem(key);
+    }
+  } catch (_e) { /* storage blocked */ }
+  try {
+    if (typeof caches !== "undefined" && caches && typeof caches.keys === "function") {
+      jobs.push(caches.keys().then(function (names) {
+        return Promise.all(names.map(function (n) { return caches.delete(n); }));
+      }));
+    }
+  } catch (_e) { /* no Cache Storage (plain HTTP) */ }
+  return Promise.all(jobs).then(function () {}, function () {});
+}
+
+function _polarisDeviceLock() {
+  if (_deviceLockStarted) return;
+  if (typeof location !== "undefined" && location.pathname === "/device.html") return;
+  _deviceLockStarted = true;
+  // The phone app comes back to itself once the device is approved.
+  var target = location.pathname.indexOf("/mobile") === 0 ? "/device.html?app=mobile" : "/device.html";
+  _clearDeviceLocalData().then(function () { window.location.replace(target); });
+}
+
+if (typeof window !== "undefined") {
+  window.PolarisDeviceGate = {
+    lock: _polarisDeviceLock,
+    clearLocalData: _clearDeviceLocalData,
+    isRefusal: _isDeviceRefusal,
+  };
+  if (typeof window.fetch === "function" && !window.__polarisDeviceFetchWrapped) {
+    window.__polarisDeviceFetchWrapped = true;
+    var _fetchBeforeDeviceGate = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      return _fetchBeforeDeviceGate(input, init).then(function (res) {
+        if (res && res.status === 403 && typeof res.clone === "function") {
+          res.clone().json().then(function (data) {
+            if (_isDeviceRefusal(403, data)) _polarisDeviceLock();
+          }, function () { /* not JSON: not the gate */ });
+        }
+        return res;
+      });
+    };
+  }
 }
 
 // One-shot guard so the stale-Secure-cookie alert only fires once per page
@@ -2055,6 +2124,19 @@ const api = {
     removeDevice: (id) => request("DELETE", "/auth/devices/" + encodeURIComponent(id)),
     renameDevice: (id, name) => request("PATCH", "/auth/devices/" + encodeURIComponent(id), { name: name }),
     signOutOtherDevices: () => request("POST", "/auth/devices/sign-out-others", {}),
+
+    // The device screen (business rule 212(b)) — allowlisted past the gate.
+    deviceStatus: () => request("GET", "/auth/device"),
+    requestDevice: (label) => request("POST", "/auth/device/request", { label: label }),
+    enrollDevice: (code) => request("POST", "/auth/device/enroll", { code: code }),
+  },
+
+  // Registered-device approval (business rule 212(b)) — devices:read / write.
+  devices: {
+    pendingCount: () => request("GET", "/devices/pending-count"),
+    approve: (id) => request("POST", "/devices/" + encodeURIComponent(id) + "/approve", {}),
+    reject: (id) => request("POST", "/devices/" + encodeURIComponent(id) + "/reject", {}),
+    issueEnrollmentCode: (userId) => request("POST", "/devices/enrollment-codes", { userId: userId }),
   },
 };
 

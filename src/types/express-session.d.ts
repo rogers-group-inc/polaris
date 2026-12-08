@@ -42,6 +42,13 @@ declare global {
       // token was bound to at mint time; requirePermission resolves it.
       apiToken?: { id: string; name: string; roleId: string; integrationIds: string[] };
 
+      // Set by `registerSessionDevice` (rule 212(b)) for a signed-in session:
+      // whether the browser's device cookie names an ACTIVE, unexpired device
+      // of this account ("active"), a pending request ("pending"), or nothing
+      // usable ("none" — missing, unknown, revoked, expired, someone else's).
+      // `requireRegisteredDevice` refuses anything but "active" when the gate is on.
+      deviceState?: "active" | "pending" | "none";
+
       // Resolved role snapshot for THIS request, memoized by the permission
       // resolver (requirePermission / ensureRoleSnapshot). For token callers
       // it's the only place the snapshot lives (no session); for session

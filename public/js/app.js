@@ -1094,9 +1094,14 @@ function renderNav() {
           // Alerts panel holds conflicts, the push queue and stale
           // reservations. Red for a pending conflict or a failed push, yellow
           // for stale reservations or pushes still retrying; red takes
-          // precedence (see refreshConflictDot). There is intentionally no
-          // second dot.
+          // precedence (see refreshConflictDot). The only other nav dot is
+          // Users' devices-waiting dot below.
           dot = '<span class="nav-conflict-dot" id="nav-conflict-dot" style="display:none"></span>';
+        } else if (item.href === "/users.html") {
+          // Business rule 212(b): yellow while a device waits for approval
+          // (refreshDeviceDot) — approval is the Users row's Devices
+          // slide-over, where the same dot marks the username.
+          dot = '<span class="nav-conflict-dot nav-conflict-dot--warning" id="nav-device-dot" style="display:none" role="img"></span>';
         }
         return `<li><a href="${item.href}" class="${isActive ? "active" : ""}">${ICONS[item.icon]}<span>${item.label}</span>${dot}</a></li>`;
       }).join("")}
@@ -1457,6 +1462,24 @@ function renderNav() {
   refreshConflictDot();
   pollVisible(refreshConflictDot, 30000);
   window.refreshConflictDot = refreshConflictDot;
+
+  // Devices waiting for approval (business rule 212(b)). Only a role that can
+  // see devices asks; the server answers 0 while the gate is off.
+  async function refreshDeviceDot() {
+    var dot = document.getElementById("nav-device-dot");
+    if (!dot || typeof permAtLeast !== "function" || !permAtLeast("devices", "read")) return;
+    try {
+      var res = await api.devices.pendingCount();
+      var n = (res && res.count) || 0;
+      dot.style.display = n > 0 ? "inline-block" : "none";
+      var label = n === 1 ? "1 device waiting for approval" : n + " devices waiting for approval";
+      dot.setAttribute("aria-label", label);
+      dot.title = label;
+    } catch (_) {}
+  }
+  refreshDeviceDot();
+  pollVisible(refreshDeviceDot, 30000);
+  window.refreshDeviceDot = refreshDeviceDot;
 
   // Re-apply branding when it already loaded — the brand block above renders
   // visibility:hidden until applyBranding clears it, and on pages that re-run
