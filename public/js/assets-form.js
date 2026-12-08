@@ -2121,10 +2121,14 @@ async function _monsetSaveLifecycle() {
   }
 }
 
-// ─── Reboot & firmware notifications (business rule 217) ─────────────────────
-// The install's policy: while "Require" is ticked, no reboot or firmware
-// upgrade — booked, run now, or booked by an automation — goes ahead without
-// emailing someone, and the always-notify list below hears every one of them.
+// ─── Reboots & Firmware Upgrades (business rules 115(d), 217) ────────────────
+// Two install-wide switches and a list, saved together:
+//   * "Require a reason for every reboot" (`rebootConfig.requireNote`, rule
+//     115(d) — moved here from Server Settings → Customization, 2026-12-08);
+//   * "Require an email for every reboot and firmware upgrade" (rule 217): no
+//     reboot or flash — booked, run now, or booked by an automation — goes
+//     ahead without emailing someone, and the Always notify list hears every
+//     one of them.
 // Changed at assetMonitorSettings Full Read-Write (`canEdit` from the GET);
 // everyone else who opens the modal sees it read-only.
 
@@ -2144,10 +2148,12 @@ function _monsetOpPolicyEditor(p) {
 function _monsetOpPolicySectionHTML(p) {
   if (!p || !p.policy) return "";
   var pol = p.policy;
-  var head = '<h4 style="margin:0 0 0.75rem">Reboot &amp; Firmware Notifications</h4>';
+  var noteRequired = !!(p.reboot && p.reboot.requireNote);
+  var head = '<h4 style="margin:0 0 0.75rem">Reboots &amp; Firmware Upgrades</h4>';
   if (!p.canEdit) {
     // No catalogue at read level (it lists users), so the list is not named.
     return head + '<p class="hint" style="margin:0">' +
+      (noteRequired ? 'Every reboot must give a reason. ' : 'A reboot reason is optional. ') +
       (pol.required
         ? 'Every reboot and firmware upgrade emails someone' + (pol.recipients ? ', and the install’s always-notify list hears every one' : '') + '.'
         : 'Email notifications for reboots and firmware upgrades are optional.') +
@@ -2155,6 +2161,12 @@ function _monsetOpPolicySectionHTML(p) {
   }
   var ed = _monsetOpPolicyEditor(p);
   return head +
+    '<label style="display:flex;gap:0.5rem;align-items:flex-start;font-size:0.85rem;cursor:pointer;margin-bottom:0.75rem">' +
+      '<input type="checkbox" id="f-reboot-require-note"' + (noteRequired ? ' checked' : '') + ' style="margin-top:0.2rem">' +
+      '<span>Require a reason for every reboot' +
+        '<span class="hint" style="display:block;margin-top:0.15rem">The Reboot dialog always offers a <strong>Reason</strong> field — recorded on the device’s Events, shown in its reboot history and printed in a scheduled reboot’s results email. Ticked, a reboot or a scheduled reboot without one is refused — in the dialog, on the phone and over the API. Reboots an automation books give the automation’s name as their reason. Bookings made before this was turned on still run.</span>' +
+      '</span>' +
+    '</label>' +
     '<label style="display:flex;gap:0.5rem;align-items:flex-start;font-size:0.85rem;cursor:pointer">' +
       '<input type="checkbox" id="f-onp-required"' + (pol.required ? ' checked' : '') + ' style="margin-top:0.2rem">' +
       '<span>Require an email for every reboot and firmware upgrade' +
@@ -2166,7 +2178,7 @@ function _monsetOpPolicySectionHTML(p) {
       (ed ? ed.html() : '') +
       '<p class="hint" style="margin:0.35rem 0 0">Added to every reboot and firmware upgrade email, alongside whoever the operator picks, and sent through the same email channels. Roles, regions and the device’s own recipients are worked out when each email is sent.</p>' +
     '</div>' +
-    '<button class="btn btn-primary btn-sm" id="btn-monset-save-onp" style="margin-top:0.9rem">Save Notification Settings</button>';
+    '<button class="btn btn-primary btn-sm" id="btn-monset-save-onp" style="margin-top:0.9rem">Save Reboot &amp; Firmware Settings</button>';
 }
 
 function _monsetWireOpPolicy() {
@@ -2183,11 +2195,12 @@ function _monsetWireOpPolicy() {
     try {
       var spec = ed && fields ? ed.read(fields) : null;
       var recipients = spec ? { to: spec.to || {}, cc: spec.cc, bcc: spec.bcc } : null;
-      var res = await api.assets.updateOperationNotifyPolicy({ required: !!(box && box.checked), recipients: recipients });
-      _monsetOpPolicy = Object.assign({}, p, { policy: res.policy });
-      showToast(res.policy.required ? "Reboots and firmware upgrades now always email" : "Reboot and firmware emails are optional");
+      var noteBox = document.getElementById("f-reboot-require-note");
+      var res = await api.assets.updateOperationNotifyPolicy({ required: !!(box && box.checked), recipients: recipients, requireNote: !!(noteBox && noteBox.checked) });
+      _monsetOpPolicy = Object.assign({}, p, { policy: res.policy, reboot: res.reboot });
+      showToast("Reboot and firmware settings saved");
     } catch (err) {
-      showToast((err && err.message) || "Failed to save notification settings", "error");
+      showToast((err && err.message) || "Failed to save reboot and firmware settings", "error");
     } finally {
       btn.disabled = false;
     }
