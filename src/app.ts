@@ -863,6 +863,16 @@ app.use(async (req, res, next) => {
     rememberLoginTarget(req, res, req.originalUrl);
     return sendToSignIn(req, res);
   }
+  // Rule 212(b): signed in on a browser that is not a registered device of
+  // this account → the one device screen, never the page shell.
+  {
+    const { deviceGatePasses } = await import("./api/middleware/deviceGate.js");
+    const passes = await deviceGatePasses(req, res).catch(() => false);
+    if (!passes) {
+      res.set("Cache-Control", "no-store");
+      return res.redirect("/device.html");
+    }
+  }
   const required = pageRequiredPermission[req.path];
   if (required) {
     // Old-session self-heal: a session issued before the dynamic-roles
@@ -1117,6 +1127,26 @@ export async function startApp(): Promise<void> {
     logger.info({ role: cfg.role }, "Non-HTTP role — skipping main Express listen");
     return;
   }
+
+  // Rule 212(b) lockout check: with the device gate on and no administrator
+  // holding a registered device, nobody can approve anything from the web.
+  // Say so loudly, with the way back in. Never blocks the boot.
+  void (async () => {
+    try {
+      const { deviceGateConfig } = await import("./utils/deviceGateConfig.js");
+      if (!deviceGateConfig().enabled) return;
+      const { adminsWithActiveDevice } = await import("./services/deviceGateService.js");
+      if ((await adminsWithActiveDevice()) === 0) {
+        logger.warn(
+          "[Device gate] POLARIS_DEVICE_GATE is on but no administrator has a registered device, so nobody can "
+            + "approve devices from the web. On this host run: npm run device:enroll-code -- <admin username> "
+            + "(or set POLARIS_DEVICE_GATE=off and restart).",
+        );
+      }
+    } catch (err) {
+      logger.debug({ err: (err as Error)?.message }, "Device gate boot check skipped");
+    }
+  })();
 
   // Phase 4: Node HTTPS is gone. Polaris always listens HTTP-only.
   //   - Proxy mode (POLARIS_PROXY_CERT_PATH set): nginx terminates TLS on

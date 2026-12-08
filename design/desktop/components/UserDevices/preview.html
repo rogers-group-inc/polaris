@@ -19,6 +19,25 @@
     but not signed out or removed; a signed-out device's Sign out is greyed.
   </p>
 
+  <div style="max-width:520px">
+    <p class="hint" style="margin:1rem 0 0.5rem">
+      With registered devices required (rule 212(b)): a flashing warning dot beside each username with a device
+      waiting (and beside Users in the nav), a <span class="badge badge-reserved">Pending</span> row whose menu is
+      Approve · Copy thumbprint · Reject, a Thumbprint column, and <strong>Issue enrollment code</strong> in the
+      slide-over's header, which shows the code once:
+    </p>
+    <div class="glass-table-card"><div class="table-wrapper">
+      <table>
+        <thead><tr><th>Username</th><th style="width:150px">Devices</th></tr></thead>
+        <tbody>
+          <tr data-row-menu-row><td><button type="button" class="row-menu-trigger"><strong>jsmith</strong></button><span class="alert-strobe-dot" style="--strobe-color:var(--color-warning)" role="img" aria-label="1 device waiting for approval"></span></td><td>3 · 1 pending</td></tr>
+          <tr data-row-menu-row><td><button type="button" class="row-menu-trigger"><strong>rkhan</strong></button></td><td>1 · 0 signed in</td></tr>
+        </tbody>
+      </table>
+    </div></div>
+    <div class="device-enroll-code mono" style="margin-top:1rem">K7QX3-M9TPA</div>
+  </div>
+
   <div class="slideover-overlay open">
     <div class="slideover open">
       <div class="slideover-resize-handle"></div>

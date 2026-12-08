@@ -1,0 +1,65 @@
+<!-- @dsCard group="Pages" page -->
+<!DOCTYPE html>
+<html lang="en" data-theme="nightfall">
+<head>
+<meta charset="UTF-8">
+<title>Device gate</title>
+<style>
+  body { padding: 24px; }
+  /* The page's own shell (device.html's <style>, copied from signed-out.html):
+     the app stylesheet has no standalone-card classes. */
+  .demo-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; align-items: start; }
+  .login-card { background: var(--color-bg-primary); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 2rem 2.5rem; box-shadow: var(--shadow-md); text-align: center; }
+  .login-card .form-group { text-align: left; }
+  .login-card .btn { width: 100%; justify-content: center; min-height: 44px; }
+  .dg-brand { font-size: 1.25rem; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; margin: 0 0 1.25rem; }
+  .dg-title { font-size: 1.05rem; font-weight: 600; color: var(--color-text-primary); margin: 0 0 0.5rem; }
+  .dg-msg { font-size: 0.88rem; color: var(--color-text-secondary); margin: 0 0 1.25rem; line-height: 1.5; }
+  .dg-or { display: flex; align-items: center; gap: 0.75rem; color: var(--color-text-tertiary); font-size: 0.78rem; margin: 1.1rem 0; }
+  .dg-or::before, .dg-or::after { content: ""; flex: 1; border-top: 1px solid var(--color-border); }
+  .dg-foot { margin: 1.25rem 0 0; font-size: 0.82rem; color: var(--color-text-tertiary); }
+  .dg-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 1rem; text-align: left; font-size: 0.85rem; margin: 0 0 1rem; padding: 0.75rem 1rem; border: 1px solid var(--color-border-light); border-radius: var(--radius-md); }
+  .dg-facts dt { color: var(--color-text-tertiary); }
+  .dg-facts dd { margin: 0; }
+  .dg-note { text-align: left; border-left: 3px solid var(--color-warning); background: color-mix(in srgb, var(--color-warning) 9%, transparent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; padding: 0.6rem 0.8rem; margin: 0 0 1.25rem; }
+  .dg-note-title { margin: 0 0 0.4rem; font-weight: 600; color: var(--color-warning); }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>Device gate</h2></div>
+  <p class="hint" style="max-width:640px">
+    /device.html (business rule 212(b)): what a signed-in browser sees when it is not an approved device of
+    its account. Not registered, pending, and the server notice shown when Polaris does not see HTTPS.
+  </p>
+  <div class="demo-row">
+    <div class="login-card">
+      <p class="dg-brand">Polaris</p>
+      <p class="dg-title">Register this device</p>
+      <p class="dg-msg">You are signed in as <strong>jsmith</strong>, but this browser is not a registered device. Polaris shows nothing here until an administrator approves it.</p>
+      <div class="form-group"><label>Device name</label><input type="text" placeholder="Work laptop"><div class="hint">So your administrator can tell which device is asking.</div></div>
+      <button class="btn btn-primary">Request registration</button>
+      <div class="dg-or">or</div>
+      <div class="form-group"><label>Enrollment code</label><input type="text" class="mono" placeholder="XXXXX-XXXXX"><div class="hint">From your administrator. Works once.</div></div>
+      <button class="btn btn-secondary">Register with code</button>
+      <p class="dg-foot">Not you? <a href="#">Sign out</a></p>
+    </div>
+    <div class="login-card">
+      <p class="dg-brand">Polaris</p>
+      <p style="margin:0 0 0.75rem"><span class="badge badge-reserved">Pending approval</span></p>
+      <p class="dg-title">Waiting for an administrator</p>
+      <p class="dg-msg">Your request has been sent. This page opens Polaris as soon as it is approved.</p>
+      <dl class="dg-facts"><dt>Device</dt><dd>Work laptop</dd><dt>Requested</dt><dd>2 minutes ago</dd><dt>Thumbprint</dt><dd><span class="mono">7c0e-b14a</span></dd></dl>
+      <p class="hint" style="margin:0 0 1rem;text-align:left">Read the thumbprint to your administrator so they approve the right device.</p>
+      <button class="btn btn-secondary">Check again</button>
+      <p class="dg-foot">Not you? <a href="#">Sign out</a></p>
+    </div>
+    <div class="login-card">
+      <p class="dg-brand">Polaris</p>
+      <p class="dg-title">Devices can't be registered here yet</p>
+      <p class="dg-msg">This server only lets registered devices in, but it does not see this connection as HTTPS, so it cannot register this browser.</p>
+      <div class="dg-note"><p class="dg-note-title">For your administrator</p><p class="hint" style="margin:0">Behind a TLS proxy, set <code>TRUST_PROXY</code> to the number of proxy hops and make sure the proxy sends <code>X-Forwarded-Proto: https</code>.</p></div>
+      <p class="dg-foot">Not you? <a href="#">Sign out</a></p>
+    </div>
+  </div>
+</body>
+</html>

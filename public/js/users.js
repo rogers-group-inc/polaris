@@ -240,7 +240,7 @@ function renderUsersBody() {
       '<strong>' + escapeHtml(u.username) + '</strong></button>';
     return '<tr data-row-menu-row>' +
       '<td style="text-align:center">' + onlineDot + '</td>' +
-      '<td>' + nameCell + displayName + regionsLabel + '</td>' +
+      '<td>' + nameCell + _pendingDeviceDotHtml(u) + displayName + regionsLabel + '</td>' +
       '<td>' + authBadge + '</td>' +
       '<td>' + roleBadge + '</td>' +
       '<td>' + totpCell + '</td>' +
@@ -307,7 +307,23 @@ function _devicesCellHtml(u) {
   var total = u.deviceCount || 0;
   if (!total) return '<span style="color:var(--color-text-tertiary)">None yet</span>';
   var live = u.signedInDeviceCount || 0;
-  return escapeHtml(String(total)) + ' <span style="color:var(--color-text-tertiary)">· ' + escapeHtml(String(live)) + ' signed in</span>';
+  var pending = u.pendingDeviceCount || 0;
+  return escapeHtml(String(total)) + ' <span style="color:var(--color-text-tertiary)">· ' +
+    (pending ? escapeHtml(String(pending)) + ' pending' : escapeHtml(String(live)) + ' signed in') + '</span>';
+}
+
+/**
+ * Business rule 212(b): a flashing warning-colour dot beside the username while
+ * one of the account's devices waits for approval (the server sends
+ * pendingDeviceCount only to a devices:read caller, and only with the gate
+ * on). Approval is the row menu's Devices slide-over.
+ */
+function _pendingDeviceDotHtml(u) {
+  var n = u.pendingDeviceCount || 0;
+  if (!n) return "";
+  var label = n === 1 ? "1 device waiting for approval" : n + " devices waiting for approval";
+  return '<span class="alert-strobe-dot" style="--strobe-color:var(--color-warning)" role="img"' +
+    ' aria-label="' + escapeHtml(label) + '" title="' + escapeHtml(label) + '"></span>';
 }
 
 function _userMenuItems(u) {
@@ -350,7 +366,16 @@ function _userMenuItems(u) {
       onSelect: function () {
         PolarisDevices.openForUser(
           { id: u.id, username: u.username, authProviderLabel: isIdpManaged(u) ? idpProviderLabel(u.authProvider) : "Local" },
-          { canWrite: typeof permAtLeast !== "function" || permAtLeast("users", "write"), isSelf: isSelf, onChange: loadUsers }
+          {
+            canWrite: typeof permAtLeast !== "function" || permAtLeast("users", "write"),
+            // Rule 212(b): Approve / Reject and the enrollment code.
+            canApprove: typeof permAtLeast === "function" && permAtLeast("devices", "write"),
+            isSelf: isSelf,
+            onChange: function () {
+              loadUsers();
+              if (typeof window.refreshDeviceDot === "function") window.refreshDeviceDot();
+            },
+          }
         );
       },
     });

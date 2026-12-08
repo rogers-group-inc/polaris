@@ -11,10 +11,14 @@
  * Two verbs, decided by the operator 2026-12-07:
  *   - Sign out: end the device's sessions; the device stays known.
  *   - Remove:   end them AND forget the device, so its next sign-in is new and
- *               raises `auth.device.new` again.
+ *               raises `auth.device.new` again. Since rule 212(b) the row is
+ *               revoked rather than deleted (kept for the audit trail); its
+ *               token never works again and the browser gets a new one.
  *
  * Registration is NOT done in the login handler — see
- * middleware/deviceRegistration.ts for why (the SAML callback).
+ * middleware/deviceRegistration.ts for why (the SAML callback). Whether a
+ * device may see data (the registered-device gate, approval, renewal,
+ * enrollment codes) is deviceGateService.ts — rule 212(b).
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -26,9 +30,6 @@ import { logger } from "../utils/logger.js";
 import { isValidIpAddress, unwrapMappedIpv4 } from "../utils/cidr.js";
 import { networksForAddresses } from "./subnetService.js";
 
-export const DEVICE_COOKIE = "polaris_device";
-/** 400 days — the longest lifetime current browsers honour for a cookie. */
-export const DEVICE_COOKIE_MAX_AGE_MS = 400 * 24 * 60 * 60 * 1000;
 /** How often a session refreshes its device's last-seen stamp and address. */
 export const DEVICE_TOUCH_MS = 5 * 60 * 1000;
 
@@ -71,6 +72,8 @@ export interface AttachInput {
 
 export interface AttachResult {
   deviceId: string;
+  /** "active", or "pending" for a request left over from a time the gate was on. */
+  status: string;
   /** A token the caller must set as the cookie (only when one was minted). */
   mintedToken: string | null;
   created: boolean;
@@ -79,46 +82,52 @@ export interface AttachResult {
 
 /**
  * Find or create the device this session is on, and say whether it is new.
+ * Used only while the registered-device gate is OFF (rule 212): with the gate
+ * on, a browser becomes a device only by asking (deviceGateService).
  *
  * Serialised per user with a transaction-scoped advisory lock: a fresh sign-in
  * fires several API calls at once, none carrying the new cookie yet, and each
  * would otherwise mint a device of its own. Under the lock the first creates
  * the row stamped with this session's id; the rest find it by `lastSessionId`.
+ *
+ * Only a live row (active or pending, unexpired) is ever re-used. A revoked,
+ * expired or other account's token is never adopted: the browser gets a fresh
+ * token and a new row, so a device belongs to exactly one account (212(b)).
  */
-export async function attachSessionDevice(input: AttachInput): Promise<AttachResult> {
+export async function attachSessionDevice(input: AttachInput, lifetimeMs: number): Promise<AttachResult> {
   const result = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"user-device:" + input.userId}))`;
 
-    const sameSession = await tx.userDevice.findFirst({
-      where: { userId: input.userId, lastSessionId: input.sessionId },
-      select: { id: true },
-    });
-    if (sameSession) return { deviceId: sameSession.id, mintedToken: null, created: false, firstDeviceForAccount: false };
-
     const now = new Date();
+    const live = { status: { in: ["active", "pending"] }, expiresAt: { gt: now } };
+    const sameSession = await tx.userDevice.findFirst({
+      where: { userId: input.userId, lastSessionId: input.sessionId, ...live },
+      select: { id: true, status: true },
+    });
+    if (sameSession) return { deviceId: sameSession.id, status: sameSession.status, mintedToken: null, created: false, firstDeviceForAccount: false };
+
     const validCookie = isWellFormedDeviceToken(input.cookieToken) ? input.cookieToken : null;
     if (validCookie) {
-      const known = await tx.userDevice.findUnique({
-        where: { userId_tokenHash: { userId: input.userId, tokenHash: hashDeviceToken(validCookie) } },
-        select: { id: true },
+      const known = await tx.userDevice.findFirst({
+        where: { userId: input.userId, tokenHash: hashDeviceToken(validCookie), ...live },
+        select: { id: true, status: true },
       });
       if (known) {
         await tx.userDevice.update({
           where: { id: known.id },
           data: { lastSessionId: input.sessionId, lastSeenAt: now, lastIp: input.ip ?? null, authProvider: input.authProvider ?? null, userAgent: storableUserAgent(input.userAgent) },
         });
-        return { deviceId: known.id, mintedToken: null, created: false, firstDeviceForAccount: false };
+        return { deviceId: known.id, status: known.status, mintedToken: null, created: false, firstDeviceForAccount: false };
       }
     }
 
-    // A browser that already carries a token (signed into another account, or
-    // removed from this one) keeps it; only a browser with none gets a new one.
-    const token = validCookie ?? newDeviceToken();
+    const token = newDeviceToken();
     const priorCount = await tx.userDevice.count({ where: { userId: input.userId } });
     const created = await tx.userDevice.create({
       data: {
         userId: input.userId,
         tokenHash: hashDeviceToken(token),
+        thumbprint: deviceThumbprint(hashDeviceToken(token)),
         label: deviceLabelFromUserAgent(input.userAgent),
         userAgent: storableUserAgent(input.userAgent),
         authProvider: input.authProvider ?? null,
@@ -126,10 +135,12 @@ export async function attachSessionDevice(input: AttachInput): Promise<AttachRes
         lastSessionId: input.sessionId,
         firstSeenAt: now,
         lastSeenAt: now,
+        tokenIssuedAt: now,
+        expiresAt: new Date(now.getTime() + lifetimeMs),
       },
-      select: { id: true, label: true, tokenHash: true },
+      select: { id: true, label: true, thumbprint: true },
     });
-    return { deviceId: created.id, mintedToken: validCookie ? null : token, created: true, firstDeviceForAccount: priorCount === 0, label: created.label, thumbprint: deviceThumbprint(created.tokenHash) };
+    return { deviceId: created.id, status: "active", mintedToken: token, created: true, firstDeviceForAccount: priorCount === 0, label: created.label, thumbprint: created.thumbprint };
   });
 
   if (result.created) {
@@ -161,7 +172,7 @@ export async function attachSessionDevice(input: AttachInput): Promise<AttachRes
       },
     });
   }
-  return { deviceId: result.deviceId, mintedToken: result.mintedToken, created: result.created, firstDeviceForAccount: result.firstDeviceForAccount };
+  return { deviceId: result.deviceId, status: result.status, mintedToken: result.mintedToken, created: result.created, firstDeviceForAccount: result.firstDeviceForAccount };
 }
 
 /** Refresh last-seen and address. Best effort: a failure never fails a request. */
@@ -197,12 +208,14 @@ export interface DeviceView {
   displayName: string;
   userAgent: string | null;
   status: string;
+  /** Past `expiresAt` (rule 212(b)): an expired pending request can no longer be approved. */
+  expired: boolean;
   authProvider: string | null;
   firstSeenAt: Date;
   lastSeenAt: Date;
   /** The last address, an IPv4-mapped IPv6 (`::ffff:10.1.2.3`) unwrapped. */
   lastIp: string | null;
-  /** `deviceThumbprint(tokenHash)` — the hash itself never leaves the server. */
+  /** The stored thumbprint (first token's hash, fixed for life) — the hash itself never leaves the server. */
   thumbprint: string;
   /**
    * The asset `lastIp` belongs to (rule 212(a)), or null. Only an address
@@ -300,10 +313,12 @@ export async function listUserDevices(
   opts: { withAssets?: boolean } = {},
 ): Promise<DeviceView[]> {
   const [rows, live] = await Promise.all([
-    prisma.userDevice.findMany({ where: { userId }, orderBy: { lastSeenAt: "desc" } }),
+    // A revoked device is history (GET /devices lists it), not a device.
+    prisma.userDevice.findMany({ where: { userId, status: { not: "revoked" } }, orderBy: { lastSeenAt: "desc" } }),
     liveSessionsByDevice(userId),
   ]);
   const addressOf = (raw: string | null) => (raw ? unwrapMappedIpv4(raw) : null);
+  const now = Date.now();
   const assets = opts.withAssets
     ? await resolveDeviceAssets(rows.map((d) => addressOf(d.lastIp)).filter((ip): ip is string => !!ip))
     : null;
@@ -317,11 +332,12 @@ export async function listUserDevices(
       displayName: d.name || d.label,
       userAgent: d.userAgent,
       status: d.status,
+      expired: d.expiresAt.getTime() <= now,
       authProvider: d.authProvider,
       firstSeenAt: d.firstSeenAt,
       lastSeenAt: d.lastSeenAt,
       lastIp,
-      thumbprint: deviceThumbprint(d.tokenHash),
+      thumbprint: d.thumbprint,
       ...(assets ? { asset: (lastIp && assets.get(lastIp)) || null } : {}),
       signedIn: sessionCount > 0,
       sessionCount,
@@ -338,7 +354,7 @@ export async function listUserDevices(
 export async function deviceSummaryByUser(userIds: string[]): Promise<Map<string, { total: number; signedIn: number }>> {
   const out = new Map<string, { total: number; signedIn: number }>();
   if (!userIds.length) return out;
-  const totals = await prisma.userDevice.groupBy({ by: ["userId"], where: { userId: { in: userIds } }, _count: { _all: true } });
+  const totals = await prisma.userDevice.groupBy({ by: ["userId"], where: { userId: { in: userIds }, status: { not: "revoked" } }, _count: { _all: true } });
   for (const t of totals) out.set(t.userId, { total: t._count._all, signedIn: 0 });
   try {
     const live = await prisma.$queryRaw<{ user_id: string; n: bigint }[]>`
@@ -358,13 +374,16 @@ export async function deviceSummaryByUser(userIds: string[]): Promise<Map<string
 }
 
 async function requireDevice(userId: string, deviceId: string) {
-  const device = await prisma.userDevice.findFirst({ where: { id: deviceId, userId } });
+  const device = await prisma.userDevice.findFirst({ where: { id: deviceId, userId, status: { not: "revoked" } } });
   if (!device) throw new AppError(404, "Device not found");
   return device;
 }
 
-/** End every session on one device, except `keepSid`. Returns how many ended. */
-async function endDeviceSessions(userId: string, deviceId: string, keepSid?: string): Promise<number> {
+/**
+ * End every session on one device, except `keepSid`. Returns how many ended.
+ * Rule 212(b): revoking a device ends every session on it at once.
+ */
+export async function endDeviceSessions(userId: string, deviceId: string, keepSid?: string): Promise<number> {
   const removed = await prisma.$executeRaw`
     DELETE FROM session
     WHERE (sess::jsonb)->>'userId' = ${userId}
@@ -397,22 +416,16 @@ export async function signOutDevice(userId: string, deviceId: string, who: Devic
   return { sessionsEnded };
 }
 
-/** Remove: end the device's sessions and forget it. */
+/**
+ * Remove: end the device's sessions and forget it. Since rule 212(b) the row
+ * is revoked (kind "removed"), never deleted; the Event is still
+ * `user.device.removed`.
+ */
 export async function removeDevice(userId: string, deviceId: string, who: DeviceActor): Promise<{ sessionsEnded: number }> {
-  const device = await requireDevice(userId, deviceId);
-  const sessionsEnded = await endDeviceSessions(userId, deviceId, who.keepSid);
-  await prisma.userDevice.delete({ where: { id: deviceId } });
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { username: true } });
-  void logEvent({
-    action: "user.device.removed",
-    resourceType: "user",
-    resourceId: userId,
-    resourceName: user?.username,
-    actor: who.actor,
-    message: `Removed ${device.name || device.label} from ${user?.username ?? userId}'s devices; ${sessionsEnded} session(s) ended`,
-    details: { deviceId, deviceLabel: device.label, sessionsEnded },
-  });
-  return { sessionsEnded };
+  await requireDevice(userId, deviceId);
+  // Lazy: deviceGateService imports this module.
+  const { revokeDevice } = await import("./deviceGateService.js");
+  return revokeDevice(deviceId, "removed", { actor: who.actor ?? "unknown", keepSid: who.keepSid });
 }
 
 /** Rename (null or blank clears back to the guessed label). */

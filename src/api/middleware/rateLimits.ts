@@ -218,3 +218,37 @@ export const assetLinkLimiter = makeRateLimiter({
   max: 300,
   message: "Too many requests — please try again shortly.",
 });
+
+/**
+ * Rule 212(b) device enrollment codes. A code is ~49 bits, lives 15 minutes and
+ * works only for the account it names, so guessing is already hopeless; this
+ * makes it more so. Two ceilings, both must pass: per signed-in ACCOUNT (a
+ * stolen password cannot grind codes from many addresses) and per address (a
+ * shared NAT is roomier).
+ */
+export const deviceEnrollAccountLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  // Only mounted on a session-only route, so userId is always present; the
+  // fallback never shares a bucket with a real account.
+  keyGenerator: (req) => `user:${req.session?.userId ?? "anonymous"}`,
+  message: { error: "Too many enrollment code attempts. Please try again in 15 minutes." },
+});
+
+export const deviceEnrollAddressLimiter = makeRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: "Too many enrollment code attempts. Please try again in 15 minutes.",
+});
+
+/**
+ * Rule 212(b) registration requests. The pending cap already bounds the queue;
+ * this bounds the requests themselves (each one writes a row and an Event).
+ */
+export const deviceRequestLimiter = makeRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: "Too many registration requests. Please try again in 15 minutes.",
+});

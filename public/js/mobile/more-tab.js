@@ -601,7 +601,9 @@
     function supportingLine(d) {
       var parts = [];
       if (d.isCurrent) parts.push("This device");
-      parts.push(d.signedIn ? "Signed in" : "Signed out");
+      // Rule 212(b): another of this account's browsers waiting for approval.
+      if (d.status === "pending") parts.push(d.expired ? "Request expired" : "Waiting for approval");
+      else parts.push(d.signedIn ? "Signed in" : "Signed out");
       // No hover on a phone: the asset the address belongs to and the
       // thumbprint (what an admin matches against the desktop Devices list)
       // ride on the second line.

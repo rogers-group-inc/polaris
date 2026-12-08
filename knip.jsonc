@@ -16,6 +16,9 @@
     // src/app.ts loads every job through `importJob(p)` over a string array,
     // a dynamic import knip cannot follow — each job must be its own entry.
     "src/jobs/*.ts!",
+    // Host commands run as `node dist/cli/<name>.js` from package.json
+    // scripts (the device gate's break-glass, rule 212(b)).
+    "src/cli/*.ts!",
     "scripts/**/*.{mjs,ts}",
     "prisma/*.ts",
     ".design-sync/build.mjs"

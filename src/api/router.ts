@@ -60,9 +60,11 @@ import { agentsEnrollRouter, agentsRouter, agentsBinaryRouter } from "./routes/a
 import { haRouter, haEnrollRouter } from "./routes/ha.js";
 import rolesRouter from "./routes/roles.js";
 import groupMappingsRouter from "./routes/groupMappings.js";
+import devicesRouter from "./routes/devices.js";
 import { requireAuth, attachApiToken } from "./middleware/auth.js";
 import { revalidateSessionUser } from "./middleware/sessionRevalidate.js";
 import { registerSessionDevice } from "./middleware/deviceRegistration.js";
+import { requireRegisteredDevice } from "./middleware/deviceGate.js";
 import { requirePermission } from "./middleware/permissions.js";
 
 export const router = Router();
@@ -76,6 +78,11 @@ router.use(revalidateSessionUser);
 // Tie the session to the browser or app it is on (business rule 212). After the
 // revalidation, so an ended session never registers a device.
 router.use(registerSessionDevice);
+// The registered-device gate (business rule 212(b)): with POLARIS_DEVICE_GATE=on
+// a signed-in browser that is not an active device of its account gets 403
+// device_not_registered on everything but sign-in, sign-out and the device
+// screen's own routes. Here, ahead of every mount, so no route can skip it.
+router.use(requireRegisteredDevice);
 
 // Auth routes are public (login, logout, session check)
 router.use("/auth", authRouter);
@@ -195,6 +202,9 @@ router.use("/saved-dashboards", savedDashboardsRouter);
 router.use("/users", requirePermission("users", "read"), usersRouter);
 router.use("/roles", rolesRouter);
 router.use("/group-mappings", requirePermission("users", "fullwrite"), groupMappingsRouter);
+// Registered-device gate admin (rule 212(b)): the pending queue, approve /
+// reject / revoke, enrollment codes. Its own key, never a broader one.
+router.use("/devices", requirePermission("devices", "read"), devicesRouter);
 router.use("/integrations", requirePermission("integrations", "read"), integrationsRouter);
 // The floating AI assistant (business rule 95). Session-only and owner-scoped
 // inside the route file; every lookup it makes re-checks the caller's own

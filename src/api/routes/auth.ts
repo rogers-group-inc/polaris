@@ -14,6 +14,10 @@ import {
 import { claimTotpStep } from "../../services/totpStepService.js";
 import { revokeUserSessions } from "../../services/sessionRevocationService.js";
 import { listUserDevices, removeDevice, renameDevice, signOutDevice, signOutOtherDevices } from "../../services/userDeviceService.js";
+import { pendingRequestFor, redeemEnrollmentCode, requestRegistration } from "../../services/deviceGateService.js";
+import { readDeviceToken, setDeviceCookie } from "../../utils/deviceCookie.js";
+import { deviceGateConfig } from "../../utils/deviceGateConfig.js";
+import { resolveSessionDevice } from "../middleware/deviceRegistration.js";
 import {
   findUserWithRoleByUsername,
   findUserWithRoleById,
@@ -110,7 +114,17 @@ import { normalizeNotificationPreference } from "../../services/notificationPref
 import { normalizeUserTimezone, serverTimeZone } from "../../services/userTimezoneService.js";
 import { resolveTagScopesForUser } from "../../services/regionScopeService.js";
 import { isBlockedOutboundHost } from "../../utils/netGuard.js";
-import { totpCodeLimiter, ssoEntryLimiter, entraProxyLoginLimiter, ssoCallbackLimiter, passwordChangeLimiter, passkeyCeremonyLimiter } from "../middleware/rateLimits.js";
+import {
+  totpCodeLimiter,
+  ssoEntryLimiter,
+  entraProxyLoginLimiter,
+  ssoCallbackLimiter,
+  passwordChangeLimiter,
+  passkeyCeremonyLimiter,
+  deviceEnrollAccountLimiter,
+  deviceEnrollAddressLimiter,
+  deviceRequestLimiter,
+} from "../middleware/rateLimits.js";
 import { safeNextPath } from "../../utils/safeRedirect.js";
 import { ipv6Dialable, ipv6Enabled } from "../../services/ipv6GateService.js";
 import {
@@ -1613,6 +1627,89 @@ router.delete("/passkeys/:id", requireSessionUser, async (req, res, next) => {
       details: { ip: req.ip },
     });
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── The device screen (business rule 212(b)) ───────────────────────────────
+//
+// The only routes, besides signing in and out, that a signed-in browser
+// reaches without a registered device (middleware/deviceGate.ts allows them).
+// Session only: a bearer token has no device.
+
+const DeviceRequestSchema = z.object({ label: z.string().trim().min(1).max(80) });
+const DeviceEnrollSchema = z.object({ code: z.string().trim().min(1).max(40) });
+
+function deviceRequestInput(req: Request) {
+  return {
+    userId: req.session.userId!,
+    username: req.session.username ?? req.session.userId!,
+    cookieToken: readDeviceToken(req.get("cookie") ?? undefined).token,
+    sessionId: req.sessionID,
+    userAgent: req.get("user-agent"),
+    ip: req.ip,
+    authProvider: req.session.authProvider,
+  };
+}
+
+// GET /api/v1/auth/device — this browser's state for the signed-in account.
+// "unregistered" covers every reason a device is refused; the reason is never
+// told. `https:false` tells the device screen the server itself is the
+// problem (the device cookie cannot exist without HTTPS).
+router.get("/device", async (req, res, next) => {
+  try {
+    const gate = deviceGateConfig().enabled;
+    if (!req.session?.userId || req.apiToken) {
+      res.json({ gate, signedIn: false });
+      return;
+    }
+    const state = await resolveSessionDevice(req, res);
+    // A pending browser is shown its own request (name, thumbprint, when) so
+    // its owner can read the thumbprint to whoever approves it.
+    const request = state === "pending" && req.session.deviceId
+      ? await pendingRequestFor(req.session.userId, req.session.deviceId)
+      : null;
+    res.json({
+      gate,
+      signedIn: true,
+      username: req.session.username,
+      https: req.secure,
+      state: state === "none" ? "unregistered" : state,
+      ...(request ? { request } : {}),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/auth/device/request — ask for this browser to be registered.
+router.post("/device/request", requireSessionUser, deviceRequestLimiter, async (req, res, next) => {
+  try {
+    if (!deviceGateConfig().enabled) throw new AppError(409, "Device registration is not required on this server");
+    if (!req.secure) throw new AppError(409, "Device registration needs HTTPS. Ask your administrator to check how Polaris is served.");
+    const { label } = DeviceRequestSchema.parse(req.body);
+    const presented = readDeviceToken(req.get("cookie") ?? undefined);
+    const result = await requestRegistration({ ...deviceRequestInput(req), label });
+    if (result.newToken) setDeviceCookie(req, res, result.newToken, deviceGateConfig().lifetimeMs, presented.legacy);
+    req.session.deviceId = result.deviceId;
+    res.status(result.newToken ? 201 : 200).json({ state: result.state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/auth/device/enroll — redeem a one-time enrollment code.
+router.post("/device/enroll", requireSessionUser, deviceEnrollAddressLimiter, deviceEnrollAccountLimiter, async (req, res, next) => {
+  try {
+    if (!deviceGateConfig().enabled) throw new AppError(409, "Device registration is not required on this server");
+    if (!req.secure) throw new AppError(409, "Device registration needs HTTPS. Ask your administrator to check how Polaris is served.");
+    const { code } = DeviceEnrollSchema.parse(req.body);
+    const presented = readDeviceToken(req.get("cookie") ?? undefined);
+    const result = await redeemEnrollmentCode({ ...deviceRequestInput(req), code });
+    if (result.newToken) setDeviceCookie(req, res, result.newToken, deviceGateConfig().lifetimeMs, presented.legacy);
+    req.session.deviceId = result.deviceId;
+    res.json({ state: "active" });
   } catch (err) {
     next(err);
   }

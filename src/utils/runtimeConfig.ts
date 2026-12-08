@@ -13,10 +13,24 @@
 import { existsSync } from "node:fs";
 import { isProxyMode } from "./proxyMode.js";
 import { logger } from "./logger.js";
+import { deviceGateConfig } from "./deviceGateConfig.js";
 
 export function validateRuntimeConfiguration(): void {
   if (isProxyMode()) {
     validateProxyMode();
+  }
+  // Rule 212(b): a typo in a device-gate variable stops the process rather
+  // than running ungated (or gated with a setting nobody chose).
+  const gate = deviceGateConfig();
+  if (gate.enabled) {
+    logger.info(
+      {
+        lifetimeDays: Math.round(gate.lifetimeMs / 86_400_000),
+        graceSeconds: Math.round(gate.graceMs / 1000),
+        internalExempt: gate.internalExempt,
+      },
+      "[Device gate] ON — every signed-in browser must be a registered device (POLARIS_DEVICE_GATE)",
+    );
   }
 }
 
