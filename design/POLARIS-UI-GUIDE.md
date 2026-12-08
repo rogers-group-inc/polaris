@@ -183,7 +183,8 @@ Fixed vertical order, bottom of the sidebar, pushed down by `margin-top:auto`:
    Inside the block: `.query-status-name` (what is running), an optional
    `.query-status-progress` line (`93/200 complete · 2 skipped`), then
    `.query-status-device` lines for the in-flight items — all truncating,
-   never wrapping. Panel is `rgba(79,195,247,.06)` on a 1px accent-tinted
+   never wrapping; hovering a cut-off line (the label too) shows its whole
+   text as a native tooltip, unless the line carries its own `title`. Panel is `rgba(79,195,247,.06)` on a 1px accent-tinted
    border, `--radius-md`, `margin: 0 .5rem`. Use
    `renderStatusPanel({label, subtitle, progress, items, onAbort})` — e.g.
    label `1 discovery running`, subtitle `Discovering FortiManager`, items
