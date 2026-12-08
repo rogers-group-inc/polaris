@@ -71,14 +71,6 @@ function _etFormat(v, unit) {
 }
 
 /** "none" | "warning" | "critical" for one column's value (the server's columnLevel). */
-function _etColLevel(col, v) {
-  if (v === null || v === undefined || !Number.isFinite(Number(v))) return "none";
-  function past(l) { return !!l && (l.op === "below" ? Number(v) <= l.value : Number(v) >= l.value); }
-  if (past(col.critical)) return "critical";
-  if (past(col.warning)) return "warning";
-  return "none";
-}
-
 /** "warning ≤ 75%, critical ≤ 25%" — the caption beside a column that has levels. */
 function _etLevelCaption(col) {
   var parts = [];
@@ -299,13 +291,9 @@ function _etBodyHTML(widgetId) {
     if (sh.showVip) cells += '<td>' + _etVipCellHTML(r.vips) + '</td>';
     sh.cols.forEach(function (c) {
       var v = (r.values || {})[String(c.slot)];
-      var txt = escapeHtml(_etFormat(v, c.unit));
-      // An idle or down-by-design row is never marked (rule 202): it is that way on purpose.
-      var lvl = r.state === "idle" || r.state === "expected" ? "none" : _etColLevel(c, v);
-      if (lvl !== "none") {
-        txt = '<span class="widget-pill ' + (lvl === "critical" ? "widget-pill-red" : "widget-pill-orange") + '" title="' + escapeHtml(_etLevelCaption(c)) + '">' + txt + '</span>';
-      }
-      cells += '<td class="mono" style="text-align:right">' + txt + '</td>';
+      // Plain text, never coloured by the column's levels (rule 202): colour on a value
+      // is an alert's to give, from the severity of an automation on it.
+      cells += '<td class="mono" style="text-align:right">' + escapeHtml(_etFormat(v, c.unit)) + '</td>';
     });
     sh.extras.forEach(function (e) { cells += _etExtraCellHTML(e, (r.extra || {})[e.id]); });
     return '<tr data-row-key="' + escapeHtml(r.rowKey) + '"' + (stale ? ' style="opacity:0.6"' : '') + '>' + cells + '</tr>';
@@ -378,7 +366,6 @@ function _etSummaryHTML(widgetId) {
   return pill(c.ok, "widget-pill-ok", labels.ok || "Up") + pill(c.problem, "widget-pill-red", labels.problem || "Not up") +
     pill(c.idle, "widget-pill-neutral", labels.idle || "Out of service") +
     pill(c.expected, "widget-pill-neutral", labels.expected || "Down by design") +
-    pill(c.critical, "widget-pill-red", "Critical") + pill(c.warning, "widget-pill-orange", "Warning") +
     '<span class="hint" style="margin-left:auto">' + shown + ' of ' + all.length + '</span>';
 }
 
@@ -757,11 +744,9 @@ function _etRowBodyHTML(d, range, chartWidth, custom) {
   var badge = _etPollingBadgeHTML(d.polling);
   var kpis = (cfg.columns || []).map(function (c) {
     var v = (row.values || {})[String(c.slot)];
-    var lvl = row.state === "idle" || row.state === "expected" ? "none" : _etColLevel(c, v);
     var cap = _etLevelCaption(c);
-    var color = lvl === "critical" ? ";color:var(--color-sev-critical)" : lvl === "warning" ? ";color:var(--color-sev-warning)" : "";
     return '<div class="kpi-card"><div class="kpi-label">' + escapeHtml(c.label) + (cap ? ' · ' + escapeHtml(cap) : '') + '</div>' +
-      '<div class="kpi-value" style="font-size:1.25rem' + color + '">' + escapeHtml(_etFormat(v, c.unit)) + '</div></div>';
+      '<div class="kpi-value" style="font-size:1.25rem">' + escapeHtml(_etFormat(v, c.unit)) + '</div></div>';
   }).join("") + (d.extras || []).map(function (e) {
     return '<div class="kpi-card"><div class="kpi-label">' + escapeHtml(e.label) + '</div>' +
       '<div class="kpi-value" style="font-size:1.25rem">' + escapeHtml(_etExtraText(e, (row.extra || {})[e.id])) + '</div></div>';

@@ -1742,8 +1742,8 @@ its title, how the row is polled: the method, the credential's name, how often,
 and where that interval is set. Drag across a chart to zoom to that window;
 pick a range to return. The camera at a chart's top right copies it as an
 image. The back arrow at the top of the
-panel returns to the list. A value at or past its warning or critical level is
-marked amber or red. A row the device no longer returns stays in the list,
+panel returns to the list. Values are plain text: a column's warning and
+critical levels feed its automations and never colour the list. A row the device no longer returns stays in the list,
 dimmed and marked *not reported*, until its history ages out.
 
 When the list has an address column, a firewall VIP that maps to a row's
