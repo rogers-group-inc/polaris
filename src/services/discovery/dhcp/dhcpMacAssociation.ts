@@ -160,6 +160,11 @@ export async function associateDhcpMacs(input: {
       // a new device's MAC onto the previous lease-holder's asset.
       const match = assetIdx.findByEntryWithRung(entry.macAddress, entry.hostname, entry.ipAddress, { allowIpFallback: false, serialHostname: true, allowHostname: false });
       if (!match) continue;
+      // Business rule 213: the MAC is one of a device's own ports (inside its
+      // interface MAC range) and the binding is that device talking to its
+      // gate. Its address and presence are its own pathway's; the lease adds
+      // nothing to it and is not a new device.
+      if (match.rung === "interface") continue;
       const asset = match.asset;
       // Business rule 91(b) (re-scan F2): the lease's hostname is the client's
       // own choice. On a protected asset a hostname-only match keeps the MAC

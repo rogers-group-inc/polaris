@@ -177,6 +177,8 @@ export async function syncDeviceInventory(input: {
     const invIpHistoryRefresh: Array<{ assetId: string; ip: string; source: string }> = [];
     // Hostnames of the assets this pass creates — rule 91(i) names their families apart by MAC after the flush.
     const invCreated: Array<{ id: string; hostname: string }> = [];
+    // Rows skipped as a device's own interface MAC (rule 213), for the run log.
+    let interfaceMacSkipped = 0;
 
     for (const inv of result.deviceInventory) {
       if (!inv.macAddress && !inv.ipAddress) continue;
@@ -189,6 +191,13 @@ export async function syncDeviceInventory(input: {
       const invMatch = normalizedMac
         ? assetIdx.findByEntryWithRung(inv.macAddress, inv.hostname, inv.ipAddress, { allowIpFallback: false, serialHostname: true, allowHostname: false })
         : assetIdx.findByEntryWithRung(undefined, inv.hostname, inv.ipAddress, { allowIpFallback: false, serialHostname: true, allowHostname: false });
+      // Business rule 213: a row whose MAC is one of a device's own ports
+      // (inside its interface MAC range) is that device talking to its gate —
+      // never a new endpoint, and nothing the device's record takes from it.
+      if (invMatch?.rung === "interface") {
+        interfaceMacSkipped++;
+        continue;
+      }
       const existingAsset = invMatch?.asset;
       // Business rule 91(b) (re-scan F2) — the same guard as the Phase 6 lease
       // path: the row's hostname is the client's own claim, so on a protected
@@ -595,6 +604,9 @@ export async function syncDeviceInventory(input: {
       await mapSettledWithConcurrency([...pendingInvMacs], 50, ([assetId, macs]) => reconcileMacAddresses(assetId, macs));
     }
     if (invIpHistoryRefresh.length > 0) await refreshIpHistoryLastSeen(invIpHistoryRefresh);
+    if (interfaceMacSkipped > 0) {
+      syncLog("info", `Skipped ${interfaceMacSkipped} detected device(s) whose MAC is one of a known device's own interface ports (rule 213)`);
+    }
 
     // Business rule 91(i): a created asset whose name another live asset
     // already carries — every bare-named member of that family whose name

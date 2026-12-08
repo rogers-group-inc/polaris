@@ -4256,3 +4256,16 @@ also forgets it, so its next sign-in counts as new. Users manage their own devic
 from the list. A new device records an `auth.device.new` event; the automation wizard's
 **Start from a common event → User signs in from a new device** fires on it, but not for an
 account's very first device. Clearing cookies or using a private window counts as a new device.
+
+### Rule 213
+
+**A device's own interface MAC is the device, not a new endpoint.** When Polaris polls a switch
+(or any device) and reads its interfaces, it keeps a run of sequential port MACs as one range on
+the asset. If the FortiGate later sees one of those ports as a DHCP client or a detected device,
+discovery recognises it as that device talking to its gate: it no longer creates a separate
+"other" asset for the port, and it changes nothing on the device. Assets already created that way
+are merged into the device by the 30-minute duplicate clean-up, which records an
+`asset.duplicate_merged` event; the port's MAC stays on the device, so a DHCP reservation for it
+keeps pointing at the device. Shared virtual-router MACs (VRRP, HSRP, GLBP) and a MAC that two
+devices both report are never used this way. See [Conflict Resolution](Conflict-Resolution) and
+[Discovery](Discovery).
