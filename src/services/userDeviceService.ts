@@ -1,0 +1,352 @@
+/**
+ * src/services/userDeviceService.ts — the browsers and apps each user signs in
+ * from (business rule 212).
+ *
+ * A device is recognised by the `polaris_device` cookie: a random token the
+ * browser keeps for a long time, of which only the SHA-256 is stored. A session
+ * names its device in `sess.deviceId` (express-session's JSON blob in the
+ * connect-pg-simple `session` table), which is what lets one device's sessions
+ * be ended without touching the account's others.
+ *
+ * Two verbs, decided by the operator 2026-12-07:
+ *   - Sign out: end the device's sessions; the device stays known.
+ *   - Remove:   end them AND forget the device, so its next sign-in is new and
+ *               raises `auth.device.new` again.
+ *
+ * Registration is NOT done in the login handler — see
+ * middleware/deviceRegistration.ts for why (the SAML callback).
+ */
+
+import { createHash, randomBytes } from "node:crypto";
+import { prisma } from "../db.js";
+import { AppError } from "../utils/errors.js";
+import { deviceLabelFromUserAgent, storableUserAgent } from "../utils/deviceLabel.js";
+import { logEvent } from "./eventLogService.js";
+import { logger } from "../utils/logger.js";
+
+export const DEVICE_COOKIE = "polaris_device";
+/** 400 days — the longest lifetime current browsers honour for a cookie. */
+export const DEVICE_COOKIE_MAX_AGE_MS = 400 * 24 * 60 * 60 * 1000;
+/** How often a session refreshes its device's last-seen stamp and address. */
+export const DEVICE_TOUCH_MS = 5 * 60 * 1000;
+
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+
+export function newDeviceToken(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+/** A cookie value is only used when it is exactly the shape Polaris mints. */
+export function isWellFormedDeviceToken(token: string | null | undefined): token is string {
+  return typeof token === "string" && TOKEN_RE.test(token);
+}
+
+export function hashDeviceToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export interface AttachInput {
+  userId: string;
+  username: string;
+  sessionId: string;
+  cookieToken: string | null;
+  userAgent: string | undefined;
+  ip: string | undefined;
+  authProvider: string | undefined;
+}
+
+export interface AttachResult {
+  deviceId: string;
+  /** A token the caller must set as the cookie (only when one was minted). */
+  mintedToken: string | null;
+  created: boolean;
+  firstDeviceForAccount: boolean;
+}
+
+/**
+ * Find or create the device this session is on, and say whether it is new.
+ *
+ * Serialised per user with a transaction-scoped advisory lock: a fresh sign-in
+ * fires several API calls at once, none carrying the new cookie yet, and each
+ * would otherwise mint a device of its own. Under the lock the first creates
+ * the row stamped with this session's id; the rest find it by `lastSessionId`.
+ */
+export async function attachSessionDevice(input: AttachInput): Promise<AttachResult> {
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"user-device:" + input.userId}))`;
+
+    const sameSession = await tx.userDevice.findFirst({
+      where: { userId: input.userId, lastSessionId: input.sessionId },
+      select: { id: true },
+    });
+    if (sameSession) return { deviceId: sameSession.id, mintedToken: null, created: false, firstDeviceForAccount: false };
+
+    const now = new Date();
+    const validCookie = isWellFormedDeviceToken(input.cookieToken) ? input.cookieToken : null;
+    if (validCookie) {
+      const known = await tx.userDevice.findUnique({
+        where: { userId_tokenHash: { userId: input.userId, tokenHash: hashDeviceToken(validCookie) } },
+        select: { id: true },
+      });
+      if (known) {
+        await tx.userDevice.update({
+          where: { id: known.id },
+          data: { lastSessionId: input.sessionId, lastSeenAt: now, lastIp: input.ip ?? null, authProvider: input.authProvider ?? null, userAgent: storableUserAgent(input.userAgent) },
+        });
+        return { deviceId: known.id, mintedToken: null, created: false, firstDeviceForAccount: false };
+      }
+    }
+
+    // A browser that already carries a token (signed into another account, or
+    // removed from this one) keeps it; only a browser with none gets a new one.
+    const token = validCookie ?? newDeviceToken();
+    const priorCount = await tx.userDevice.count({ where: { userId: input.userId } });
+    const created = await tx.userDevice.create({
+      data: {
+        userId: input.userId,
+        tokenHash: hashDeviceToken(token),
+        label: deviceLabelFromUserAgent(input.userAgent),
+        userAgent: storableUserAgent(input.userAgent),
+        authProvider: input.authProvider ?? null,
+        lastIp: input.ip ?? null,
+        lastSessionId: input.sessionId,
+        firstSeenAt: now,
+        lastSeenAt: now,
+      },
+      select: { id: true, label: true },
+    });
+    return { deviceId: created.id, mintedToken: validCookie ? null : token, created: true, firstDeviceForAccount: priorCount === 0, label: created.label };
+  });
+
+  if (result.created) {
+    const label = (result as { label?: string }).label ?? "Unknown browser";
+    // Warning for a genuinely new device so an install that keeps only
+    // warnings and up still records it — an Event dropped by the level floor
+    // can never fire an automation. An account's very first device is info:
+    // the default trigger skips it anyway.
+    void logEvent({
+      action: "auth.device.new",
+      resourceType: "user",
+      resourceId: input.userId,
+      resourceName: input.username,
+      actor: input.username,
+      level: result.firstDeviceForAccount ? "info" : "warning",
+      message: result.firstDeviceForAccount
+        ? `First device registered for ${input.username}: ${label}`
+        : `${input.username} signed in from a new device: ${label}`,
+      details: {
+        username: input.username,
+        deviceId: result.deviceId,
+        deviceLabel: label,
+        ip: input.ip,
+        authProvider: input.authProvider,
+        userAgent: storableUserAgent(input.userAgent) ?? undefined,
+        firstDeviceForAccount: result.firstDeviceForAccount,
+      },
+    });
+  }
+  return { deviceId: result.deviceId, mintedToken: result.mintedToken, created: result.created, firstDeviceForAccount: result.firstDeviceForAccount };
+}
+
+/** Refresh last-seen and address. Best effort: a failure never fails a request. */
+export async function touchDevice(deviceId: string, ip: string | undefined): Promise<void> {
+  try {
+    await prisma.userDevice.updateMany({ where: { id: deviceId }, data: { lastSeenAt: new Date(), lastIp: ip ?? null } });
+  } catch (err) {
+    logger.debug({ err: (err as Error)?.message }, "Could not refresh device last-seen");
+  }
+}
+
+/** Live (unexpired) session counts per device for one user. */
+async function liveSessionsByDevice(userId: string): Promise<Map<string, number>> {
+  try {
+    const rows = await prisma.$queryRaw<{ device_id: string | null; n: bigint }[]>`
+      SELECT (sess::jsonb)->>'deviceId' AS device_id, count(*) AS n
+      FROM session
+      WHERE expire > NOW() AND (sess::jsonb)->>'userId' = ${userId}
+      GROUP BY 1
+    `;
+    const out = new Map<string, number>();
+    for (const r of rows) if (r.device_id) out.set(r.device_id, Number(r.n));
+    return out;
+  } catch {
+    return new Map();
+  }
+}
+
+export interface DeviceView {
+  id: string;
+  label: string;
+  name: string | null;
+  displayName: string;
+  userAgent: string | null;
+  status: string;
+  authProvider: string | null;
+  firstSeenAt: Date;
+  lastSeenAt: Date;
+  lastIp: string | null;
+  signedIn: boolean;
+  sessionCount: number;
+  isCurrent: boolean;
+}
+
+/** A user's devices, newest activity first, with live-session state. */
+export async function listUserDevices(userId: string, currentDeviceId?: string): Promise<DeviceView[]> {
+  const [rows, live] = await Promise.all([
+    prisma.userDevice.findMany({ where: { userId }, orderBy: { lastSeenAt: "desc" } }),
+    liveSessionsByDevice(userId),
+  ]);
+  return rows.map((d) => {
+    const sessionCount = live.get(d.id) ?? 0;
+    return {
+      id: d.id,
+      label: d.label,
+      name: d.name,
+      displayName: d.name || d.label,
+      userAgent: d.userAgent,
+      status: d.status,
+      authProvider: d.authProvider,
+      firstSeenAt: d.firstSeenAt,
+      lastSeenAt: d.lastSeenAt,
+      lastIp: d.lastIp,
+      signedIn: sessionCount > 0,
+      sessionCount,
+      isCurrent: !!currentDeviceId && d.id === currentDeviceId,
+    };
+  });
+}
+
+/**
+ * Device totals for the Users list: how many devices each account has and how
+ * many hold a live session. Two grouped queries for the whole page, never one
+ * per row.
+ */
+export async function deviceSummaryByUser(userIds: string[]): Promise<Map<string, { total: number; signedIn: number }>> {
+  const out = new Map<string, { total: number; signedIn: number }>();
+  if (!userIds.length) return out;
+  const totals = await prisma.userDevice.groupBy({ by: ["userId"], where: { userId: { in: userIds } }, _count: { _all: true } });
+  for (const t of totals) out.set(t.userId, { total: t._count._all, signedIn: 0 });
+  try {
+    const live = await prisma.$queryRaw<{ user_id: string; n: bigint }[]>`
+      SELECT (sess::jsonb)->>'userId' AS user_id, count(DISTINCT (sess::jsonb)->>'deviceId') AS n
+      FROM session
+      WHERE expire > NOW() AND (sess::jsonb)->>'deviceId' IS NOT NULL
+      GROUP BY 1
+    `;
+    for (const r of live) {
+      const entry = out.get(r.user_id);
+      if (entry) entry.signedIn = Number(r.n);
+    }
+  } catch {
+    /* session table missing on first boot: totals alone */
+  }
+  return out;
+}
+
+async function requireDevice(userId: string, deviceId: string) {
+  const device = await prisma.userDevice.findFirst({ where: { id: deviceId, userId } });
+  if (!device) throw new AppError(404, "Device not found");
+  return device;
+}
+
+/** End every session on one device, except `keepSid`. Returns how many ended. */
+async function endDeviceSessions(userId: string, deviceId: string, keepSid?: string): Promise<number> {
+  const removed = await prisma.$executeRaw`
+    DELETE FROM session
+    WHERE (sess::jsonb)->>'userId' = ${userId}
+      AND (sess::jsonb)->>'deviceId' = ${deviceId}
+      AND sid <> ${keepSid ?? ""}
+  `;
+  return Number(removed);
+}
+
+export interface DeviceActor {
+  actor: string | undefined;
+  /** The caller's own session id, never ended by their own act. */
+  keepSid?: string;
+}
+
+/** Sign out: end the device's sessions, keep the device. */
+export async function signOutDevice(userId: string, deviceId: string, who: DeviceActor): Promise<{ sessionsEnded: number }> {
+  const device = await requireDevice(userId, deviceId);
+  const sessionsEnded = await endDeviceSessions(userId, deviceId, who.keepSid);
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { username: true } });
+  void logEvent({
+    action: "user.device.signed_out",
+    resourceType: "user",
+    resourceId: userId,
+    resourceName: user?.username,
+    actor: who.actor,
+    message: `Signed out ${device.name || device.label} (${user?.username ?? userId}); ${sessionsEnded} session(s) ended`,
+    details: { deviceId, sessionsEnded },
+  });
+  return { sessionsEnded };
+}
+
+/** Remove: end the device's sessions and forget it. */
+export async function removeDevice(userId: string, deviceId: string, who: DeviceActor): Promise<{ sessionsEnded: number }> {
+  const device = await requireDevice(userId, deviceId);
+  const sessionsEnded = await endDeviceSessions(userId, deviceId, who.keepSid);
+  await prisma.userDevice.delete({ where: { id: deviceId } });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { username: true } });
+  void logEvent({
+    action: "user.device.removed",
+    resourceType: "user",
+    resourceId: userId,
+    resourceName: user?.username,
+    actor: who.actor,
+    message: `Removed ${device.name || device.label} from ${user?.username ?? userId}'s devices; ${sessionsEnded} session(s) ended`,
+    details: { deviceId, deviceLabel: device.label, sessionsEnded },
+  });
+  return { sessionsEnded };
+}
+
+/** Rename (null or blank clears back to the guessed label). */
+export async function renameDevice(userId: string, deviceId: string, name: string | null, who: DeviceActor): Promise<void> {
+  const device = await requireDevice(userId, deviceId);
+  const next = name && name.trim() ? name.trim() : null;
+  await prisma.userDevice.update({ where: { id: deviceId }, data: { name: next } });
+  void logEvent({
+    action: "user.device.renamed",
+    resourceType: "user",
+    resourceId: userId,
+    actor: who.actor,
+    message: `Device "${device.name || device.label}" renamed to "${next ?? device.label}"`,
+    details: { deviceId, from: device.name, to: next },
+  });
+}
+
+/**
+ * End every session of the account on any device but `keepDeviceId` (and never
+ * `keepSid`). With no device to keep this is "sign out everywhere".
+ */
+export async function signOutOtherDevices(userId: string, who: DeviceActor & { keepDeviceId?: string }): Promise<{ sessionsEnded: number }> {
+  // A session not yet tied to a device (its first request is still in flight)
+  // is "another device" too, so it ends with the rest.
+  const removed = who.keepDeviceId
+    ? await prisma.$executeRaw`
+        DELETE FROM session
+        WHERE (sess::jsonb)->>'userId' = ${userId}
+          AND sid <> ${who.keepSid ?? ""}
+          AND COALESCE((sess::jsonb)->>'deviceId', '') <> ${who.keepDeviceId}
+      `
+    : await prisma.$executeRaw`
+        DELETE FROM session
+        WHERE (sess::jsonb)->>'userId' = ${userId}
+          AND sid <> ${who.keepSid ?? ""}
+      `;
+  const sessionsEnded = Number(removed);
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { username: true } });
+  void logEvent({
+    action: "user.devices.signed_out",
+    resourceType: "user",
+    resourceId: userId,
+    resourceName: user?.username,
+    actor: who.actor,
+    message: who.keepDeviceId
+      ? `Signed out every other device of ${user?.username ?? userId}; ${sessionsEnded} session(s) ended`
+      : `Signed out ${user?.username ?? userId} everywhere; ${sessionsEnded} session(s) ended`,
+    details: { sessionsEnded, keptDeviceId: who.keepDeviceId },
+  });
+  return { sessionsEnded };
+}

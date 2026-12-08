@@ -5132,6 +5132,20 @@ describe("event trigger: detail conditions", () => {
     expect(() => ruleInputSchema.parse(p)).not.toThrow();
   });
 
+  it("the new-device preset fills the event fields (business rule 212)", async () => {
+    await openStep3(eventRule());
+    const win = g.window as InstanceType<typeof Window>;
+    const sel = doc.querySelector("#aw-step-3 #tf-event-preset") as unknown as { value: string; dispatchEvent: (e: unknown) => void };
+    expect(sel).toBeTruthy();
+    sel.value = "device-new";
+    sel.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 10));
+    const p = await save();
+    expect(toastErrors).toEqual([]);
+    expect(p.trigger).toMatchObject({ type: "event", actionPattern: "auth.device.new", resourceType: "user", detailsMatch: { firstDeviceForAccount: "false" } });
+    expect(() => ruleInputSchema.parse(p)).not.toThrow();
+  });
+
   it("a row with no field name is dropped, so a half-typed condition can't silence the rule", async () => {
     await openStep3(eventRule({ direction: "escalated" }));
     (doc.querySelector("#aw-step-3 .tf-add-detail") as unknown as { click: () => void }).click();

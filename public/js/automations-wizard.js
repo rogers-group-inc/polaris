@@ -3664,6 +3664,9 @@ async function openAutomationWizard(existing, opts) {
       }
     } else if (cat === "event") {
       var ev = tr.type === "event" ? tr : {};
+      html += '<div class="form-group"><label>Start from a common event (optional)</label><select id="tf-event-preset"><option value="">Choose…</option>' +
+        eventPresets().map(function (p) { return '<option value="' + escapeHtml(p.id) + '">' + escapeHtml(p.label) + '</option>'; }).join("") +
+        '</select></div>';
       html += '<div class="form-group"><label>Action pattern (glob)</label><input type="text" id="tf-action" value="' + escapeHtml(ev.actionPattern || "") + '" placeholder="e.g. monitor.status_changed or integration.test.*"></div>';
       html += '<div class="form-group"><label>Resource type (optional)</label><input type="text" id="tf-restype" value="' + escapeHtml(ev.resourceType || "") + '" placeholder="e.g. asset / integration"></div>';
       html += '<div class="form-group"><label>Minimum event level (optional)</label><select id="tf-minlevel"><option value="">(any)</option>' + opt(s.eventLevels || ["info", "warning", "error"], ev.minLevel || "") + '</select></div>';
@@ -3808,6 +3811,10 @@ async function openAutomationWizard(existing, opts) {
     // syncBandsToBase runs AFTER syncSeverityMode so tiers built lazily on this
     // same event (first tick of the multi-severity checkbox, from a draft that
     // predates in-progress edits to the base condition) are corrected at once.
+    // A preset fills the event fields BEFORE the re-collection below reads them.
+    panel.addEventListener("change", function (e) {
+      if (e.target && e.target.id === "tf-event-preset") applyEventPreset(panel, e.target.value);
+    }, true);
     panel.addEventListener("change", function () { refreshTriggerSentence(); syncSeverityMode(panel); syncBandsToBase(panel); refreshDimOptions(panel); syncDurationRequirement(panel); syncDownDetection(panel); refreshCadence(panel); });
     // Event-detail condition rows. Delegated on the panel rather than wired in
     // renderTriggerFields: that function replaces the fields' innerHTML on
@@ -7368,6 +7375,25 @@ async function openAutomationWizard(existing, opts) {
       box.addEventListener("input", syncRebootBits);
       wireRecipBoxes(box.querySelector(".rb-recips"), function () { /* collected on save; the summary names no one */ });
       syncRebootBits();
+    }
+  }
+  /** Ready-made event triggers. Choosing one fills the event fields; nothing
+   *  is stored about the choice, so the operator can edit the result freely.
+   *  Business rule 212: a new device skips an account's FIRST device by
+   *  default — remove the firstDeviceForAccount row to fire on that too. */
+  function eventPresets() {
+    return [
+      { id: "device-new", label: "User signs in from a new device", actionPattern: "auth.device.new", resourceType: "user", detailsMatch: { firstDeviceForAccount: "false" } },
+    ];
+  }
+  function applyEventPreset(panel, id) {
+    var p = eventPresets().filter(function (x) { return x.id === id; })[0];
+    if (!p) return;
+    panel.querySelector("#tf-action").value = p.actionPattern;
+    panel.querySelector("#tf-restype").value = p.resourceType || "";
+    var host = panel.querySelector(".tf-details");
+    if (host) {
+      host.innerHTML = Object.keys(p.detailsMatch || {}).map(function (k) { return detailMatchRowHtml(k, p.detailsMatch[k]); }).join("");
     }
   }
   /** One `detailsMatch` row on the event trigger: a field in the event's own

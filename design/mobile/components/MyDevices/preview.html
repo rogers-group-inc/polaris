@@ -1,0 +1,45 @@
+<!-- @dsCard group="Screens" page height=520 width=390 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>My devices</title>
+<style>
+  /* Preview frame only, not part of the component. The phone sheet locks html/body to the
+     viewport; that is undone here; .pv-stage contains the fixed-position sheet inside a box. */
+  html, body { height: auto !important; overflow: visible !important; }
+  body { padding: 16px; }
+  .pv-stage { position: relative; transform: translateZ(0); overflow: hidden; background: var(--md-surface);
+              border: 1px solid var(--md-outline-variant); border-radius: var(--shape-md); }
+  .pv-stage .sheet { display: block !important; position: absolute; bottom: 0; max-height: none; }
+</style>
+</head>
+<body>
+<div class="pv-stage" style="height:480px">
+<div class="sheet" role="dialog" aria-label="My devices">
+  <div class="sheet-handle"></div>
+  <h3 class="sheet-title" style="margin:0 0 4px;">My devices</h3>
+  <div>
+    <div class="list-item two-line">
+      <div class="content"><div class="headline">Safari on iPhone</div>
+      <div class="supporting">This device · Signed in · 172.16.9.44 · just now</div></div>
+      <div class="trailing"><span class="status-pill up">Signed in</span></div>
+    </div>
+    <div class="list-divider"></div>
+    <div class="list-item two-line">
+      <div class="content"><div class="headline">Work laptop</div>
+      <div class="supporting">Signed in · 10.20.4.18 · 12 min ago</div></div>
+      <div class="trailing"><button class="btn btn-tonal">Sign out</button></div>
+    </div>
+    <div class="list-divider"></div>
+    <div class="list-item two-line">
+      <div class="content"><div class="headline">Edge on Windows</div>
+      <div class="supporting">Signed out · 10.20.7.3 · 3 days ago</div></div>
+      <div class="trailing"><button class="btn btn-text">Remove</button></div>
+    </div>
+  </div>
+  <div style="padding:16px 0 0;"><button class="btn btn-outlined btn-block">Sign out all other devices</button></div>
+</div>
+</div>
+</body>
+</html>
