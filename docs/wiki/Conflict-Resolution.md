@@ -12,6 +12,11 @@ Reached from the **Alerts** button on the **Events** page (its **Conflicts**
 views; it opens on pending conflicts whenever there are any) and the **Conflict
 Queue** dashboard widget. Everyone who can see the queue sees every flavour.
 
+A selector beside the status choice switches between **All conflicts** and
+**My conflicts** — only the conflicts naming a device that carries one of your
+tags ([rule 141](Business-Rules#rule-141)). Your choice is remembered in that
+browser. It narrows what you see, never what you may resolve.
+
 On every card, **click an IP address to copy it**. **Click an asset's name** to
 open the asset over the panel, or **right-click it** for the same menu its row
 has on the Assets list (Open, Edit, remote access, quarantine, Delete — each

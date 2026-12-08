@@ -128,7 +128,13 @@
         <div class="slideover-meta">
           <span id="alerts-panel-count" style="color:var(--color-text-tertiary);font-size:0.78rem"></span>
           <span style="flex:1"></span>
-          <!-- Which conflicts: shown only on the Conflicts view. -->
+          <!-- Which conflicts: shown only on the Conflicts view. "My conflicts"
+               keeps the ones naming an asset carrying one of your tags
+               (business rule 141 (g)). -->
+          <select id="alerts-conflict-scope" aria-label="Whose conflicts" style="display:none;width:auto;font-size:0.78rem;padding:2px 6px">
+            <option value="all">All conflicts</option>
+            <option value="mine">My conflicts</option>
+          </select>
           <select id="alerts-conflict-status" aria-label="Conflict status" style="display:none;width:auto;font-size:0.78rem;padding:2px 6px">
             <option value="pending">Pending</option>
             <option value="accepted">Accepted</option>
