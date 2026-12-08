@@ -27,7 +27,7 @@ function fnSrc(name: string): string {
 }
 
 const FNS = [
-  "_etFormat", "_etColLevel", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
+  "_etFormat", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
   "_etFilterRows", "_etCounts", "_etVipCellHTML", "_etAddressText",
   "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML",
   "_etWireTable", "_etSummaryHTML", "_etRenderPages", "_etRepaintTable",

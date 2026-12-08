@@ -31,7 +31,7 @@ const assetFn = extractor(assetsSource() + "\n" + assetsFileSource("assets-entit
 const profileFn = extractor(serverSettingsFileSource("server-settings-profiles.js"));
 
 const ASSET_FNS = [
-  "_etFormat", "_etColLevel", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
+  "_etFormat", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
   "_etFilterRows", "_etCounts", "_etVipCellHTML", "_etAddressText",
   "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etExtraText", "_etExtraCellHTML", "_etRowCharts", "_etColFormat", "_etChartGroups", "_etSeriesStats", "_etChartWidth", "_etAxisTitle", "_etChartSVG", "_etPollingBadgeHTML", "_etRowWindow", "_etRowBodyHTML", "_etRangeMs",
   "_decodeTextIndex",
@@ -96,16 +96,6 @@ describe("_etFormat", () => {
   });
 });
 
-describe("_etColLevel", () => {
-  it("marks a value at or past its level, critical first", () => {
-    expect(g._etColLevel(cfg.columns[0], 100)).toBe("none");
-    expect(g._etColLevel(cfg.columns[0], 75)).toBe("warning");
-    expect(g._etColLevel(cfg.columns[0], 10)).toBe("critical");
-    expect(g._etColLevel(cfg.columns[0], null)).toBe("none");
-    expect(g._etColLevel(cfg.columns[1], 9e9)).toBe("none");
-  });
-});
-
 describe("the list", () => {
   const rows = [
     row("vs_web", { vips: [{ name: "web_prod", extip: "203.0.113.10", device: "fw-edge-01", isVirtualServer: false, asset: { id: "fw1", hostname: "fw-edge-01" } }] }),
@@ -149,7 +139,7 @@ describe("the list", () => {
     expect(g._etCounts(rows)).toEqual({ ok: 1, problem: 1, idle: 1, expected: 0, warning: 0, critical: 1 });
   });
 
-  it("draws the columns the definition asks for, the publishing firewall, and marks a breached value", () => {
+  it("draws the columns the definition asks for, the publishing firewall, and leaves every value plain", () => {
     g._et.tables.w1 = { data: { widget: { id: "w1", name: "Virtual Servers", config: cfg }, rows }, filter: "" };
     const host = document.createElement("div");
     host.innerHTML = g._etTableHTML("w1");
@@ -161,9 +151,10 @@ describe("the list", () => {
     expect(trs[0].querySelector("a.dep-tree-link")!.getAttribute("data-asset-id")).toBe("fw1");
     expect(trs[0].textContent).toContain("203.0.113.10");
     expect(trs[0].textContent).toContain("38.2 Mb/s");
-    // The problem row's 0 % health is past its critical level.
-    expect(trs[1].querySelector(".widget-pill-red")!.textContent).toBe("0%");
-    // An idle row is off on purpose: its 0 % is not marked.
+    // The problem row's 0 % health is past its critical level, and still plain text:
+    // colour on a value is an automation's severity, never the column's level.
+    expect(trs[1].querySelector(".widget-pill")).toBeNull();
+    expect(trs[1].textContent).toContain("0%");
     expect(trs[2].querySelector(".widget-pill")).toBeNull();
     expect(trs[2].textContent).toContain("Out of service");
   });
