@@ -11,8 +11,10 @@ The browsers an account has signed in from (business rule 212), drawn by
 - **Table.** Device (the name is the `.row-menu-trigger`, plus a `device-menu` JS hook; the
   current device gets a `.badge.badge-readonly` "This device"), Status (`.badge-active`
   Signed in / `.badge-released` Signed out, from live sessions), Last seen, Last address
-  (a `.mono.copy-cell`: click to copy), Network (only when the caller can read networks:
-  the managed network holding the last address, its CIDR on hover), First seen. Rows carry
+  (a `.mono.copy-cell`: click to copy), Asset (only when the caller can read assets: the
+  asset the last address belongs to when it sits in a managed network, a `.dep-tree-link`
+  button that opens the asset slide-over; not a `.row-menu-trigger`, so a right click still
+  opens the row's menu), First seen. Rows carry
   `data-row-menu-row`, so the standard row gestures apply.
 - **Hover card.** Hovering the name for 300 ms shows a `.mac-tooltip` (on `<body>`, the
   Assets MAC card's look) with the device's **thumbprint** as a `.copy-cell` (rule 212(a)),

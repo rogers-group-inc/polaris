@@ -16,9 +16,10 @@
  * Hovering a device's name shows its thumbprint (the first eight hex digits of
  * its token hash, `a3f9-1c22` -- what tells two "Chrome on Windows" rows apart)
  * in a hover card the pointer can move into; the thumbprint and the Last
- * address cell copy on click (the shared .copy-cell look). The Network column
- * (the managed network holding the last address) is drawn only when the
- * response says the caller may read networks (`networks: true`).
+ * address cell copy on click (the shared .copy-cell look). The Asset column
+ * (the asset the last address belongs to, when it sits in a managed network)
+ * is drawn only when the response says the caller may read assets
+ * (`assets: true`); its name opens the asset slide-over (PolarisPanels).
  *
  * Rows use the standard gestures (`tr[data-row-menu-row]` + a
  * `.row-menu-trigger` name; app-modals.js wires right click and double click).
@@ -85,9 +86,10 @@
     });
   }
 
-  function networkCell(d) {
-    if (!d.network) return "<td>—</td>";
-    return '<td title="' + esc(d.network.cidr) + '">' + esc(d.network.name) + "</td>";
+  function assetCell(d) {
+    if (!d.asset) return "<td>—</td>";
+    return '<td><button type="button" class="dep-tree-link device-asset" data-asset-id="' + esc(d.asset.id) + '"' +
+      ' title="Open this asset">' + esc(d.asset.name) + "</button></td>";
   }
 
   // --- The name's hover card ------------------------------------------------
@@ -168,7 +170,7 @@
         "<td>" + statusBadge(d) + "</td>" +
         "<td>" + when(d.lastSeenAt) + "</td>" +
         "<td>" + (d.lastIp ? copyCellHTML(d.lastIp) : "—") + "</td>" +
-        (opts.showNetwork ? networkCell(d) : "") +
+        (opts.showAsset ? assetCell(d) : "") +
         (opts.showFirstSeen ? "<td>" + day(d.firstSeenAt) + "</td>" : "") +
         "</tr>";
     }).join("");
@@ -177,7 +179,7 @@
       '<th style="width:110px">Status</th>' +
       '<th style="width:120px">Last seen</th>' +
       '<th style="width:130px">Last address</th>' +
-      (opts.showNetwork ? '<th style="width:160px">Network</th>' : "") +
+      (opts.showAsset ? '<th style="width:160px">Asset</th>' : "") +
       (opts.showFirstSeen ? '<th style="width:110px">First seen</th>' : "") +
       "</tr></thead><tbody>" + rows + "</tbody></table></div>";
   }
@@ -272,6 +274,12 @@
     container.addEventListener("click", function (e) {
       var cell = e.target.closest(".copy-cell");
       if (cell) { copyCell(cell); return; }
+      var assetBtn = e.target.closest(".device-asset");
+      if (assetBtn) {
+        hideTip();
+        if (typeof PolarisPanels !== "undefined") PolarisPanels.openAsset(assetBtn.getAttribute("data-asset-id"));
+        return;
+      }
       var trigger = e.target.closest(".device-menu");
       if (!trigger) return;
       var d = deviceFor(trigger);
@@ -349,7 +357,7 @@
           "<span>" + devices.length + " device" + (devices.length === 1 ? "" : "s") + "</span>" +
           (signedIn ? '<span class="badge badge-active">' + signedIn + " signed in</span>" : "");
         hideTip();
-        content.innerHTML = tableHTML(devices, { showFirstSeen: true, showNetwork: !!(res && res.networks) });
+        content.innerHTML = tableHTML(devices, { showFirstSeen: true, showAsset: !!(res && res.assets) });
         wireMenus(content, ctx);
       }).catch(function (err) {
         content.innerHTML = '<p class="empty-state">Could not load devices: ' + esc(err && err.message || err) + "</p>";
@@ -388,7 +396,7 @@
       source.list().then(function (res) {
         ctx.devices = (res && res.devices) || [];
         hideTip();
-        content.innerHTML = tableHTML(ctx.devices, { showFirstSeen: false, showNetwork: !!(res && res.networks) });
+        content.innerHTML = tableHTML(ctx.devices, { showFirstSeen: false, showAsset: !!(res && res.assets) });
         wireMenus(content, ctx);
       }).catch(function (err) {
         content.innerHTML = '<p class="empty-state">Could not load your devices: ' + esc(err && err.message || err) + "</p>";

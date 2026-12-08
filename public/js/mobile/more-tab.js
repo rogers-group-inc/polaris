@@ -602,9 +602,10 @@
       var parts = [];
       if (d.isCurrent) parts.push("This device");
       parts.push(d.signedIn ? "Signed in" : "Signed out");
-      // No hover on a phone: the network and the thumbprint (what an admin
-      // matches against the desktop Devices list) ride on the second line.
-      if (d.lastIp) parts.push(d.network ? d.lastIp + " (" + d.network.name + ")" : d.lastIp);
+      // No hover on a phone: the asset the address belongs to and the
+      // thumbprint (what an admin matches against the desktop Devices list)
+      // ride on the second line.
+      if (d.lastIp) parts.push(d.asset ? d.lastIp + " (" + d.asset.name + ")" : d.lastIp);
       if (d.thumbprint) parts.push(d.thumbprint);
       if (d.lastSeenAt && typeof timeAgo === "function") parts.push(timeAgo(d.lastSeenAt));
       return parts.join(" · ");
