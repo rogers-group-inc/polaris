@@ -43,7 +43,8 @@ import {
   isWellFormedDeviceToken,
   newDeviceToken,
 } from "./userDeviceService.js";
-import { isAdminEquivalentPermissions, normalizePermissions } from "../api/middleware/permissions.js";
+import { resolveDeviceApprovers } from "./deviceApproverService.js";
+import { notifyDeviceApproved, notifyDeviceRequested } from "./deviceRegistrationNotifyService.js";
 
 // ─── Tokens ──────────────────────────────────────────────────────────────────
 // Minting, shape check and hashing live in userDeviceService.ts (rule 212).
@@ -340,6 +341,8 @@ export async function requestRegistration(input: RequestInput, cfg: DeviceGateCo
       userAgent: storableUserAgent(input.userAgent) ?? undefined,
     },
   });
+  // Rule 212(c): tell the approvers. Fire-and-forget; it never throws.
+  void notifyDeviceRequested(created.row.id);
   return { state: "pending", deviceId: created.row.id, newToken: created.token };
 }
 
@@ -481,6 +484,7 @@ export async function redeemEnrollmentCode(
       userAgent: storableUserAgent(input.userAgent) ?? undefined,
     },
   });
+  void notifyDeviceApproved(result.deviceId, result.issuer, true);
   return { deviceId: result.deviceId, newToken: result.newToken };
 }
 
@@ -535,6 +539,63 @@ export async function approveDevice(deviceId: string, actor: string, cfg: Device
     message: `${actor} approved ${device.name || device.label} for ${device.user.username}`,
     details: { username: device.user.username, deviceId, deviceLabel: device.label, deviceName: device.name ?? undefined },
   });
+  void notifyDeviceApproved(deviceId, actor, false);
+}
+
+export interface DeviceForApproval {
+  id: string;
+  /** The owner's account id: the expired state issues an enrollment code for it. */
+  userId: string;
+  username: string;
+  userDisplayName: string | null;
+  displayName: string;
+  browser: string;
+  thumbprint: string;
+  status: string;
+  /** Pending past its expiry: can no longer be approved. */
+  expired: boolean;
+  requestedAt: Date;
+  expiresAt: Date;
+  lastIp: string | null;
+  authProvider: string | null;
+  approvedBy: string | null;
+  approvedAt: Date | null;
+  revokedBy: string | null;
+  revokeKind: string | null;
+}
+
+/** One device, for the /device-approve.html page (GET /devices/:id). */
+export async function getDeviceForApproval(deviceId: string): Promise<DeviceForApproval> {
+  const d = await prisma.userDevice.findUnique({
+    where: { id: deviceId },
+    select: {
+      id: true, label: true, name: true, thumbprint: true, status: true, firstSeenAt: true, expiresAt: true,
+      lastIp: true, authProvider: true, approvedBy: true, approvedAt: true, revokedBy: true, revokeKind: true,
+      userId: true,
+      user: { select: { username: true, displayName: true } },
+    },
+  });
+  if (!d) throw new AppError(404, "Device not found");
+  return {
+    id: d.id,
+    userId: d.userId,
+    username: d.user.username,
+    userDisplayName: d.user.displayName,
+    displayName: d.name || d.label,
+    browser: d.label,
+    thumbprint: d.thumbprint,
+    status: d.status,
+    expired: d.status === "pending" && d.expiresAt.getTime() <= Date.now(),
+    requestedAt: d.firstSeenAt,
+    expiresAt: d.expiresAt,
+    lastIp: d.lastIp,
+    authProvider: d.authProvider,
+    // A code redemption is stored as "code:<issuer>"; the page names the issuer.
+    approvedBy: d.approvedBy,
+    approvedAt: d.approvedAt,
+    revokedBy: d.revokedBy,
+    revokeKind: d.revokeKind,
+  };
 }
 
 export type RevokeKind = "revoked" | "rejected" | "removed";
@@ -718,14 +779,17 @@ export async function pendingDevicesByUser(userIds: string[]): Promise<Map<strin
 // ─── Boot check ──────────────────────────────────────────────────────────────
 
 /**
- * How many admin-equivalent accounts hold an active, unexpired device. With
- * the gate on and none, nobody can approve anything from the web — the boot
- * log says to use the host break-glass command.
+ * How many device approvers (rule 212(c)) hold an active, unexpired device.
+ * With the gate on and none, nobody can approve anything from the web — the
+ * boot log says to use the host break-glass command.
  */
-export async function adminsWithActiveDevice(): Promise<number> {
-  const users = await prisma.user.findMany({
-    where: { disabledAt: null, devices: { some: { status: "active", expiresAt: { gt: new Date() } } } },
-    select: { role: { select: { permissions: true } } },
+export async function approversWithActiveDevice(): Promise<number> {
+  const approvers = await resolveDeviceApprovers();
+  if (!approvers.length) return 0;
+  return prisma.user.count({
+    where: {
+      id: { in: approvers.map((u) => u.id) },
+      devices: { some: { status: "active", expiresAt: { gt: new Date() } } },
+    },
   });
-  return users.filter((u) => isAdminEquivalentPermissions(normalizePermissions(u.role?.permissions ?? {}))).length;
 }
