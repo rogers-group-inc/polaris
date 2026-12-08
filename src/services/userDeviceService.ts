@@ -23,6 +23,8 @@ import { AppError } from "../utils/errors.js";
 import { deviceLabelFromUserAgent, storableUserAgent } from "../utils/deviceLabel.js";
 import { logEvent } from "./eventLogService.js";
 import { logger } from "../utils/logger.js";
+import { isValidIpAddress, unwrapMappedIpv4 } from "../utils/cidr.js";
+import { networksForAddresses } from "./subnetService.js";
 
 export const DEVICE_COOKIE = "polaris_device";
 /** 400 days — the longest lifetime current browsers honour for a cookie. */
@@ -43,6 +45,18 @@ export function isWellFormedDeviceToken(token: string | null | undefined): token
 
 export function hashDeviceToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
+}
+
+/**
+ * The short, shown form of a device's token hash: its first eight hex digits
+ * as `a3f9-1c22`. Stable for as long as the browser keeps its device cookie,
+ * and safe to display — eight digits of a hash say nothing about the token.
+ * It is how a person matches the row in front of an admin to the browser in
+ * their hand (two "Chrome on Windows" rows read alike otherwise).
+ */
+export function deviceThumbprint(tokenHash: string): string {
+  const head = (tokenHash || "").slice(0, 8).toLowerCase();
+  return head.length === 8 ? `${head.slice(0, 4)}-${head.slice(4)}` : head;
 }
 
 export interface AttachInput {
@@ -113,13 +127,14 @@ export async function attachSessionDevice(input: AttachInput): Promise<AttachRes
         firstSeenAt: now,
         lastSeenAt: now,
       },
-      select: { id: true, label: true },
+      select: { id: true, label: true, tokenHash: true },
     });
-    return { deviceId: created.id, mintedToken: validCookie ? null : token, created: true, firstDeviceForAccount: priorCount === 0, label: created.label };
+    return { deviceId: created.id, mintedToken: validCookie ? null : token, created: true, firstDeviceForAccount: priorCount === 0, label: created.label, thumbprint: deviceThumbprint(created.tokenHash) };
   });
 
   if (result.created) {
     const label = (result as { label?: string }).label ?? "Unknown browser";
+    const thumbprint = (result as { thumbprint?: string }).thumbprint;
     // Warning for a genuinely new device so an install that keeps only
     // warnings and up still records it — an Event dropped by the level floor
     // can never fire an automation. An account's very first device is info:
@@ -138,6 +153,7 @@ export async function attachSessionDevice(input: AttachInput): Promise<AttachRes
         username: input.username,
         deviceId: result.deviceId,
         deviceLabel: label,
+        deviceThumbprint: thumbprint,
         ip: input.ip,
         authProvider: input.authProvider,
         userAgent: storableUserAgent(input.userAgent) ?? undefined,
@@ -184,20 +200,43 @@ export interface DeviceView {
   authProvider: string | null;
   firstSeenAt: Date;
   lastSeenAt: Date;
+  /** The last address, an IPv4-mapped IPv6 (`::ffff:10.1.2.3`) unwrapped. */
   lastIp: string | null;
+  /** `deviceThumbprint(tokenHash)` — the hash itself never leaves the server. */
+  thumbprint: string;
+  /**
+   * The managed (IPAM) network holding `lastIp`, or null when none does or
+   * overlapping networks leave it ambiguous. Absent unless the caller asked
+   * for networks (`withNetworks`, which the routes tie to subnets:read).
+   */
+  network?: { id: string; name: string; cidr: string } | null;
   signedIn: boolean;
   sessionCount: number;
   isCurrent: boolean;
 }
 
 /** A user's devices, newest activity first, with live-session state. */
-export async function listUserDevices(userId: string, currentDeviceId?: string): Promise<DeviceView[]> {
+export async function listUserDevices(
+  userId: string,
+  currentDeviceId?: string,
+  opts: { withNetworks?: boolean } = {},
+): Promise<DeviceView[]> {
   const [rows, live] = await Promise.all([
     prisma.userDevice.findMany({ where: { userId }, orderBy: { lastSeenAt: "desc" } }),
     liveSessionsByDevice(userId),
   ]);
+  const addressOf = (raw: string | null) => (raw ? unwrapMappedIpv4(raw) : null);
+  // One query for the whole list. No gate to settle overlapping RFC1918 space
+  // with, so an address two sites' networks both contain names neither.
+  const networks = opts.withNetworks
+    ? await networksForAddresses(
+        rows.map((d) => addressOf(d.lastIp)).filter((ip): ip is string => !!ip && isValidIpAddress(ip)).map((ip) => ({ ip })),
+      )
+    : null;
   return rows.map((d) => {
     const sessionCount = live.get(d.id) ?? 0;
+    const lastIp = addressOf(d.lastIp);
+    const net = networks && lastIp ? networks.get(`${lastIp}|`) ?? null : null;
     return {
       id: d.id,
       label: d.label,
@@ -208,7 +247,9 @@ export async function listUserDevices(userId: string, currentDeviceId?: string):
       authProvider: d.authProvider,
       firstSeenAt: d.firstSeenAt,
       lastSeenAt: d.lastSeenAt,
-      lastIp: d.lastIp,
+      lastIp,
+      thumbprint: deviceThumbprint(d.tokenHash),
+      ...(networks ? { network: net ? { id: net.subnetId, name: net.name, cidr: net.cidr } : null } : {}),
       signedIn: sessionCount > 0,
       sessionCount,
       isCurrent: !!currentDeviceId && d.id === currentDeviceId,
