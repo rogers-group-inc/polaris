@@ -315,7 +315,7 @@
    Keep the neutral values here rather than duplicating them per theme.
    `:is(...)` and not a comma split: `[data-theme="light"] .badge-x` rewritten
    as two comma-separated selectors would drop the descendant on the second. */
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) {
   --color-bg-primary: #f3f4f8;
   --color-bg-secondary: #e8e9f0;
   --color-bg-tertiary: #edeef4;
@@ -367,7 +367,7 @@
 /* The five headings that used to hardcode #fff and needed rescuing here now
    paint var(--color-text-primary) directly, so this block is gone. Pure white
    was wrong in the dark family too — nightfall's text is #e4e7f6, not #fff. */
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .btn-primary {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .btn-primary {
   color: #fff;
 }
 /* Noon's primary buttons are GOLDEN rather than the terracotta accent — the
@@ -386,44 +386,44 @@
   background: #8e7c33;
   border-color: #8e7c33;
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-available  { background: rgba(46,125,50,0.10); border-color: rgba(46,125,50,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-active     { background: rgba(46,125,50,0.10); border-color: rgba(46,125,50,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-reserved   { background: color-mix(in srgb, var(--color-accent) 10%, transparent); border-color: color-mix(in srgb, var(--color-accent) 30%, transparent); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-deprecated { background: rgba(117,117,117,0.10); border-color: rgba(117,117,117,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-conflict   { background: rgba(198,40,40,0.10); color: var(--color-danger); border-color: rgba(198,40,40,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-released   { background: rgba(117,117,117,0.10); border-color: rgba(117,117,117,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-expired    { background: rgba(245,127,23,0.10); border-color: rgba(245,127,23,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-v4         { background: color-mix(in srgb, var(--color-accent) 10%, transparent); border-color: color-mix(in srgb, var(--color-accent) 30%, transparent); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-v6         { background: rgba(245,127,23,0.10); border-color: rgba(245,127,23,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-vlan       { background: color-mix(in srgb, var(--color-accent) 10%, transparent); border-color: color-mix(in srgb, var(--color-accent) 30%, transparent); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-admin      { background: rgba(198,40,40,0.10); border-color: rgba(198,40,40,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-network-admin { background: rgba(230,126,0,0.10); color: #e67e00; border-color: rgba(230,126,0,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-assets-admin { background: rgba(0,151,167,0.10); color: #00838f; border-color: rgba(0,151,167,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-readonly { background: rgba(117,117,117,0.10); color: #616161; border-color: rgba(117,117,117,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-available  { background: rgba(46,125,50,0.10); border-color: rgba(46,125,50,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-active     { background: rgba(46,125,50,0.10); border-color: rgba(46,125,50,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-reserved   { background: color-mix(in srgb, var(--color-accent) 10%, transparent); border-color: color-mix(in srgb, var(--color-accent) 30%, transparent); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-deprecated { background: rgba(117,117,117,0.10); border-color: rgba(117,117,117,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-conflict   { background: rgba(198,40,40,0.10); color: var(--color-danger); border-color: rgba(198,40,40,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-released   { background: rgba(117,117,117,0.10); border-color: rgba(117,117,117,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-expired    { background: rgba(245,127,23,0.10); border-color: rgba(245,127,23,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-v4         { background: color-mix(in srgb, var(--color-accent) 10%, transparent); border-color: color-mix(in srgb, var(--color-accent) 30%, transparent); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-v6         { background: rgba(245,127,23,0.10); border-color: rgba(245,127,23,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-vlan       { background: color-mix(in srgb, var(--color-accent) 10%, transparent); border-color: color-mix(in srgb, var(--color-accent) 30%, transparent); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-admin      { background: rgba(198,40,40,0.10); border-color: rgba(198,40,40,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-network-admin { background: rgba(230,126,0,0.10); color: #e67e00; border-color: rgba(230,126,0,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-assets-admin { background: rgba(0,151,167,0.10); color: #00838f; border-color: rgba(0,151,167,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-readonly { background: rgba(117,117,117,0.10); color: #616161; border-color: rgba(117,117,117,0.30); }
 /* .badge-maintenance's daylight override lives with the monitor-state block
    below, for the same reason as its base rule — see the note there. */
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-decommissioned { background: rgba(117,117,117,0.10); border-color: rgba(117,117,117,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-passive         { background: rgba(69,90,100,0.10); color: #455a64; border-color: rgba(96,125,139,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-disabled       { background: rgba(211,47,47,0.10); color: #c62828; border-color: rgba(211,47,47,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-storage        { background: rgba(156,39,176,0.10); color: #7b1fa2; border-color: rgba(156,39,176,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-quarantined    { background: rgba(183,28,28,0.12); color: #b71c1c; border-color: rgba(183,28,28,0.35); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-level-info    { background: color-mix(in srgb, var(--color-accent) 10%, transparent); border-color: color-mix(in srgb, var(--color-accent) 30%, transparent); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-level-error   { background: rgba(198,40,40,0.10); border-color: rgba(198,40,40,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-decommissioned { background: rgba(117,117,117,0.10); border-color: rgba(117,117,117,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-passive         { background: rgba(69,90,100,0.10); color: #455a64; border-color: rgba(96,125,139,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-disabled       { background: rgba(211,47,47,0.10); color: #c62828; border-color: rgba(211,47,47,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-storage        { background: rgba(156,39,176,0.10); color: #7b1fa2; border-color: rgba(156,39,176,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-quarantined    { background: rgba(183,28,28,0.12); color: #b71c1c; border-color: rgba(183,28,28,0.35); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-level-info    { background: color-mix(in srgb, var(--color-accent) 10%, transparent); border-color: color-mix(in srgb, var(--color-accent) 30%, transparent); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-level-error   { background: rgba(198,40,40,0.10); border-color: rgba(198,40,40,0.30); }
 /* The severity badges (notice … critical, and level-warning) take their daylight
    colours from the --color-sev-* tokens — no per-theme override here. */
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .integration-type-badge { background: rgba(230,81,0,0.10); color: #e65100; border-color: rgba(230,81,0,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .modal-overlay { background: rgba(0,0,0,.2); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .slideover-overlay { background: rgba(0,0,0,.14); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .sidebar-nav a:hover { background: rgba(2,136,209,0.08); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .sidebar-nav a.active { background: rgba(2,136,209,0.12); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .sidebar-bottom-link:hover { background: rgba(2,136,209,0.08); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .sidebar-bottom-link.active { background: rgba(2,136,209,0.12); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .sidebar-bottom-link-logout:hover { background: rgba(198,40,40,0.08); color: var(--color-danger); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) tbody tr:hover { background: rgba(2,136,209,0.04); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .ip-table tbody tr:hover { background: rgba(2,136,209,0.04); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) tr.row-panel-active,
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) tr.row-panel-active:hover { background: rgba(2,136,209,0.08) !important; box-shadow: inset 3px 0 0 #0288d1; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) input:focus, :is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) select:focus, :is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) textarea:focus {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .integration-type-badge { background: rgba(230,81,0,0.10); color: #e65100; border-color: rgba(230,81,0,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .modal-overlay { background: rgba(0,0,0,.2); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .slideover-overlay { background: rgba(0,0,0,.14); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .sidebar-nav a:hover { background: rgba(2,136,209,0.08); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .sidebar-nav a.active { background: rgba(2,136,209,0.12); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .sidebar-bottom-link:hover { background: rgba(2,136,209,0.08); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .sidebar-bottom-link.active { background: rgba(2,136,209,0.12); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .sidebar-bottom-link-logout:hover { background: rgba(198,40,40,0.08); color: var(--color-danger); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) tbody tr:hover { background: rgba(2,136,209,0.04); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .ip-table tbody tr:hover { background: rgba(2,136,209,0.04); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) tr.row-panel-active,
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) tr.row-panel-active:hover { background: rgba(2,136,209,0.08) !important; box-shadow: inset 3px 0 0 #0288d1; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) input:focus, :is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) select:focus, :is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) textarea:focus {
   box-shadow: 0 0 0 2px rgba(2,136,209,0.20);
 }
 
@@ -528,6 +528,52 @@
    slice of artwork that was not being painted at all. Measure what is on
    screen before filtering this. */
 .theme-band:hover { background: var(--color-bg-elevated); }
+/* The banner that replaces the band on the Default and Custom sets (business
+   rule 216): the theme's name, the band's 32px height so the rail does not
+   move when the set changes, and a click that opens the Themes dialog. */
+.theme-banner {
+  display: block;
+  width: 100%;
+  height: 32px;
+  padding: 0 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-control);
+}
+.theme-banner:hover { background: var(--color-bg-elevated); }
+/* The Themes dialog (theme-picker.js): three set cards, then the chosen set's
+   own controls. */
+.theme-picker-intro { margin: 0 0 12px; font-size: 0.8rem; }
+.theme-set-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+.theme-set-card {
+  display: block;
+  min-height: 84px;
+  padding: 12px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+}
+.theme-set-card:hover { background: var(--color-bg-elevated); }
+.theme-set-card.is-selected { border: 2px solid var(--color-accent); background: var(--color-surface); padding: 11px; }
+.theme-set-card-label { display: block; font-weight: 600; font-size: 0.9rem; }
+.theme-set-card-desc { display: block; margin-top: 4px; font-size: 0.75rem; line-height: 1.4; color: var(--color-text-secondary); }
+.theme-pick-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.theme-ground-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.theme-ground-row input[type="color"] { width: 40px; height: 32px; padding: 2px; flex: none; cursor: pointer; }
+.theme-ground-text { flex: 1; min-width: 0; margin: 0; cursor: pointer; }
+.theme-ground-label { display: block; font-size: 0.85rem; color: var(--color-text-primary); }
+.theme-ground-text .hint { margin: 0; }
+.theme-ground-hex { font-size: 0.75rem; }
 /* The Dash wallboard's band (dash.html): no sidebar, so the band is a ribbon
    cut across the bottom-left corner at 45°. Its centre sits 64px in from both
    edges, so the visible diagonal is 128·√2 ≈ 181px — the 184px width puts the
@@ -872,7 +918,7 @@ html[data-theme-fading][data-theme="morning"] .theme-band-track { transition-dur
 /* ─── Reset ────────────────────────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html { font-size: 14px; color-scheme: dark; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) { color-scheme: light; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) { color-scheme: light; }
 body {
   font-family: var(--font-sans);
   color: var(--color-text-primary);
@@ -1191,6 +1237,49 @@ code {
   --night-glow-c: rgba(109,151,255,.25);
   --night-glow-w: 140vw;
   --night-glow-h: 60vh;
+}
+
+/* ─── Default Dark / Default Light (business rule 216) ────────────────────────
+   The plain pair the account menu's Themes dialog offers beside the
+   time-of-day set: neutral grays with no hue in them, no page glow, and no
+   band (the sidebar shows the theme's name instead). Default Dark stands on
+   the :root dark base, Default Light on the daylight base (it is in every
+   `:is(...)` daylight list), and each overrides only its grounds, text and
+   edges. A CUSTOM theme is one of these two with its five grounds replaced
+   inline on <html> by theme-core.js — every derived token (the glass mixes,
+   the rail, the chips) is declared on :root against var(), so it follows.
+   Neither is in THEMES, so the band never steps onto them. */
+[data-theme="default-dark"] {
+  --color-bg-secondary: #121212;
+  --color-bg-tertiary: #181818;
+  --color-bg-primary: #1e1e1e;
+  --color-surface: #272727;
+  --color-bg-elevated: #303030;
+  --color-border: #383838;
+  --color-border-light: #2c2c2c;
+  --color-text-primary: #e6e6e6;
+  --color-text-secondary: #a3a3a3;
+  --color-text-tertiary: #8a8a8a;
+  --page-glow-strength: 0%;
+}
+[data-theme="default-light"] {
+  --color-bg-secondary: #ebebeb;
+  --color-bg-tertiary: #f4f4f4;
+  --color-bg-primary: #ffffff;
+  --color-surface: #ffffff;
+  --color-bg-elevated: #f0f0f0;
+  --color-border: #d6d6d6;
+  --color-border-light: #e4e4e4;
+  --color-text-primary: #1f1f1f;
+  --color-text-secondary: #575757;
+  --color-text-tertiary: #6e6e6e;
+  /* The daylight base tints its small shadows warm for the parchment
+     themes; on a neutral gray they read as a brown smudge. */
+  --shadow-pill: 0 1px 2px rgba(0,0,0,.18);
+  --shadow-tab-idle: 0 1px 3px rgba(0,0,0,.12);
+  --shadow-text: 0 1px 2px rgba(0,0,0,.18);
+  --shadow-title: 0 2px 5px rgba(0,0,0,.18), 0 1px 2px rgba(0,0,0,.12);
+  --page-glow-strength: 0%;
 }
 
 /* ─── Layout ───────────────────────────────────────────────────────────────── */
@@ -1595,11 +1684,11 @@ code {
 .integration-failed-name {
   color: var(--color-text-primary);
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .integration-failed-status {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .integration-failed-status {
   border-color: rgba(198,40,40,0.40);
   background: rgba(198,40,40,0.07);
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .integration-failed-status:hover {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .integration-failed-status:hover {
   background: rgba(198,40,40,0.12);
 }
 
@@ -1617,7 +1706,7 @@ code {
   flex-shrink: 0;
   color: var(--color-warning);
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .signing-failure-alert {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .signing-failure-alert {
   border-color: rgba(230,145,0,0.40);
   background: rgba(230,145,0,0.07);
 }
@@ -1643,11 +1732,11 @@ code {
   flex-shrink: 0;
   color: var(--color-warning);
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .fmg-proxy-advice {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .fmg-proxy-advice {
   border-color: rgba(230,145,0,0.40);
   background: rgba(230,145,0,0.07);
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .fmg-proxy-advice:hover {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .fmg-proxy-advice:hover {
   background: rgba(230,145,0,0.12);
 }
 
@@ -1676,14 +1765,14 @@ code {
 .platform-advisory-watch:hover { background: rgba(79,195,247,0.12); }
 .platform-advisory-watch .platform-advisory-header,
 .platform-advisory-watch .platform-advisory-icon { color: var(--color-accent); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .platform-advisory-red { border-color: rgba(198,40,40,0.40); background: rgba(198,40,40,0.07); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .platform-advisory-red:hover { background: rgba(198,40,40,0.12); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .platform-advisory-amber { border-color: rgba(230,145,0,0.40); background: rgba(230,145,0,0.07); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .platform-advisory-amber:hover { background: rgba(230,145,0,0.12); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .platform-advisory-watch { border-color: rgba(2,136,209,0.30); background: rgba(2,136,209,0.06); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .platform-advisory-watch:hover { background: rgba(2,136,209,0.12); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .platform-advisory-watch .platform-advisory-header,
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .platform-advisory-watch .platform-advisory-icon { color: #0288d1; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .platform-advisory-red { border-color: rgba(198,40,40,0.40); background: rgba(198,40,40,0.07); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .platform-advisory-red:hover { background: rgba(198,40,40,0.12); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .platform-advisory-amber { border-color: rgba(230,145,0,0.40); background: rgba(230,145,0,0.07); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .platform-advisory-amber:hover { background: rgba(230,145,0,0.12); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .platform-advisory-watch { border-color: rgba(2,136,209,0.30); background: rgba(2,136,209,0.06); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .platform-advisory-watch:hover { background: rgba(2,136,209,0.12); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .platform-advisory-watch .platform-advisory-header,
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .platform-advisory-watch .platform-advisory-icon { color: #0288d1; }
 
 /* ─── In-app update progress (admin-only sidebar panel while an update applies) ── */
 .update-status {
@@ -1742,8 +1831,8 @@ code {
   display: flex;
   justify-content: flex-end;
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .pg-tuning-header { color: var(--color-warning); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .pg-tuning-values { color: var(--color-warning); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .pg-tuning-header { color: var(--color-warning); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .pg-tuning-values { color: var(--color-warning); }
 
 /* ─── Capacity Critical Alert (sidebar, non-dismissible) ───────────────────── */
 .capacity-critical-alert {
@@ -1757,7 +1846,7 @@ code {
 }
 .capacity-critical-alert .pg-tuning-header { color: var(--color-danger); }
 .capacity-critical-alert .pg-tuning-text { color: var(--color-text-primary); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .capacity-critical-alert {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .capacity-critical-alert {
   border-color: rgba(198,40,40,0.40);
   background: rgba(198,40,40,0.08);
 }
@@ -1853,10 +1942,10 @@ code {
 .capacity-pill-watch { background: rgba(79,195,247,0.18); color: var(--color-accent); }
 .capacity-pill-amber { background: rgba(255,214,0,0.18);  color: var(--color-warning); }
 .capacity-pill-red   { background: rgba(239,83,80,0.18);  color: var(--color-danger); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .capacity-pill-ok    { background: rgba(39,174,96,0.15);  color: #27ae60; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .capacity-pill-watch { background: rgba(2,136,209,0.13);  color: #0288d1; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .capacity-pill-amber { background: rgba(245,127,23,0.15); color: var(--color-warning); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .capacity-pill-red   { background: rgba(198,40,40,0.13);  color: var(--color-danger); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .capacity-pill-ok    { background: rgba(39,174,96,0.15);  color: #27ae60; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .capacity-pill-watch { background: rgba(2,136,209,0.13);  color: #0288d1; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .capacity-pill-amber { background: rgba(245,127,23,0.15); color: var(--color-warning); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .capacity-pill-red   { background: rgba(198,40,40,0.13);  color: var(--color-danger); }
 
 /* Volume free/used bars inside Application host card */
 .capacity-bar { background: rgba(46,204,113,0.55); transition: width 0.2s; }
@@ -1887,8 +1976,8 @@ code {
 .capacity-reason-watch { --cap-c: var(--color-accent); }
 .capacity-reason-amber { --cap-c: var(--color-warning); }
 .capacity-reason-red   { --cap-c: var(--color-danger); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .capacity-reason-ok    { --cap-c: #27ae60; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .capacity-reason-watch { --cap-c: #0288d1; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .capacity-reason-ok    { --cap-c: #27ae60; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .capacity-reason-watch { --cap-c: #0288d1; }
 :is(.capacity-reason-ok, .capacity-reason-watch, .capacity-reason-amber, .capacity-reason-red) {
   background: color-mix(in srgb, var(--cap-c) 18%, transparent);
   border-color: color-mix(in srgb, var(--cap-c) 45%, transparent);
@@ -1979,7 +2068,7 @@ code {
 .advisor-table tbody tr.advisor-row-change td {
   background: rgba(255,214,0,0.04);
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .advisor-table tbody tr.advisor-row-change td {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .advisor-table tbody tr.advisor-row-change td {
   background: rgba(245,127,23,0.04);
 }
 .advisor-pill {
@@ -1995,8 +2084,8 @@ code {
 /* Same story as .widget-pill-* further down: a pale ink on a 15-18% tint is a
    dark-theme pairing. On the daylight palettes these measured 1.63-3.66:1, so
    the tint takes a body and the ink goes dark. */
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .advisor-pill-change { background: rgba(255,214,0,0.30); color: #6b4400; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .advisor-pill-ok     { background: rgba(46,204,113,0.30); color: #1b5e20; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .advisor-pill-change { background: rgba(255,214,0,0.30); color: #6b4400; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .advisor-pill-ok     { background: rgba(46,204,113,0.30); color: #1b5e20; }
 .advisor-cold-badge {
   display: inline-block;
   padding: 1px 6px;
@@ -2733,7 +2822,7 @@ html[data-page-top-curtain]::after {
   border-color: rgba(255,214,0,0.4);
   font-weight: 600;
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .btn-warning {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .btn-warning {
   background: rgba(245,127,23,0.12);
   color: var(--color-warning);
   border-color: rgba(245,127,23,0.35);
@@ -5061,7 +5150,7 @@ select option { background: var(--color-bg-secondary); color: var(--color-text-p
   color: var(--color-text-secondary);
 }
 .merge-banner .btn { flex-shrink: 0; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .merge-banner { background: rgba(211,47,47,0.06); border-color: rgba(211,47,47,0.20); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .merge-banner { background: rgba(211,47,47,0.06); border-color: rgba(211,47,47,0.20); }
 
 /* ─── Badges ───────────────────────────────────────────────────────────────── */
 .badge {
@@ -5224,7 +5313,7 @@ select option { background: var(--color-bg-secondary); color: var(--color-text-p
 .badge-assets-admin { background: rgba(0,188,212,0.12); color: #00bcd4; border: 1px solid rgba(0,188,212,0.25); }
 .badge-readonly { background: rgba(158,158,158,0.12); color: #9e9e9e; border: 1px solid rgba(158,158,158,0.25); }
 .badge-user      { background: rgba(0,200,83,0.18); color: var(--color-success); border: 1px solid rgba(0,200,83,0.40); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-user { background: rgba(46,125,50,0.14); border-color: rgba(46,125,50,0.40); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-user { background: rgba(46,125,50,0.14); border-color: rgba(46,125,50,0.40); }
 /* Generic outcome badges — status lines (backup / restore / schedule), "Asset
    Override", "Quiet now", monitored-via, API-token roles. Callers used these
    names for years with no rule behind them, so each one rendered as a bare
@@ -5255,7 +5344,7 @@ select option { background: var(--color-bg-secondary); color: var(--color-text-p
   cursor: default;
   text-transform: uppercase;
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .vip-badge {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .vip-badge {
   background: rgba(156,39,176,0.10);
   color: #7b1fa2;
   border-color: rgba(156,39,176,0.30);
@@ -6026,17 +6115,17 @@ select option { background: var(--color-bg-secondary); color: var(--color-text-p
  * absence of a judgement, which is exactly what the state means, and it keeps
  * indigo from being confused with the lavender Maintenance fill at pill size. */
 .badge-monitor-passive { background: transparent; color: #9fa8da; border: 1px solid rgba(92,107,192,0.55); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-monitored       { background: rgba(46,125,50,0.10); border-color: rgba(46,125,50,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-unmonitored      { background: rgba(117,117,117,0.10); border-color: rgba(117,117,117,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-monitor-down     { background: rgba(211,47,47,0.10); color: #c62828; border-color: rgba(211,47,47,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-monitor-warning  { background: rgba(245,127,23,0.10); color: #f57f17; border-color: rgba(245,127,23,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-monitor-recovering { background: rgba(2,136,209,0.10); color: #0277bd; border-color: rgba(2,136,209,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-monitor-dep-down   { background: rgba(96,125,139,0.10); color: #455a64; border-color: rgba(96,125,139,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-monitor-dep-test   { background: rgba(123,31,162,0.10); color: #7b1fa2; border-color: rgba(123,31,162,0.45); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-maintenance        { background: rgba(103,58,183,0.10); color: #5e35b1; border-color: rgba(103,58,183,0.35); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-escalated          { background: rgba(255,138,0,0.12); color: #b45f00; border-color: rgba(255,138,0,0.45); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-monitor-standby    { background: rgba(0,150,136,0.10); color: #00695c; border-color: rgba(0,150,136,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .badge-monitor-passive    { background: transparent; color: #3949ab; border-color: rgba(57,73,171,0.45); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-monitored       { background: rgba(46,125,50,0.10); border-color: rgba(46,125,50,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-unmonitored      { background: rgba(117,117,117,0.10); border-color: rgba(117,117,117,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-monitor-down     { background: rgba(211,47,47,0.10); color: #c62828; border-color: rgba(211,47,47,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-monitor-warning  { background: rgba(245,127,23,0.10); color: #f57f17; border-color: rgba(245,127,23,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-monitor-recovering { background: rgba(2,136,209,0.10); color: #0277bd; border-color: rgba(2,136,209,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-monitor-dep-down   { background: rgba(96,125,139,0.10); color: #455a64; border-color: rgba(96,125,139,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-monitor-dep-test   { background: rgba(123,31,162,0.10); color: #7b1fa2; border-color: rgba(123,31,162,0.45); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-maintenance        { background: rgba(103,58,183,0.10); color: #5e35b1; border-color: rgba(103,58,183,0.35); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-escalated          { background: rgba(255,138,0,0.12); color: #b45f00; border-color: rgba(255,138,0,0.45); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-monitor-standby    { background: rgba(0,150,136,0.10); color: #00695c; border-color: rgba(0,150,136,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .badge-monitor-passive    { background: transparent; color: #3949ab; border-color: rgba(57,73,171,0.45); }
 
 /* Event level badges */
 .badge-level-info    { background: color-mix(in srgb, var(--color-accent) 12%, transparent); color: var(--color-accent); border: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent); font-size: 0.7rem; letter-spacing: 0.5px; }
@@ -6357,13 +6446,13 @@ select option { background: var(--color-bg-secondary); color: var(--color-text-p
   color: var(--color-text-secondary);
 }
 .dep-tree-test-banner strong { color: #ce93d8; margin-right: 4px; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .dep-tree-row-self { background: rgba(79,195,247,0.06); border-color: rgba(79,195,247,0.30); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .dep-tree-pip-down { color: #c62828; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .dep-tree-pip-dep  { color: #455a64; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .dep-tree-pip-dep-test { color: #7b1fa2; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .dep-tree-pip-passive  { color: #3949ab; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .dep-tree-test-banner { background: rgba(123,31,162,0.06); border-color: rgba(123,31,162,0.45); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .dep-tree-test-banner strong { color: #7b1fa2; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .dep-tree-row-self { background: rgba(79,195,247,0.06); border-color: rgba(79,195,247,0.30); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .dep-tree-pip-down { color: #c62828; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .dep-tree-pip-dep  { color: #455a64; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .dep-tree-pip-dep-test { color: #7b1fa2; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .dep-tree-pip-passive  { color: #3949ab; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .dep-tree-test-banner { background: rgba(123,31,162,0.06); border-color: rgba(123,31,162,0.45); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .dep-tree-test-banner strong { color: #7b1fa2; }
 
 /* ─── Charts / Dashboard-specific ──────────────────────────────────────────── */
 /* The plot surface every SVG chart in the asset slide-over is drawn onto
@@ -7000,7 +7089,7 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
   --hue-label-l-min: 0.78;
   --hue-label-l-max: 1;
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) {
   --hue-label-l-min: 0;
   --hue-label-l-max: 0.5;
 }
@@ -7448,7 +7537,7 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
    read paler than the card it heads (the Capacity Advisor, the network IP
    list). The darkest tone instead — the same direction nightfall's bg-primary
    already takes against its surface. Opaque, as the sticky header needs. */
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .ip-table thead th {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .ip-table thead th {
   background: var(--color-bg-secondary);
 }
 .ip-table tbody td {
@@ -7484,14 +7573,14 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
    purple, but a DHCP reservation is something Polaris can manage and these
    are not, so they must not be the same dot. */
 .ip-dot-device-config    { background: #9575cd; box-shadow: 0 0 4px rgba(149,117,205,0.5); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .ip-dot-dhcp-reservation { background: #9c27b0; box-shadow: 0 0 4px rgba(156,39,176,0.3); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .ip-dot-dhcp-lease       { background: #ef6c00; box-shadow: 0 0 4px rgba(239,108,0,0.3); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .ip-dot-conflict         { background: #d32f2f; box-shadow: 0 0 4px rgba(211,47,47,0.3); }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .ip-dot-device-config    { background: #5e35b1; box-shadow: 0 0 4px rgba(94,53,177,0.3); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .ip-dot-dhcp-reservation { background: #9c27b0; box-shadow: 0 0 4px rgba(156,39,176,0.3); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .ip-dot-dhcp-lease       { background: #ef6c00; box-shadow: 0 0 4px rgba(239,108,0,0.3); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .ip-dot-conflict         { background: #d32f2f; box-shadow: 0 0 4px rgba(211,47,47,0.3); }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .ip-dot-device-config    { background: #5e35b1; box-shadow: 0 0 4px rgba(94,53,177,0.3); }
 
 .conflict-label { cursor: help; color: #ef5350; font-weight: 600; }
 .conflict-icon { font-size: 0.85em; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .conflict-label { color: #d32f2f; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .conflict-label { color: #d32f2f; }
 
 /* A status cell carrying an EXPLANATORY tooltip rather than a warning — the
    help cursor without the red or the ⚠. "VIP / Reserved" describes a healthy
@@ -7515,7 +7604,7 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
   text-underline-offset: 2px;
   background: rgba(79, 195, 247, 0.08);
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .copy-on-click:hover {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .copy-on-click:hover {
   background: rgba(25, 118, 210, 0.08);
 }
 
@@ -7583,7 +7672,7 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
   color: var(--color-text-primary);
   font-weight: 600;
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .mac-tooltip-latest {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .mac-tooltip-latest {
   background: rgba(2, 136, 209, 0.08);
 }
 .mac-tooltip-meta {
@@ -7656,14 +7745,14 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
   background: rgba(79, 195, 247, 0.12);
   color: var(--color-accent);
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .copy-cell:hover {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .copy-cell:hover {
   background: rgba(2, 136, 209, 0.10);
 }
 .copy-cell-flash {
   background: rgba(79, 195, 247, 0.25) !important;
   color: var(--color-accent) !important;
 }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .copy-cell-flash {
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .copy-cell-flash {
   background: rgba(2, 136, 209, 0.18) !important;
 }
 
@@ -8892,23 +8981,23 @@ button.widget-pill-toggle:focus-visible { outline: 2px solid var(--color-accent,
    `:root :is(…)` (0,3,0) and the `.recent-item-title .widget-pill-*` ink
    re-assertions; the ok / watch / neutral inks are plain theme rules, so
    they are re-stated one level deeper to win inside an alert title. ── */
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .widget-pill-ok { background: rgba(76,175,80,0.30); color: #1b5e20; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .widget-pill-watch { background: rgba(79,195,247,0.30); color: #01466f; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .widget-pill-neutral { background: rgba(148,163,184,0.30); color: #2b373d; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .recent-item-title .widget-pill-ok { color: #1b5e20; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .recent-item-title .widget-pill-watch { color: #01466f; }
-:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .recent-item-title .widget-pill-neutral { color: #2b373d; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .widget-pill-ok { background: rgba(76,175,80,0.30); color: #1b5e20; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .widget-pill-watch { background: rgba(79,195,247,0.30); color: #01466f; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .widget-pill-neutral { background: rgba(148,163,184,0.30); color: #2b373d; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .recent-item-title .widget-pill-ok { color: #1b5e20; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .recent-item-title .widget-pill-watch { color: #01466f; }
+:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .recent-item-title .widget-pill-neutral { color: #2b373d; }
 
-:root:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .widget-pill:is(.widget-pill-orange, .widget-pill-amber, .widget-pill-red) {
+:root:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .widget-pill:is(.widget-pill-orange, .widget-pill-amber, .widget-pill-red) {
   --hue-label-l-min: 0.78;
   --hue-label-l-max: 1;
   background: color-mix(in srgb, currentColor 18%, transparent);
   border-color: currentColor;
   box-shadow: none;
 }
-:root:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .widget-pill.widget-pill-orange { color: #ff8a00; }
-:root:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .widget-pill.widget-pill-red    { color: #ef5350; }
-:root:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) .widget-pill.widget-pill-amber  { color: #a67c00; --hue-label-l-min: 0; }
+:root:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .widget-pill.widget-pill-orange { color: #ff8a00; }
+:root:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .widget-pill.widget-pill-red    { color: #ef5350; }
+:root:is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) .widget-pill.widget-pill-amber  { color: #a67c00; --hue-label-l-min: 0; }
 
 /* ─── Site Map widget markers ─────────────────────────────────────────────
  * Lifted from map.css so the siteMap dashboard widget renders correctly on

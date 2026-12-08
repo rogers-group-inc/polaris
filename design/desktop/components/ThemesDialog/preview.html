@@ -1,0 +1,73 @@
+<!-- @dsCard group="Overlays" page -->
+<!DOCTYPE html>
+<html lang="en" data-theme="default-dark">
+<head>
+<meta charset="UTF-8">
+<title>Themes dialog</title>
+<style>
+  body { padding: 24px; }
+  /* Pinned open and placed in the page flow so the three sets sit side by side;
+     theme-picker.js opens the real one through buildOverlay. */
+  .demo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 18px; align-items: start; }
+  .demo-stage { position: relative; inset: auto; z-index: auto; padding: 24px; border-radius: 12px; }
+  .demo-caption { margin: 0 0 8px; }
+  .demo-banners { display: flex; gap: 12px; align-items: center; margin: 0 0 18px; max-width: 520px; }
+  .demo-banners .theme-banner { flex: 1; }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>Themes dialog</h2></div>
+  <p class="hint">
+    Business rule 216. Opened from the account menu's <strong>Themes</strong> row or a click on the nav
+    banner below. Every pick paints the page at once; Cancel, &times;, Escape and a click off the dialog
+    put back what was showing; only Save keeps it, on the account.
+  </p>
+  <p class="hint demo-caption">The nav banner that replaces the band for a Default or Custom theme (<code>.theme-banner</code>):</p>
+  <div class="demo-banners">
+    <button type="button" class="theme-banner">Dark Theme</button>
+    <button type="button" class="theme-banner">Light Theme</button>
+    <button type="button" class="theme-banner">Custom Theme</button>
+  </div>
+  <div class="demo-grid">
+    <div>
+      <p class="hint demo-caption">Default: a plain Dark or Light theme. The sidebar shows the words, not the band.</p>
+      <div class="modal-overlay open demo-stage" role="dialog" aria-modal="true" aria-labelledby="t1">
+        <div class="modal">
+          <div class="modal-header">
+            <h3 id="t1">Themes</h3>
+            <button class="btn-icon modal-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="modal-body"><p class="hint theme-picker-intro">Changes show on the page as you pick them. Save keeps them on your account, so the phone app uses them too. Cancel puts back the theme you had.</p><div class="theme-set-grid" role="radiogroup" aria-label="Theme set"><button type="button" role="radio" class="theme-set-card is-selected" aria-checked="true" data-theme-set-pick="default"><span class="theme-set-card-label">Default</span><span class="theme-set-card-desc">Plain Dark or Light.</span></button><button type="button" role="radio" class="theme-set-card" aria-checked="false" data-theme-set-pick="erdtree"><span class="theme-set-card-label">Erdtree</span><span class="theme-set-card-desc">Morning, Noon and Nightfall, with the moving band.</span></button><button type="button" role="radio" class="theme-set-card" aria-checked="false" data-theme-set-pick="custom"><span class="theme-set-card-label">Custom</span><span class="theme-set-card-desc">Your own five background colours.</span></button></div><div class="form-group"><label>Appearance</label><div class="theme-pick-row"><button type="button" class="btn btn-primary" data-theme-variant="dark" aria-pressed="true">Dark</button><button type="button" class="btn btn-secondary" data-theme-variant="light" aria-pressed="false">Light</button></div><div class="hint">Flat colours, no moving highlights. The sidebar shows "Dark Theme".</div></div></div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary">Cancel</button><button type="button" class="btn btn-primary">Save</button></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="hint demo-caption">Erdtree: the time-of-day themes; the sidebar keeps the band.</p>
+      <div class="modal-overlay open demo-stage" role="dialog" aria-modal="true" aria-labelledby="t2">
+        <div class="modal">
+          <div class="modal-header">
+            <h3 id="t2">Themes</h3>
+            <button class="btn-icon modal-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="modal-body"><p class="hint theme-picker-intro">Changes show on the page as you pick them. Save keeps them on your account, so the phone app uses them too. Cancel puts back the theme you had.</p><div class="theme-set-grid" role="radiogroup" aria-label="Theme set"><button type="button" role="radio" class="theme-set-card" aria-checked="false" data-theme-set-pick="default"><span class="theme-set-card-label">Default</span><span class="theme-set-card-desc">Plain Dark or Light.</span></button><button type="button" role="radio" class="theme-set-card is-selected" aria-checked="true" data-theme-set-pick="erdtree"><span class="theme-set-card-label">Erdtree</span><span class="theme-set-card-desc">Morning, Noon and Nightfall, with the moving band.</span></button><button type="button" role="radio" class="theme-set-card" aria-checked="false" data-theme-set-pick="custom"><span class="theme-set-card-label">Custom</span><span class="theme-set-card-desc">Your own five background colours.</span></button></div><div class="form-group"><label>Time of day</label><div class="theme-pick-row"><button type="button" class="btn btn-secondary" data-theme-hour="morning" aria-pressed="false">Morning</button><button type="button" class="btn btn-secondary" data-theme-hour="noon" aria-pressed="false">Noon</button><button type="button" class="btn btn-primary" data-theme-hour="nightfall" aria-pressed="true">Nightfall</button></div><div class="hint">The sidebar keeps the moving time-of-day band, and clicking it still steps through the day.</div></div></div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary">Cancel</button><button type="button" class="btn btn-primary">Save</button></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="hint demo-caption">Custom: a base plus five colour pickers, each painting the page as it moves.</p>
+      <div class="modal-overlay open demo-stage" role="dialog" aria-modal="true" aria-labelledby="t3">
+        <div class="modal">
+          <div class="modal-header">
+            <h3 id="t3">Themes</h3>
+            <button class="btn-icon modal-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="modal-body"><p class="hint theme-picker-intro">Changes show on the page as you pick them. Save keeps them on your account, so the phone app uses them too. Cancel puts back the theme you had.</p><div class="theme-set-grid" role="radiogroup" aria-label="Theme set"><button type="button" role="radio" class="theme-set-card" aria-checked="false" data-theme-set-pick="default"><span class="theme-set-card-label">Default</span><span class="theme-set-card-desc">Plain Dark or Light.</span></button><button type="button" role="radio" class="theme-set-card" aria-checked="false" data-theme-set-pick="erdtree"><span class="theme-set-card-label">Erdtree</span><span class="theme-set-card-desc">Morning, Noon and Nightfall, with the moving band.</span></button><button type="button" role="radio" class="theme-set-card is-selected" aria-checked="true" data-theme-set-pick="custom"><span class="theme-set-card-label">Custom</span><span class="theme-set-card-desc">Your own five background colours.</span></button></div><div class="form-group"><label>Base</label><div class="theme-pick-row"><button type="button" class="btn btn-primary" data-theme-base="dark" aria-pressed="true">Dark</button><button type="button" class="btn btn-secondary" data-theme-base="light" aria-pressed="false">Light</button></div><div class="hint">Text, borders, accent and status colours come from the base. Switching base resets the five colours below.</div></div><div class="theme-ground-row"><input type="color" id="theme-ground-bg-secondary" data-theme-ground="bg-secondary" value="#121212"><label for="theme-ground-bg-secondary" class="theme-ground-text"><span class="theme-ground-label">Page ground</span><span class="hint">Behind everything, sticky headers</span></label><code class="theme-ground-hex" data-theme-hex="bg-secondary">#121212</code></div><div class="theme-ground-row"><input type="color" id="theme-ground-bg-tertiary" data-theme-ground="bg-tertiary" value="#181818"><label for="theme-ground-bg-tertiary" class="theme-ground-text"><span class="theme-ground-label">Chrome</span><span class="hint">Sidebar, table headers, dialog header</span></label><code class="theme-ground-hex" data-theme-hex="bg-tertiary">#181818</code></div><div class="theme-ground-row"><input type="color" id="theme-ground-bg-primary" data-theme-ground="bg-primary" value="#1e1e1e"><label for="theme-ground-bg-primary" class="theme-ground-text"><span class="theme-ground-label">Panels</span><span class="hint">Cards, tables, secondary buttons</span></label><code class="theme-ground-hex" data-theme-hex="bg-primary">#1e1e1e</code></div><div class="theme-ground-row"><input type="color" id="theme-ground-surface" data-theme-ground="surface" value="#272727"><label for="theme-ground-surface" class="theme-ground-text"><span class="theme-ground-label">Raised</span><span class="hint">Menus, tooltips, active tab</span></label><code class="theme-ground-hex" data-theme-hex="surface">#272727</code></div><div class="theme-ground-row"><input type="color" id="theme-ground-bg-elevated" data-theme-ground="bg-elevated" value="#303030"><label for="theme-ground-bg-elevated" class="theme-ground-text"><span class="theme-ground-label">Elevated</span><span class="hint">Popovers, row hover</span></label><code class="theme-ground-hex" data-theme-hex="bg-elevated">#303030</code></div><button type="button" class="btn btn-secondary btn-sm" data-theme-reset>Reset to base</button></div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary">Cancel</button><button type="button" class="btn btn-primary">Save</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

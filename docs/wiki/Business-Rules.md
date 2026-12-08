@@ -4319,6 +4319,18 @@ networks, the IP-management network that holds it. An address no network holds r
 **Not in IP management**. The tab and page appear only on a FortiGate that has some. See
 [Assets](Assets#translations-fortigate-firewalls).
 
+### Rule 216
+
+**Each account picks its own theme, and the server sets the default.** The account menu's
+**Themes** entry (or a click on the theme name in the navigation bar) opens a dialog with
+three sets: **Default** (a plain Dark or Light theme), **Erdtree** (the morning / noon /
+nightfall themes and the moving band) and **Custom** (a Dark or Light base with your own five
+background colours). Each pick shows at once; **Cancel** puts back what you had, and only
+**Save** keeps it. The choice is saved to your account, so the phone shows the same theme.
+An account that has never chosen uses the default an administrator sets in
+[Server Settings → Customization](Server-Settings#customization). See
+[Navigation and Account](Navigation-and-Account).
+
 ### Rule 217
 
 **An install may require every reboot and firmware upgrade to email someone, and name

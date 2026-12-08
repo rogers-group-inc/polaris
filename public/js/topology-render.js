@@ -730,9 +730,10 @@
   // #1a1a1a node labels ended up on nightfall's #0d0d1a graph pane.
   function paletteFamily(theme) {
     if (theme === "dark" || theme === "light") return theme;
+    if (typeof isLightTheme === "function") return isLightTheme() ? "light" : "dark";
     var themeId = typeof document !== "undefined" && document.documentElement
       ? document.documentElement.getAttribute("data-theme") : null;
-    return (themeId === "morning" || themeId === "noon") ? "light" : "dark";
+    return (themeId === "morning" || themeId === "noon" || themeId === "default-light") ? "light" : "dark";
   }
 
   // Link colours per palette family (operator design 2026-11-06, approved

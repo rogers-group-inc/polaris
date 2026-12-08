@@ -40,10 +40,11 @@ function _brandArtUrl(path) {
   return v ? path + "?v=" + encodeURIComponent(v) : path;
 }
 
-// No saved preference (fresh browser, or a user who has never touched the
-// band) follows the OS. theme-init.js already did this in <head>; repeating it
-// here keeps a page that skipped it correct.
-_applySavedTheme();
+// The account's theme as this browser remembered it (business rule 216), or —
+// with none — the saved hour of the time-of-day set, or the OS's. theme-init.js
+// already did this in <head>; repeating it here keeps a page that skipped it
+// correct. /auth/me (fetchCurrentUser) then adopts the account's own answer.
+applyRememberedThemePref();
 
 // Page layout: how wide the shell may grow. Two capped columns centred in the
 // window (the sidebar, tables and slide-overs all follow the column's edges)
@@ -85,6 +86,8 @@ function _currentLayout() {
 var _themeEngine = createThemeEngine({
   track: ".theme-band-track",
   control: ".theme-band",
+  // A band step is the account's choice of hour (rule 216): theme-core saves it.
+  savesAccountTheme: true,
   onApply: function (t) {
     var bands = document.querySelectorAll(".theme-band");
     for (var i = 0; i < bands.length; i++) {
@@ -105,6 +108,73 @@ window.advanceTheme = advanceTheme;
 // anything — there is no theme menu to open.
 function toggleTheme() { advanceTheme(); }
 function openThemeMenu() { advanceTheme(); }
+
+// ─── The sidebar's theme banner (business rule 216) ──────────────────────────
+//
+// On the time-of-day (Erdtree) set the bottom of the sidebar is the band, as
+// it always was: a click steps the hour. On Default or Custom it is the
+// theme's NAME — "Dark Theme", "Light Theme", "Custom Theme" — and a click
+// opens the Themes dialog. The slot redraws itself when the set changes
+// (`themesetchange`), so adopting /auth/me's answer or saving the dialog never
+// needs a renderNav.
+function _themeBannerHTML(bandSrc) {
+  var label = themeBannerLabel(readThemePref());
+  if (label) {
+    return '<button type="button" class="theme-banner" aria-label="' + label + '. Open Themes.">' + label + '</button>';
+  }
+  bandSrc = bandSrc || _brandArtUrl(THEME_BAND_ART);
+  var img = '<img src="' + bandSrc + '" width="' + THEME_BAND_ART_W + '" height="' + THEME_BAND_ART_H +
+    '" decoding="sync" alt="" draggable="false">';
+  return '<button type="button" id="btn-theme-band" class="theme-band" aria-label="Time of day: ' +
+    _getTheme(_getCurrentTheme()).label + '. Move through the day.">' +
+    '<span class="theme-band-window"><span class="theme-band-track" id="theme-band-track">' + img + img + img +
+    '</span></span></button>';
+}
+
+document.addEventListener("themesetchange", function (ev) {
+  var slot = document.getElementById("theme-banner-slot");
+  if (!slot) return;
+  // Within the time-of-day set the band travels on its own; rebuilding it
+  // would snap it to the new hour instead.
+  var bandShowing = !!slot.querySelector(".theme-band");
+  var wantBand = !themeBannerLabel(readThemePref());
+  if (bandShowing && wantBand && ev.detail && ev.detail.prevSet === "erdtree") return;
+  slot.innerHTML = _themeBannerHTML();
+  if (wantBand) _seatThemeBands();
+});
+
+// The Themes dialog lives in its own file, fetched on first use — the account
+// menu and the banner are on every page, the dialog is opened rarely.
+function openThemesDialog() {
+  var src = "/js/theme-picker.js";
+  var go = function () { if (window.PolarisThemePicker) PolarisThemePicker.open(); };
+  if (window.PolarisThemePicker) return go();
+  if (typeof _loadPanelScript === "function") {
+    _loadPanelScript(src).then(go, function () {
+      if (typeof showToast === "function") showToast("Couldn't open Themes", "error");
+    });
+  }
+}
+window.openThemesDialog = openThemesDialog;
+
+if (!document.documentElement.hasAttribute("data-theme-banner-wired")) {
+  document.documentElement.setAttribute("data-theme-banner-wired", "");
+  document.addEventListener("click", function (ev) {
+    if (ev.target && ev.target.closest && ev.target.closest(".theme-banner")) openThemesDialog();
+  });
+}
+
+/** The account menu's Themes row: labelled with the set in force. */
+function _themesMenuItem() {
+  var set = themeSetOf(readThemePref());
+  var word = set === "custom" ? "Custom" : set === "erdtree" ? "Erdtree"
+    : (isLightTheme() ? "Light" : "Dark");
+  return {
+    label: "Themes: " + word,
+    icon: ICONS.palette,
+    onSelect: function () { openThemesDialog(); },
+  };
+}
 
 // ─── Current User ────────────────────────────────────────────────────────────
 //
@@ -162,6 +232,10 @@ async function fetchCurrentUser() {
       // cache honest when the choice was changed on another device.
       if (typeof setDisplayTimeZone === "function") setDisplayTimeZone(data.timezone);
       reportBrowserTimezone(data.detectedTimezone);
+      // Business rule 216: paint the account's theme if this browser was
+      // showing something else (changed on another device, or a server
+      // default set since). The banner redraws on `themesetchange`.
+      if (typeof adoptAccountTheme === "function" && "theme" in data) adoptAccountTheme(data.theme);
       try {
         localStorage.setItem("polaris-user", JSON.stringify({
           role: currentUserRole,
@@ -1008,6 +1082,7 @@ const ICONS = {
   layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
   bookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/></svg>',
   monitor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect class="ac" x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
+  palette: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 100 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A4.6 4.6 0 0021 9.8C21 5.9 17 3 12 3z"/><circle class="ac" cx="7.5" cy="11.5" r="1.5"/><circle cx="10.5" cy="7.5" r="1.5"/><circle cx="15.5" cy="8.5" r="1.5"/></svg>',
   // The pulse's accent is a gradient, not a whole shape: red at the spike
   // tips (y 3 and 21), the entry's own colour across the baseline at y 12.
   // Only the active entry points its stroke at it (styles.css → .ac-tips).
@@ -1151,17 +1226,7 @@ function renderNav() {
            normalised away. The track carries NO position here: it has to be
            measured against the rendered art, so _seatThemeBands() below is
            what places it once this markup is in the document. -->
-      <div style="padding:${(isAdmin() || canManageAssets()) ? '0.25rem' : '0.5rem'} 0.5rem 0.5rem;${(isAdmin() || canManageAssets()) ? '' : 'border-top:1px solid var(--color-border-light);'}">
-        <button type="button" id="btn-theme-band" class="theme-band" aria-label="Time of day: ${_getTheme(_getCurrentTheme()).label}. Move through the day.">
-          <span class="theme-band-window">
-            <span class="theme-band-track" id="theme-band-track">
-              <img src="${bandSrc}" width="${THEME_BAND_ART_W}" height="${THEME_BAND_ART_H}" decoding="sync" alt="" draggable="false">
-              <img src="${bandSrc}" width="${THEME_BAND_ART_W}" height="${THEME_BAND_ART_H}" decoding="sync" alt="" draggable="false">
-              <img src="${bandSrc}" width="${THEME_BAND_ART_W}" height="${THEME_BAND_ART_H}" decoding="sync" alt="" draggable="false">
-            </span>
-          </span>
-        </button>
-      </div>
+      <div id="theme-banner-slot" style="padding:${(isAdmin() || canManageAssets()) ? '0.25rem' : '0.5rem'} 0.5rem 0.5rem;${(isAdmin() || canManageAssets()) ? '' : 'border-top:1px solid var(--color-border-light);'}">${_themeBannerHTML(bandSrc)}</div>
       <div id="sidebar-version" style="padding:0 0.75rem 0.75rem;text-align:center;font-size:0.7rem;color:var(--color-text-tertiary);letter-spacing:0.02em"></div>
     </div>
   `;

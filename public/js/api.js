@@ -859,6 +859,12 @@ const api = {
     set:      (tz) => request("PUT",  "/me/timezone", { timezone: tz }),
     detected: (tz) => request("POST", "/me/timezone/detected", { timezone: tz }),
   },
+  // The account's theme (business rule 216): the Themes dialog and the
+  // band's time-of-day steps. null hands the account back to the server default.
+  theme: {
+    get: ()      => request("GET", "/me/theme"),
+    set: (theme) => request("PUT", "/me/theme", { theme: theme }),
+  },
   // The map regions this account hid with the Device Map Regions panel's eyes
   // — on the User, so the desktop map and the phone's Map tab agree.
   hiddenMapRegions: {
@@ -1718,6 +1724,9 @@ const api = {
     ipv6Get:              ()      => request("GET",  "/server-settings/ipv6"),
     ipv6Put:              (body)  => request("PUT",  "/server-settings/ipv6", body),
     // Whether every reboot must say why (business rule 115(d)).
+    // The theme an account that never chose one paints with (business rule 216).
+    defaultThemeGet:      ()      => request("GET",  "/server-settings/default-theme"),
+    defaultThemePut:      (theme) => request("PUT",  "/server-settings/default-theme", { theme: theme }),
     satelliteGet:         ()      => request("GET",  "/server-settings/satellite"),
     satellitePut:         (body)  => request("PUT",  "/server-settings/satellite", body),
     satelliteTest:        (body)  => request("POST", "/server-settings/satellite/test", body),
