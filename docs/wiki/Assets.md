@@ -1264,7 +1264,8 @@ a time (your browser's time zone) and who gets the emails, exactly as for
 a [scheduled firmware upgrade](#firmware): **Email notifications** is then ticked
 and locked, and the recipients are emailed when it is scheduled (and if its time
 changes), when it starts, and with the result — or why it could not be started.
-A reboot an automation books emails only its result. While it waits, a **Reboot scheduled
+A reboot an automation books emails only its result — unless the install
+[requires an email for every reboot](#reboot--firmware-notifications). While it waits, a **Reboot scheduled
 …** chip sits beside the button; click it to change the time, recipients or
 reason, or to **Cancel scheduled reboot**. When the time comes every check is taken again;
 a reboot first reached more than 15 minutes late is not sent, and the recipients
@@ -2570,6 +2571,27 @@ Two fields:
   and an asset in a maintenance window is never auto-decommissioned.
 - **IP History Retention (days)** — IP address history older than this is
   removed. `0` keeps it indefinitely.
+
+### Reboot & Firmware Notifications
+
+Makes every reboot and firmware upgrade email someone
+([rule 217](Business-Rules#rule-217)). Only an administrator (Full Read-Write on
+**Asset monitoring settings**) can change it; everyone else who opens the modal
+sees whether it is on.
+
+- **Require an email for every reboot and firmware upgrade** — booked, started
+  now, or booked by an automation. The **Email notifications** box in the
+  [reboot](#reboot) and [firmware upgrade](#firmware) dialogs (desktop and
+  phone) is ticked and locked, and a reboot an automation books also sends its
+  *scheduled* and *started* emails, not just its result. A reboot or upgrade
+  started now through the API with no recipients is refused, unless the list
+  below names someone — then it goes to them.
+- **Always notify** (optional) — **To**, **Cc** and **Bcc**, built like an
+  automation's Notify recipients. They are added to every reboot and firmware
+  upgrade email, alongside whoever the operator picked, and sent through the
+  same email channels. Roles, regions and the device's own recipients are
+  worked out when each email is sent, so a booking made before the setting was
+  turned on hears it too. A group upgrade's summary email goes to them as well.
 
 ### Sources
 
