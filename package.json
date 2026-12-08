@@ -9,6 +9,7 @@
     "dev": "node --env-file=.env --import tsx/esm --watch src/index.ts",
     "build": "tsc && node scripts/copy-build-assets.mjs",
     "start": "node --env-file=.env dist/index.js",
+    "device:enroll-code": "node --env-file-if-exists=.env dist/cli/deviceEnrollCode.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

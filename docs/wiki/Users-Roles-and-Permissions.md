@@ -10,7 +10,7 @@ that opens the sign-in configuration (tabs **SAML**, **OIDC**, **LDAP**,
 ## The model
 
 Every route declares a **function key** plus a required **level**. A role is a
-matrix over the 39 keys:
+matrix over the 40 keys:
 
 ```
 none  <  read  <  write  <  fullwrite
@@ -103,7 +103,7 @@ silently revoke.
 
 ---
 
-## The 39 function keys
+## The 40 function keys
 
 **Top rung** names the highest level the key offers. Where that is Full
 Read-Write, the last column says what it buys over Read-Write — because that is
@@ -193,6 +193,7 @@ tab in the asset panel, says **Also used on** in both places.
 | `users` | Full RW | user CRUD, role assignment, TOTP and passkey reset. **Full RW = IdP group mappings** |
 | `roles` | Full RW | **the matrix itself** — Full RW here plus Full RW on Users is admin-equivalent |
 | `authentication` | Read-Write | how operators sign in: the SAML / OIDC / LDAP / App Proxy providers, the passkey policy and the password policy |
+| `devices` | Read-Write | **registered devices** ([rule 212](Business-Rules#rule-212)): Read = the **Devices** tab on Users, every account's devices and the pending queue; Read-Write = approve, reject and revoke devices and issue one-time enrollment codes. Seeded Read-Write only where `users` was Full Read-Write; a role at `users` Read-Write or Read gets Read |
 
 ### Server Settings
 
@@ -505,10 +506,10 @@ path is covered: local, LDAP, SAML, OIDC and App Proxy.
   The same code shows in **My devices** on the user's own laptop or phone, so
   you can tell which of two "Chrome on Windows" rows is theirs. Click a last
   address to copy it. A thumbprint belongs to one browser: clear its cookies or
-  switch browsers and it gets a new one.
+  switch browsers and it gets a new one. Updating the browser does not change it.
 - **Sign out** ends that device's sessions; it has to sign in again but stays
   known. **Remove device** also forgets it, so its next sign-in counts as a new
-  device. **Sign out everywhere** ends every session of the account. These need
+  device (the record is kept, marked removed, for the audit trail). **Sign out everywhere** ends every session of the account. These need
   `users` Read-Write; with Read you can see the list but not act on it.
 - Each user manages their own from **My devices** in the account menu (desktop
   and phone): rename, sign out, remove, or **Sign out all other devices**.
@@ -517,6 +518,82 @@ path is covered: local, LDAP, SAML, OIDC and App Proxy.
 - A new device writes an `auth.device.new` event. To be told about it, build an
   automation from **User signs in from a new device**
   ([Automation-Triggers](Automation-Triggers#event)).
+
+### Registered devices
+
+([rule 212](Business-Rules#rule-212))
+
+An install can require that people use Polaris only from **registered devices**.
+Signing in is then not enough: until the browser is a registered device of that
+account, the person sees no data and can do nothing but register it or sign out.
+It is a second layer on top of signing in, enforced by the server, and it covers
+every sign-in method.
+
+**Turning it on.** It is off unless the server's environment says otherwise. Set
+`POLARIS_DEVICE_GATE=on` (in `/opt/polaris/.env`, or the container's environment)
+and restart. Polaris must be reached over HTTPS, and when it sits behind a proxy,
+`TRUST_PROXY` must be set so Polaris believes the proxy's `X-Forwarded-Proto`: the
+device cookie only exists over HTTPS. If Polaris thinks the request is plain HTTP,
+every browser is refused, the device screen says the server needs attention, and
+the server log says why.
+
+**Before you turn it on.** Every browser already listed under a user's
+**Devices** stays registered, and one not used for 90 days drops off by itself.
+Look through **Users › Devices** and revoke anything you do not recognise.
+
+**A person on a new browser** sees one screen, *This device is not registered*,
+and can:
+
+- **Request registration**, giving the device a name. The request waits on
+  **Users › Devices** for someone with `devices` Read-Write to **Approve** or
+  **Reject** it. A person can have at most 3 requests waiting.
+- **Enter an enrollment code**. Someone with `devices` Read-Write issues a code
+  for a named user from **Users › Devices**. It works once, only for that user,
+  and expires after 15 minutes. It registers the browser at once, with no
+  approval step.
+
+A pending, rejected, revoked or expired device, or a browser registered to a
+different user, is refused the same way, without saying which. **Revoke** on
+**Users › Devices** signs that device out at once. Requests, approvals,
+rejections, revocations and enrollment codes are all recorded on the Events
+page. A record is never deleted.
+
+**Renewal and expiry.** A device's registration renews itself while it is used.
+One left unused for 90 days expires and has to register again.
+
+**If nobody can get in** (for example, no administrator has a registered
+device), run this on the Polaris server to get a one-time code for an account:
+
+    cd /opt/polaris && sudo -u polaris npm run device:enroll-code -- <username>
+
+In a container, run `npm run device:enroll-code -- <username>` inside it. The
+server log warns at start-up when the gate is on and no administrator has a
+registered device.
+
+**Turning it off.** Set `POLARIS_DEVICE_GATE=off`, or remove it, and restart.
+Devices, approvals and codes are kept, so turning it on again picks up where you
+left off. There is no switch in the app on purpose, so a stolen password can
+never be used to turn it off.
+
+**Internal networks.** Polaris cannot reliably tell a request from inside your
+network from one over the internet, because behind a proxy it sees the address
+the proxy reports, and Entra App Proxy delivers internet users from an internal
+address. So every request is checked. `POLARIS_DEVICE_GATE_INTERNAL_EXEMPT=on`
+with `POLARIS_DEVICE_GATE_INTERNAL_CIDRS` exempts listed addresses. Leave it off
+until you have confirmed how your proxy sets the client address. App Proxy
+sign-ins are never exempt.
+
+**Settings** (server environment): `POLARIS_DEVICE_GATE` (off),
+`POLARIS_DEVICE_TOKEN_LIFETIME_DAYS` (90), `POLARIS_DEVICE_TOKEN_GRACE_SECONDS`
+(600), `POLARIS_DEVICE_PENDING_MAX` (3), `POLARIS_DEVICE_ENROLL_CODE_MINUTES`
+(15), `POLARIS_DEVICE_GATE_INTERNAL_EXEMPT` (off),
+`POLARIS_DEVICE_GATE_INTERNAL_CIDRS`.
+
+**What it does and does not prove.** The registration is a secret kept by the
+browser. It stops a stolen password from being used on another machine. It does
+not prove the hardware, and software running on a registered device could copy
+it. Where devices are company-managed, Entra Conditional Access with a
+compliant-device requirement is stronger and should be preferred.
 
 ### Entra App Proxy header SSO
 

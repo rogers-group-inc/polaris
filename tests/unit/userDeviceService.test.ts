@@ -29,6 +29,7 @@ import {
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
 
+const LIFETIME = 90 * 24 * 60 * 60 * 1000;
 const CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 function base(overrides: Partial<Parameters<typeof attachSessionDevice>[0]> = {}) {
@@ -66,30 +67,32 @@ describe("tokens", () => {
 describe("attachSessionDevice", () => {
   it("takes the per-user advisory lock inside the transaction", async () => {
     stubbed(prisma.userDevice.findFirst).mockResolvedValue({ id: "d1" });
-    await attachSessionDevice(base());
+    await attachSessionDevice(base(), LIFETIME);
     const [strings, ...values] = stubbed(prisma.$executeRaw).mock.calls[0];
     expect((strings as string[]).join("?")).toMatch(/pg_advisory_xact_lock\(hashtext\(\?\)\)/);
     expect(values).toEqual(["user-device:u1"]);
   });
 
   it("a parallel first request of the same session lands on the row already made (no new device, no Event)", async () => {
-    stubbed(prisma.userDevice.findFirst).mockResolvedValue({ id: "d1" });
-    const r = await attachSessionDevice(base());
-    expect(r).toEqual({ deviceId: "d1", mintedToken: null, created: false, firstDeviceForAccount: false });
+    stubbed(prisma.userDevice.findFirst).mockResolvedValue({ id: "d1", status: "active" });
+    const r = await attachSessionDevice(base(), LIFETIME);
+    expect(r).toEqual({ deviceId: "d1", status: "active", mintedToken: null, created: false, firstDeviceForAccount: false });
+    // Only a live row is re-used (rule 212(b)): never a revoked or expired one.
+    expect(stubbed(prisma.userDevice.findFirst).mock.calls[0][0].where).toMatchObject({ status: { in: ["active", "pending"] }, expiresAt: { gt: expect.any(Date) } });
     expect(prisma.userDevice.create).not.toHaveBeenCalled();
     expect(logEvent).not.toHaveBeenCalled();
   });
 
   it("a known cookie re-attaches the device and refreshes it", async () => {
     const token = newDeviceToken();
-    stubbed(prisma.userDevice.findFirst).mockResolvedValue(null);
-    stubbed(prisma.userDevice.findUnique).mockResolvedValue({ id: "d2" });
-    const r = await attachSessionDevice(base({ cookieToken: token }));
+    stubbed(prisma.userDevice.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "d2", status: "active" });
+    const r = await attachSessionDevice(base({ cookieToken: token }), LIFETIME);
     expect(r.deviceId).toBe("d2");
     expect(r.created).toBe(false);
-    expect(prisma.userDevice.findUnique).toHaveBeenCalledWith({
-      where: { userId_tokenHash: { userId: "u1", tokenHash: hashDeviceToken(token) } },
-      select: { id: true },
+    expect(stubbed(prisma.userDevice.findFirst).mock.calls[1][0].where).toMatchObject({
+      userId: "u1",
+      tokenHash: hashDeviceToken(token),
+      status: { in: ["active", "pending"] },
     });
     expect(stubbed(prisma.userDevice.update).mock.calls[0][0].data.lastSessionId).toBe("sid-1");
     expect(logEvent).not.toHaveBeenCalled();
@@ -98,13 +101,15 @@ describe("attachSessionDevice", () => {
   it("no cookie: mints a token, creates the device and raises auth.device.new at warning", async () => {
     stubbed(prisma.userDevice.findFirst).mockResolvedValue(null);
     stubbed(prisma.userDevice.count).mockResolvedValue(2);
-    stubbed(prisma.userDevice.create).mockResolvedValue({ id: "d3", label: "Chrome on Windows", tokenHash: "0123456789abcdef" });
-    const r = await attachSessionDevice(base());
+    stubbed(prisma.userDevice.create).mockResolvedValue({ id: "d3", label: "Chrome on Windows", thumbprint: "0123-4567" });
+    const r = await attachSessionDevice(base(), LIFETIME);
     expect(r.created).toBe(true);
     expect(isWellFormedDeviceToken(r.mintedToken)).toBe(true);
     const data = stubbed(prisma.userDevice.create).mock.calls[0][0].data;
     expect(data.tokenHash).toBe(hashDeviceToken(r.mintedToken!));
     expect(data.label).toBe("Chrome on Windows");
+    // Fixed at creation from the first token (rule 212(b): renewal must not change it).
+    expect(data.thumbprint).toBe(deviceThumbprint(data.tokenHash));
     expect(logEvent).toHaveBeenCalledOnce();
     const ev = logEvent.mock.calls[0][0];
     expect(ev.action).toBe("auth.device.new");
@@ -117,29 +122,32 @@ describe("attachSessionDevice", () => {
     stubbed(prisma.userDevice.findFirst).mockResolvedValue(null);
     stubbed(prisma.userDevice.count).mockResolvedValue(0);
     stubbed(prisma.userDevice.create).mockResolvedValue({ id: "d4", label: "Chrome on Windows" });
-    const r = await attachSessionDevice(base());
+    const r = await attachSessionDevice(base(), LIFETIME);
     expect(r.firstDeviceForAccount).toBe(true);
     expect(logEvent.mock.calls[0][0]).toMatchObject({ level: "info", details: { firstDeviceForAccount: true } });
   });
 
-  it("a browser whose token is unknown to THIS account keeps its token (no new cookie) but is a new device here", async () => {
+  it("a browser whose token is unknown to THIS account (another's, revoked, expired) gets a NEW token: one device, one account (rule 212(b))", async () => {
     const token = newDeviceToken();
     stubbed(prisma.userDevice.findFirst).mockResolvedValue(null);
-    stubbed(prisma.userDevice.findUnique).mockResolvedValue(null);
     stubbed(prisma.userDevice.count).mockResolvedValue(1);
     stubbed(prisma.userDevice.create).mockResolvedValue({ id: "d5", label: "x" });
-    const r = await attachSessionDevice(base({ cookieToken: token }));
+    const r = await attachSessionDevice(base({ cookieToken: token }), LIFETIME);
     expect(r.created).toBe(true);
-    expect(r.mintedToken).toBeNull();
-    expect(stubbed(prisma.userDevice.create).mock.calls[0][0].data.tokenHash).toBe(hashDeviceToken(token));
+    expect(isWellFormedDeviceToken(r.mintedToken)).toBe(true);
+    expect(r.mintedToken).not.toBe(token);
+    const data = stubbed(prisma.userDevice.create).mock.calls[0][0].data;
+    expect(data.tokenHash).toBe(hashDeviceToken(r.mintedToken!));
+    expect(data.expiresAt.getTime() - data.tokenIssuedAt.getTime()).toBe(LIFETIME);
   });
 
   it("a malformed cookie is ignored and replaced", async () => {
     stubbed(prisma.userDevice.findFirst).mockResolvedValue(null);
     stubbed(prisma.userDevice.count).mockResolvedValue(1);
     stubbed(prisma.userDevice.create).mockResolvedValue({ id: "d6", label: "x" });
-    const r = await attachSessionDevice(base({ cookieToken: "../../etc/passwd" }));
-    expect(prisma.userDevice.findUnique).not.toHaveBeenCalled();
+    const r = await attachSessionDevice(base({ cookieToken: "../../etc/passwd" }), LIFETIME);
+    // Only the same-session lookup ran; the bad cookie was never looked up.
+    expect(prisma.userDevice.findFirst).toHaveBeenCalledTimes(1);
     expect(isWellFormedDeviceToken(r.mintedToken)).toBe(true);
   });
 });
@@ -164,9 +172,9 @@ describe("listUserDevices", () => {
   it("gives a thumbprint and, with withAssets, the asset holding a managed last address", async () => {
     const t = new Date("2026-12-07T10:00:00Z");
     stubbed(prisma.userDevice.findMany).mockResolvedValue([
-      { id: "d1", tokenHash: "a3f91c22ffff", label: "Chrome on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: "::ffff:10.0.0.5" },
-      { id: "d2", tokenHash: "bbbbcccc0000", label: "Edge on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: "203.0.113.9" },
-      { id: "d3", tokenHash: "ddddeeee0000", label: "Safari on iPhone", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: null },
+      { id: "d1", thumbprint: "a3f9-1c22", label: "Chrome on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: "::ffff:10.0.0.5" },
+      { id: "d2", thumbprint: "bbbb-cccc", label: "Edge on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: "203.0.113.9" },
+      { id: "d3", thumbprint: "dddd-eeee", label: "Safari on iPhone", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: null },
     ]);
     stubbed(prisma.$queryRaw).mockResolvedValue([]);
     networksForAddresses.mockResolvedValue(new Map([
@@ -265,10 +273,15 @@ describe("Sign out and Remove", () => {
     expect(logEvent.mock.calls[0][0]).toMatchObject({ action: "user.device.signed_out", actor: "admin" });
   });
 
-  it("Remove ends the sessions AND forgets the device", async () => {
+  it("Remove ends the sessions AND forgets the device: revoked, never deleted (rule 212(b))", async () => {
     stubbed(prisma.$executeRaw).mockResolvedValue(1);
+    stubbed(prisma.userDevice.findUnique).mockResolvedValue({
+      id: "d1", userId: "u1", status: "active", label: "Safari on iPhone", name: null, expiresAt: new Date(Date.now() + 1e9), user: { username: "jsmith" },
+    });
+    stubbed(prisma.userDevice.updateMany).mockResolvedValue({ count: 1 });
     await removeDevice("u1", "d1", { actor: "admin" });
-    expect(prisma.userDevice.delete).toHaveBeenCalledWith({ where: { id: "d1" } });
+    expect(prisma.userDevice.delete).not.toHaveBeenCalled();
+    expect(stubbed(prisma.userDevice.updateMany).mock.calls[0][0].data).toMatchObject({ status: "revoked", revokeKind: "removed", revokedBy: "admin" });
     expect(logEvent.mock.calls[0][0].action).toBe("user.device.removed");
   });
 

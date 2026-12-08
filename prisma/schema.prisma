@@ -4230,6 +4230,7 @@ model User {
   tableTabs         UserTableTabs[]
   passkeys          UserPasskey[]
   devices           UserDevice[]
+  deviceEnrollmentCodes DeviceEnrollmentCode[]
   assistantConversations AssistantConversation[]
   assistantMemoryEntries AssistantMemoryEntry[]
 
@@ -4309,8 +4310,11 @@ model UserDevice {
   /// Operator- or owner-set name; shown in place of `label` when set.
   name          String?
   userAgent     String?   @map("user_agent")
-  /// "active" only today. Kept as text so a later approval state
-  /// ("pending" / "blocked") needs no schema change.
+  /// "pending" | "active" | "revoked" (rule 212(b)). Without the device gate
+  /// every browser is registered "active" at sign-in (rule 212); with
+  /// POLARIS_DEVICE_GATE=on a browser starts "pending" (a request) or
+  /// "active" (an enrollment code), and only "active" sees data. "revoked" is
+  /// final: the row is kept for the audit trail and its tokens never work again.
   status        String    @default("active")
   authProvider  String?   @map("auth_provider")
   firstSeenAt   DateTime  @default(now()) @map("first_seen_at")
@@ -4320,10 +4324,61 @@ model UserDevice {
   /// first requests of one fresh sign-in (none of which carry the new cookie
   /// yet) land on the SAME row instead of minting one each.
   lastSessionId String?   @map("last_session_id")
+  /// Rule 212(b) renewal. `[{ hash, acceptUntil }]`, newest first, at most 3:
+  /// the tokens this row replaced, each still accepted until its time so two
+  /// requests racing a renewal, or a renewal response that never reached the
+  /// browser, cannot lock the device out.
+  previousTokenHashes Json  @default("[]") @map("previous_token_hashes")
+  /// The shown thumbprint (`a3f9-1c22`, rule 212(a)): the first eight hex
+  /// digits of the device's FIRST token hash, fixed at creation. Stored rather
+  /// than derived from `tokenHash` because renewal (rule 212(b)) replaces the
+  /// token, and a person matching the row to the browser in their hand needs
+  /// it to stay the same for the device's whole life.
+  thumbprint          String    @map("thumbprint")
+  /// When the current token was minted.
+  tokenIssuedAt       DateTime  @default(now()) @map("token_issued_at")
+  /// First request that presented the CURRENT token; null = the browser may
+  /// never have received it (a lost renewal response), so a previous token
+  /// arriving later triggers a re-issue.
+  currentTokenSeenAt  DateTime? @map("current_token_seen_at")
+  /// The current token stops working at this time unless renewed. Renewal
+  /// (any use with under half the lifetime left) slides it; a device unused
+  /// for a whole lifetime expires.
+  expiresAt           DateTime  @map("expires_at")
+  /// Who approved it: a username, "code:<issuer>" for an enrollment code.
+  approvedBy          String?   @map("approved_by")
+  approvedAt          DateTime? @map("approved_at")
+  revokedBy           String?   @map("revoked_by")
+  revokedAt           DateTime? @map("revoked_at")
+  /// "revoked" | "rejected" (a pending request turned down) | "removed" (the
+  /// owner or an admin removed it from a device list).
+  revokeKind          String?   @map("revoke_kind")
 
   @@unique([userId, tokenHash])
   @@index([lastSessionId])
+  @@index([status])
   @@map("user_devices")
+}
+
+// A one-time device enrollment code (rule 212(b)): an administrator issues it
+// for one named account; it registers the browser it is typed into as an
+// ACTIVE device of that account, without the approval step. Works once,
+// expires after POLARIS_DEVICE_ENROLL_CODE_MINUTES (15). Only the SHA-256 of
+// the normalised code is stored; the code itself is shown once, on issue.
+model DeviceEnrollmentCode {
+  id           String    @id @default(uuid())
+  userId       String    @map("user_id")
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash     String    @unique @map("code_hash")
+  /// Username of the issuer, or "cli" for the host break-glass command.
+  createdBy    String    @map("created_by")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  expiresAt    DateTime  @map("expires_at")
+  usedAt       DateTime? @map("used_at")
+  usedDeviceId String?   @map("used_device_id")
+
+  @@index([userId])
+  @@map("device_enrollment_codes")
 }
 
 // Per-user list-page TABS — the operator's own set of open views on one table
