@@ -79,34 +79,33 @@ router.put("/:id/custom-widgets/:widgetId/enabled", requirePermission("assets", 
 
 // GET /assets/:id/entity-tables/:widgetId — a "table with history" widget's
 // rows on this asset (business rule 202): current values, state and level.
-// History is the row page's (/row). The firewall VIPs that map to a row's
-// address ride on the row, but only for a caller who may read reservations —
-// the facts come off the Reservations discovery stamps, as on /:id/vips.
+// History is the row page's (/row). Each row carries `lookups`, what Polaris
+// looked up on its address for the lookups the widget ticks (rule 202(a)):
+// DNS name, Published by (the gates' translations, assets:read like the
+// Translations tab), Network (only with subnets:read) and Asset.
 router.get("/:id/entity-tables/:widgetId", requirePermission("assets", "read"), async (req, res, next) => {
   try {
     const id = req.params.id as string;
-    const vips = hasPermission(req, "reservations", "read") ? (await resolveAssetVips(id))?.vips ?? [] : null;
-    const result = await getAssetEntityTable(id, req.params.widgetId as string, { vips });
+    const result = await getAssetEntityTable(id, req.params.widgetId as string, { networks: hasPermission(req, "subnets", "read") });
     if (!result) throw new AppError(404, "Widget not found");
     res.json(result);
   } catch (err) { next(err); }
 });
 
 // GET /assets/:id/entity-tables/:widgetId/row?rowKey=...&range=... — one row's
-// page: its stored row, the firewall VIPs on its address, and every value
-// column's series bucketed across the range.
+// page: its stored row, Polaris's lookups on its address (rule 202(a)), and
+// every value column's series bucketed across the range.
 router.get("/:id/entity-tables/:widgetId/row", requirePermission("assets", "read"), async (req, res, next) => {
   try {
     const id = req.params.id as string;
     const rowKey = typeof req.query.rowKey === "string" ? req.query.rowKey : "";
     if (!rowKey) throw new AppError(400, "rowKey query parameter is required");
     const { since } = resolveRange(req);
-    const vips = hasPermission(req, "reservations", "read") ? (await resolveAssetVips(id))?.vips ?? [] : null;
     // `polling`: how the widget pass reaches this device (method, credential
     // name, cadence) — the badge beside each chart on the row page.
     const [result, polling] = await Promise.all([
       getAssetEntityRow(id, req.params.widgetId as string, rowKey, {
-        rangeSeconds: Math.max(60, Math.round((Date.now() - since.getTime()) / 1000)), vips,
+        rangeSeconds: Math.max(60, Math.round((Date.now() - since.getTime()) / 1000)), networks: hasPermission(req, "subnets", "read"),
       }),
       getCustomWidgetPolling(id),
     ]);
@@ -418,9 +417,10 @@ router.get(
       const id = req.params.id as string;
       const result = await resolveAssetVips(id);
       if (!result) throw new AppError(404, "Asset not found");
-      // Business rule 202: a VIP whose address is a table-with-history row's
-      // own address is shown on that row, so each entry names the rows it
-      // belongs to and the General tab leaves those out.
+      // Business rule 202 / 202(a): a VIP whose address is a table-with-history
+      // row's own address is shown on that row when the widget ticks the
+      // Published by lookup, so each entry names the rows it belongs to and
+      // the General tab leaves those out. Unticked, it stays on General.
       const rowsByAddress = result.vips.length ? await entityRowsByAddress(id) : new Map();
       res.json({ vips: result.vips.map((v) => ({ ...v, entityRows: rowsByAddress.get(v.ip) ?? [] })) });
     } catch (err) { next(err); }

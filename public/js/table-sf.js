@@ -1493,7 +1493,10 @@ function setupColumnLayout(tableEl, options) {
   if (!tableEl) return null;
   var thead = tableEl.querySelector("thead");
   if (!thead) return null;
-  var headerRow = thead.querySelector("tr");
+  // A header band row (data-band-row: cells spanning a group of columns, as
+  // the table with history's "From the device" / "Looked up by Polaris") is
+  // not the column row; the page repaints it from onChange.
+  var headerRow = thead.querySelector("tr:not([data-band-row])");
   if (!headerRow) return null;
   var ths = Array.prototype.slice.call(headerRow.children);
   if (!ths.length) return null;
@@ -1791,7 +1794,7 @@ function setupColumnLayout(tableEl, options) {
     displayIds().forEach(function (id, pos) {
       var n = pos + 1;
       if (hidden[id]) {
-        rules.push(sel + ' > thead > tr > :nth-child(' + n + ') { display: none; }');
+        rules.push(sel + ' > thead > tr:not([data-band-row]) > :nth-child(' + n + ') { display: none; }');
         rules.push(sel + ' > tbody > tr > :nth-child(' + n + ') { display: none; }');
         rules.push(sel + ' > colgroup > col:nth-child(' + n + ') { display: none; }');
         return;
@@ -1805,7 +1808,7 @@ function setupColumnLayout(tableEl, options) {
       // case — too narrow to hold its label, but not stripped of the padding
       // that is squeezing it. It gets the strip.
       if (!w || w > NARROW_COL_W) return;
-      rules.push(sel + ' > thead > tr > :nth-child(' + n + '),');
+      rules.push(sel + ' > thead > tr:not([data-band-row]) > :nth-child(' + n + '),');
       // overflow:hidden as well: a header's filter control and a cell's button
       // group have their own intrinsic widths, and at a sliver they'd paint
       // over the neighboring column instead of being clipped by it.

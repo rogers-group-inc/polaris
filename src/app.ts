@@ -1420,6 +1420,10 @@ async function startBackgroundJobs(cfg: RoleConfig): Promise<void> {
       "./jobs/reconcileTagAssignments.js",
       "./jobs/reconcileAppMapAutoMap.js",
       "./jobs/reconcileDnsResolvedReservations.js",
+      // Business rule 202(a): reverse-DNS names for table-with-history rows
+      // whose widget ticks the DNS name lookup. Scheduler role only — one
+      // bounded fleet pass, not one per monitor replica.
+      "./jobs/entityRowDnsLookups.js",
       // Path-check membership: re-resolves each check's Sources
       // filter as agents enroll / leave and hosts change. Scheduler role only
       // — one fleet pass.

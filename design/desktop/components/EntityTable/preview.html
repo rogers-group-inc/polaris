@@ -25,7 +25,7 @@
     the same slide-over. The profile says which columns exist; nothing here is specific to one vendor.
   </p>
 
-  <p class="hint demo-caption">The list. Heading, age of the last poll, Clear Filters and rows per page; then the filter box, one count pill per state and level, and the row count. Page navigation sits under the table when the list runs past one page.</p>
+  <p class="hint demo-caption">The list. Heading, age of the last poll, Clear Filters and rows per page; then the filter box, one count pill per state, and the row count. Page navigation sits under the table when the list runs past one page.</p>
   <div class="demo-bar">
     <h4 style="margin:0;font-size:0.95rem">Virtual Servers</h4>
     <span class="hint">updated 22s ago</span>
@@ -35,20 +35,23 @@
     </div>
   </div>
   <div class="demo-bar">
-    <input type="text" aria-label="Filter Virtual Servers" placeholder="Filter by name, state, address or firewall" style="flex:1 1 260px;max-width:340px">
+    <input type="text" aria-label="Filter Virtual Servers" placeholder="Filter by name, state, address or a lookup" style="flex:1 1 260px;max-width:340px">
     <span class="widget-pill widget-pill-ok">3 Up</span>
     <span class="widget-pill widget-pill-red">1 Not up</span>
     <span class="widget-pill widget-pill-neutral">1 Out of service</span>
-    <span class="widget-pill widget-pill-red">1 Critical</span>
-    <span class="widget-pill widget-pill-orange">1 Warning</span>
     <span class="hint" style="margin-left:auto">6 of 6</span>
   </div>
   <div class="table-wrapper">
     <table>
       <thead>
+        <tr class="et-band-row">
+          <th class="et-band" colspan="7">From the device</th>
+          <th class="et-band et-band-polaris et-lookup" colspan="3">Looked up by Polaris</th>
+        </tr>
         <tr>
-          <th>Name</th><th>State</th><th>Address</th><th>Published by</th>
+          <th>Name</th><th>State</th><th>Address</th>
           <th class="demo-num">Health</th><th class="demo-num">Clients</th><th class="demo-num">In</th><th class="demo-num">Out</th>
+          <th class="et-lookup">DNS name</th><th class="et-lookup">Published by</th><th class="et-lookup">Network</th>
         </tr>
       </thead>
       <tbody>
@@ -56,43 +59,55 @@
           <td><a href="#" style="text-decoration:none;font-weight:600">vs_web_prod_443</a></td>
           <td><span class="badge badge-active">Up</span></td>
           <td class="mono">10.20.40.10:443</td>
-          <td><a href="#" style="text-decoration:none">fw-edge-01</a> <span class="mono" style="color:var(--color-text-secondary)">203.0.113.10</span></td>
           <td class="mono demo-num">100%</td><td class="mono demo-num">1,284</td><td class="mono demo-num">38.2 Mb/s</td><td class="mono demo-num">96.4 Mb/s</td>
+          <td class="et-lookup mono">portal.example.local</td>
+          <td class="et-lookup"><a href="#" style="text-decoration:none">fw-edge-01</a> <span class="mono" style="color:var(--color-text-secondary)">203.0.113.10:443</span></td>
+          <td class="et-lookup"><a href="#" style="text-decoration:none" title="10.20.40.0/24">App tier</a></td>
         </tr>
         <tr>
           <td><a href="#" style="text-decoration:none;font-weight:600">vs_api_gateway_443</a></td>
           <td><span class="badge badge-active">Up</span></td>
           <td class="mono">10.20.40.12:443</td>
-          <td><a href="#" style="text-decoration:none">fw-edge-01</a> <span class="mono" style="color:var(--color-text-secondary)">203.0.113.12</span></td>
-          <td class="mono demo-num"><span class="widget-pill widget-pill-orange">75%</span></td><td class="mono demo-num">512</td><td class="mono demo-num">14.9 Mb/s</td><td class="mono demo-num">22.3 Mb/s</td>
+          <td class="mono demo-num">75%</td><td class="mono demo-num">512</td><td class="mono demo-num">14.9 Mb/s</td><td class="mono demo-num">22.3 Mb/s</td>
+          <td class="et-lookup mono">api.example.local</td>
+          <td class="et-lookup"><a href="#" style="text-decoration:none">fw-edge-01</a> <span class="mono" style="color:var(--color-text-secondary)">203.0.113.12:443</span></td>
+          <td class="et-lookup"><a href="#" style="text-decoration:none" title="10.20.40.0/24">App tier</a></td>
         </tr>
         <tr>
           <td><a href="#" style="text-decoration:none;font-weight:600">vs_files_443</a></td>
           <td><span class="badge badge-active">Up</span></td>
           <td class="mono">10.20.40.13:443</td>
-          <td><span style="color:var(--color-text-tertiary)">—</span></td>
           <td class="mono demo-num">100%</td><td class="mono demo-num">77</td><td class="mono demo-num">4.2 Mb/s</td><td class="mono demo-num">18.8 Mb/s</td>
+          <td class="et-lookup mono">files.example.local</td>
+          <td class="et-lookup"><span style="color:var(--color-text-tertiary)">not published</span></td>
+          <td class="et-lookup"><a href="#" style="text-decoration:none" title="10.20.40.0/24">App tier</a></td>
         </tr>
         <tr>
           <td><a href="#" style="text-decoration:none;font-weight:600">vs_reports_443</a></td>
           <td><span class="badge badge-level-error">Not up</span></td>
           <td class="mono">10.20.40.15:443</td>
-          <td><a href="#" style="text-decoration:none">fw-edge-01</a> <span class="mono" style="color:var(--color-text-secondary)">203.0.113.15</span></td>
-          <td class="mono demo-num"><span class="widget-pill widget-pill-red">0%</span></td><td class="mono demo-num">0</td><td class="mono demo-num">0 b/s</td><td class="mono demo-num">0 b/s</td>
+          <td class="mono demo-num">0%</td><td class="mono demo-num">0</td><td class="mono demo-num">0 b/s</td><td class="mono demo-num">0 b/s</td>
+          <td class="et-lookup"><span style="color:var(--color-text-tertiary)">no DNS name</span></td>
+          <td class="et-lookup"><a href="#" style="text-decoration:none">fw-edge-01</a> <span class="mono" style="color:var(--color-text-secondary)">203.0.113.15:443</span></td>
+          <td class="et-lookup"><a href="#" style="text-decoration:none" title="10.20.40.0/24">App tier</a></td>
         </tr>
         <tr>
           <td><a href="#" style="text-decoration:none;font-weight:600">vs_legacy_app_8080</a></td>
           <td><span class="badge badge-readonly">Out of service</span></td>
           <td class="mono">10.20.40.16:8080</td>
-          <td><span style="color:var(--color-text-tertiary)">—</span></td>
           <td class="mono demo-num">—</td><td class="mono demo-num">0</td><td class="mono demo-num">0 b/s</td><td class="mono demo-num">0 b/s</td>
+          <td class="et-lookup"><span style="color:var(--color-text-tertiary)">no DNS name</span></td>
+          <td class="et-lookup"><span style="color:var(--color-text-tertiary)">not published</span></td>
+          <td class="et-lookup"><span style="color:var(--color-warning)">Not in IP management</span></td>
         </tr>
         <tr class="demo-stale">
           <td><a href="#" style="text-decoration:none;font-weight:600">vs_old_removed</a> <span class="hint">not reported</span></td>
           <td><span class="badge badge-active">Up</span></td>
           <td class="mono">10.20.40.99:80</td>
-          <td><span style="color:var(--color-text-tertiary)">—</span></td>
           <td class="mono demo-num">100%</td><td class="mono demo-num">1</td><td class="mono demo-num">1.2 kb/s</td><td class="mono demo-num">800 b/s</td>
+          <td class="et-lookup"><span style="color:var(--color-text-tertiary)">no DNS name</span></td>
+          <td class="et-lookup"><span style="color:var(--color-text-tertiary)">not published</span></td>
+          <td class="et-lookup"><span style="color:var(--color-warning)">Not in IP management</span></td>
         </tr>
       </tbody>
     </table>
@@ -122,6 +137,14 @@
     <div class="kpi-card"><div class="kpi-label">Clients</div><div class="kpi-value" style="font-size:1.25rem">1,284</div></div>
     <div class="kpi-card"><div class="kpi-label">In</div><div class="kpi-value" style="font-size:1.25rem">38.2 Mb/s</div></div>
     <div class="kpi-card"><div class="kpi-label">Out</div><div class="kpi-value" style="font-size:1.25rem">96.4 Mb/s</div></div>
+  </div>
+  <div class="et-lookup-box">
+    <div class="et-band-polaris" style="margin-bottom:8px">Looked up by Polaris</div>
+    <dl class="et-lookup-list">
+      <dt>DNS name</dt><dd class="mono">portal.example.local</dd>
+      <dt>Published by</dt><dd><a href="#" style="text-decoration:none">fw-edge-01</a> <span class="mono" style="color:var(--color-text-secondary)">203.0.113.10:443 → :443</span> <span class="hint">VIP web_prod</span></dd>
+      <dt>Network</dt><dd><a href="#" style="text-decoration:none" title="10.20.40.0/24">App tier</a></dd>
+    </dl>
   </div>
   <div class="demo-bar" style="margin:14px 0 6px">
     <h4 style="margin:0;font-size:0.95rem">Traffic</h4>
