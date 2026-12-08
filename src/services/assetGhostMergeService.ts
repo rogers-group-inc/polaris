@@ -55,6 +55,8 @@ import { bumpLastSeen } from "../utils/assetInvariants.js";
 import { isGenericAssetType } from "../utils/assetTypes.js";
 import { isUsableSerial } from "../utils/serialNumber.js";
 import { normalizeSerialKey } from "../utils/fortinetParentKey.js";
+import { isSharedVirtualMac } from "../utils/interfaceMacRanges.js";
+import { normalizeMacOrNull } from "../utils/mac.js";
 
 /**
  * Source kinds that mark an asset as having its own authoritative identity.
@@ -533,6 +535,170 @@ export async function mergeSerialHostnameGhosts(opts: { dryRun?: boolean } = {})
       });
     } catch (err) {
       logger.warn({ err, ghostId: ghost.id, canonicalId: canonical.id }, "serial-hostname-merge: failed (will retry next cycle)");
+    }
+  }
+  return stats;
+}
+
+// ─── Interface-MAC ghost merge (business rule 213) ───────────────────────────
+
+/** The two sides of an interface-MAC pair, as the pass hydrates them. */
+export interface InterfaceMacPairRow {
+  id: string;
+  hostname: string | null;
+  macAddress: string | null;
+  serialNumber: string | null;
+  hostnameOverride: string | null;
+  sources: { sourceKind: string }[];
+}
+
+export type InterfaceMacDecision =
+  | { kind: "merge"; canonical: InterfaceMacPairRow }
+  | { kind: "skip"; reason: string };
+
+/**
+ * Should `ghost` — an endpoint placeholder whose primary MAC lies inside
+ * another asset's interface MAC range — be absorbed into that asset?
+ *
+ * The case (prod 2026-12-04, a site core switch): an SNMP-polled switch
+ * reports eleven sequential interface MACs, folded into one range row. Two of
+ * those ports were also seen by the gate — one holding a DHCP reservation, one
+ * in device inventory — and Phase 7 minted an endpoint asset for each, because
+ * the asset index held only the range's first MAC. Rule 91(i) then named all
+ * three apart by MAC, so neither the hostname pass nor the switch sweep could
+ * see they were one device, and the duplicate-IP card put the three of them in
+ * front of the operator.
+ *
+ * `candidates` are the live assets whose range holds the ghost's MAC. Merges
+ * only a pure endpoint placeholder (`isMergeableGhostSourceKinds`, no
+ * `hostnameOverride`) into the ONE candidate that is not a placeholder itself;
+ * refuses a shared virtual-router or multicast MAC (an HA pair answers for it
+ * together), two candidates, and a ghost carrying a usable serial that differs
+ * from the device's.
+ */
+export function decideInterfaceMacGhost(
+  ghost: InterfaceMacPairRow,
+  candidates: InterfaceMacPairRow[],
+): InterfaceMacDecision {
+  if (!isMergeableGhostSourceKinds(ghost.sources.map((s) => s.sourceKind))) {
+    return { kind: "skip", reason: "not an endpoint placeholder" };
+  }
+  if (ghost.hostnameOverride) return { kind: "skip", reason: "hostname set by an operator" };
+  const mac = normalizeMacOrNull(ghost.macAddress);
+  if (!mac) return { kind: "skip", reason: "no primary MAC" };
+  if (isSharedVirtualMac(mac)) return { kind: "skip", reason: `${mac} is a shared virtual or multicast MAC` };
+  const devices = candidates.filter((c) =>
+    c.id !== ghost.id && !isMergeableGhostSourceKinds(c.sources.map((s) => s.sourceKind)),
+  );
+  if (devices.length === 0) return { kind: "skip", reason: "no discovered device reports the MAC as its own port" };
+  if (devices.length > 1) return { kind: "skip", reason: `${mac} is inside the interface ranges of ${devices.length} assets` };
+  const canonical = devices[0];
+  const gSerial = isUsableSerial(ghost.serialNumber) ? normalizeSerialKey(ghost.serialNumber) : "";
+  const cSerial = isUsableSerial(canonical.serialNumber) ? normalizeSerialKey(canonical.serialNumber) : "";
+  if (gSerial && cSerial && gSerial !== cSerial) {
+    return { kind: "skip", reason: `conflicting serials (${gSerial} vs ${cSerial})` };
+  }
+  return { kind: "merge", canonical };
+}
+
+export interface InterfaceMacMergeStats {
+  scanned: number;
+  merged: number;
+  skipped: number;
+}
+
+/**
+ * The interface-MAC pass of the mergeDuplicateHostnameAssets job (business
+ * rule 213): find every "fortigate-endpoint" asset whose primary MAC lies in
+ * another live asset's interface-fold range row (`source = monitor-interface`,
+ * `macEnd` set — canonical colon-uppercase, so string order is numeric order),
+ * decide each with `decideInterfaceMacGhost`, and absorb the placeholder
+ * through `mergeEndpointGhostIntoAsset`, the discovery sweep's executor. The
+ * ghost's MAC rows move onto the device as exact entries, so a reservation
+ * naming that MAC keeps naming the device (rule 102(b)).
+ *
+ * The join reads only range rows (a handful per polled device) against the
+ * placeholder set; per-pair failures are logged and retried next cycle.
+ */
+export async function mergeInterfaceMacGhosts(opts: { dryRun?: boolean } = {}): Promise<InterfaceMacMergeStats> {
+  const stats: InterfaceMacMergeStats = { scanned: 0, merged: 0, skipped: 0 };
+  const pairs = await prisma.$queryRaw<{ ghostId: string; canonicalIds: string[] }[]>`
+    SELECT g.id AS "ghostId", array_agg(DISTINCT m."assetId") AS "canonicalIds"
+    FROM assets g
+    JOIN asset_mac_addresses m
+      ON m.source = 'monitor-interface'
+     AND m."macEnd" IS NOT NULL
+     AND upper(g."macAddress") BETWEEN m.mac AND m."macEnd"
+     AND m."assetId" <> g.id
+    JOIN assets c ON c.id = m."assetId"
+    WHERE g."macAddress" IS NOT NULL
+      AND g."hostnameOverride" IS NULL
+      AND c.status::text NOT IN ('decommissioned', 'disabled')
+      AND EXISTS (
+        SELECT 1 FROM asset_sources s
+        WHERE s."assetId" = g.id AND s."sourceKind" = 'fortigate-endpoint'
+      )
+    GROUP BY g.id
+    LIMIT 2000
+  `;
+  if (pairs.length === 0) return stats;
+
+  const rows = await prisma.asset.findMany({
+    where: { id: { in: [...new Set(pairs.flatMap((p) => [p.ghostId, ...p.canonicalIds]))] } },
+    select: {
+      id: true, hostname: true, macAddress: true, serialNumber: true, hostnameOverride: true,
+      sources: { select: { sourceKind: true } },
+    },
+  });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+
+  for (const pair of pairs) {
+    const ghost = byId.get(pair.ghostId);
+    if (!ghost) continue;
+    stats.scanned++;
+    const candidates = pair.canonicalIds
+      .map((id) => byId.get(id))
+      .filter((r): r is NonNullable<typeof r> => r !== undefined);
+    const decision = decideInterfaceMacGhost(ghost, candidates);
+    if (decision.kind === "skip") {
+      stats.skipped++;
+      logger.debug({ ghostId: ghost.id, mac: ghost.macAddress, reason: decision.reason }, "interface-mac-merge: skipping");
+      continue;
+    }
+    const { canonical } = decision;
+    if (opts.dryRun) {
+      logger.info({ ghostId: ghost.id, mac: ghost.macAddress, canonicalId: canonical.id, dryRun: true }, "interface-mac-merge: WOULD merge (dry-run)");
+      continue;
+    }
+    try {
+      const res = await mergeEndpointGhostIntoAsset(canonical.id, ghost.id);
+      stats.merged++;
+      logger.info(
+        { ghostId: ghost.id, mac: ghost.macAddress, canonicalId: canonical.id, adoptedMac: res.adoptedMac },
+        "interface-mac-merge: merged",
+      );
+      const deviceName = canonical.hostname || canonical.id;
+      await logEvent({
+        action: "asset.duplicate_merged",
+        resourceType: "asset",
+        resourceId: canonical.id,
+        resourceName: canonical.hostname ?? undefined,
+        level: "info",
+        message:
+          `Duplicate cleanup — absorbed endpoint asset ${ghost.hostname || ghost.id} into ${deviceName}: ` +
+          `its MAC ${ghost.macAddress} is one of the device's own interface ports`,
+        details: {
+          matchedOn: "interface-mac",
+          mac: ghost.macAddress,
+          canonicalId: canonical.id,
+          ghostId: ghost.id,
+          ghostHostname: ghost.hostname,
+          adoptedMac: res.adoptedMac,
+          transferredMonitored: res.transferredMonitored,
+        },
+      });
+    } catch (err) {
+      logger.warn({ err, ghostId: ghost.id, canonicalId: canonical.id }, "interface-mac-merge: failed (will retry next cycle)");
     }
   }
   return stats;
