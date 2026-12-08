@@ -950,6 +950,9 @@ const api = {
     getIpHistory:         (id)  => request("GET",  `/assets/${id}/ip-history`),
     getHistorySettings:   ()    => request("GET",  "/assets/ip-history-settings"),
     updateHistorySettings:(body) => request("PUT",  "/assets/ip-history-settings", body),
+    // Business rule 217 — every reboot / firmware upgrade emails someone, and who always hears.
+    getOperationNotifyPolicy:    ()     => request("GET", "/assets/operation-notify-policy"),
+    updateOperationNotifyPolicy: (body) => request("PUT", "/assets/operation-notify-policy", body),
     // Location-column priority: which discovery source's learned location wins.
     getSourcePriority:    ()    => request("GET",  "/assets/source-priority"),
     bulkMonitor:          (body) => request("POST", "/assets/bulk-monitor", body),
@@ -1721,8 +1724,6 @@ const api = {
     ipv6Get:              ()      => request("GET",  "/server-settings/ipv6"),
     ipv6Put:              (body)  => request("PUT",  "/server-settings/ipv6", body),
     // Whether every reboot must say why (business rule 115(d)).
-    rebootGet:            ()      => request("GET",  "/server-settings/reboot"),
-    rebootPut:            (body)  => request("PUT",  "/server-settings/reboot", body),
     // The theme an account that never chose one paints with (business rule 216).
     defaultThemeGet:      ()      => request("GET",  "/server-settings/default-theme"),
     defaultThemePut:      (theme) => request("PUT",  "/server-settings/default-theme", { theme: theme }),

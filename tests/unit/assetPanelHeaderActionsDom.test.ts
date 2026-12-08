@@ -259,7 +259,7 @@ describe("asset panel header verbs (Discover Now, Reboot)", () => {
 });
 
 describe("the reboot dialog's Reason field (rule 115(d))", () => {
-  const DIALOG_FNS = ["_rebootNoteFieldHTML", "_rebootMethodText", "_rebootScheduleFieldsHTML", "_rebootNotifyEditor", "_rebootNotifyHTML", "_rebootModalHTML"];
+  const DIALOG_FNS = ["_rebootNoteFieldHTML", "_rebootMethodText", "_rebootScheduleFieldsHTML", "_rebootNotifyEditor", "_opPolicyLocks", "_opPolicyNote", "_rebootNotifyHTML", "_rebootModalHTML"];
   // The notify hints are module-level strings the dialog functions read.
   const HINT_VARS = (assetsSrc.match(/^var _RB_NOTIFY_HINT_\w+ = .*;\r?$/gm) ?? []).join("\n");
 
@@ -320,6 +320,21 @@ describe("the reboot dialog's Reason field (rule 115(d))", () => {
     expect(locked.checked).toBe(true);
     expect(locked.disabled).toBe(true);
     expect(later.querySelector("#rb-notify-hint")!.textContent).toContain("when it is scheduled");
+  });
+
+  it("rule 217: while the install requires an email, a reboot now has Email notifications ticked and locked, with the policy named", () => {
+    loadDialog();
+    const div = document.createElement("div");
+    div.innerHTML = g._rebootModalHTML(GATE, RB, { mode: "choose", defaults: { ...DEFAULTS, policy: { required: true, recipients: { to: { addresses: ["board@example.com"] }, cc: null, bcc: null } } } });
+    const box = div.querySelector("#rb-notify") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(box.disabled).toBe(true);
+    expect((div.querySelector("#rb-notify-fields") as HTMLElement).style.display).toBe("");
+    expect(div.querySelector("[data-notify-policy]")!.textContent).toMatch(/requires an email for every reboot and firmware upgrade and always adds To: board@example\.com/);
+    const off = document.createElement("div");
+    off.innerHTML = g._rebootModalHTML(GATE, RB, { mode: "choose", defaults: { ...DEFAULTS, policy: { required: false, recipients: null } } });
+    expect((off.querySelector("#rb-notify") as HTMLInputElement).disabled).toBe(false);
+    expect(off.querySelector("[data-notify-policy]")).toBeNull();
   });
 
   it("changing a booking shows ITS recipients — an automation's Cc / Bcc included — with the notify box locked on", () => {

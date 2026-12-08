@@ -881,7 +881,12 @@
     "_translationEndpoint",
     "_translationRowMenuItems",
     "_reloadAssetTranslations",
-    "_renderAssetTranslations"
+    "_renderAssetTranslations",
+    "_opPolicyLocks",
+    "_opPolicyNote",
+    "_monsetOpPolicyEditor",
+    "_monsetOpPolicySectionHTML",
+    "_monsetWireOpPolicy"
   ],
   "vars": [
     "ASSET_HISTORY_MAX",
@@ -1066,6 +1071,7 @@
     "_assetIpsecData",
     "_IPSEC_EXPORT_COLUMNS",
     "CMIB_MAX_TABLE_WIDGETS",
-    "CMIB_MAX_TABLES"
+    "CMIB_MAX_TABLES",
+    "_monsetOpPolicy"
   ]
 }

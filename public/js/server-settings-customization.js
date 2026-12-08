@@ -1,6 +1,6 @@
 /**
  * public/js/server-settings-customization.js — Server Settings →
- * Customization: branding (app name, subtitle, logo) and the reboot settings.
+ * Customization: branding (app name, subtitle, logo) and the satellite imagery.
  *
  * Split out of server-settings.js (CQ-F051) as a byte-for-byte move. A plain
  * browser script: its functions and `var`s are page globals, called from the
@@ -17,7 +17,6 @@ var _brandingLoaded = false;
 var DEFAULT_LOGO_URLS = ["/img/brand/polaris-symbol-dark.png", "/logo.png"];
 var _brandingData = { appName: "Polaris", subtitle: "Network Management Tool", logoUrl: "/img/brand/polaris-symbol-dark.png" };
 
-var _rebootSettingsData = null;
 // The Default theme card (business rule 216): what was loaded, and the card's
 // unsaved state. null = no server default (accounts keep their browser's
 // time-of-day theme).
@@ -29,18 +28,16 @@ async function loadCustomizationTab() {
   container.innerHTML = '<div class="settings-card"><p class="empty-state">Loading...</p></div>';
 
   try {
-    // The Reboots card's setting rides along; a failed read renders the card
-    // as an error rather than failing the whole tab.
+    // The Satellite card's setting rides along; a failed read renders the
+    // card as an error rather than failing the whole tab.
     var both = await Promise.all([
       api.serverSettings.getBranding(),
-      api.serverSettings.rebootGet().then(function (r) { return r.reboot; }, function () { return null; }),
       api.serverSettings.satelliteGet().then(function (r) { return r.satellite; }, function () { return null; }),
       api.serverSettings.defaultThemeGet().then(function (r) { return { theme: r.theme || null }; }, function () { return null; }),
     ]);
     _brandingData = both[0];
-    _rebootSettingsData = both[1];
-    _satelliteSettingsData = both[2];
-    _defaultThemeData = both[3];
+    _satelliteSettingsData = both[1];
+    _defaultThemeData = both[2];
     _defaultThemeDraft = _defaultThemeData && _defaultThemeData.theme ? JSON.parse(JSON.stringify(_defaultThemeData.theme)) : null;
     _brandingLoaded = true;
     renderCustomizationTab();
@@ -164,7 +161,6 @@ function renderCustomizationTab() {
       '<button class="btn btn-primary" id="btn-tempunit-save">Save</button>' +
     '</div>' +
     '<div class="settings-card" id="default-theme-card">' + _defaultThemeCardInnerHtml() + '</div>' +
-    _rebootSettingsCardHtml(_rebootSettingsData) +
     _satelliteSettingsCardHtml(_satelliteSettingsData) +
     '</div>';
   _wireDefaultThemeCard();
@@ -177,8 +173,6 @@ function renderCustomizationTab() {
   // Re-render after this one: the preview swaps to (or away from) the
   // server-composited accent version.
   if (placementBtn) placementBtn.addEventListener("click", function () { saveBranding(true); });
-  var rebootBtn = document.getElementById("btn-reboot-settings-save");
-  if (rebootBtn) rebootBtn.addEventListener("click", saveRebootSettings);
   var satSave = document.getElementById("btn-satellite-save");
   if (satSave) satSave.addEventListener("click", function () { saveSatelliteSettings(false); });
   var satTest = document.getElementById("btn-satellite-test");
@@ -321,33 +315,6 @@ function _wireDefaultThemeCard() {
   });
 }
 
-/**
- * The Reboots card (business rule 115(d)): whether every reboot — now or
- * booked, from the desktop, the phone or the API — must say why. Pure.
- */
-function _rebootSettingsCardHtml(s) {
-  if (!s) {
-    return '<div class="settings-card"><h4>Reboots</h4><p class="empty-state">Could not load the reboot settings.</p></div>';
-  }
-  return '<div class="settings-card">' +
-    '<h4>Reboots</h4>' +
-    '<p style="font-size:0.82rem;color:var(--color-text-secondary);margin-bottom:1rem">' +
-      'The Reboot dialog always offers a <strong>Reason</strong> field. It is recorded on the device’s Events, ' +
-      'shown in its reboot history, and printed in the results email of a scheduled reboot.' +
-    '</p>' +
-    '<label style="display:flex;align-items:flex-start;gap:0.5rem">' +
-      '<input type="checkbox" id="f-reboot-require-note"' + (s.requireNote ? ' checked' : '') + ' style="margin-top:0.2rem">' +
-      '<span><strong>Require a reason for every reboot</strong>' +
-        '<span style="display:block;font-size:0.78rem;color:var(--color-text-tertiary)">' +
-          'A reboot or a scheduled reboot without one is refused — in the dialog, on the phone and over the API. ' +
-          'Reboots an automation books give the automation’s name as their reason. Bookings made before this was turned on still run.' +
-        '</span>' +
-      '</span>' +
-    '</label>' +
-    '<button class="btn btn-primary" id="btn-reboot-settings-save" style="margin-top:0.9rem">Save</button>' +
-  '</div>';
-}
-
 var _satelliteSettingsData = null;
 var _satelliteClearKey = false;
 
@@ -426,22 +393,6 @@ async function saveSatelliteSettings(testOnly) {
       showToast(res.satellite.enabled ? "Satellite imagery is on — the Map | Satellite switch appears on Topology views" : "Satellite imagery is off");
       renderCustomizationTab();
     }
-  } catch (err) {
-    showToast(err.message, "error");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function saveRebootSettings() {
-  var btn = document.getElementById("btn-reboot-settings-save");
-  var box = document.getElementById("f-reboot-require-note");
-  if (!btn || !box) return;
-  btn.disabled = true;
-  try {
-    var res = await api.serverSettings.rebootPut({ requireNote: box.checked });
-    _rebootSettingsData = res.reboot;
-    showToast(res.reboot.requireNote ? "A reason is now required for every reboot" : "The reboot reason is now optional");
   } catch (err) {
     showToast(err.message, "error");
   } finally {

@@ -41,7 +41,7 @@ import { logEvent } from "./eventLogService.js";
 import { checkSchedulableReboot, startReboot, RebootRunConflictError, recordRebootCredentialUse } from "./rebootService.js";
 import { resolveRebootNote } from "./rebootSettingsService.js";
 import { normalizeRecipients, assertSchedulableTime, fireDueBookings, MIN_LEAD_MS, MAX_RECIPIENTS, AUTOMATION_MAX_RECIPIENTS, type DueRunResult } from "./firmwareScheduleService.js";
-import { deliverOperationEmail, prepareNotify, targetFor, type NotifySpec, type NotifyTarget } from "./operationNotifyService.js";
+import { deliverOperationEmail, prepareNotify, targetFor, policyRequiresNotices, type NotifySpec, type NotifyTarget } from "./operationNotifyService.js";
 import { renderRebootResultEmail, type RebootResultEmailInput, type RebootResultOutcome } from "../utils/rebootResultEmailTemplate.js";
 
 const DUE_BATCH = 50;
@@ -163,12 +163,22 @@ function bookedByAutomation(createdBy: string): boolean {
 }
 
 /**
- * The booking notice (operator bookings only): "scheduled" when made or to an
+ * Does this booking skip its scheduled / started notices? An automation's does
+ * — unless the install requires every reboot to email (rule 217), and then it
+ * hears every step an operator's booking does.
+ */
+async function silentBooking(createdBy: string): Promise<boolean> {
+  return bookedByAutomation(createdBy) && !(await policyRequiresNotices());
+}
+
+/**
+ * The booking notice (operator bookings, and an automation's while rule 217's
+ * policy is on): "scheduled" when made or to an
  * address added later, "rescheduled" when its time moves. Never throws — a
  * failure is a warning Event and the booking stands.
  */
 async function notifyRebootBooking(s: Row, notice: "scheduled" | "rescheduled", onlyTo: readonly string[] | null, warnings: readonly string[] = []): Promise<void> {
-  if ((onlyTo && onlyTo.length === 0) || bookedByAutomation(s.createdBy)) return;
+  if ((onlyTo && onlyTo.length === 0) || (await silentBooking(s.createdBy))) return;
   try {
     const full = await targetFor(s);
     // An address added to the booking hears it is booked — alone, no Cc.
@@ -453,13 +463,14 @@ async function recordRunEmailFailure(run: { id: string; assetId: string }, devic
 /**
  * The reboot was sent: tell its recipients. An operator's booking firing
  * emails the booking's list; a reboot started now emails the run's own list.
- * An automation's booking is silent here. Fire-and-forget from `startReboot`.
+ * An automation's booking is silent here unless rule 217's policy is on.
+ * Fire-and-forget from `startReboot`.
  */
 export async function notifyRebootRunStarted(runId: string): Promise<void> {
   const run = await prisma.rebootRun.findUnique({ where: { id: runId }, select: RUN_SELECT });
   if (!run) return;
   const booked = run.schedule;
-  if (booked && bookedByAutomation(booked.createdBy)) return;
+  if (booked && (await silentBooking(booked.createdBy))) return;
   if ((booked ? booked.notifyEmails : run.notifyEmails).length === 0) return;
   // A booking's own To / Cc / Bcc and channels, or the run's.
   const target = await targetFor(booked ? { ...booked, assetId: run.assetId } : run);

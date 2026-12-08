@@ -4330,3 +4330,17 @@ background colours). Each pick shows at once; **Cancel** puts back what you had,
 An account that has never chosen uses the default an administrator sets in
 [Server Settings → Customization](Server-Settings#customization). See
 [Navigation and Account](Navigation-and-Account).
+
+### Rule 217
+
+**An install may require every reboot and firmware upgrade to email someone, and name
+who always hears.** The Assets page **Settings → Reboots & Firmware Upgrades**
+section (an administrator's setting) has a switch and an optional **Always notify**
+To / Cc / Bcc list. While the switch is on, a reboot or upgrade started now must email
+someone (the dialogs lock **Email notifications** on; over the API, no recipients means
+the list's, or a refusal), and a reboot an automation books sends its scheduled and
+started emails too. The list is added to every reboot and firmware upgrade email,
+worked out when each one is sent, each address once, on the operation's own email
+channels; a group upgrade's summary goes to it as well. A settings read that fails
+counts as off, so it never stops a reboot. See
+[Assets](Assets#reboots--firmware-upgrades).
