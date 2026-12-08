@@ -156,8 +156,8 @@ describe("listUserDevices", () => {
   it("joins live session counts and marks the current device", async () => {
     const t = new Date("2026-12-07T10:00:00Z");
     stubbed(prisma.userDevice.findMany).mockResolvedValue([
-      { id: "d1", label: "Chrome on Windows", name: null, userAgent: null, status: "active", authProvider: "azure", firstSeenAt: t, lastSeenAt: t, lastIp: "10.0.0.5" },
-      { id: "d2", label: "Safari on iPhone", name: "Work phone", userAgent: null, status: "active", authProvider: "azure", firstSeenAt: t, lastSeenAt: t, lastIp: null },
+      { id: "d1", label: "Chrome on Windows", name: null, userAgent: null, status: "active", authProvider: "azure", firstSeenAt: t, lastSeenAt: t, expiresAt: new Date(Date.now() + 86_400_000), lastIp: "10.0.0.5" },
+      { id: "d2", label: "Safari on iPhone", name: "Work phone", userAgent: null, status: "active", authProvider: "azure", firstSeenAt: t, lastSeenAt: t, expiresAt: new Date(Date.now() + 86_400_000), lastIp: null },
     ]);
     stubbed(prisma.$queryRaw).mockResolvedValue([{ device_id: "d1", n: 2n }]);
     const out = await listUserDevices("u1", "d1");
@@ -172,9 +172,9 @@ describe("listUserDevices", () => {
   it("gives a thumbprint and, with withAssets, the asset holding a managed last address", async () => {
     const t = new Date("2026-12-07T10:00:00Z");
     stubbed(prisma.userDevice.findMany).mockResolvedValue([
-      { id: "d1", thumbprint: "a3f9-1c22", label: "Chrome on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: "::ffff:10.0.0.5" },
-      { id: "d2", thumbprint: "bbbb-cccc", label: "Edge on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: "203.0.113.9" },
-      { id: "d3", thumbprint: "dddd-eeee", label: "Safari on iPhone", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: null },
+      { id: "d1", thumbprint: "a3f9-1c22", label: "Chrome on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, expiresAt: new Date(Date.now() + 86_400_000), lastIp: "::ffff:10.0.0.5" },
+      { id: "d2", thumbprint: "bbbb-cccc", label: "Edge on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, expiresAt: new Date(Date.now() + 86_400_000), lastIp: "203.0.113.9" },
+      { id: "d3", thumbprint: "dddd-eeee", label: "Safari on iPhone", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, expiresAt: new Date(Date.now() + 86_400_000), lastIp: null },
     ]);
     stubbed(prisma.$queryRaw).mockResolvedValue([]);
     networksForAddresses.mockResolvedValue(new Map([

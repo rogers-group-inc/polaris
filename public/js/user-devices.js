@@ -65,6 +65,13 @@
   }
 
   function statusBadge(d) {
+    // Rule 212(b): a device waiting for approval, or a request that waited
+    // too long (it can no longer be approved; the person asks again).
+    if (d.status === "pending") {
+      return d.expired
+        ? '<span class="badge badge-expired" title="Not approved in time; the device has to request again">Request expired</span>'
+        : '<span class="badge badge-reserved" title="Waiting for an administrator to approve it">Pending</span>';
+    }
     return d.signedIn
       ? '<span class="badge badge-active" title="' + esc(d.sessionCount + " live session" + (d.sessionCount === 1 ? "" : "s")) + '">Signed in</span>'
       : '<span class="badge badge-released">Signed out</span>';
@@ -168,6 +175,7 @@
         '<td><button type="button" class="row-menu-trigger device-menu" data-device-id="' + esc(d.id) + '"' +
           ' aria-haspopup="menu" aria-expanded="false">' + esc(d.displayName) + "</button>" + current + "</td>" +
         "<td>" + statusBadge(d) + "</td>" +
+        (opts.showThumbprint ? "<td>" + (d.thumbprint ? copyCellHTML(d.thumbprint) : "—") + "</td>" : "") +
         "<td>" + when(d.lastSeenAt) + "</td>" +
         "<td>" + (d.lastIp ? copyCellHTML(d.lastIp) : "—") + "</td>" +
         (opts.showAsset ? assetCell(d) : "") +
@@ -176,7 +184,8 @@
     }).join("");
     return '<div class="table-wrapper"><table>' +
       "<thead><tr><th>Device</th>" +
-      '<th style="width:110px">Status</th>' +
+      '<th style="width:130px">Status</th>' +
+      (opts.showThumbprint ? '<th style="width:110px">Thumbprint</th>' : "") +
       '<th style="width:120px">Last seen</th>' +
       '<th style="width:130px">Last address</th>' +
       (opts.showAsset ? '<th style="width:160px">Asset</th>' : "") +
@@ -230,7 +239,60 @@
     } };
   }
 
+  /**
+   * Approve, in a stacked confirmation that repeats the thumbprint (rule
+   * 212(b)): the person who asked reads theirs from the device screen, and
+   * this is where the two are matched — a stray click must not admit a device.
+   */
+  function confirmApprove(device, ctx) {
+    var dlg = buildOverlay(1300, "Approve device",
+      "<p style=\"margin:0 0 0.75rem\">Approve <strong>" + esc(device.displayName) + "</strong> for " + esc(ctx.whoText) + "?</p>" +
+      '<p style="margin:0 0 0.75rem">Thumbprint ' + copyCellHTML(device.thumbprint || "") + "</p>" +
+      '<p class="hint" style="margin:0">Check it matches the thumbprint on their screen. Once approved, the device can see everything this account can.</p>',
+      '<button class="btn btn-secondary" data-pd="cancel">Cancel</button><button class="btn btn-primary" data-pd="ok">Approve</button>');
+    dlg.dialog.querySelector('[data-pd="cancel"]').addEventListener("click", dlg.close);
+    dlg.dialog.addEventListener("click", function (e) {
+      var cell = e.target.closest(".copy-cell");
+      if (cell) copyCell(cell);
+    });
+    dlg.dialog.querySelector('[data-pd="ok"]').addEventListener("click", function () {
+      api.devices.approve(device.id)
+        .then(function () { dlg.close(); toast("Approved " + device.displayName, "success"); ctx.reload(); })
+        .catch(function (err) { toast("Could not approve: " + (err && err.message || err), "error"); });
+    });
+  }
+
+  function confirmReject(device, ctx) {
+    showConfirm("Reject " + device.displayName + " for " + ctx.whoText + "? It stays unable to see anything; the person can ask again.").then(function (ok) {
+      if (!ok) return;
+      api.devices.reject(device.id)
+        .then(function () { toast("Rejected " + device.displayName, "success"); ctx.reload(); })
+        .catch(function (err) { toast("Could not reject: " + (err && err.message || err), "error"); });
+    });
+  }
+
+  /** A pending request's menu (rule 212(b)). Approve is the primary verb. */
+  function pendingMenuItems(device, ctx) {
+    var items = [];
+    if (!ctx.canApprove) {
+      items.push({ label: "Approve", disabled: true, title: "Needs Devices Read-Write" });
+    } else if (device.expired) {
+      items.push({ label: "Approve", disabled: true, title: "This request has expired. Ask them to request again, or issue an enrollment code." });
+    } else {
+      items.push({ label: "Approve", primary: true, onSelect: function () { confirmApprove(device, ctx); } });
+    }
+    if (device.thumbprint) items.push(copyThumbprintItem(device));
+    items.push({ separator: true });
+    items.push(ctx.canApprove
+      ? { label: "Reject", danger: true, onSelect: function () { confirmReject(device, ctx); } }
+      : { label: "Reject", danger: true, disabled: true, title: "Needs Devices Read-Write" });
+    return items;
+  }
+
   function menuItems(device, ctx) {
+    // The admin slide-over approves; My devices treats its own pending
+    // browsers like any other (Rename / Remove withdraws the request).
+    if (device.status === "pending" && ctx.admin) return pendingMenuItems(device, ctx);
     var currentTitle = "This is the device you are using. Sign out from the account menu instead.";
     if (!ctx.canWrite) {
       var ro = [{ label: "Rename", disabled: true, title: "Needs Users Read-Write" }];
@@ -305,6 +367,58 @@
     });
   }
 
+  /** Waiting requests first (rule 212(b)); otherwise the server's order (last seen). */
+  function sortPendingFirst(devices) {
+    function rank(d) { return d.status === "pending" ? (d.expired ? 1 : 0) : 2; }
+    return devices
+      .map(function (d, i) { return { d: d, i: i }; })
+      .sort(function (a, b) { return rank(a.d) - rank(b.d) || a.i - b.i; })
+      .map(function (x) { return x.d; });
+  }
+
+  /**
+   * Issue a one-time enrollment code for this account (rule 212(b)): confirm,
+   * then show the code ONCE. Closing the dialog is the only way out and it is
+   * never shown again — the server keeps only its hash.
+   */
+  function openIssueCode(user, ctx) {
+    var dlg = buildOverlay(1300, "Issue enrollment code for " + user.username,
+      "<p style=\"margin:0 0 0.5rem\">The code registers one browser signed in as <strong>" + esc(user.username) + "</strong> as an approved device, without a request. It works once.</p>" +
+      '<p class="hint" style="margin:0">Use it when someone cannot wait for approval, or to let yourself back in.</p>',
+      '<button class="btn btn-secondary" data-pd="cancel">Cancel</button><button class="btn btn-primary" data-pd="ok">Issue code</button>');
+    dlg.dialog.querySelector('[data-pd="cancel"]').addEventListener("click", dlg.close);
+    var okBtn = dlg.dialog.querySelector('[data-pd="ok"]');
+    okBtn.addEventListener("click", function () {
+      okBtn.disabled = true;
+      api.devices.issueEnrollmentCode(user.id).then(function (res) {
+        dlg.close();
+        showIssuedCode(user, res);
+        ctx.reload();
+      }).catch(function (err) {
+        okBtn.disabled = false;
+        toast("Could not issue a code: " + (err && err.message || err), "error");
+      });
+    });
+  }
+
+  function showIssuedCode(user, res) {
+    var until = res && res.expiresAt
+      ? formatDateTime(res.expiresAt)
+      : "";
+    var dlg = buildOverlay(1300, "Enrollment code for " + user.username,
+      '<div class="device-enroll-code mono" id="pd-issued-code">' + esc(res && res.code) + "</div>" +
+      '<p class="hint" style="margin:0 0 0.5rem">Works once' + (until ? ", until <strong>" + esc(until) + "</strong>" : "") +
+        ". Give it to " + esc(user.username) + " over a channel you trust; they type it on the device screen.</p>" +
+      '<p class="hint" style="margin:0">Polaris keeps only a hash of it. Lost it? Issue another.</p>',
+      '<button class="btn btn-secondary" data-pd="copy">Copy code</button><button class="btn btn-primary" data-pd="done">Done</button>');
+    dlg.dialog.querySelector('[data-pd="done"]').addEventListener("click", dlg.close);
+    dlg.dialog.querySelector('[data-pd="copy"]').addEventListener("click", function () {
+      copyTextToClipboard(res.code).then(function (ok) {
+        toast(ok ? "Code copied" : "Could not copy to the clipboard", ok ? "success" : "error");
+      });
+    });
+  }
+
   // ─── Users page: per-user Devices slide-over ──────────────────────────────
 
   var _panel = null;
@@ -315,7 +429,9 @@
       id: "user-devices-panel",
       prefix: "user-devices",
       title: "Devices",
-      headerActions: '<button type="button" class="btn btn-sm btn-secondary" id="user-devices-signout-all">Sign out everywhere</button>',
+      headerActions:
+        '<button type="button" class="btn btn-sm btn-secondary" id="user-devices-issue-code" style="display:none">Issue enrollment code</button>' +
+        '<button type="button" class="btn btn-sm btn-secondary" id="user-devices-signout-all">Sign out everywhere</button>',
       bodyHTML: '<div id="user-devices-content" style="padding:1rem 1.25rem 1rem 2.5rem"></div>',
       footer: '<button type="button" class="btn btn-secondary" id="user-devices-done">Close</button>',
       resizeKey: "polaris.panel.width.user-devices",
@@ -334,13 +450,17 @@
     var title = document.getElementById("user-devices-title");
     var meta = document.getElementById("user-devices-meta");
     var allBtn = document.getElementById("user-devices-signout-all");
+    var codeBtn = document.getElementById("user-devices-issue-code");
     title.textContent = "Devices · " + user.username;
     allBtn.style.display = canWrite ? "" : "none";
+    codeBtn.style.display = "none";
     content.innerHTML = '<p class="empty-state">Loading…</p>';
 
     var ctx = {
       source: source,
       canWrite: canWrite,
+      admin: true,
+      canApprove: !!opts.canApprove,
       whoText: user.username,
       whoseText: isSelf ? "your" : user.username + "'s",
       devices: [],
@@ -349,20 +469,27 @@
 
     function load() {
       source.list().then(function (res) {
-        var devices = (res && res.devices) || [];
+        var devices = sortPendingFirst((res && res.devices) || []);
+        var gate = !!(res && res.gate);
         ctx.devices = devices;
         var signedIn = devices.filter(function (d) { return d.signedIn; }).length;
+        var pending = devices.filter(function (d) { return d.status === "pending" && !d.expired; }).length;
         meta.innerHTML =
           (user.authProviderLabel ? "<span>" + esc(user.authProviderLabel) + "</span>" : "") +
           "<span>" + devices.length + " device" + (devices.length === 1 ? "" : "s") + "</span>" +
+          (pending ? '<span class="badge badge-reserved">' + pending + " pending</span>" : "") +
           (signedIn ? '<span class="badge badge-active">' + signedIn + " signed in</span>" : "");
+        // Rule 212(b): codes only while registered devices are required.
+        codeBtn.style.display = gate && ctx.canApprove ? "" : "none";
         hideTip();
-        content.innerHTML = tableHTML(devices, { showFirstSeen: true, showAsset: !!(res && res.assets) });
+        content.innerHTML = tableHTML(devices, { showFirstSeen: !gate, showThumbprint: gate, showAsset: !!(res && res.assets) });
         wireMenus(content, ctx);
       }).catch(function (err) {
         content.innerHTML = '<p class="empty-state">Could not load devices: ' + esc(err && err.message || err) + "</p>";
       });
     }
+
+    codeBtn.onclick = function () { openIssueCode(user, ctx); };
 
     allBtn.onclick = function () {
       var msg = isSelf
@@ -419,6 +546,7 @@
     // Exposed for tests.
     _tableHTML: tableHTML,
     _menuItems: menuItems,
+    _sortPendingFirst: sortPendingFirst,
     _tipHTML: tipHTML,
   };
 })();

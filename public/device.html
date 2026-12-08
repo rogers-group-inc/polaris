@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="/js/theme-init.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Polaris — Register this device</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/png" href="/img/brand/polaris-symbol-light.png">
+  <link rel="icon" type="image/png" href="/img/brand/polaris-symbol-dark.png" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="/css/styles.css">
+  <style>
+    /* The registered-device screen (business rule 212(b)). A signed-in browser
+       that is not an approved device of its account is sent here: by the
+       protected-page gate (src/app.ts), or by api.js on the API's
+       403 device_not_registered. It shows one of three states and never says
+       WHY a device was refused (unknown, pending, revoked, expired and another
+       account's device read the same). Desktop and phone share it.
+       Shell copied from signed-out.html (UI-CANON → Standalone task page). */
+    .login-wrapper {
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem 12px;
+      box-sizing: border-box;
+    }
+    .login-card {
+      background: var(--color-bg-primary);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
+      padding: 2rem 2.5rem;
+      width: 100%;
+      max-width: 400px;
+      box-shadow: var(--shadow-md);
+      text-align: center;
+      box-sizing: border-box;
+    }
+    @media (max-width: 480px) { .login-card { padding: 1.5rem 1.25rem; } }
+    .login-card h2 {
+      margin-bottom: 0.25rem;
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--color-text-primary);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    .login-card .subtitle {
+      color: var(--color-text-tertiary);
+      font-size: 0.8rem;
+      margin-bottom: 1.5rem;
+      letter-spacing: 0.5px;
+    }
+    .login-logo { display: block; margin: 0 auto 1rem; max-width: 160px; border-radius: 8px; }
+    .login-logo.brand-mark { max-width: 240px; width: 100%; border-radius: 0; margin-bottom: 1.25rem; }
+    .dg-title { font-size: 1.05rem; font-weight: 600; color: var(--color-text-primary); margin: 0 0 0.5rem; }
+    .dg-msg { font-size: 0.88rem; color: var(--color-text-secondary); margin: 0 0 1.25rem; line-height: 1.5; }
+    .login-card .form-group { text-align: left; }
+    .login-card input { font-size: 16px; } /* no zoom-on-focus on a phone */
+    .login-card .btn { width: 100%; justify-content: center; min-height: 44px; text-decoration: none; }
+    .dg-or { display: flex; align-items: center; gap: 0.75rem; color: var(--color-text-tertiary); font-size: 0.78rem; margin: 1.1rem 0; }
+    .dg-or::before, .dg-or::after { content: ""; flex: 1; border-top: 1px solid var(--color-border); }
+    .dg-foot { margin: 1.25rem 0 0; font-size: 0.82rem; color: var(--color-text-tertiary); }
+    .dg-foot button { background: none; border: none; padding: 0; color: var(--color-accent); cursor: pointer; font: inherit; }
+    .dg-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 1rem; text-align: left; font-size: 0.85rem; margin: 0 0 1rem; padding: 0.75rem 1rem; border: 1px solid var(--color-border-light); border-radius: var(--radius-md); }
+    .dg-facts dt { color: var(--color-text-tertiary); }
+    .dg-facts dd { margin: 0; color: var(--color-text-primary); }
+    .dg-error { color: var(--color-danger); font-size: 0.82rem; margin: 0.5rem 0 0; text-align: left; min-height: 1em; }
+    .dg-note { text-align: left; border-left: 3px solid var(--color-warning); background: color-mix(in srgb, var(--color-warning) 9%, transparent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; padding: 0.6rem 0.8rem; margin: 0 0 1.25rem; }
+    .dg-note-title { margin: 0 0 0.4rem; font-weight: 600; color: var(--color-warning); }
+    .dg-state[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <div class="login-wrapper">
+    <div class="login-card">
+      <img src="/img/brand/polaris-horiz-dark.png" alt="" class="login-logo brand-mark brand-mark-login" style="visibility:hidden">
+      <h2 style="visibility:hidden;display:none">Polaris</h2>
+      <p class="subtitle" style="visibility:hidden">Network Management Tool</p>
+
+      <div class="dg-state" id="dg-loading"><p class="dg-msg">Checking this device…</p></div>
+
+      <!-- Not registered: request approval, or redeem an enrollment code. -->
+      <div class="dg-state" id="dg-unregistered" hidden>
+        <p class="dg-title">Register this device</p>
+        <p class="dg-msg">You are signed in as <strong class="dg-username"></strong>, but this browser is not a registered device. Polaris shows nothing here until an administrator approves it.</p>
+        <form id="dg-request-form" novalidate>
+          <div class="form-group">
+            <label for="dg-name">Device name</label>
+            <input id="dg-name" type="text" maxlength="80" autocomplete="off" placeholder="Work laptop">
+            <div class="hint">So your administrator can tell which device is asking.</div>
+          </div>
+          <button class="btn btn-primary" type="submit" id="dg-request-btn">Request registration</button>
+          <p class="dg-error" id="dg-request-error" role="alert"></p>
+        </form>
+      </div>
+
+      <!-- Pending: the thumbprint is read to whoever approves it. -->
+      <div class="dg-state" id="dg-pending" hidden>
+        <p style="margin:0 0 0.75rem"><span class="badge badge-reserved">Pending approval</span></p>
+        <p class="dg-title">Waiting for an administrator</p>
+        <p class="dg-msg">Your request has been sent. This page opens Polaris as soon as it is approved.</p>
+        <dl class="dg-facts">
+          <dt>Device</dt><dd id="dg-pending-name">—</dd>
+          <dt>Requested</dt><dd id="dg-pending-when">—</dd>
+          <dt>Thumbprint</dt><dd><span class="mono" id="dg-pending-thumb">—</span></dd>
+        </dl>
+        <p class="hint" style="margin:0 0 1rem;text-align:left">Read the thumbprint to your administrator so they approve the right device.</p>
+        <button class="btn btn-secondary" type="button" id="dg-check-btn">Check again</button>
+      </div>
+
+      <!-- Enrollment code: offered while not registered and while pending. -->
+      <div class="dg-state" id="dg-code" hidden>
+        <div class="dg-or">or</div>
+        <form id="dg-code-form" novalidate>
+          <div class="form-group">
+            <label for="dg-code-input">Enrollment code</label>
+            <input id="dg-code-input" class="mono" type="text" maxlength="20" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX">
+            <div class="hint">From your administrator. Works once.</div>
+          </div>
+          <button class="btn btn-secondary" type="submit" id="dg-code-btn">Register with code</button>
+          <p class="dg-error" id="dg-code-error" role="alert"></p>
+        </form>
+      </div>
+
+      <!-- The server does not see HTTPS: a __Host- cookie cannot exist. -->
+      <div class="dg-state" id="dg-server" hidden>
+        <p class="dg-title">Devices can't be registered here yet</p>
+        <p class="dg-msg">This server only lets registered devices in, but it does not see this connection as HTTPS, so it cannot register this browser.</p>
+        <div class="dg-note">
+          <p class="dg-note-title">For your administrator</p>
+          <p class="hint" style="margin:0">Behind a TLS proxy, set <code>TRUST_PROXY</code> to the number of proxy hops and make sure the proxy sends <code>X-Forwarded-Proto: https</code>. The server log names this too.</p>
+        </div>
+      </div>
+
+      <p class="dg-foot" id="dg-foot" hidden>Not you? <button type="button" id="dg-signout">Sign out</button></p>
+    </div>
+  </div>
+  <script src="/js/api.js"></script>
+  <script src="/js/brand-logo.js"></script>
+  <script src="/js/auth-flow.js"></script>
+  <script src="/js/device.js"></script>
+</body>
+</html>

@@ -14,7 +14,7 @@ import {
 import { claimTotpStep } from "../../services/totpStepService.js";
 import { revokeUserSessions } from "../../services/sessionRevocationService.js";
 import { listUserDevices, removeDevice, renameDevice, signOutDevice, signOutOtherDevices } from "../../services/userDeviceService.js";
-import { redeemEnrollmentCode, requestRegistration } from "../../services/deviceGateService.js";
+import { pendingRequestFor, redeemEnrollmentCode, requestRegistration } from "../../services/deviceGateService.js";
 import { readDeviceToken, setDeviceCookie } from "../../utils/deviceCookie.js";
 import { deviceGateConfig } from "../../utils/deviceGateConfig.js";
 import { resolveSessionDevice } from "../middleware/deviceRegistration.js";
@@ -1665,12 +1665,18 @@ router.get("/device", async (req, res, next) => {
       return;
     }
     const state = await resolveSessionDevice(req, res);
+    // A pending browser is shown its own request (name, thumbprint, when) so
+    // its owner can read the thumbprint to whoever approves it.
+    const request = state === "pending" && req.session.deviceId
+      ? await pendingRequestFor(req.session.userId, req.session.deviceId)
+      : null;
     res.json({
       gate,
       signedIn: true,
       username: req.session.username,
       https: req.secure,
       state: state === "none" ? "unregistered" : state,
+      ...(request ? { request } : {}),
     });
   } catch (err) {
     next(err);

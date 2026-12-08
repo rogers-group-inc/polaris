@@ -635,7 +635,7 @@ export interface AdminDeviceRow {
   revokeKind: string | null;
 }
 
-/** Every account's devices for the Users › Devices tab. Pending first. */
+/** Every account's devices (GET /devices, API only — the UI approves per user). Pending first. */
 export async function listAllDevices(opts: { status?: "pending" | "active" | "revoked" | "all" } = {}): Promise<AdminDeviceRow[]> {
   const status = opts.status ?? "all";
   const rows = await prisma.userDevice.findMany({
@@ -673,6 +673,46 @@ export async function listAllDevices(opts: { status?: "pending" | "active" | "re
       revokeKind: d.revokeKind,
     }))
     .sort((a, b) => rank(a.status) - rank(b.status));
+}
+
+// ─── Pending indicator ───────────────────────────────────────────────────────
+
+/**
+ * Devices waiting for approval — pending and not yet expired (an expired
+ * request cannot be approved, so it waits for nothing). Drives the flashing
+ * dot on the Users nav entry and beside each username. One indexed count.
+ */
+export async function pendingDeviceCount(): Promise<number> {
+  return prisma.userDevice.count({ where: { status: "pending", expiresAt: { gt: new Date() } } });
+}
+
+/**
+ * What the device screen shows a browser whose own request is pending: its
+ * name, thumbprint (read to the administrator so the right row is approved)
+ * and when it asked. Scoped to the owner; null for anything else.
+ */
+export async function pendingRequestFor(
+  userId: string,
+  deviceId: string,
+): Promise<{ displayName: string; thumbprint: string; requestedAt: Date } | null> {
+  const d = await prisma.userDevice.findFirst({
+    where: { id: deviceId, userId, status: "pending" },
+    select: { name: true, label: true, thumbprint: true, firstSeenAt: true },
+  });
+  return d ? { displayName: d.name || d.label, thumbprint: d.thumbprint, requestedAt: d.firstSeenAt } : null;
+}
+
+/** The same, per account, for one page of the Users list: one grouped query. */
+export async function pendingDevicesByUser(userIds: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (!userIds.length) return out;
+  const rows = await prisma.userDevice.groupBy({
+    by: ["userId"],
+    where: { userId: { in: userIds }, status: "pending", expiresAt: { gt: new Date() } },
+    _count: { _all: true },
+  });
+  for (const r of rows) out.set(r.userId, r._count._all);
+  return out;
 }
 
 // ─── Boot check ──────────────────────────────────────────────────────────────

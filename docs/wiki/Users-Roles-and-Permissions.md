@@ -539,22 +539,35 @@ the server log says why.
 
 **Before you turn it on.** Every browser already listed under a user's
 **Devices** stays registered, and one not used for 90 days drops off by itself.
-Look through **Users › Devices** and revoke anything you do not recognise.
+Look through each user's **Devices** (the Users row menu) and remove anything you
+do not recognise.
 
 **A person on a new browser** sees one screen, *This device is not registered*,
 and can:
 
-- **Request registration**, giving the device a name. The request waits on
-  **Users › Devices** for someone with `devices` Read-Write to **Approve** or
-  **Reject** it. A person can have at most 3 requests waiting.
+- **Request registration**, giving the device a name. The screen then shows the
+  device's **thumbprint** (like `7c0e-b14a`) to read to whoever approves it, and
+  opens Polaris by itself once approved. A person can have at most 3 requests
+  waiting.
 - **Enter an enrollment code**. Someone with `devices` Read-Write issues a code
-  for a named user from **Users › Devices**. It works once, only for that user,
-  and expires after 15 minutes. It registers the browser at once, with no
-  approval step.
+  from the user's **Devices** (the **Issue enrollment code** button at its top).
+  It is shown once, works once, only for that user, and expires after 15
+  minutes. It registers the browser at once, with no approval step.
+
+**Approving a request.** While a device is waiting, a flashing yellow dot shows
+next to **Users** in the navigation bar and next to the user's name on the Users
+page. This is only for people with `devices` Read access. Open the user's
+**Devices** from the row menu. Waiting requests are listed first, marked
+**Pending**. Click the device's name to **Approve** it: the confirmation shows
+the thumbprint, so check it matches the one on the person's screen. Right-click
+the row for **Reject**. A request not approved within 90 days expires, and the
+person has to ask again.
 
 A pending, rejected, revoked or expired device, or a browser registered to a
-different user, is refused the same way, without saying which. **Revoke** on
-**Users › Devices** signs that device out at once. Requests, approvals,
+different user, is refused the same way, without saying which. **Remove device**
+in a user's **Devices** revokes that device and signs it out at once. On that
+refusal the browser also clears what it had stored for Polaris (cached pages,
+session data and saved list settings; the theme is kept). Requests, approvals,
 rejections, revocations and enrollment codes are all recorded on the Events
 page. A record is never deleted.
 
