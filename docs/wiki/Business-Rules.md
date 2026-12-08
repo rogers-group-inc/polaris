@@ -4259,6 +4259,19 @@ also forgets it, so its next sign-in counts as new. Users manage their own devic
 from the list. A new device records an `auth.device.new` event; the automation wizard's
 **Start from a common event → User signs in from a new device** fires on it, but not for an
 account's very first device. Clearing cookies or using a private window counts as a new device.
+A browser update does not.
+
+**Registered devices only (optional).** With `POLARIS_DEVICE_GATE=on` in the server's
+environment, signing in is not enough: a person sees nothing and can do nothing until the
+browser they are on is a registered device of their account. On a new browser they get one
+screen, **This device is not registered**, where they ask for registration (an administrator
+approves it on **Users › Devices**) or enter a one-time enrollment code an administrator
+issued them. A pending, rejected, revoked or expired device is refused the same way. Revoking
+a device signs it out at once. A device's registration renews itself while it is used; one
+unused for 90 days must register again. Devices registered before the gate was switched on
+stay registered. The gate needs Polaris to be reached over HTTPS. To turn it off, set
+`POLARIS_DEVICE_GATE=off` on the server and restart; there is no switch in the app. See
+[Registered devices](Users-Roles-and-Permissions#registered-devices).
 
 ### Rule 213
 

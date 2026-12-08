@@ -4,6 +4,49 @@
 
 ## Rule 212 — Device registration
 
+> **212(b), 2026-12-08 — the registered-device gate (the parked approval).** The owner's
+> request: "After a person signs in (by any method the app supports), they can do nothing and
+> see no data unless the device they are on is registered. This is a second layer on top of
+> authentication, not a replacement for it. It applies to requests that arrive over the
+> public internet. Enforce it on the server; hiding screens in the UI is not enough." It
+> specified the token (32 random bytes, base64url, an HttpOnly Secure SameSite=Lax `__Host-`
+> cookie for 90 days, only the SHA-256 stored), deny-by-default with one
+> `device_not_registered` code that never says which case it was, pending requests approved
+> by an administrator under a capability of their own, one-time enrollment codes, renewal at
+> half-life with several previous hashes so a race or a lost response cannot lock a device
+> out, revoke ending every session at once, rows never deleted, and env-var settings.
+>
+> **Internal vs public cannot be told apart.** Behind a proxy `req.ip` comes from
+> X-Forwarded-For, and prod's chain is NetScaler → nginx → Node; worse, Entra App Proxy
+> delivers PUBLIC users from its internal connector's address. So every request is gated;
+> `POLARIS_DEVICE_GATE_INTERNAL_EXEMPT` ships off, and even when an operator turns it on an
+> App Proxy session or a request from the App Proxy's trusted sources is never exempt.
+>
+> **Owner decisions (2026-12-08).** (1) Off by default: Polaris is FOSS and a stranger who
+> upgrades must not be locked out; an install opts in with `POLARIS_DEVICE_GATE=on`.
+> (2) Existing devices are **grandfathered** as active (each expires 90 days after it was
+> last seen), so turning the gate on locks out nobody who used Polaris recently; the docs
+> advise reviewing Users › Devices first. (3) The admin screen is a Devices tab on the Users
+> page; the per-user slide-over stays (this supersedes 212's "per-user slide-over only").
+> (4) No per-role or per-group scoping: when on, the gate applies to everyone. (5) No in-app
+> off switch: turning it off needs the host, which a stolen web login never has; the way
+> back in is the host command `npm run device:enroll-code -- <username>`.
+>
+> **Shapes that follow.** A device belongs to one account: a browser carrying another
+> account's token gets a fresh token when it registers, never a shared one. Remove now
+> revokes (kind `removed`) instead of deleting. The thumbprint (212(a)) is stored at creation,
+> because renewal replaces the token it used to be derived from (the owner asked whether a
+> browser update changes it — it does not; only losing the cookie does). The gate needs HTTPS
+> as Express sees it: a `__Host-` cookie cannot exist otherwise, and a request Polaris
+> believes is plain HTTP is refused with a one-time server warning naming `TRUST_PROXY`,
+> while the device screen shows a server-configuration notice instead of the request form.
+>
+> **Limits, stated to operators.** The token is a secret kept by the browser. It stops a
+> stolen password from being used on another machine. It does not prove the hardware, and
+> software running on a registered device could copy it. Where devices are company-managed,
+> Entra Conditional Access with a compliant-device requirement is stronger and should be
+> preferred.
+
 > **212(a), 2026-12-08 — thumbprint and network.** The owner asked "is there a device
 > thumbprint or something that could be added to the Devices slide-in?" Two rows reading
 > "Chrome on Windows" could not be told apart, so a person could not say which one was the
@@ -42,7 +85,7 @@
 2. **An account's first device is flagged, not suppressed.** The event carries `firstDeviceForAccount`; the wizard preset skips it by default (otherwise every new user and every install's first login would alert). The level is info for the first device, warning otherwise.
 3. **Self-service.** "My devices" in the account menu, desktop and phone, with rename, sign out, remove, and sign out all others.
 4. **Per-user slide-over only.** The Users page row menu opens a Devices slide-over; there is no Devices page tab.
-5. **Approval is parked** ("let's just do device registration for now"). The `status` column exists for it and is always `active`.
+5. **Approval is parked** ("let's just do device registration for now"). The `status` column exists for it and is always `active`. *(Built as 212(b), 2026-12-08: `pending` / `active` / `revoked`.)*
 
 **Why the middleware, not the login handler.** All five auth paths meet in `stampLoginSession`, but the SAML ACS callback is a cross-site POST: a `SameSite=Lax` cookie is not sent on it, so a returning device would look new on every SAML login. The first same-site authenticated request after any login carries the cookie, so registration happens there. Setting the cookie on the callback would also be lost for the same reason.
 
