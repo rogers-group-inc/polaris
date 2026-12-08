@@ -5205,6 +5205,16 @@
    * (the address-book picker is desktop-only; typing finds the same people).
    * Built the same way to render and to wire / read.
    */
+  /** Rule 217: the install's policy locks "Email notifications" on (recipient-picker.js). */
+  function opPolicyLocks(defaults) {
+    var RP = window.PolarisRecipientPicker;
+    return !!(RP && RP.policyLocksNotify && RP.policyLocksNotify(defaults));
+  }
+  function opPolicyNote(defaults) {
+    var RP = window.PolarisRecipientPicker;
+    return RP && RP.policyNoteHTML ? RP.policyNoteHTML(defaults) : "";
+  }
+
   function opNotifyEditor(prefix, defaults, existing) {
     var RP = window.PolarisRecipientPicker;
     if (!RP || !RP.notifyEditor) return null;
@@ -5225,7 +5235,8 @@
     var editor = opNotifyEditor("fw", opts.defaults, existing);
     function emailsField(hint) {
       return '<div style="margin-top:10px;">' + (editor ? editor.html() : '') + '</div>'
-        + '<p id="fw-notify-hint" style="margin:6px 0 0;font-size:12px;color:var(--md-on-surface-variant);">' + escapeHtml(hint) + '</p>';
+        + '<p id="fw-notify-hint" style="margin:6px 0 0;font-size:12px;color:var(--md-on-surface-variant);">' + escapeHtml(hint) + '</p>'
+        + opPolicyNote(opts.defaults);
     }
     var fields = ''
       + (fw.blockers && fw.blockers.length ? '<p style="margin:0 0 8px;font-size:13px;color:var(--md-warning);">Right now ' + escapeHtml(fw.blockers.join("; ")) + '. That is checked again when it is due.</p>' : '')
@@ -5233,6 +5244,7 @@
       + '<input type="datetime-local" id="fw-sched-when" class="input" style="width:100%;" min="' + escapeHtml(fwLocalInputValue(new Date(Date.now() + 2 * 60000))) + '" value="' + escapeHtml(fwLocalInputValue(when)) + '">'
       + '<p style="margin:6px 0 0;font-size:12px;color:var(--md-on-surface-variant);">Not started if Polaris only gets to it more than 15 minutes late; waits up to 2 hours for an upgrade on a related device.</p>';
     function notifyBlock(locked) {
+      locked = locked || opPolicyLocks(opts.defaults);
       return '<label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px;">'
         + '<input type="checkbox" id="fw-confirm-notify"' + (locked ? ' checked disabled' : '') + '> Email notifications</label>'
         + '<div id="fw-notify-fields" style="' + (locked ? '' : 'display:none;') + '">' + emailsField(locked ? FW_NOTIFY_HINT_SCHEDULED : FW_NOTIFY_HINT_NOW) + '</div>';
@@ -5307,12 +5319,13 @@
       var notifyChoice = notify ? notify.checked : false;
       if (notify) notify.addEventListener("change", function () { notifyChoice = notify.checked; });
       function scheduling() { return opts.mode === "change" || !!(later && later.checked); }
-      function emailing() { return scheduling() || !!(notify && notify.checked); }
+      var policyOn = opPolicyLocks(opts.defaults);
+      function emailing() { return scheduling() || policyOn || !!(notify && notify.checked); }
       function sync() {
         if (later && fields) fields.style.display = later.checked ? "" : "none";
         if (notify && opts.mode !== "schedule-only") {
-          notify.disabled = scheduling();
-          notify.checked = scheduling() || notifyChoice;
+          notify.disabled = scheduling() || policyOn;
+          notify.checked = scheduling() || policyOn || notifyChoice;
         }
         if (notifyFields) notifyFields.style.display = emailing() ? "" : "none";
         if (notifyHint && notify) notifyHint.textContent = scheduling() ? FW_NOTIFY_HINT_SCHEDULED : FW_NOTIFY_HINT_NOW;
@@ -5636,9 +5649,11 @@
     var editor = opNotifyEditor("rb", opts.defaults, existing);
     function emailsField(hint) {
       return '<div style="margin-top:10px;">' + (editor ? editor.html() : '') + '</div>'
-        + '<p id="rb-notify-hint" style="margin:6px 0 0;font-size:12px;color:var(--md-on-surface-variant);">' + escapeHtml(hint) + '</p>';
+        + '<p id="rb-notify-hint" style="margin:6px 0 0;font-size:12px;color:var(--md-on-surface-variant);">' + escapeHtml(hint) + '</p>'
+        + opPolicyNote(opts.defaults);
     }
     function notifyBlock(locked) {
+      locked = locked || opPolicyLocks(opts.defaults);
       return '<label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px;">'
         + '<input type="checkbox" id="rb-confirm-notify"' + (locked ? ' checked disabled' : '') + '> Email notifications</label>'
         + '<div id="rb-notify-fields" style="' + (locked ? '' : 'display:none;') + '">' + emailsField(locked ? RB_NOTIFY_HINT_SCHEDULED : RB_NOTIFY_HINT_NOW) + '</div>';
@@ -5721,12 +5736,13 @@
       if (notify) notify.addEventListener("change", function () { notifyChoice = notify.checked; });
       function noteValue() { return noteEl ? noteEl.value.trim() : ""; }
       function scheduling() { return opts.mode === "change" || !!(later && later.checked); }
-      function emailing() { return scheduling() || !!(notify && notify.checked); }
+      var policyOn = opPolicyLocks(opts.defaults);
+      function emailing() { return scheduling() || policyOn || !!(notify && notify.checked); }
       function sync() {
         if (later && fields) fields.style.display = later.checked ? "" : "none";
         if (notify && opts.mode !== "schedule-only") {
-          notify.disabled = scheduling();
-          notify.checked = scheduling() || notifyChoice;
+          notify.disabled = scheduling() || policyOn;
+          notify.checked = scheduling() || policyOn || notifyChoice;
         }
         if (notifyFields) notifyFields.style.display = emailing() ? "" : "none";
         if (notifyHint && notify) notifyHint.textContent = scheduling() ? RB_NOTIFY_HINT_SCHEDULED : RB_NOTIFY_HINT_NOW;
