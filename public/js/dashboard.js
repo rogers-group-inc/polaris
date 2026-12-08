@@ -168,6 +168,14 @@
         loaded = null;
       }
     }
+    // Business rule 214: an account on the built-in Restricted role reaches
+    // nothing, so every widget would draw empty or refused. Say why and who
+    // can fix it instead, and offer no verbs. The wallboard has no session.
+    if (!window.POLARIS_DASH_LOCAL && typeof isRestrictedRole === "function") {
+      await userReady;
+      if (isRestrictedRole()) { renderRestrictedNotice(); return; }
+    }
+
     state.layout = normalizeLayout(loaded);
 
     // Drop-silently: across EVERY dashboard, widget types no longer registered
@@ -188,6 +196,26 @@
         typeof window.PolarisSavedDashboards.restoreLinks === "function") {
       try { window.PolarisSavedDashboards.restoreLinks(); } catch (_err) { /* the cached copies stay */ }
     }
+  }
+
+  // ─── Restricted-role notice (business rule 214) ─────────────────────────
+  // Replaces the canvas for an account on the built-in Restricted role: the
+  // empty-state slot carries the message, the edit / refresh / saved-dashboard
+  // verbs and the tab strip go away (there is nothing to build a widget from).
+
+  function renderRestrictedNotice() {
+    var controls = document.querySelector(".folder-head-card .table-head-controls");
+    if (controls) controls.hidden = true;
+    if (tabsEl) tabsEl.hidden = true;
+    canvasEl.hidden = true;
+    emptyEl.hidden = false;
+    emptyEl.innerHTML =
+      '<div class="dashboard-restricted" role="status">' +
+        '<div class="dashboard-restricted-title">Your account has restricted access</div>' +
+        '<p>You are signed in' + (currentUsername ? ' as <strong>' + escapeHtml(currentUsername) + '</strong>' : '') +
+          ' with the <strong>Restricted</strong> role, which cannot see anything in Polaris yet.</p>' +
+        '<p>Contact your Polaris administrator to be given access.</p>' +
+      '</div>';
   }
 
   // ─── First-run welcome modal ────────────────────────────────────────────

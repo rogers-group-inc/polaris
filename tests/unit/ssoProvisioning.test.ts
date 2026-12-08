@@ -4,7 +4,7 @@
  *
  * Contract (polaris-change-impact → auth-identity.md): a group-resolved role
  * overrides; a no-match login never demotes an existing user; a new user with
- * no match is `readonly` + needsRoleReview; ssoGroups are normalized, deduped
+ * no match is `restricted` (rule 214) + needsRoleReview; ssoGroups are normalized, deduped
  * and capped; `authProvider` is stamped to the login path; usernames resolve
  * base → base-provider → provider-externalId; "azure" groups resolve under the
  * "saml" mapping provider.
@@ -46,7 +46,7 @@ beforeEach(() => {
   resetDbStub();
   h.resolve.mockReset();
   h.resolve.mockResolvedValue({ roleId: null });
-  roleFind().mockImplementation(async ({ where }: any) => (where.name === "readonly" ? { id: "role-readonly" } : where.id ? { id: where.id } : null));
+  roleFind().mockImplementation(async ({ where }: any) => (where.name === "restricted" ? { id: "role-restricted" } : where.id ? { id: where.id } : null));
   userFindFirst().mockResolvedValue(null);
   userFindUnique().mockResolvedValue(null);
   userUpdate().mockImplementation(async ({ data }: any) => ({ id: "u1", ...data }));
@@ -59,7 +59,7 @@ describe("provisionExternalUser — guards", () => {
     expect(h.resolve).not.toHaveBeenCalled();
   });
 
-  it("refuses with 500 when a new user needs readonly and the role is missing (mis-seeded)", async () => {
+  it("refuses with 500 when a new user needs restricted and the role is missing (mis-seeded)", async () => {
     roleFind().mockResolvedValue(null);
     await expect(provisionExternalUser(profile())).rejects.toMatchObject({ httpStatus: 500 });
     expect(userCreate()).not.toHaveBeenCalled();
@@ -93,9 +93,9 @@ describe("provisionExternalUser — group resolution", () => {
 
   it("ignores a group-resolved role that no longer exists", async () => {
     h.resolve.mockResolvedValue({ roleId: "role-gone" });
-    roleFind().mockImplementation(async ({ where }: any) => (where.name === "readonly" ? { id: "role-readonly" } : null));
+    roleFind().mockImplementation(async ({ where }: any) => (where.name === "restricted" ? { id: "role-restricted" } : null));
     await provisionExternalUser(profile());
-    expect(createData().roleId).toBe("role-readonly");
+    expect(createData().roleId).toBe("role-restricted");
   });
 });
 
@@ -182,10 +182,10 @@ describe("provisionExternalUser — existing user", () => {
 });
 
 describe("provisionExternalUser — new user", () => {
-  it("creates a readonly, review-flagged user with the external id and a placeholder hash", async () => {
+  it("creates a restricted (rule 214), review-flagged user with the external id and a placeholder hash", async () => {
     await provisionExternalUser(profile({ groups: ["g"] }));
     expect(createData()).toMatchObject({
-      username: "jdoe", roleId: "role-readonly", authProvider: "oidc", oidcSubject: "sub-0123456789abcdef",
+      username: "jdoe", roleId: "role-restricted", authProvider: "oidc", oidcSubject: "sub-0123456789abcdef",
       ssoGroups: ["g"], displayName: "Jane Doe", email: "jdoe@example.com", needsRoleReview: true,
     });
     expect(createData().passwordHash).toBe("hash:64");
@@ -213,7 +213,7 @@ describe("provisionExternalUser — new user", () => {
     expect(createData().username).toBe("jdoe-azure");
 
     resetDbStub();
-    roleFind().mockResolvedValue({ id: "role-readonly" });
+    roleFind().mockResolvedValue({ id: "role-restricted" });
     userFindFirst().mockResolvedValue(null);
     userFindUnique().mockResolvedValue({ id: "taken" });
     userCreate().mockResolvedValue({});

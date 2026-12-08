@@ -9,6 +9,11 @@ The Dashboard has **no permission key of its own**. It is gated per widget: a
 widget whose data your role cannot read hides itself rather than erroring, so
 two people on the same install legitimately see different dashboards.
 
+An account on the built-in **`restricted`** role sees no canvas. It sees a notice
+that the account has restricted access and should ask a Polaris administrator
+for access. This is where someone lands after their first SSO or LDAP sign-in
+when no group mapping gave them a role ([rule 214](Business-Rules#rule-214)).
+
 ---
 
 ## Working with the canvas

@@ -4272,3 +4272,16 @@ are merged into the device by the 30-minute duplicate clean-up, which records an
 keeps pointing at the device. Shared virtual-router MACs (VRRP, HSRP, GLBP) and a MAC that two
 devices both report are never used this way. See [Conflict Resolution](Conflict-Resolution) and
 [Discovery](Discovery).
+
+### Rule 214
+
+**A first-time sign-in with no group mapping gets no access.** When someone signs in for the
+first time through SSO (Azure SAML or OIDC), LDAP or Entra App Proxy, and none of their groups
+matches a group mapping, Polaris creates their account on the built-in **`restricted`** role
+and flags it for role review. (Before this rule it used `readonly`.) `restricted` can do nothing:
+every permission is *none*, including permissions added in later versions. It cannot be edited,
+renamed or deleted, and no custom role may take its name. The account's dashboard, and the phone
+app, tell them they have restricted access and to contact their Polaris administrator. An
+administrator then gives them a real role on the **Users** page. An existing user whose groups
+match nothing keeps the role they already have, and a group mapping still decides the role of a
+new user it matches. See [Users, roles and permissions](Users-Roles-and-Permissions).

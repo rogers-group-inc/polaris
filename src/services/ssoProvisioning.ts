@@ -9,7 +9,8 @@
  *   3. Applies the GROUP-RESOLVED role (highest-privilege wins). On an EXISTING
  *      user a no-group-match login LEAVES the current role intact (so a manual
  *      admin assignment isn't clobbered every login); a NEW user with no match
- *      falls back to `readonly` + needsRoleReview, matching SAML behavior.
+ *      falls back to the built-in `restricted` role (every key `none`) +
+ *      needsRoleReview — business rule 214. The SAML path shares this branch.
  *   4. Records the user's normalized groups in `ssoGroups` so GET /auth/me can
  *      re-resolve region/other tags dynamically. Group-derived tags are NEVER
  *      written to the user's own regionTags/otherTags columns — those stay
@@ -38,6 +39,9 @@ import { resolveGroupsToAccess, normalizeGroupKey, mappingProviderForAuthProvide
 // Cap stored groups so an IdP that emits hundreds of group claims can't bloat
 // the row. The resolver only needs the groups that might match a mapping.
 const SSO_GROUPS_MAX = 256;
+
+/** The built-in no-access role a first-time SSO / LDAP user lands on (rule 214). */
+const RESTRICTED_ROLE_NAME = "restricted";
 const USERNAME_SAFE_RE = /[^a-z0-9._-]/g;
 
 export interface ExternalUserProfile {
@@ -134,14 +138,17 @@ export async function provisionExternalUser(profile: ExternalUserProfile) {
     });
   }
 
-  // New user. Resolve role: group-mapped role, else the built-in readonly.
+  // New user. Resolve role: group-mapped role, else the built-in `restricted`
+  // role (business rule 214) — no access until an administrator assigns one.
+  // Never fall back to anything wider: a missing role is a mis-seed, not a
+  // reason to let an unmapped newcomer read the inventory.
   let roleId = resolvedRoleId;
   if (!roleId) {
-    const readonly = await prisma.role.findUnique({ where: { name: "readonly" } });
-    if (!readonly) {
-      throw new AppError(500, `${provider} auto-provision: built-in 'readonly' role not found — Polaris is mis-seeded`);
+    const restricted = await prisma.role.findUnique({ where: { name: RESTRICTED_ROLE_NAME } });
+    if (!restricted) {
+      throw new AppError(500, `${provider} auto-provision: built-in '${RESTRICTED_ROLE_NAME}' role not found — Polaris is mis-seeded`);
     }
-    roleId = readonly.id;
+    roleId = restricted.id;
   }
 
   // Collision-handled username, placeholder password (never used for SSO/LDAP).
