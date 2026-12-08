@@ -28,6 +28,17 @@ const d = dbDescribe;
 const TOAST_TABLE = "polaris_dbsize_toast_probe";
 const UNANALYZED_TABLE = "polaris_dbsize_unanalyzed_probe";
 
+/** The hypertable the chunk cross-check seeds, and the id prefix of its rows. */
+const PROBE_HYPERTABLE = "asset_monitor_samples";
+const PROBE_PREFIX = "dbsize-probe-";
+
+async function deleteProbeSamples(): Promise<void> {
+  await prisma.$executeRawUnsafe(
+    `DELETE FROM "${PROBE_HYPERTABLE}" WHERE "assetId" LIKE $1`,
+    `${PROBE_PREFIX}%`,
+  );
+}
+
 /** The card's pre-fix total: every relation in the database, no attribution. */
 async function flatTotalBytes(): Promise<number> {
   const rows = await prisma.$queryRawUnsafe<{ size: bigint }[]>(
@@ -49,6 +60,7 @@ afterAll(async () => {
   if (!dbReachable) return;
   await prisma.$queryRawUnsafe(`DROP TABLE IF EXISTS "${TOAST_TABLE}"`);
   await prisma.$queryRawUnsafe(`DROP TABLE IF EXISTS "${UNANALYZED_TABLE}"`);
+  if (isTimescaleAvailable()) await deleteProbeSamples();
   await prisma.$disconnect();
 });
 
@@ -151,30 +163,54 @@ d("dbSizeService against a real catalog", () => {
 
   it("puts a hypertable's chunk bytes on the hypertable, not in the residual", async () => {
     if (!isTimescaleAvailable()) return; // plain-Postgres dev database
-    const { sizing, tables } = await getTableSizes();
-    expect(sizing).toBe("chunk-aware");
+    // The cross-check below compares catalog pages (relpages, what the service
+    // reads) with TimescaleDB's on-disk accounting. On whatever a test run
+    // happens to have left behind, the two are not comparable: a hypertable of
+    // a few hundred kB is mostly the parent's empty indexes (8 kB on disk each,
+    // relpages 0) and pages no VACUUM has counted yet, and the gap sat right at
+    // the 10% bound — the full suite failed on it while the file passed alone.
+    // So write a volume that dwarfs that overhead into one hypertable, then
+    // refresh its catalog pages, and compare that table.
+    try {
+      await prisma.$executeRawUnsafe(
+        `INSERT INTO "${PROBE_HYPERTABLE}" (id, "assetId", "timestamp", success, "responseTimeMs", error)
+         SELECT $1 || g, $1 || (g % 50), now() - (g % 3600) * interval '1 second', true, g % 500,
+                md5(g::text) || md5((g + 1)::text)
+           FROM generate_series(1, 60000) g`,
+        PROBE_PREFIX,
+      );
+      // VACUUM on a hypertable reaches its chunks; it is what makes relpages
+      // current for the heap, the indexes and TOAST alike.
+      await prisma.$queryRawUnsafe(`VACUUM ANALYZE "${PROBE_HYPERTABLE}"`);
 
-    const hypertables = await prisma.$queryRawUnsafe<{ name: string }[]>(
-      `SELECT table_name AS name FROM _timescaledb_catalog.hypertable WHERE schema_name = 'public'`,
-    );
-    const withChunks = tables.filter(
-      (t) => hypertables.some((h) => h.name === t.name) && t.chunkCount > 0,
-    );
-    if (withChunks.length === 0) return; // no samples written yet on this database
+      const { sizing, tables } = await getTableSizes();
+      expect(sizing).toBe("chunk-aware");
 
-    // A hypertable parent holds ~0 pages of its own, so any byte reported here
-    // came from the chunk fold.
-    for (const t of withChunks) expect(t.bytes).toBeGreaterThan(0);
+      const hypertables = await prisma.$queryRawUnsafe<{ name: string }[]>(
+        `SELECT table_name AS name FROM _timescaledb_catalog.hypertable WHERE schema_name = 'public'`,
+      );
+      const withChunks = tables.filter(
+        (t) => hypertables.some((h) => h.name === t.name) && t.chunkCount > 0,
+      );
 
-    // Cross-check the largest against TimescaleDB's own accounting, which does
-    // it the slow way (stat() per chunk) and sees compressed chunks too.
-    const biggest = withChunks.reduce((a, b) => (a.bytes > b.bytes ? a : b));
-    const truth = await prisma.$queryRawUnsafe<{ size: bigint }[]>(
-      `SELECT hypertable_size(format('%I.%I', 'public', $1::text)::regclass)::bigint AS size`,
-      biggest.name,
-    );
-    const actual = Number(truth[0]?.size ?? 0);
-    expect(biggest.bytes).toBeGreaterThan(actual * 0.9);
-    expect(biggest.bytes).toBeLessThan(actual * 1.1);
+      // A hypertable parent holds ~0 pages of its own, so any byte reported here
+      // came from the chunk fold.
+      for (const t of withChunks) expect(t.bytes).toBeGreaterThan(0);
+
+      // Cross-check the seeded table against TimescaleDB's own accounting, which
+      // does it the slow way (stat() per chunk) and sees compressed chunks too.
+      const probe = withChunks.find((t) => t.name === PROBE_HYPERTABLE);
+      expect(probe).toBeDefined();
+      const truth = await prisma.$queryRawUnsafe<{ size: bigint }[]>(
+        `SELECT hypertable_size(format('%I.%I', 'public', $1::text)::regclass)::bigint AS size`,
+        PROBE_HYPERTABLE,
+      );
+      const actual = Number(truth[0]?.size ?? 0);
+      expect(actual).toBeGreaterThan(8 * 1024 * 1024);
+      expect(probe!.bytes).toBeGreaterThan(actual * 0.9);
+      expect(probe!.bytes).toBeLessThan(actual * 1.1);
+    } finally {
+      await deleteProbeSamples();
+    }
   });
 });
