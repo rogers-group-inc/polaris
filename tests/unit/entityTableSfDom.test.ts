@@ -28,7 +28,7 @@ function fnSrc(name: string): string {
 
 const FNS = [
   "_etFormat", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
-  "_etFilterRows", "_etCounts", "_etVipCellHTML", "_etAddressText",
+  "_etFilterRows", "_etCounts", "_etDim", "_etLookupText", "_etPublishedText", "_etPublishedByCellHTML", "_etNetworkCellHTML", "_etAssetsCellHTML", "_etDnsCellHTML", "_etLookupColumns", "_etBandRowHTML", "_etPaintBands", "_etRowLookupsHTML", "_etAddressText",
   "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML",
   "_etWireTable", "_etSummaryHTML", "_etRenderPages", "_etRepaintTable",
 ];
@@ -46,7 +46,7 @@ const cfg = {
 
 const row = (label: string, state: string, clients: number) => ({
   rowKey: label, label, address: "10.20.40.10", port: 443, state, level: "none",
-  values: { "1": state === "ok" ? 100 : 0, "2": clients }, current: true, vips: [],
+  values: { "1": state === "ok" ? 100 : 0, "2": clients }, current: true, lookups: {},
 });
 
 const ROWS = [

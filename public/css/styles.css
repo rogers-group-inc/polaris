@@ -2645,6 +2645,44 @@ html[data-page-top-curtain]::after {
   letter-spacing: 1px;
 }
 
+/* Table with history: Polaris's lookups (business rule 202(a)). The looked-up
+   columns wear a faint accent tint under a "Looked up by Polaris" band, so
+   they never read as what the device returned. */
+.et-lookup { background: color-mix(in srgb, var(--color-accent) 6%, transparent); }
+.et-band-row th.et-band {
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+.et-band-polaris,
+.et-band-row th.et-band-polaris {
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--color-accent);
+}
+.et-lookup-box {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+}
+.et-lookup-list {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 0.85rem;
+}
+.et-lookup-list dt { color: var(--color-text-secondary); }
+.et-lookup-list dd { margin: 0; }
+
 /* KPI cards */
 .kpi-grid {
   display: grid;

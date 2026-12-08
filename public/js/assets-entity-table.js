@@ -133,7 +133,7 @@ function _etExtraCellHTML(e, v) {
   return '<td><span class="badge ' + (problem ? "badge-level-error" : "badge-active") + '" style="text-transform:none">' + txt + '</span></td>';
 }
 
-/** Rows whose name, state, address, publishing firewall or added column contains every word typed. */
+/** Rows whose name, state, address, Polaris lookup or added column contains every word typed. */
 function _etFilterRows(rows, cfg, text, extras) {
   var words = String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return rows;
@@ -141,7 +141,7 @@ function _etFilterRows(rows, cfg, text, extras) {
   return rows.filter(function (r) {
     var hay = [r.label, r.address || "", r.port === null || r.port === undefined ? "" : String(r.port),
       r.state ? (labels[r.state] || r.state) : "", r.level === "none" ? "" : r.level]
-      .concat((r.vips || []).map(function (v) { return (v.device || "") + " " + (v.extip || "") + " " + (v.name || ""); }))
+      .concat([_etLookupText(r.lookups)])
       .concat((extras || []).map(function (e) { return _etExtraText(e, (r.extra || {})[e.id]); }))
       .join(" ").toLowerCase();
     return words.every(function (w) { return hay.indexOf(w) !== -1; });
@@ -157,19 +157,74 @@ function _etCounts(rows) {
   return c;
 }
 
-/** The firewall(s) publishing a row: the gate (a link when it is an asset) and the outside address. */
-function _etVipCellHTML(vips) {
-  if (!vips || !vips.length) return '<span style="color:var(--color-text-tertiary)">—</span>';
-  var v = vips[0];
-  var gate = escapeHtml(v.device || "-");
-  if (v.asset && v.asset.id) {
-    gate = '<a href="#" class="dep-tree-link" data-asset-id="' + escapeHtml(v.asset.id) + '" style="text-decoration:none"' +
-      ' title="' + escapeHtml("Open " + (v.asset.hostname || v.device || "the firewall") + " — VIP " + (v.name || "")) + '">' + gate + '</a>';
-  }
-  var more = vips.length > 1
-    ? ' <span class="hint" title="' + escapeHtml(vips.slice(1).map(function (x) { return (x.extip || "no external IP") + " · " + (x.name || "") + " on " + (x.device || "-"); }).join("\n")) + '">+' + (vips.length - 1) + '</span>'
+// ─── Polaris lookups (business rule 202(a)) ────────────────────────────────
+// What Polaris worked out from a row's address, each one ticked on the widget.
+// A key missing from `lookups` means not ticked, or not readable by this user.
+
+/** Grey words for a lookup with no answer. */
+function _etDim(text) {
+  return '<span style="color:var(--color-text-tertiary)">' + text + '</span>';
+}
+
+/** Every lookup's words, for the text box and the column filters. */
+function _etLookupText(l) {
+  l = l || {};
+  var parts = [];
+  if (l.dnsName) parts.push(l.dnsName);
+  (l.publishedBy || []).forEach(function (p) { parts.push((p.gate && p.gate.hostname) || p.device, p.extip, p.name); });
+  if (l.network) parts.push(l.network.name, l.network.cidr);
+  else if (l.network === null) parts.push("Not in IP management");
+  (l.assets || []).forEach(function (a) { parts.push(a.hostname || ""); });
+  return parts.join(" ");
+}
+
+function _etPublishedText(p) {
+  return ((p.gate && p.gate.hostname) || p.device || "-") + " " + p.extip + (p.extport ? ":" + p.extport : "");
+}
+
+/** The firewall publishing a row: the gate (a link) and its outside address and port; "+N" for more. */
+function _etPublishedByCellHTML(list) {
+  if (!list) return _etDim("—");
+  if (!list.length) return _etDim("not published");
+  var p = list[0];
+  var gate = '<a href="#" class="dep-tree-link" data-asset-id="' + escapeHtml(p.gate.id) + '" style="text-decoration:none"' +
+    ' title="' + escapeHtml("Open " + (p.gate.hostname || p.device) + " — " + (p.kind === "virtual-server" ? "virtual server " : "VIP ") + p.name) + '">' +
+    escapeHtml(p.gate.hostname || p.device || "-") + '</a>';
+  var more = list.length > 1
+    ? ' <span class="hint" title="' + escapeHtml(list.slice(1).map(function (x) { return _etPublishedText(x) + " · " + x.name; }).join("\n")) + '">+' + (list.length - 1) + '</span>'
     : '';
-  return gate + (v.extip ? ' <span class="mono" style="color:var(--color-text-secondary)">' + escapeHtml(v.extip) + '</span>' : '') + more;
+  return gate + ' <span class="mono" style="color:var(--color-text-secondary)">' + escapeHtml(p.extip + (p.extport ? ":" + p.extport : "")) + '</span>' + more;
+}
+
+/** The IP management network by its name (the range when it has none); amber when the address is in none. */
+function _etNetworkCellHTML(n, address) {
+  if (n === undefined) return _etDim("—");
+  if (!n) return '<span style="color:var(--color-warning)">Not in IP management</span>';
+  return '<a href="#" class="et-net-link" data-subnet-id="' + escapeHtml(n.id) + '" data-ip="' + escapeHtml(address || "") + '"' +
+    ' style="text-decoration:none" title="' + escapeHtml(n.cidr) + '">' + escapeHtml(n.name || n.cidr) + '</a>';
+}
+
+/** Other inventory assets at the row's address. */
+function _etAssetsCellHTML(list) {
+  if (!list || !list.length) return _etDim("—");
+  return list.map(function (a) {
+    return '<a href="#" class="dep-tree-link" data-asset-id="' + escapeHtml(a.id) + '" style="text-decoration:none">' + escapeHtml(a.hostname || "unnamed asset") + '</a>';
+  }).join(", ");
+}
+
+function _etDnsCellHTML(name) {
+  if (name === undefined) return _etDim("—");
+  return name ? '<span class="mono">' + escapeHtml(name) + '</span>' : _etDim("no DNS name");
+}
+
+/** The lookup columns this table shows, in order: key, heading, cell. */
+function _etLookupColumns(sh) {
+  var out = [];
+  if (sh.lk.dns) out.push({ id: "dns", label: "DNS name", tip: "Reverse DNS lookup of the address, made by Polaris in the background", cell: function (r) { return _etDnsCellHTML((r.lookups || {}).dnsName); } });
+  if (sh.lk.firewallVip) out.push({ id: "vip", label: "Published by", tip: "The firewall translations (VIPs and virtual servers) Polaris holds that map to this address", cell: function (r) { return _etPublishedByCellHTML((r.lookups || {}).publishedBy); } });
+  if (sh.showNet) out.push({ id: "network", label: "Network", tip: "The IP management network the address falls in", cell: function (r) { return _etNetworkCellHTML((r.lookups || {}).network, r.address); } });
+  if (sh.lk.owningAsset) out.push({ id: "owner", label: "Asset", tip: "Another asset in the inventory that holds this address", cell: function (r) { return _etAssetsCellHTML((r.lookups || {}).assets); } });
+  return out;
 }
 
 function _etAddressText(row) {
@@ -202,11 +257,14 @@ function _etShape(widgetId) {
   var cfg = st.data.widget.config;
   var all = st.data.rows || [];
   var cols = (cfg.columns || []).filter(function (c) { return c.inList; });
+  var lk = cfg.lookups || {};
   return {
     cfg: cfg, all: all, cols: cols, extras: st.data.extras || [],
     showState: !!cfg.stateSymbol,
     showAddr: !!cfg.addressSymbol && cfg.addressRows !== "without",
-    showVip: all.some(function (r) { return r.vips && r.vips.length; }),
+    lk: lk,
+    // Network is left out of the answer for a user who may not read networks.
+    showNet: !!lk.ipam && all.some(function (r) { return r.lookups && "network" in r.lookups; }),
   };
 }
 
@@ -218,7 +276,10 @@ function _etSfRecord(row, cfg, extras) {
     name: row.label || "",
     state: row.state ? (labels[row.state] || row.state) : "",
     address: _etAddressText(row),
-    vip: (row.vips || []).map(function (v) { return (v.device || "") + " " + (v.extip || ""); }).join(" "),
+    dns: (row.lookups || {}).dnsName || "",
+    vip: ((row.lookups || {}).publishedBy || []).map(_etPublishedText).join(" "),
+    network: (row.lookups || {}).network ? row.lookups.network.name : ((row.lookups || {}).network === null ? "Not in IP management" : ""),
+    owner: ((row.lookups || {}).assets || []).map(function (a) { return a.hostname || ""; }).join(" "),
   };
   Object.keys(row.values || {}).forEach(function (slot) { rec["v" + slot] = row.values[slot]; });
   (extras || []).forEach(function (e) {
@@ -257,28 +318,76 @@ function _etHeadHTML(widgetId) {
   function th(id, key, type, label, extra) {
     return '<th data-col-id="' + id + '" data-sf-key="' + key + '" data-sf-type="' + type + '"' + (extra || "") + '>' + escapeHtml(label) + '</th>';
   }
-  return th("name", "name", "natural", "Name", ' data-col-required="true" style="width:220px"') +
-    (sh.showState ? th("state", "state", "string", "State", ' style="width:120px"') : "") +
-    (sh.showAddr ? th("address", "address", "string", "Address", ' style="width:150px"') : "") +
-    (sh.showVip ? th("vip", "vip", "string", "Published by", ' style="width:190px"') : "") +
+  var dev = ' data-band="device"';
+  return th("name", "name", "natural", "Name", dev + ' data-col-required="true" style="width:220px"') +
+    (sh.showState ? th("state", "state", "string", "State", dev + ' style="width:120px"') : "") +
+    (sh.showAddr ? th("address", "address", "string", "Address", dev + ' style="width:150px"') : "") +
     sh.cols.map(function (c) {
-      return th("v" + c.slot, "v" + c.slot, "number", c.label, ' data-sf-nofilter style="width:96px;text-align:right"');
+      return th("v" + c.slot, "v" + c.slot, "number", c.label, dev + ' data-sf-nofilter style="width:96px;text-align:right"');
     }).join("") +
     // Columns other widgets add (the layout's tables): the same sort, filter, width and gear as the rest.
     sh.extras.map(function (e) {
       var off = e.enabled ? "" : ' title="Polling is off for this widget on this asset, so the column is blank."';
       return e.kind === "state"
-        ? th("x-" + e.id, "x_" + e.id, "string", e.label, off + ' style="width:130px"')
-        : th("x-" + e.id, "x_" + e.id, "number", e.label, off + ' data-sf-nofilter style="width:110px;text-align:right"');
+        ? th("x-" + e.id, "x_" + e.id, "string", e.label, dev + off + ' style="width:130px"')
+        : th("x-" + e.id, "x_" + e.id, "number", e.label, dev + off + ' data-sf-nofilter style="width:110px;text-align:right"');
+    }).join("") +
+    // Polaris's lookups sit together at the right, under their own band.
+    _etLookupColumns(sh).map(function (c) {
+      return th(c.id, c.id, "string", c.label, ' data-band="polaris" class="et-lookup" title="' + escapeHtml(c.tip) + '" style="width:' + (c.id === "vip" ? 210 : 170) + 'px"');
     }).join("");
+}
+
+/**
+ * The band row over the headings: "From the device" over the device's columns,
+ * "Looked up by Polaris" over the lookups, one cell per run of adjacent
+ * columns in their CURRENT order with hidden ones left out — so it is redrawn
+ * whenever the gear hides or moves a column. No lookup shown: no band row.
+ */
+function _etBandRowHTML(heads) {
+  var runs = [];
+  heads.forEach(function (h) {
+    var last = runs[runs.length - 1];
+    if (last && last.band === h.band) last.span++;
+    else runs.push({ band: h.band, span: 1 });
+  });
+  if (!runs.some(function (r) { return r.band === "polaris"; })) return "";
+  return runs.map(function (r) {
+    return r.band === "polaris"
+      ? '<th class="et-band et-band-polaris et-lookup" colspan="' + r.span + '">Looked up by Polaris</th>'
+      : '<th class="et-band" colspan="' + r.span + '">From the device</th>';
+  }).join("");
+}
+
+function _etPaintBands(table) {
+  if (!table) return;
+  var thead = table.querySelector("thead");
+  var head = thead && thead.querySelector("tr:not([data-band-row])");
+  if (!head) return;
+  var heads = [];
+  Array.prototype.forEach.call(head.children, function (th) {
+    var shown = typeof getComputedStyle === "function" ? getComputedStyle(th).display !== "none" : true;
+    if (shown) heads.push({ band: th.getAttribute("data-band") === "polaris" ? "polaris" : "device" });
+  });
+  var html = _etBandRowHTML(heads);
+  var band = thead.querySelector("tr[data-band-row]");
+  if (!html) { if (band) band.parentNode.removeChild(band); return; }
+  if (!band) {
+    band = document.createElement("tr");
+    band.setAttribute("data-band-row", "");
+    band.className = "et-band-row";
+    thead.insertBefore(band, head);
+  }
+  band.innerHTML = html;
 }
 
 function _etBodyHTML(widgetId) {
   var sh = _etShape(widgetId);
   var cfg = sh.cfg;
   var rows = _etPageRows(widgetId).rows;
+  var lookups = _etLookupColumns(sh);
   if (!rows.length) {
-    var span = 1 + (sh.showState ? 1 : 0) + (sh.showAddr ? 1 : 0) + (sh.showVip ? 1 : 0) + sh.cols.length + sh.extras.length;
+    var span = 1 + (sh.showState ? 1 : 0) + (sh.showAddr ? 1 : 0) + sh.cols.length + sh.extras.length + _etLookupColumns(sh).length;
     return '<tr><td colspan="' + span + '"><p class="empty-state" style="margin:0;padding:0.75rem 0">' +
       (sh.all.length ? "No row matches the filter." : "No rows yet \u2014 they arrive with the next poll.") + '</p></td></tr>';
   }
@@ -288,7 +397,6 @@ function _etBodyHTML(widgetId) {
       (stale ? ' <span class="hint" title="The device did not return this row at the last poll. It is kept until its history ages out.">not reported</span>' : '') + '</td>';
     if (sh.showState) cells += '<td>' + _etStateBadge(cfg, r.state) + '</td>';
     if (sh.showAddr) cells += '<td class="mono">' + escapeHtml(_etAddressText(r) || "\u2014") + '</td>';
-    if (sh.showVip) cells += '<td>' + _etVipCellHTML(r.vips) + '</td>';
     sh.cols.forEach(function (c) {
       var v = (r.values || {})[String(c.slot)];
       // Plain text, never coloured by the column's levels (rule 202): colour on a value
@@ -296,6 +404,7 @@ function _etBodyHTML(widgetId) {
       cells += '<td class="mono" style="text-align:right">' + escapeHtml(_etFormat(v, c.unit)) + '</td>';
     });
     sh.extras.forEach(function (e) { cells += _etExtraCellHTML(e, (r.extra || {})[e.id]); });
+    lookups.forEach(function (c) { cells += '<td class="et-lookup">' + c.cell(r) + '</td>'; });
     return '<tr data-row-key="' + escapeHtml(r.rowKey) + '"' + (stale ? ' style="opacity:0.6"' : '') + '>' + cells + '</tr>';
   }).join("");
 }
@@ -303,7 +412,13 @@ function _etBodyHTML(widgetId) {
 function _etTableHTML(widgetId) {
   var st = _et.tables[widgetId];
   if (!st || !st.data) return "";
-  return '<div class="table-wrapper" style="overflow:auto"><table id="et-table-' + escapeHtml(widgetId) + '"><thead><tr>' + _etHeadHTML(widgetId) +
+  var sh = _etShape(widgetId);
+  var heads = [];
+  for (var i = 0; i < 1 + (sh.showState ? 1 : 0) + (sh.showAddr ? 1 : 0) + sh.cols.length + sh.extras.length; i++) heads.push({ band: "device" });
+  _etLookupColumns(sh).forEach(function () { heads.push({ band: "polaris" }); });
+  var band = _etBandRowHTML(heads);
+  return '<div class="table-wrapper" style="overflow:auto"><table id="et-table-' + escapeHtml(widgetId) + '"><thead>' +
+    (band ? '<tr data-band-row class="et-band-row">' + band + '</tr>' : '') + '<tr>' + _etHeadHTML(widgetId) +
     '</tr></thead><tbody id="et-tbody-' + escapeHtml(widgetId) + '">' + _etBodyHTML(widgetId) + '</tbody></table></div>';
 }
 
@@ -351,7 +466,10 @@ function _etWireTable(section, widgetId) {
   if (table && typeof applyTableLayout === "function") {
     applyTableLayout(table, "asset-entity-" + widgetId, {
       onScreenshot: function (el) { if (typeof _screenshotTableEl === "function") _screenshotTableEl(el, st.data.widget.name, { hiddenNoun: "row" }); },
+      onChange: function () { _etPaintBands(table); },
     });
+    // The saved layout may already hide or move columns.
+    _etPaintBands(table);
   }
 }
 
@@ -476,6 +594,14 @@ function _etOpenRow(widgetId, rowKey) {
   openEntityRowPanel(asset, widgetId, rowKey, { label: row ? row.label : rowKey });
 }
 
+// A Network lookup opens that network's panel at the row's address (rule 202(a)).
+document.addEventListener("click", function (e) {
+  var a = e.target && e.target.closest ? e.target.closest("a.et-net-link") : null;
+  if (!a || typeof PolarisPanels === "undefined") return;
+  e.preventDefault();
+  PolarisPanels.openNetwork(a.getAttribute("data-subnet-id"), { focusIp: a.getAttribute("data-ip") || undefined });
+});
+
 // One delegated set of listeners for every list on the page: the tab's HTML is
 // replaced on each re-render, so nothing is bound to the rows themselves.
 document.addEventListener("click", function (e) {
@@ -544,10 +670,15 @@ document.addEventListener("contextmenu", function (e) {
   var rowKey = tr.getAttribute("data-row-key");
   var row = (ctx.st.data.rows || []).filter(function (r) { return r.rowKey === rowKey; })[0];
   var items = [{ label: "Open", onSelect: function () { _etOpenRow(ctx.widgetId, rowKey); } }];
-  ((row && row.vips) || []).forEach(function (v) {
-    if (v.asset && v.asset.id) {
-      items.push({ label: "Open firewall " + (v.device || v.asset.hostname || ""), onSelect: function () { openViewModal(v.asset.id); } });
-    }
+  var l = (row && row.lookups) || {};
+  (l.publishedBy || []).forEach(function (p) {
+    items.push({ label: "Open firewall " + (p.gate.hostname || p.device || ""), onSelect: function () { openViewModal(p.gate.id); } });
+  });
+  if (l.network && typeof PolarisPanels !== "undefined") {
+    items.push({ label: "Open network " + (l.network.name || l.network.cidr), onSelect: function () { PolarisPanels.openNetwork(l.network.id, { focusIp: row.address }); } });
+  }
+  (l.assets || []).forEach(function (a) {
+    items.push({ label: "Open " + (a.hostname || "asset"), onSelect: function () { openViewModal(a.id); } });
   });
   showRowMenu(tr, items, { label: row ? row.label : rowKey, menuAt: { x: e.clientX, y: e.clientY } });
 });
@@ -728,13 +859,30 @@ function _etRowMetaHTML(asset, d) {
     parts.push('<span>In this state for ' + escapeHtml(_formatDuration(sec)) + '</span>');
   }
   if (row.address) parts.push('<span class="mono">' + escapeHtml(_etAddressText(row)) + '</span>');
-  (d.vips || []).forEach(function (v) {
-    var gate = escapeHtml(v.device || "-");
-    if (v.asset && v.asset.id) gate = '<a href="#" class="dep-tree-link" data-asset-id="' + escapeHtml(v.asset.id) + '">' + gate + '</a>';
-    parts.push('<span>Published by ' + gate + (v.extip ? ' as <span class="mono">' + escapeHtml(v.extip) + '</span>' : '') +
-      (v.name ? ' (' + (v.isVirtualServer ? "virtual server " : "VIP ") + escapeHtml(v.name) + ')' : '') + '</span>');
-  });
   return parts.join(" ");
+}
+
+/** The row page's "Looked up by Polaris" box: one line per ticked lookup. Empty when none is ticked. */
+function _etRowLookupsHTML(d) {
+  var lk = (d.widget.config || {}).lookups || {};
+  var l = d.lookups || {};
+  var rows = [];
+  if (lk.dns) rows.push(["DNS name", _etDnsCellHTML(l.dnsName)]);
+  if (lk.firewallVip) {
+    var list = l.publishedBy || [];
+    rows.push(["Published by", list.length ? list.map(function (p) {
+      return '<a href="#" class="dep-tree-link" data-asset-id="' + escapeHtml(p.gate.id) + '">' + escapeHtml(p.gate.hostname || p.device || "-") + '</a>' +
+        ' <span class="mono" style="color:var(--color-text-secondary)">' + escapeHtml(p.extip + (p.extport ? ":" + p.extport : "") + (p.port ? " → :" + p.port : "")) + '</span>' +
+        ' <span class="hint">' + (p.kind === "virtual-server" ? "virtual server " : "VIP ") + escapeHtml(p.name) + '</span>';
+    }).join("<br>") : _etDim("not published")]);
+  }
+  if (lk.ipam && "network" in l) rows.push(["Network", _etNetworkCellHTML(l.network, d.row.address)]);
+  if (lk.owningAsset) rows.push(["Asset", (l.assets || []).length ? _etAssetsCellHTML(l.assets) : _etDim("no other asset holds this address")]);
+  if (!rows.length) return "";
+  return '<div class="et-lookup-box">' +
+    '<div class="et-band-polaris" style="margin-bottom:8px">Looked up by Polaris</div>' +
+    '<dl class="et-lookup-list">' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join("") + '</dl>' +
+  '</div>';
 }
 
 function _etRowBodyHTML(d, range, chartWidth, custom) {
@@ -777,6 +925,7 @@ function _etRowBodyHTML(d, range, chartWidth, custom) {
       '<div style="margin-left:auto;display:flex;gap:4px">' + ranges + '</div>' +
     '</div>' +
     (kpis ? '<div class="kpi-grid" style="margin-bottom:0">' + kpis + '</div>' : '') +
+    _etRowLookupsHTML(d) +
     (charts || '<p class="hint" style="margin-top:14px">No value column of this widget is given a chart name on the profile, so there is nothing to draw.</p>') +
     (charts ? '<div class="hint" style="margin-top:10px">Drag across a chart to zoom to that window. The camera at a chart\'s top right copies it as an image.</div>' : '') +
   '</div>';

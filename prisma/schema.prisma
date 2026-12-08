@@ -5434,6 +5434,12 @@ model AssetEntityRow {
   rawAt      DateTime                 @default(now())
   firstSeen  DateTime                 @default(now())
   lastSeen   DateTime                 @default(now())
+  /// Polaris's reverse (PTR) lookup of `address`, when the widget ticks the DNS name lookup (rule 202(a)).
+  /// Null when there is no answer. Kept only while `dnsAddress` equals `address`.
+  dnsName      String?
+  /// The address `dnsName` was looked up for: a row whose address changed is looked up again.
+  dnsAddress   String?
+  dnsCheckedAt DateTime?
 
   @@unique([assetId, widgetId, rowKey])
   @@index([assetId, address])

@@ -820,7 +820,8 @@ function _widgetEntityTableForm(et) {
           return '<option value="' + p[0] + '"' + ((o.addressRows || "all") === p[0] ? ' selected' : '') + '>' + p[1] + '</option>';
         }).join("") + '</select>') +
     '</div>' +
-    '<div class="hint" style="margin:2px 0 8px;font-size:0.74rem">A firewall VIP that maps to a row\'s address is shown on that row instead of the asset\'s General tab. Rows to include splits one table between two widgets by the address column: a row whose address is empty or 0.0.0.0 has none (a load balancer\'s GSLB virtual servers, for one).</div>' +
+    '<div class="hint" style="margin:2px 0 8px;font-size:0.74rem">Rows to include splits one table between two widgets by the address column: a row whose address is empty or 0.0.0.0 has none (a load balancer\'s GSLB virtual servers, for one).</div>' +
+    _mfgEtLookupsHTML(o.lookups, !!o.addressSymbol) +
     '<div style="font-size:0.78rem;font-weight:600;margin:8px 0 6px">State column</div>' +
     '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px">' +
       _widgetFormField("Column (optional)", txt("mfg-et-state", o.stateSymbol, "", true)) +
@@ -844,12 +845,70 @@ function _widgetEntityTableForm(et) {
     '<div style="' + MFG_ET_GRID + ';margin-bottom:4px">' + head + '</div>' +
     '<div class="mfg-et-cols" style="display:flex;flex-direction:column;gap:4px">' + rows + '</div>' +
     '<div class="hint" style="margin:6px 0 8px;font-size:0.74rem">Columns that share a Chart name are drawn on one chart on a row\'s page; a column with no chart is a number only. ' +
-      'A value at or past its Warning or Critical level marks the row. Clear a column\'s name to remove it.</div>' +
+      'A value at or past its Warning or Critical level is what a "Table row level" automation alerts on; the list never colours it. Clear a column\'s name to remove it.</div>' +
     '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px">' +
       _widgetFormField("Rows kept (up to 500)", '<input type="number" class="mfg-et-maxrows" min="1" max="500" step="1" value="' +
         escapeHtml(o.maxRows === null || o.maxRows === undefined ? "" : String(o.maxRows)) + '" placeholder="200" style="width:100%;font-size:0.82rem">') +
     '</div>';
 }
+
+/**
+ * The "Polaris lookups" group (business rule 202(a)): what Polaris looks up on
+ * each row's address, each its own column under "Looked up by Polaris". Every
+ * box starts unticked, and all four are greyed out until an address column is
+ * set — with no address there is nothing to look up.
+ */
+function _mfgEtLookupDefs() {
+  return [
+  ["dns", "DNS name", "A reverse (PTR) lookup, done in the background and kept until the address changes. Blank when the name server has no answer."],
+  ["firewallVip", "Published by", "The firewall that publishes the address, with the outside address and port, from the firewalls' stored translations. Ticked, the matching VIPs move off the asset's General tab onto their rows."],
+  ["ipam", "Network", "The IP management network the address falls in, by its name, or \u201cNot in IP management\u201d."],
+  ["owningAsset", "Asset", "Another asset in the inventory that holds the same address."],
+  ];
+}
+
+function _mfgEtLookupsHTML(lookups, hasAddress) {
+  var l = lookups && typeof lookups === "object" ? lookups : {};
+  return '<div class="mfg-et-lookups" style="margin:8px 0">' +
+    '<div style="display:flex;align-items:baseline;gap:10px;margin-bottom:4px">' +
+      '<span style="font-size:0.78rem;font-weight:600">Polaris lookups</span>' +
+      '<span class="hint" style="font-size:0.74rem">on each row\'s address \u00b7 shown under \u201cLooked up by Polaris\u201d</span>' +
+    '</div>' +
+    _mfgEtLookupDefs().map(function (d) {
+      var id = "mfg-et-lk-" + d[0] + "-" + Math.random().toString(36).slice(2, 8);
+      return '<div style="display:flex;gap:10px;align-items:flex-start;padding:5px 0;border-top:1px solid var(--color-border)">' +
+        '<input type="checkbox" id="' + id + '" class="mfg-et-lookup" data-lookup="' + d[0] + '"' + (l[d[0]] === true ? ' checked' : '') + (hasAddress ? '' : ' disabled') + '>' +
+        '<div><label for="' + id + '" style="font-size:0.82rem;font-weight:600">' + d[1] + '</label>' +
+        '<div class="hint" style="font-size:0.74rem;margin-top:2px">' + d[2] + '</div></div>' +
+      '</div>';
+    }).join("") +
+    '<div class="hint mfg-et-lookups-off" style="font-size:0.74rem;margin-top:2px' + (hasAddress ? ';display:none' : '') + '">Set an Address column to look anything up.</div>' +
+  '</div>';
+}
+
+/** The ticked lookups; all false without an address column. */
+function _readMfgEtLookups(scope, hasAddress) {
+  var out = { dns: false, firewallVip: false, ipam: false, owningAsset: false };
+  if (!hasAddress) return out;
+  scope.querySelectorAll(".mfg-et-lookup").forEach(function (b) {
+    var k = b.getAttribute("data-lookup");
+    if (k in out) out[k] = !!b.checked;
+  });
+  return out;
+}
+
+/** Typing an address column turns the lookup boxes on; clearing it greys them out. */
+document.addEventListener("input", function (e) {
+  var t = e.target;
+  if (!t || !t.classList || !t.classList.contains("mfg-et-address")) return;
+  var scope = t.closest(".mfg-widget-edit-card, .mfg-widget-add-card") || t.parentNode;
+  var on = String(t.value || "").trim() !== "";
+  while (scope && !scope.querySelector(".mfg-et-lookups") && scope.parentNode) scope = scope.parentNode;
+  if (!scope || !scope.querySelector) return;
+  scope.querySelectorAll(".mfg-et-lookup").forEach(function (b) { b.disabled = !on; });
+  var off = scope.querySelector(".mfg-et-lookups-off");
+  if (off) off.style.display = on ? "none" : "";
+});
 
 /** Show every column row that holds a name — after a re-render put typed values back into rows drawn hidden. */
 function _mfgEtSyncRows(scope) {
@@ -919,6 +978,7 @@ function _readWidgetEntityTable(scope) {
     addressSymbol: val("mfg-et-address") || null, portSymbol: val("mfg-et-port") || null,
     addressRows: val("mfg-et-address") ? (val("mfg-et-addressrows") || "all") : "all",
     columns: columns,
+    lookups: _readMfgEtLookups(scope, !!val("mfg-et-address")),
   };
   if (maxRows !== null) out.maxRows = maxRows;
   return out;
@@ -935,6 +995,9 @@ function _entityTableSummary(et) {
     (cols.length ? " (" + cols.map(function (c) { return c.label || c.symbol; }).join(", ") + ")" : ""));
   var levels = cols.filter(function (c) { return c.warning || c.critical; }).length;
   if (levels) parts.push(levels + " with levels");
+  var lk = o.lookups && typeof o.lookups === "object" ? o.lookups : {};
+  var looked = _mfgEtLookupDefs().filter(function (d) { return lk[d[0]] === true; }).map(function (d) { return d[1]; });
+  if (looked.length) parts.push("looks up " + looked.join(", "));
   parts.push((o.maxRows || 200) + " rows kept");
   return parts.join(" · ");
 }
