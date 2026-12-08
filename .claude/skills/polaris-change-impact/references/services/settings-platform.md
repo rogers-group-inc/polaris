@@ -801,3 +801,23 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 - Scale check: cache is per-process; in the split-role layout only the web + dash processes serve this (no monitor/discovery involvement).
 
 ---
+
+## services/userThemeService.ts
+
+**What it owns:** Business rule 216 — which theme an account paints with. The account's own choice is `User.themePreference` (JSONB, null = never chosen); the install default is the Setting row `ui.defaultTheme`. Three shapes: `{set:"default",variant:"dark"|"light"}` (the plain pair, `data-theme` `default-dark` / `default-light`), `{set:"erdtree",hour:"morning"|"noon"|"nightfall"}` (the time-of-day themes and the moving band) and `{set:"custom",base:"dark"|"light",colors:{…five #rrggbb grounds}}` (a plain base with the five background tokens overridden inline). The server default alone may also be `{set:"default",variant:"auto"}` — follow the device's dark/light preference.
+
+**Public API:** `DEFAULT_THEME_SETTING_KEY`, `ThemePreference`, pure `normalizeThemePreference(v, {allowAuto})`, pure `describeThemePreference(p)`, pure `resolveTheme(stored, serverDefault)`, `getServerDefaultTheme()`, `setServerDefaultTheme(value, actor)`, `getUserTheme(userId)`, `setUserTheme(userId, username, value)`, `_resetDefaultThemeCache()` (tests).
+
+**Cross-service deps:** `prisma` (User, Setting), `eventLogService.logEvent`, `AppError`.
+
+**Used by:** `src/api/routes/userTheme.ts` (`GET|PUT /me/theme`), `src/api/routes/serverSettings.ts` (`GET|PUT /server-settings/default-theme`), `src/api/routes/auth.ts` (`/auth/me` carries the resolved `theme` + `themeSource` so the desktop and the phone adopt it on boot).
+
+**Invariants:**
+- **`normalizeThemePreference` is the ONE validator** — for the PUT bodies, the stored column and the stored Setting alike. A stored value that no longer parses reads as null (the account falls through to the server default), never a 500; a PUT that does not parse is a 400.
+- **Resolution is own choice → server default → none.** `none` means the browser keeps whatever it last painted (the band's saved hour), which is exactly the pre-216 behaviour — an install that never touches the card changes nothing.
+- **The server default is cached 30 s per process**, because `/auth/me` reads it on every page boot. A change propagates to other roles' processes within the TTL; the writing process primes it at once.
+- **A band step is not an audited change.** With the Erdtree set showing, every band click saves the new hour to the account (the browser debounces it 1 s) — `setUserTheme` writes it but skips `user.theme.changed` for erdtree → erdtree, or the Events tab fills with clicks. Any other change, and every server-default change (`server.default_theme.changed`), is audited. An unchanged value writes nothing.
+
+**When changing this:** the browser half is the account-theme section at the end of [public/js/theme-core.js](public/js/theme-core.js) (`normalizeThemePref` mirrors this normalizer — change both), the pre-CSS first paint in [public/js/theme-init.js](public/js/theme-init.js), the Themes dialog [public/js/theme-picker.js](public/js/theme-picker.js) and the Default Theme card in [public/js/server-settings-customization.js](public/js/server-settings-customization.js). A new custom colour key means `CUSTOM_COLOR_KEYS` (module-private) here, `THEME_CUSTOM_KEYS` + `themeCustomVars` there, theme-init's whitelist, and the phone's derived ladder.
+
+---

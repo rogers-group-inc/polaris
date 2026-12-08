@@ -16,7 +16,7 @@ import { resolve } from "node:path";
 const STYLES = readFileSync(resolve(__dirname, "../../public/css/styles.css"), "utf8").replace(/\r\n/g, "\n");
 const MOBILE = readFileSync(resolve(__dirname, "../../public/css/mobile.css"), "utf8").replace(/\r\n/g, "\n");
 const LEVELS = ["notice", "informational", "warning", "serious", "critical"];
-const DAYLIGHT = ':is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"]) {';
+const DAYLIGHT = ':is([data-theme="morning"],[data-theme="noon"],[data-theme="afternoon"],[data-theme="default-light"]) {';
 
 /** The declarations of the first rule whose selector line is exactly `selector`. */
 function block(css: string, selector: string): string {

@@ -11,7 +11,7 @@ only to an administrator.
 | **Identification** | `serverSettingsSystem` | DNS, MAC & vendor identification, device icons, device types, tags |
 | **Credentials** | `credentials` | stored SNMP / SSH / WinRM / REST / HTTP secrets, plus the MIB Database (`mibDatabase`) and Manufacturer Profiles (`manufacturerProfiles`) cards |
 | **Repository** | `firmware` | firmware images for switches, access points and FortiGates, and the device logins or API tokens that apply them |
-| **Customization** | `serverSettingsSystem` | application name and subtitle, logo, display units, reboots |
+| **Customization** | `serverSettingsSystem` | application name and subtitle, logo, display units, reboots, the default theme |
 | **Web Server** | `serverSettingsSystem` | HTTPS certificate, nginx, Dash wallboard, IPv6, the server timezone, trusted CAs |
 | **Maintenance** | `serverSettingsSystem` to look; `serverSettingsData` for backup, restore, download, updates and restart | database and capacity, updates, lifecycle, backups |
 | **Retention** | `serverSettingsSystem` | sample retention and agent OS event-log collection |
@@ -330,11 +330,11 @@ real devices. A flash that fails partway can leave a device unbootable.
 
 ## Customization
 
-Four cards: **Application Name** (name and subtitle — the name shows in browser
+The cards: **Application Name** (name and subtitle — the name shows in browser
 tabs and PDF exports), **Logo** (upload, where it appears — `logoOnLogin` /
 `logoOnSidebar` — and an optional Polaris-star accent on its corner),
 **Display Units** (Celsius or Fahrenheit for hardware-sensor temperatures;
-display only — samples and automation thresholds stay in °C), **Reboots** and
+display only — samples and automation thresholds stay in °C), **Reboots**, **Default Theme** and
 **Satellite imagery**.
 The unit rides the branding payload and applies to every operator and the
 wallboard.
@@ -351,6 +351,18 @@ so the switch never stops an automation. Turning it on or off is recorded as an
 Event. Saving needs **Read-Write** on `serverSettingsSystem`; the people who
 reboot devices only need **Read-Write on Assets** to see whether the field is
 required ([rule 115](Business-Rules#rule-115)).
+
+### Default Theme
+
+The theme every account uses until it saves its own in the account menu's
+[Themes](Navigation-and-Account#themes) dialog. That includes existing accounts
+that have never chosen, not only new ones. Pick **Default** (Dark, Light, or
+**Follow the device**, which uses the computer's or phone's own dark or light
+setting), **Erdtree** with the hour to start on, or **Custom** with a Dark or
+Light base and five background colours. **Reset** clears it, and Polaris goes
+back to the Erdtree band. Saving needs **Read-Write** on `serverSettingsSystem`
+and is recorded as an Event. Other Polaris processes pick it up within 30
+seconds ([rule 216](Business-Rules#rule-216)).
 
 ### Satellite imagery
 

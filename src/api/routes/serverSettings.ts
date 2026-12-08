@@ -27,6 +27,7 @@ import { getReservationMacSettings, saveReservationMacSettings } from "../../ser
 import { getDashSettings, saveDashSettings } from "../../services/dashSettingsService.js";
 import { getIpv6Status, setIpv6Enabled } from "../../services/ipv6GateService.js";
 import { getRebootSettings, saveRebootSettings } from "../../services/rebootSettingsService.js";
+import { getServerDefaultTheme, setServerDefaultTheme } from "../../services/userThemeService.js";
 import { getSatelliteSettings, saveSatelliteSettings, testSatelliteSettings } from "../../services/satelliteTileService.js";
 import { listActiveFirmwareRuns, abortAllFirmwareRuns } from "../../services/firmwareUpgradeService.js";
 import {
@@ -488,6 +489,27 @@ router.put("/timezone", requirePermission("serverSettingsSystem", "write"), asyn
   try {
     const { override } = ServerTimezoneSchema.parse(req.body);
     res.json(await setServerTimezone(override || null, requestActor(req)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── Default theme (business rule 216) ──────────────────────────────────────
+// What an account that has never chosen a theme paints with. The body's shape
+// is checked by the service's normalizer; null clears the default.
+
+router.get("/default-theme", async (_req, res, next) => {
+  try {
+    res.json({ theme: await getServerDefaultTheme() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put("/default-theme", requirePermission("serverSettingsSystem", "write"), async (req, res, next) => {
+  try {
+    const { theme } = z.object({ theme: z.unknown() }).parse(req.body);
+    res.json({ theme: await setServerDefaultTheme(theme ?? null, requestActor(req)) });
   } catch (err) {
     next(err);
   }

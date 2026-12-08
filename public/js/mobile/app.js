@@ -53,11 +53,15 @@ function _syncStatusBar(t) {
 // OS. The status bar follows from the first paint, not from the first theme
 // change: the static meta in mobile.html is nightfall's colour, so a daylight
 // phone opened on the wrong bar until the strip was tapped.
-_syncStatusBar(_getTheme(_applySavedTheme()));
+// Business rule 216: the account's theme as this phone remembered it, or the
+// time-of-day set's saved hour; /auth/me then adopts the account's answer.
+_syncStatusBar(_getTheme(applyRememberedThemePref()));
 
 var _themeEngine = createThemeEngine({
   track: ".theme-strip-track",
   control: ".theme-strip",
+  // A strip step is the account's choice of hour (rule 216): theme-core saves it.
+  savesAccountTheme: true,
   onApply: function (t) {
     var names = document.querySelectorAll(".theme-strip-name");
     for (var i = 0; i < names.length; i++) names[i].textContent = t.label;
@@ -143,6 +147,9 @@ window.PolarisTheme = {
             authProvider: data.authProvider,
             displayName:  data.username,
           };
+          // Business rule 216: paint the account's theme (set on the desktop,
+          // or a server default) if this phone was showing something else.
+          if ("theme" in data) adoptAccountTheme(data.theme);
         }
       }
     } catch (err) {
