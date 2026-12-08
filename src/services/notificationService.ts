@@ -464,6 +464,9 @@ export interface InheritedAck {
   hostname: string | null;
   acknowledgedBy: string | null;
   acknowledgeNote: string | null;
+  /** When the source alert was acknowledged. Null = unknown (falls back to
+   *  the write time). */
+  acknowledgedAt: Date | null;
 }
 
 /**
@@ -481,13 +484,16 @@ export function inheritableRootCauseId(blame: unknown): string | null {
 }
 
 /** The write that marks a dependency-down alert acknowledged by inheritance.
- *  `acknowledgedBy` and the note are the root alert's, so every surface that
- *  already prints them prints the right thing; `acknowledgedVia` says whose. */
+ *  `acknowledgedBy`, the note AND the time are the source alert's, so every
+ *  surface that already prints them prints the right thing — an inherited
+ *  acknowledgement is the original one carried over, not a new one made when
+ *  this alert fired; `acknowledgedVia` says whose. `at` is only the fallback
+ *  for a source with no recorded time. */
 export function inheritedAckData(ack: InheritedAck, at: Date = new Date()) {
   return {
     acknowledged: true,
     acknowledgedBy: ack.acknowledgedBy,
-    acknowledgedAt: at,
+    acknowledgedAt: ack.acknowledgedAt ?? at,
     acknowledgeNote: ack.acknowledgeNote,
     acknowledgedVia: { notificationId: ack.notificationId, assetId: ack.assetId, hostname: ack.hostname } as Prisma.InputJsonValue,
   };
@@ -504,7 +510,7 @@ export async function rootCauseAckFor(rootCauseAssetId: string): Promise<Inherit
     const row = await prisma.notification.findFirst({
       where: { ...ROOT_DOWN_ALERT_WHERE, assetId: rootCauseAssetId, acknowledged: true },
       orderBy: { acknowledgedAt: "desc" },
-      select: { id: true, assetId: true, assetHostname: true, acknowledgedBy: true, acknowledgeNote: true },
+      select: { id: true, assetId: true, assetHostname: true, acknowledgedBy: true, acknowledgedAt: true, acknowledgeNote: true },
     });
     if (!row || !row.assetId) return null;
     return {
@@ -513,6 +519,7 @@ export async function rootCauseAckFor(rootCauseAssetId: string): Promise<Inherit
       hostname: row.assetHostname ?? null,
       acknowledgedBy: row.acknowledgedBy ?? null,
       acknowledgeNote: row.acknowledgeNote ?? null,
+      acknowledgedAt: row.acknowledgedAt ?? null,
     };
   } catch {
     return null;
@@ -534,7 +541,7 @@ export async function sameAssetDownAckFor(assetId: string, ruleId: string): Prom
       where: { ...ROOT_DOWN_ALERT_WHERE, assetId, acknowledged: true, ruleId: { not: ruleId } },
       orderBy: { acknowledgedAt: "desc" },
       take: 10,
-      select: { id: true, assetId: true, assetHostname: true, acknowledgedBy: true, acknowledgeNote: true, rule: { select: { trigger: true } } },
+      select: { id: true, assetId: true, assetHostname: true, acknowledgedBy: true, acknowledgedAt: true, acknowledgeNote: true, rule: { select: { trigger: true } } },
     });
     const row = rows.find((r) => r.rule && isDownDetectionTrigger(r.rule.trigger as unknown as Trigger));
     if (!row || !row.assetId) return null;
@@ -544,6 +551,7 @@ export async function sameAssetDownAckFor(assetId: string, ruleId: string): Prom
       hostname: row.assetHostname ?? null,
       acknowledgedBy: row.acknowledgedBy ?? null,
       acknowledgeNote: row.acknowledgeNote ?? null,
+      acknowledgedAt: row.acknowledgedAt ?? null,
     };
   } catch {
     return null;
@@ -593,7 +601,7 @@ async function cascadeRootCauseAcks(
       return prisma.notification.updateMany({
         where: { id: { in: childIds }, acknowledged: false, cleared: false },
         data: inheritedAckData(
-          { notificationId: root.id, assetId: root.assetId, hostname: root.assetHostname, acknowledgedBy: actor, acknowledgeNote: note },
+          { notificationId: root.id, assetId: root.assetId, hostname: root.assetHostname, acknowledgedBy: actor, acknowledgeNote: note, acknowledgedAt: at },
           at,
         ),
       });

@@ -259,8 +259,9 @@ describe("acknowledgeNotifications", () => {
 
 describe("rootCauseAckFor", () => {
   it("returns the newest acknowledged live down alert on the root cause", async () => {
-    stubbed(prisma.notification.findFirst).mockResolvedValue({ id: "n9", assetId: "gw", assetHostname: "GW-1", acknowledgedBy: "op", acknowledgeNote: null });
-    expect(await rootCauseAckFor("gw")).toEqual({ notificationId: "n9", assetId: "gw", hostname: "GW-1", acknowledgedBy: "op", acknowledgeNote: null });
+    const ackedAt = new Date("2026-12-01T08:00:00Z");
+    stubbed(prisma.notification.findFirst).mockResolvedValue({ id: "n9", assetId: "gw", assetHostname: "GW-1", acknowledgedBy: "op", acknowledgedAt: ackedAt, acknowledgeNote: null });
+    expect(await rootCauseAckFor("gw")).toEqual({ notificationId: "n9", assetId: "gw", hostname: "GW-1", acknowledgedBy: "op", acknowledgedAt: ackedAt, acknowledgeNote: null });
     const q = stubbed(prisma.notification.findFirst).mock.calls[0][0];
     expect(q.where).toMatchObject({ assetId: "gw", acknowledged: true, cleared: false, dependencyDown: false, testRun: false, metric: "monitorStatus" });
     expect(q.orderBy).toEqual({ acknowledgedAt: "desc" });
@@ -277,9 +278,11 @@ describe("sameAssetDownAckFor (rule 78b)", () => {
     stubbed(prisma.notification.findMany).mockResolvedValue([
       // Newest first: a monitorStatus == warning automation's alert is not the outage.
       { id: "w", assetId: "a1", assetHostname: "SW", acknowledgedBy: "x", acknowledgeNote: null, rule: { trigger: { ...DOWN_TRIGGER, value: "warning" } } },
-      { id: "d", assetId: "a1", assetHostname: "SW", acknowledgedBy: "op", acknowledgeNote: "known", rule: { trigger: DOWN_TRIGGER } },
+      { id: "d", assetId: "a1", assetHostname: "SW", acknowledgedBy: "op", acknowledgedAt: new Date("2026-12-01T08:00:00Z"), acknowledgeNote: "known", rule: { trigger: DOWN_TRIGGER } },
     ]);
-    expect(await sameAssetDownAckFor("a1", "r-self")).toEqual({ notificationId: "d", assetId: "a1", hostname: "SW", acknowledgedBy: "op", acknowledgeNote: "known" });
+    // The original acknowledgement's time rides along — the new alert shows
+    // when the outage was acknowledged, not when this automation fired.
+    expect(await sameAssetDownAckFor("a1", "r-self")).toEqual({ notificationId: "d", assetId: "a1", hostname: "SW", acknowledgedBy: "op", acknowledgedAt: new Date("2026-12-01T08:00:00Z"), acknowledgeNote: "known" });
     const where = stubbed(prisma.notification.findMany).mock.calls[0][0].where;
     expect(where).toMatchObject({ assetId: "a1", acknowledged: true, ruleId: { not: "r-self" } });
   });

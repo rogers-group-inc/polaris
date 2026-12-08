@@ -404,6 +404,7 @@ describe("a dependency-down alert inherits its root cause's acknowledgement (bus
   const ROOT_ACK = {
     id: "n-root", assetId: "fg", assetHostname: "FG-PLANT",
     acknowledgedBy: "jsmith", acknowledgeNote: "ISP fibre cut, ticket 4411",
+    acknowledgedAt: new Date("2026-12-01T08:00:00Z"),
   };
 
   it("is born acknowledged, with the root cause's note, when that alert was already acknowledged", async () => {
@@ -424,6 +425,8 @@ describe("a dependency-down alert inherits its root cause's acknowledgement (bus
       acknowledged: true,
       acknowledgedBy: "jsmith",
       acknowledgeNote: "ISP fibre cut, ticket 4411",
+      // The root's acknowledgement time, not this alert's fire time.
+      acknowledgedAt: new Date("2026-12-01T08:00:00Z"),
       acknowledgedVia: { notificationId: "n-root", assetId: "fg", hostname: "FG-PLANT" },
     });
     const acks = eventLog.logEvent.mock.calls.map((c) => c[0] as any).filter((e) => e.action === "notification.acknowledged");
@@ -467,6 +470,7 @@ describe("a down alert keeps the outage's acknowledgement across automations (bu
   const SIBLING_ACK = {
     id: "n-old", assetId: "srv", assetHostname: "SRV",
     acknowledgedBy: "jsmith", acknowledgeNote: "Power work in the server room",
+    acknowledgedAt: new Date("2026-12-01T08:00:00Z"),
     rule: { trigger: DOWN_TRIGGER },
   };
   const newRule = downRule({ id: "r-new", name: "Server down (new)" });
@@ -491,6 +495,9 @@ describe("a down alert keeps the outage's acknowledgement across automations (bu
       acknowledged: true,
       acknowledgedBy: "jsmith",
       acknowledgeNote: "Power work in the server room",
+      // A tag change that hands the outage to a more specific automation
+      // keeps WHEN it was acknowledged, not the time of the handoff.
+      acknowledgedAt: new Date("2026-12-01T08:00:00Z"),
       acknowledgedVia: { notificationId: "n-old", assetId: "srv", hostname: "SRV" },
     });
     const acks = eventLog.logEvent.mock.calls.map((c) => c[0] as any).filter((e) => e.action === "notification.acknowledged");
