@@ -32,6 +32,52 @@
     return '<img src="' + src + '" width="3456" height="132" decoding="sync" alt="" draggable="false">';
   }
 
+  // The Appearance section (business rule 216). On the time-of-day (Erdtree)
+  // set it is the strip: one flat engraving of the 24-hour clock that travels
+  // LEFT under a fixed marker. The art is repeated THREE times on purpose —
+  // the track is anchored one strip width left of the marker, so copies one
+  // and three cover the window on either side at every position a leg can
+  // reach, and travelling off the end of one copy lands on identical pixels
+  // in the next (which is what lets the JS subtract a strip width unseen).
+  // On Default or Custom it names the theme instead; the Themes dialog is the
+  // desktop's (account menu → Themes) and the phone paints what it saved.
+  function appearanceHtml() {
+    var banner = typeof themeBannerLabel === "function" ? themeBannerLabel(readThemePref()) : null;
+    if (banner) {
+      return ''
+        + '<div class="list-item two-line">'
+        + '  <div class="content"><div class="headline">' + escapeHtml(banner) + '</div>'
+        + '  <div class="supporting">Change it on the desktop: account menu, Themes</div></div>'
+        + '</div>';
+    }
+    var themeName = (window.PolarisTheme && PolarisTheme.currentLabel) ? PolarisTheme.currentLabel() : "Nightfall";
+    return ''
+      + '<div class="theme-strip-row">'
+      + '  <button class="theme-strip" id="theme-strip" type="button" aria-label="Time of day: ' + escapeHtml(themeName) + '. Tap to move through the day.">'
+      + '    <span class="theme-strip-track">'
+      + '      ' + stripImg() + stripImg() + stripImg()
+      + '    </span>'
+      + '    <span class="theme-strip-marker"></span>'
+      + '  </button>'
+      + '  <div class="theme-strip-caption">'
+      // `.name` is what the CSS styles; `.theme-strip-name` is what
+      // PolarisTheme.set repaints. It needs BOTH — the setter queries by class
+      // so every strip on the page updates, and an id would match only one.
+      + '    <span class="name theme-strip-name">' + escapeHtml(themeName) + '</span>'
+      + '    <span class="hint">Tap to move through the day</span>'
+      + '  </div>'
+      + '</div>';
+  }
+
+  // /auth/me can change the set after the More tab is drawn (the theme was
+  // changed on the desktop): redraw just this section.
+  document.addEventListener("themesetchange", function () {
+    var host = document.getElementById("more-appearance");
+    if (!host) return;
+    host.innerHTML = appearanceHtml();
+    if (window.PolarisTheme && PolarisTheme.seatStrips) PolarisTheme.seatStrips();
+  });
+
   function backTopbar(title) {
     return ''
       + '<div class="m3-topbar">'
@@ -227,9 +273,6 @@
     var displayName = user.displayName || user.username || "user";
     var role = user.role || "?";
 
-    // The strip names the CURRENT theme; the art carries the rest of the
-    // meaning, so there is no icon and no on/off state to derive.
-    var themeName = (window.PolarisTheme && PolarisTheme.currentLabel) ? PolarisTheme.currentLabel() : "Nightfall";
     var standalone = !!(window.PolarisInstall && PolarisInstall.isStandalone());
 
     body.innerHTML = ''
@@ -265,29 +308,8 @@
       + '</button>'
 
       + '<div class="section-head">Appearance</div>'
-      // The phone's counterpart to the desktop theme dial: one flat engraving
-      // of the 24-hour clock that travels LEFT under a fixed marker. The art is
-      // repeated THREE times on purpose — the track is anchored one strip width
-      // left of the marker, so copies one and three cover the window on either
-      // side at every position a leg can reach, and travelling off the end of
-      // one copy lands on identical pixels in the next (which is what lets the
-      // JS subtract a strip width unseen). Two copies leave bare surface beside
-      // the art just before the seam is normalised away.
-      + '<div class="theme-strip-row">'
-      + '  <button class="theme-strip" id="theme-strip" type="button" aria-label="Time of day: ' + escapeHtml(themeName) + '. Tap to move through the day.">'
-      + '    <span class="theme-strip-track">'
-      + '      ' + stripImg() + stripImg() + stripImg()
-      + '    </span>'
-      + '    <span class="theme-strip-marker"></span>'
-      + '  </button>'
-      + '  <div class="theme-strip-caption">'
-      // `.name` is what the CSS styles; `.theme-strip-name` is what
-      // PolarisTheme.set repaints. It needs BOTH — the setter queries by class
-      // so every strip on the page updates, and an id would match only one.
-      + '    <span class="name theme-strip-name">' + escapeHtml(themeName) + '</span>'
-      + '    <span class="hint">Tap to move through the day</span>'
-      + '  </div>'
-      + '</div>'
+      // The strip, or the theme's name on Default / Custom — appearanceHtml.
+      + '<div id="more-appearance">' + appearanceHtml() + '</div>'
 
       + '<div class="section-head">Account</div>'
       + '<div class="list-item two-line">'
