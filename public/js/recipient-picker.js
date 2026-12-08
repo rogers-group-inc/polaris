@@ -723,6 +723,8 @@ function createRecipientPicker(ctx) {
  *   opts.spec      what to show: a booking's { to, cc, bcc, channelIds } — or
  *                  null for the defaults' remembered spec
  *   opts.withBook  show the Address book button (needs PolarisAddressBook)
+ *   opts.noChannels no "Send through" list — the install's always-notify list
+ *                  (rule 217) rides each operation's own channels
  *
  * The spec it reads back is the server's `notifySpecSchema`: To carries every
  * kind including the device's dynamic recipients; Cc / Bcc are fixed lists.
@@ -761,11 +763,11 @@ function notifyEditor(opts) {
         picker.recipBoxHtml("to", "To", recipientsToPills(spec.to, users, catalog.roles, maxLevel), !!opts.withBook, "email") +
         picker.recipBoxHtml("cc", "Cc", recipientsToPills(spec.cc, users, catalog.roles), false, "email") +
         picker.recipBoxHtml("bcc", "Bcc", recipientsToPills(spec.bcc, users, catalog.roles), false, "email") +
-      "</div>" +
+      "</div>" + (opts.noChannels ? "" :
       '<div class="form-group" id="' + prefix + '-notify-channels" style="margin:0.4rem 0 0">' +
         '<label style="display:block;font-size:0.8rem;margin-bottom:0.25rem">Send through</label>' +
         '<div style="display:flex;flex-wrap:wrap;gap:0.4rem 1rem">' + chans + "</div>" +
-      "</div>";
+      "</div>");
   }
 
   function boxes(root) { return root ? root.querySelector("#" + prefix + "-notify-recips") : null; }
@@ -797,12 +799,52 @@ function notifyEditor(opts) {
   function ready(root) {
     var b = box(root, "to");
     var hasTo = !!(b && picker.pillsOf(b).length);
-    var anyChannel = !channels.length ||
+    var anyChannel = !!opts.noChannels || !channels.length ||
       !!(root && root.querySelector("#" + prefix + "-notify-channels [data-notify-channel]:checked"));
     return hasTo && anyChannel;
   }
 
   return { html: html, wire: wire, read: read, ready: ready };
+}
+
+/**
+ * The install's notification policy (business rule 217), as GET
+ * …/schedules/defaults carries it in `defaults.policy`. While it is required,
+ * the upgrade / reboot dialogs lock "Email notifications" on — a run started
+ * now emails too. Pure.
+ */
+function policyLocksNotify(defaults) {
+  return !!(defaults && defaults.policy && defaults.policy.required);
+}
+
+/**
+ * Who the policy always adds, as one line of names ("" when it adds nobody or
+ * is off) — "To: …; Cc: …; Bcc: …", labelled from the dialog's own catalogue.
+ * Pure.
+ */
+function policyRecipientsText(defaults) {
+  if (!policyLocksNotify(defaults)) return "";
+  var rec = defaults.policy.recipients;
+  if (!rec) return "";
+  var catalog = defaults.catalog || {};
+  var users = defaults.users || [];
+  var maxLevel = catalog.regionLevels && typeof catalog.regionLevels.maxLevel === "number" ? catalog.regionLevels.maxLevel : 1;
+  var parts = [];
+  [["To", rec.to], ["Cc", rec.cc], ["Bcc", rec.bcc]].forEach(function (f) {
+    if (!f[1]) return;
+    var labels = recipientsToPills(f[1], users, catalog.roles, maxLevel).map(function (p) { return p.label || p.value; });
+    if (labels.length) parts.push(f[0] + ": " + labels.join(", "));
+  });
+  return parts.join("; ");
+}
+
+/** The note shown under a locked box while the policy is on ("" when off). Pure. */
+function policyNoteHTML(defaults) {
+  if (!policyLocksNotify(defaults)) return "";
+  var esc = typeof escapeHtml === "function" ? escapeHtml : function (x) { return String(x == null ? "" : x); };
+  var who = policyRecipientsText(defaults);
+  return '<p class="hint" data-notify-policy style="margin:0.35rem 0 0">This install requires an email for every reboot and firmware upgrade' +
+    (who ? ' and always adds ' + esc(who) : '') + '.</p>';
 }
 
 /** A booking as the editor shows it: its picker spec, else its plain To list. */
@@ -826,5 +868,8 @@ if (typeof window !== "undefined") {
     DYNAMIC_LEVEL_KIND: DYNAMIC_LEVEL_KIND,
     notifyEditor: notifyEditor,
     bookingNotifySpec: bookingNotifySpec,
+    policyLocksNotify: policyLocksNotify,
+    policyRecipientsText: policyRecipientsText,
+    policyNoteHTML: policyNoteHTML,
   };
 }
