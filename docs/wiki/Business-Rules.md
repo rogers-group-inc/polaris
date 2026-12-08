@@ -1068,7 +1068,8 @@ and says whose acknowledgement it carries.**
 
 When the device that is actually down — the root cause a dependency-down alert
 names — has its own Down alert acknowledged, every live DEPENDENCY DOWN alert
-naming that device is acknowledged with it: same person, same note. A
+naming that device is acknowledged with it: same person, same note, same
+time. A
 dependency-down alert raised after that acknowledgement is raised already
 acknowledged. It is still delivered; the acknowledgement says the outage is
 owned, not that nobody else needs to know.
@@ -1088,7 +1089,9 @@ dependency test raises no Down alert of its own, so there is nothing to inherit.
 If a device is down and its Down alert has been acknowledged, a *different*
 "monitor status is down" automation that then raises an alert on the same device
 (one you just created, or one with a longer hold that fires later) raises it
-already acknowledged, with the same person and note. It is still delivered;
+already acknowledged, with the same person, note and acknowledgement time —
+the time shown is when the outage was acknowledged, not when the new alert
+fired. It is still delivered;
 its reminders and acknowledgement-stopped escalation stay quiet, because
 someone already owns the outage.
 
