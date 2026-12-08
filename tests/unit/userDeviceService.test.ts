@@ -23,6 +23,8 @@ import {
   signOutOtherDevices,
   deviceSummaryByUser,
   deviceThumbprint,
+  pickDeviceAsset,
+  resolveDeviceAssets,
 } from "../../src/services/userDeviceService.js";
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
@@ -154,12 +156,12 @@ describe("listUserDevices", () => {
     expect(out[0]).toMatchObject({ id: "d1", signedIn: true, sessionCount: 2, isCurrent: true, displayName: "Chrome on Windows" });
     expect(out[1]).toMatchObject({ id: "d2", signedIn: false, sessionCount: 0, isCurrent: false, displayName: "Work phone" });
     expect(out[0]).not.toHaveProperty("tokenHash");
-    // Without withNetworks there is no network key at all, and no lookup.
-    expect(out[0]).not.toHaveProperty("network");
+    // Without withAssets there is no asset key at all, and no lookup.
+    expect(out[0]).not.toHaveProperty("asset");
     expect(networksForAddresses).not.toHaveBeenCalled();
   });
 
-  it("gives a thumbprint and, with withNetworks, the managed network of the last address", async () => {
+  it("gives a thumbprint and, with withAssets, the asset holding a managed last address", async () => {
     const t = new Date("2026-12-07T10:00:00Z");
     stubbed(prisma.userDevice.findMany).mockResolvedValue([
       { id: "d1", tokenHash: "a3f91c22ffff", label: "Chrome on Windows", name: null, userAgent: null, status: "active", authProvider: "local", firstSeenAt: t, lastSeenAt: t, lastIp: "::ffff:10.0.0.5" },
@@ -171,12 +173,63 @@ describe("listUserDevices", () => {
       ["10.0.0.5|", { subnetId: "s1", cidr: "10.0.0.0/24", name: "HQ Users", vlan: 20, gate: "fw1" }],
       ["203.0.113.9|", null],
     ]));
-    const out = await listUserDevices("u1", undefined, { withNetworks: true });
+    stubbed(prisma.asset.findMany).mockResolvedValue([
+      { id: "a1", hostname: "LT-0042", ipAddress: "10.0.0.5", learnedLocation: "fw1" },
+    ]);
+    stubbed(prisma.assetAssociatedIp.findMany).mockResolvedValue([]);
+    const out = await listUserDevices("u1", undefined, { withAssets: true });
     // An IPv4-mapped address is unwrapped before both the lookup and display.
     expect(networksForAddresses).toHaveBeenCalledWith([{ ip: "10.0.0.5" }, { ip: "203.0.113.9" }]);
-    expect(out[0]).toMatchObject({ lastIp: "10.0.0.5", thumbprint: "a3f9-1c22", network: { id: "s1", name: "HQ Users", cidr: "10.0.0.0/24" } });
-    expect(out[1]).toMatchObject({ thumbprint: "bbbb-cccc", network: null });
-    expect(out[2]).toMatchObject({ lastIp: null, network: null });
+    // Only the managed address is looked up among assets, and decommissioned ones are skipped.
+    const where = stubbed(prisma.asset.findMany).mock.calls[0][0].where;
+    expect(where).toEqual({ status: { not: "decommissioned" }, ipAddress: { in: ["10.0.0.5"] } });
+    expect(out[0]).toMatchObject({ lastIp: "10.0.0.5", thumbprint: "a3f9-1c22", asset: { id: "a1", name: "LT-0042" } });
+    expect(out[1]).toMatchObject({ thumbprint: "bbbb-cccc", asset: null });
+    expect(out[2]).toMatchObject({ lastIp: null, asset: null });
+  });
+});
+
+describe("resolveDeviceAssets", () => {
+  it("asks for no assets when no address is in a managed network", async () => {
+    networksForAddresses.mockResolvedValue(new Map([["198.51.100.4|", null]]));
+    expect((await resolveDeviceAssets(["198.51.100.4", "not-an-ip"])).size).toBe(0);
+    expect(networksForAddresses).toHaveBeenCalledWith([{ ip: "198.51.100.4" }]);
+    expect(prisma.asset.findMany).not.toHaveBeenCalled();
+  });
+
+  it("finds an asset through one of its listed addresses", async () => {
+    networksForAddresses.mockResolvedValue(new Map([["10.1.1.9|", { subnetId: "s", cidr: "10.1.1.0/24", name: "n", vlan: null, gate: null }]]));
+    stubbed(prisma.asset.findMany).mockResolvedValue([]);
+    stubbed(prisma.assetAssociatedIp.findMany).mockResolvedValue([
+      { ip: "10.1.1.9", asset: { id: "a7", hostname: null, ipAddress: "10.9.9.9", learnedLocation: null } },
+    ]);
+    const m = await resolveDeviceAssets(["10.1.1.9"]);
+    // No hostname: the asset is named by its own address.
+    expect(m.get("10.1.1.9")).toEqual({ id: "a7", name: "10.9.9.9" });
+  });
+});
+
+describe("pickDeviceAsset", () => {
+  const c = (id: string, primary: boolean, gate: string | null = null) => ({ id, name: id, primary, gate });
+
+  it("takes the only asset holding the address", () => {
+    expect(pickDeviceAsset([c("a", false)], null)).toEqual({ id: "a", name: "a" });
+  });
+
+  it("prefers the asset whose primary address it is over one that only lists it", () => {
+    expect(pickDeviceAsset([c("listed", false), c("own", true)], null)).toEqual({ id: "own", name: "own" });
+  });
+
+  it("counts one asset once when it holds the address both ways", () => {
+    expect(pickDeviceAsset([c("a", true), c("a", false)], null)).toEqual({ id: "a", name: "a" });
+  });
+
+  it("settles a tie by the network's gate, else names no one", () => {
+    const tied = [c("hq", true, "fw-hq"), c("branch", true, "fw-br")];
+    expect(pickDeviceAsset(tied, "fw-br")).toEqual({ id: "branch", name: "branch" });
+    expect(pickDeviceAsset(tied, null)).toBeNull();
+    expect(pickDeviceAsset(tied, "fw-other")).toBeNull();
+    expect(pickDeviceAsset([], "fw-hq")).toBeNull();
   });
 });
 

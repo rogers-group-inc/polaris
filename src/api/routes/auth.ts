@@ -1638,11 +1638,11 @@ function selfDeviceActor(req: Request) {
 // GET /api/v1/auth/devices
 router.get("/devices", requireSessionUser, async (req, res, next) => {
   try {
-    // The Network column names IPAM networks, so it rides on subnets:read.
+    // The Asset column names and opens assets, so it rides on assets:read.
     // No requirePermission ran on this route, so resolve the snapshot first.
     await ensureRoleSnapshot(req);
-    const networks = hasPermission(req, "subnets", "read");
-    res.json({ devices: await listUserDevices(req.session.userId!, req.session.deviceId, { withNetworks: networks }), networks });
+    const assets = hasPermission(req, "assets", "read");
+    res.json({ devices: await listUserDevices(req.session.userId!, req.session.deviceId, { withAssets: assets }), assets });
   } catch (err) {
     next(err);
   }

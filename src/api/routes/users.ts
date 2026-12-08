@@ -495,9 +495,9 @@ router.get("/:id/devices", requirePermission("users", "read"), async (req, res, 
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
     if (!user) throw new AppError(404, "User not found");
     const current = req.session?.userId === id ? req.session.deviceId : undefined;
-    // The Network column names IPAM networks, so it rides on subnets:read.
-    const networks = hasPermission(req, "subnets", "read");
-    res.json({ devices: await listUserDevices(id, current, { withNetworks: networks }), networks });
+    // The Asset column names and opens assets, so it rides on assets:read.
+    const assets = hasPermission(req, "assets", "read");
+    res.json({ devices: await listUserDevices(id, current, { withAssets: assets }), assets });
   } catch (err) {
     next(err);
   }
