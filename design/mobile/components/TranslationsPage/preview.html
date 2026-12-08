@@ -1,0 +1,85 @@
+<!-- @dsCard group="Assets" page height=760 width=390 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Translations page</title>
+<style>
+  /* Preview frame only, not part of the component. The phone sheet locks html/body to the
+     viewport; that is undone here; .pv-stage contains the fixed-position sheet inside a
+     box. Glyphs are plain stand-ins. */
+  html, body { height: auto !important; overflow: visible !important; }
+  body { padding: 16px; }
+  .pv-stage { position: relative; transform: translateZ(0); overflow: hidden; background: var(--md-surface);
+              border: 1px solid var(--md-outline-variant); border-radius: var(--shape-md); margin-bottom: 16px; }
+  .pv-stage .sheet { display: block !important; position: absolute; bottom: 0; max-height: none; }
+</style>
+</head>
+<body>
+<div class="pv-stage" style="height:720px">
+<div class="sheet asset-sheet">
+  <div class="sheet-handle"></div>
+  <div class="asset-sheet-header">
+    <div class="asset-sheet-toolbar">
+      <button class="icon-btn" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button class="icon-btn" aria-label="Forward" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+      <span class="asset-sheet-toolbar-gap"></span>
+      <button class="icon-btn" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 5V2L8 6l4 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
+      <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg></button>
+    </div>
+    <div class="asset-sheet-title-row"><span class="asset-sheet-name">Translations</span></div>
+  </div>
+  <div style="padding:0 16px;">
+    <input type="search" placeholder="Filter by name, address, device or network" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid var(--md-outline);background:var(--md-surface-cont-high);color:var(--md-on-surface);font-size:14px;margin:8px 0;">
+    <div class="list-item two-line" style="padding-left:0;padding-right:0;align-items:flex-start;">
+      <span class="leading" style="margin-top:4px;"><span class="dot passive"></span></span>
+      <div class="content" style="min-width:0;">
+        <div class="headline"><span class="mono" style="font-weight:600;">web-portal</span></div>
+        <div class="supporting">VIP · port forward · TCP</div>
+        <div class="supporting"><span class="mono">203.0.113.10:443</span> on <span class="mono">wan1</span></div>
+        <div class="supporting">→ <span class="mono">10.0.0.5:8443</span> · <a href="#" class="asset-link">web-srv-01</a> · <span class="mono">10.0.0.0/24</span></div>
+        <div class="supporting"><span class="muted">portal</span></div>
+      </div>
+    </div>
+    <div class="list-divider"></div>
+    <div class="list-item two-line" style="padding-left:0;padding-right:0;align-items:flex-start;">
+      <span class="leading" style="margin-top:4px;"><span class="dot passive"></span></span>
+      <div class="content" style="min-width:0;">
+        <div class="headline"><span class="mono" style="font-weight:600;">cams</span></div>
+        <div class="supporting">VIP · static NAT</div>
+        <div class="supporting"><span class="mono">203.0.113.20</span> on <span class="mono">wan1</span></div>
+        <div class="supporting">→ <span class="mono">172.31.9.10</span> · <span style="color:var(--md-warning);">Not in IP management</span></div>
+      </div>
+    </div>
+    <div class="list-divider"></div>
+    <div class="list-item two-line" style="padding-left:0;padding-right:0;align-items:flex-start;">
+      <span class="leading" style="margin-top:4px;"><span class="dot passive"></span></span>
+      <div class="content" style="min-width:0;">
+        <div class="headline"><span class="mono" style="font-weight:600;">app-lb</span></div>
+        <div class="supporting">Virtual server · https · round-robin</div>
+        <div class="supporting"><span class="mono">203.0.113.30</span> on <span class="mono">wan2</span></div>
+      </div>
+      <span class="trailing"><button type="button" class="btn btn-text" aria-expanded="true" style="padding:4px 8px;min-height:0;"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 9l6 6 6-6z"/></svg>2</button></span>
+    </div>
+    <div class="list-item two-line" style="padding-left:20px;padding-right:0;align-items:flex-start;">
+      <span class="leading" style="margin-top:4px;"><span class="dot up"></span></span>
+      <div class="content" style="min-width:0;">
+        <div class="headline"><span class="mono">10.0.0.11:443</span></div>
+        <div class="supporting">Real server · active</div>
+        <div class="supporting"><a href="#" class="asset-link">app-01</a> · <span class="mono">10.0.0.0/24</span></div>
+      </div>
+    </div>
+    <div class="list-item two-line" style="padding-left:20px;padding-right:0;align-items:flex-start;">
+      <span class="leading" style="margin-top:4px;"><span class="dot passive"></span></span>
+      <div class="content" style="min-width:0;">
+        <div class="headline"><span class="mono">10.0.0.12:443</span></div>
+        <div class="supporting">Real server · disabled</div>
+        <div class="supporting"><span class="mono">10.0.0.0/24</span></div>
+      </div>
+    </div>
+    <div class="muted" style="font-size:12px;margin:16px 0 8px;">Read every discovery run from FortiManager, last 12m ago. Device and network are looked up by Polaris from the mapped address.</div>
+  </div>
+</div>
+</div>
+</body>
+</html>

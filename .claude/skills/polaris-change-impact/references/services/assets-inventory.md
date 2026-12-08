@@ -871,13 +871,44 @@ Also `carryRegionRename(from, to)` / `rewriteRegionRefs` (rule 169(a)): the `reg
 - **Unresolved is a state, not an error** — `asset: null` with the name kept. A VIP on a gate Polaris holds no Asset row for is still worth naming, and the row renders the name as plain text.
 - **The DISPLAYED gate name is the VIP config's spelling**, not the resolved asset's hostname (which rides the link's `title`) — the `assetUpstreamService` posture, and what an operator comparing the row against the FortiGate config needs.
 - **ASSOCIATED addresses count, not just the primary one.** A multi-homed server can be a VIP target on one interface and a virtual-server pool member on another; each address contributes its own entry, and the entry names the address it was found on so the rows stay readable.
-- **One reservation per (subnet, address) means ONE VIP per address** — a server published through several VIPs on one address shows the most recently discovered one, because that is all the schema records. Not a bug to work around here: fixing it means a VIP table, not a second lookup.
+- **One reservation per (subnet, address) means ONE VIP per address** — a server published through several VIPs on one address shows the most recently discovered one, because that is all the schema records. Not a bug to work around here: fixing it means a VIP table, not a second lookup. That table now exists (`FirewallTranslation`, rule 215, `firewallTranslationService`); this row still reads the stamp.
 - **`parseVipInfo` rejects a stamp missing the VIP name or the gate name** (the two halves the row exists to answer) and tolerates a missing `extip`; an unrecognized `role` falls back to `"mapped"`, the reading that understates rather than asserting something about the device's exposure that nothing checked.
 - **One query per stage, never per address or per gate** — the asset + its associated IPs, one containment join, one `vipInfo` read, one candidate query over every distinct gate name.
 
 **When changing this:** a new `vipInfo` field means `parseVipInfo` AND the row renderer — the blob is written in three places in `discoveryEngine.ts` Phase 3c (create, VIP-rename refresh, DHCP-collision update) and all three must stamp it or the row shows it only for VIPs discovered since. If the VIP badge in `public/js/ip-panel.js` and this row ever disagree about what a stamp means, they are reading the same column and one of them is wrong. A caller that wants the gate's VERBS (Open HTTPS / SSH) needs `shapeManagementAccessForClient` on the ref, the way `assetUpstreamService` does it — the row deliberately carries only a link today.
 
 **Tests:** `tests/integration/assetVips.test.ts` (against a real DB: the gate resolved by FMG device name with a mismatched hostname, an unresolved gate, associated addresses, a same-address reservation in a non-containing subnet, the `reservations:read` gate, 404), `tests/unit/assetVipService.test.ts` (`parseVipInfo`), `tests/unit/assetVipRowsDom.test.ts` (the rows).
+
+---
+
+## services/firewallTranslationService.ts
+
+**What it owns:** a FortiGate's own VIPs and virtual servers as stored rows (business rule 215) — the write discovery makes each run and the read behind the asset Translations tab. Before it a VIP lived only as a `Reservation.vipInfo` stamp, so one whose address sat in no known network was lost, and ports / protocol / interface were never kept.
+
+**Public API:** `translationRowsByDevice(vips)` (pure: discovery's `DiscoveredVip[]` → rows bucketed by lower-cased device name; a repeated vdom|name keeps the first; no `detail` falls back to the first-IP shape), `planTranslationWrites(existing, incoming)` (pure: `{ upserts, deleteIds, added, removed }`), `persistFirewallTranslations({ integrationId, vips, answeredDevices, deviceSerials, log })` → `{ gatesWritten, rowsWritten, unresolvedDevices }`, `readFirewallTranslations(assetId, { includeNetworks })` → `{ translations, collectedAt, networksIncluded, source }` or null; types `TranslationRow`, `TranslationPlan`, `PersistTranslationsResult`, `TranslationsResult` (the row shapes inside it stay module-private).
+
+**Cross-service deps:** `subnetService` (`networksForAddresses` — the gate-aware network per `ip|gate`), `eventService` (`logEventsBatch`), `fortimanagerService` (the `DiscoveredVip` / `VipDetail` / `VipRealServer` types), `utils/cidr` (`parseIpv4Range`, `parseRangeFirstIp`, `isValidIpv4`).
+
+**Reads:** `AssetSource` (`sourceKind = "fortigate-firewall"`, externalId = serial), `FirewallTranslation`, `Asset` + `AssetAssociatedIp` (the device at each address), `Integration.type` (the read's `source`).
+
+**Writes:** `FirewallTranslation` (one `$transaction` per answered gate: `deleteMany` of the names gone + an `upsert` per row on `assetId_vdom_name`); `Event` `asset.translations.recorded` (a gate's first fill, count only) / `asset.translations.changed` (added / removed names, 20 each).
+
+**Used by:**
+- `services/discovery/discoveryEngine.ts` Phase 7.5c — right after `persistRunArpTables`, Fortinet integration types only, when `vipInventoriedDevices` is non-empty; `deviceSerials` built from `result.devices`.
+- `src/api/routes/assets/telemetry.ts → GET /api/v1/assets/:id/translations` (`assets:read`; `includeNetworks` = the caller holds `subnets:read`).
+- `public/js/assets-network.js → _renderAssetTranslations` and `public/js/mobile/asset-detail.js → drawTranslationsPage`, through that route.
+
+**Invariants:**
+- **Replace only gates that answered.** `answeredDevices` is `vipInventoriedDevices`; a gate whose VIP read failed is never touched, the rule-77 guard.
+- **The gate resolves device name → serial → `fortigate-firewall` source, never by hostname** (`utils/fortinetParentKey.ts` explains why). An unresolved name is counted, not an error.
+- **Never throws** — a failed write is logged and the run goes on; one gate's failure does not stop the rest.
+- **Device and network are read-time lookups, never stored.** The primary address wins over an associated one; two assets at one address name neither; a range of up to 256 addresses is expanded for a device count only.
+- **Network is absent, not null, without `subnets:read`** — null means "no network holds it" and the UI says *Not in IP management*.
+- **Scale:** two fleet-wide reads per run (sources, held rows), then one transaction per answered gate; the read is one asset query over every address and one batched network lookup.
+
+**When changing this:** a new VIP field means `FIREWALL_VIP_FIELDS` (fortigateService, shared by both transports), `parseVipDetail`, the model + a migration, `translationRowsByDevice` and both renderers; update the FortiGate / FMG presets in `public/js/integrations-query.js` (`fortinetQueryPresets.test.ts` pins them). Phase 3c and `vipInfo` are separate — keep `DiscoveredVip.mappedips` / `realservers` in their first-IP shape.
+
+**Tests:** `tests/unit/firewallTranslationService.test.ts`, `tests/unit/fortiosDiscoveryFormats.test.ts`, `tests/unit/assetTranslationsTabDom.test.ts`, `tests/unit/mobileAssetTranslations.test.ts`.
 
 ---
 

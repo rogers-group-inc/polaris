@@ -37,6 +37,7 @@ import {
   testConnection as fgTestConnection,
   proxyQuery as fgProxyQuery,
   type FortiGateConfig,
+  FIREWALL_VIP_FIELDS,
 } from "./fortigateService.js";
 
 // FMG-side device names and FortiOS system-status hostnames can disagree in
@@ -1232,7 +1233,99 @@ export interface DiscoveredVip {
   // enums inconsistently across releases, so we never rely on type alone.
   isVirtualServer: boolean;
   realservers: string[]; // Virtual-server backend pool member IPs
+  // The whole object as configured — ranges, ports, protocol, comment, each
+  // realserver's port and status — for the gate's Translations tab (business
+  // rule 215, `FirewallTranslation`). The fields above stay the first-IP
+  // shape Phase 3c's reservations are keyed on. Optional only so fixtures that
+  // predate it still type-check; both transports always set it.
+  detail?: VipDetail;
 }
+
+/** One virtual-server pool member as configured. */
+export interface VipRealServer {
+  ip: string;
+  port: number | null;
+  /** FortiOS `status`: "active" | "standby" | "disable"; null when unreported. */
+  status: string | null;
+}
+
+/** A firewall/vip row's full configuration, transport-neutral. */
+export interface VipDetail {
+  vdom: string;
+  /** FortiOS `type` as a string ("static-nat", "server-load-balance", …); null when unreported. */
+  vipType: string | null;
+  /** `extip` as configured — a single address or "a-b". */
+  extipRange: string;
+  /** Each `mappedip` range as configured. */
+  mappedRanges: string[];
+  protocol: string | null;
+  portforward: boolean;
+  extport: string | null;
+  mappedport: string | null;
+  /** A virtual server's `server-type` (http, https, tcp, …). */
+  serverType: string | null;
+  /** A virtual server's `ldb-method` (round-robin, weighted, …). */
+  ldbMethod: string | null;
+  comment: string | null;
+  realservers: VipRealServer[];
+}
+
+/**
+ * The full configuration of a raw firewall/vip row, for both transports.
+ *
+ * Encodings differ by transport: FortiOS REST returns plain strings and
+ * `{ range }` child rows; FMG's fields-projected get flattens scalars to
+ * one-element arrays and child tables to range strings, and some FMG releases
+ * return CMDB enums as INTEGERS. An integer enum this cannot name is returned
+ * as null — never guessed — except `portforward`, a plain disable(0)/enable(1).
+ */
+export function parseVipDetail(vip: any, vdom: string): VipDetail {
+  const one = (v: unknown): unknown => (Array.isArray(v) ? v[0] : v);
+  const text = (v: unknown): string | null => {
+    const x = one(v);
+    if (typeof x === "string") return x.trim() || null;
+    return null;
+  };
+  const port = (v: unknown): string | null => {
+    const x = one(v);
+    if (typeof x === "number" && Number.isFinite(x)) return x > 0 ? String(x) : null;
+    if (typeof x === "string") { const t = x.trim(); return t && t !== "0" ? t : null; }
+    return null;
+  };
+  const pf = one(vip?.portforward);
+  const mappedRanges: string[] = [];
+  if (Array.isArray(vip?.mappedip)) {
+    for (const m of vip.mappedip) {
+      const r = String((typeof m === "string" ? m : m?.range) || "").trim();
+      if (r) mappedRanges.push(r);
+    }
+  }
+  const realservers: VipRealServer[] = [];
+  if (Array.isArray(vip?.realservers)) {
+    for (const rs of vip.realservers) {
+      const ip = parseRangeFirstIp(String(one(rs?.ip) || ""));
+      if (!ip) continue;
+      const p = one(rs?.port);
+      const n = typeof p === "number" ? p : Number(p);
+      realservers.push({ ip, port: Number.isFinite(n) && n > 0 ? n : null, status: text(rs?.status) });
+    }
+  }
+  return {
+    vdom,
+    vipType: text(vip?.type),
+    extipRange: String(one(vip?.extip) || "").trim(),
+    mappedRanges,
+    protocol: text(vip?.protocol),
+    portforward: pf === "enable" || pf === 1 || pf === true,
+    extport: port(vip?.extport),
+    mappedport: port(vip?.mappedport),
+    serverType: text(vip?.["server-type"]),
+    ldbMethod: text(vip?.["ldb-method"]),
+    comment: text(vip?.comment),
+    realservers,
+  };
+}
+
 
 // Classify a raw firewall/vip row as a load-balance Virtual Server and
 // extract its realserver pool IPs. Shared by the FMG proxy path and the
@@ -2579,7 +2672,7 @@ async function fmgStepVips(ctx: FmgDeviceCtx): Promise<void> {
       const vipPayload: JsonRpcRequest = {
         id: 11,
         method: "get",
-        params: [{ url: `/pm/config/device/${deviceName}/vdom/root/firewall/vip`, fields: ["name", "extip", "mappedip", "extintf", "type", "realservers"] }],
+        params: [{ url: `/pm/config/device/${deviceName}/vdom/root/firewall/vip`, fields: [...FIREWALL_VIP_FIELDS] }],
       };
       const vipRes = await rpc(baseUrl, vipPayload, apiUser, apiToken, verifySsl, signal, integrationId);
       flags.didVipQuery = true;
@@ -2607,7 +2700,10 @@ async function fmgStepVips(ctx: FmgDeviceCtx): Promise<void> {
           }
           const extintfRaw = Array.isArray(vip.extintf) ? vip.extintf[0] : vip.extintf;
           const { isVirtualServer, realservers } = parseVipServerInfo(vip);
-          localVips.push({ device: deviceName, name, extip, mappedips, extintf: String(extintfRaw || ""), isVirtualServer, realservers });
+          localVips.push({
+            device: deviceName, name, extip, mappedips, extintf: String(extintfRaw || ""), isVirtualServer, realservers,
+            detail: parseVipDetail(vip, "root"),
+          });
           vipCount++;
         }
       }

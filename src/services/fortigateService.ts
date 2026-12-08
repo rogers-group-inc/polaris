@@ -54,7 +54,7 @@ import type {
   DiscoveryResult,
   DiscoveryProgressCallback,
 } from "./fortimanagerService.js";
-import { parseVipServerInfo } from "./fortimanagerService.js";
+import { parseVipServerInfo, parseVipDetail } from "./fortimanagerService.js";
 import { findFortiswitchUplinkPorts, fortiswitchDiscoveryRow, FORTISWITCH_DISCOVERY_CMDB_FORMAT } from "../utils/fortiswitchCmdb.js";
 import { processDetectedDeviceRows, processArpRows } from "../utils/fortinetDetectedDevice.js";
 import { primeArpCache, ARP_SETTLE_MS } from "./arpPrimeService.js";
@@ -69,8 +69,18 @@ import { summarizeGateManagementAccess } from "./fortinetManagementAccessService
 // gates (7.6.8 + 8.0.1); pinned by tests/unit/fortiosDiscoveryFormats.test.ts.
 /** system.dhcp/server: the scope (interface, netmask, ip-range) + its static reservations. */
 export const DHCP_SERVER_DISCOVERY_FORMAT = ["id", "interface", "netmask", "ip-range", "reserved-address"].join("|");
-/** firewall/vip: the same six attributes FortiManager's native VIP read asks for. */
-export const FIREWALL_VIP_DISCOVERY_FORMAT = ["name", "extip", "mappedip", "extintf", "type", "realservers"].join("|");
+/**
+ * The firewall/vip fields discovery reads — FortiManager's `fields` list and,
+ * joined, the FortiOS `format=` list, so the two transports read the same
+ * attributes. Defined here, not in fortimanagerService, because this module
+ * evaluates it at load and the two modules import each other.
+ */
+export const FIREWALL_VIP_FIELDS = [
+  "name", "extip", "mappedip", "extintf", "type", "realservers",
+  "portforward", "protocol", "extport", "mappedport", "comment", "server-type", "ldb-method",
+];
+/** firewall/vip: the same attributes FortiManager's native VIP read asks for (one shared list). */
+export const FIREWALL_VIP_DISCOVERY_FORMAT = FIREWALL_VIP_FIELDS.join("|");
 /** wireless-controller/wtp: the AP serial and its description (`location`, legacy `comment`). */
 export const FORTIAP_WTP_DISCOVERY_FORMAT = ["wtp-id", "location", "comment", "wtp-profile"].join("|");
 /** wireless-controller/wtp-profile: each profile's management access, for the AP management-access summary. */
@@ -1063,6 +1073,7 @@ async function fgtChainVips(ctx: FgtChainCtx): Promise<void> {
           extintf: vip.extintf || "",
           isVirtualServer,
           realservers,
+          detail: parseVipDetail(vip, queryBase.vdom || "root"),
         });
         vipCount++;
       }

@@ -9,7 +9,8 @@ asset's name in `.ae-sub`, and a close `.icon-btn`), then an `.ae-menu` of
 - Each row is a `.leading.tonal` icon, a `.content` with the view's name in `.headline`
   and a one-line summary in `.supporting` ("3 members · 4 rules", "Clients of 8
   FortiAPs"), and a chevron in `.trailing`.
-- Order: Dependency Tree (every device), SD-WAN, IPsec, Wireless and MAC Table for a
+- Order: Dependency Tree (every device), SD-WAN, IPsec, Translations (a gate's VIPs and
+  virtual servers, [TranslationsPage](../TranslationsPage/README.md)), Wireless and MAC Table for a
   gate's FortiAPs and FortiSwitches, then the device's own ARP / MAC / Wireless table.
 - A row whose check has not answered yet is `disabled` with "Checking" as its summary and
   fills in while the sheet is open; a check that answers "none" removes the row. The
