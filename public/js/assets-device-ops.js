@@ -750,6 +750,14 @@ function _fwScheduleFieldsHTML(fw, existing) {
 var _FW_NOTIFY_HINT_NOW = "Emailed when the upgrade starts and when it finishes — succeeded or failed. Roles, regions and the device’s own recipients are worked out when each email is sent.";
 var _FW_NOTIFY_HINT_SCHEDULED = "Emailed when it is scheduled, when it starts and when it finishes — succeeded or failed — or if it cannot be started. A scheduled upgrade always emails someone. Roles, regions and the device’s own recipients are worked out when each email is sent.";
 
+/** Rule 217: the install's policy locks "Email notifications" on (recipient-picker.js). */
+function _opPolicyLocks(defaults) {
+  return !!(window.PolarisRecipientPicker && PolarisRecipientPicker.policyLocksNotify && PolarisRecipientPicker.policyLocksNotify(defaults));
+}
+function _opPolicyNote(defaults) {
+  return window.PolarisRecipientPicker && PolarisRecipientPicker.policyNoteHTML ? PolarisRecipientPicker.policyNoteHTML(defaults) : "";
+}
+
 /**
  * The notify editor for this dialog — the automations' To / Cc / Bcc picker
  * plus the email channels (public/js/recipient-picker.js). Built the same way
@@ -775,6 +783,7 @@ function _fwNotifyEditor(defaults, existing) {
  * last time, else themselves.
  */
 function _fwNotifyHTML(defaults, locked, existing) {
+  locked = locked || _opPolicyLocks(defaults);
   var ed = _fwNotifyEditor(defaults, existing);
   return '<div style="margin-top:0.75rem">' +
       '<label style="display:flex;gap:0.5rem;align-items:center;font-size:0.85rem;cursor:' + (locked ? "default" : "pointer") + '">' +
@@ -783,6 +792,7 @@ function _fwNotifyHTML(defaults, locked, existing) {
       '<div id="fw-notify-fields" style="margin-top:0.6rem' + (locked ? '' : ';display:none') + '">' +
         (ed ? ed.html() : '') +
         '<p class="hint" id="fw-notify-hint" style="margin:0.35rem 0 0">' + escapeHtml(locked ? _FW_NOTIFY_HINT_SCHEDULED : _FW_NOTIFY_HINT_NOW) + '</p>' +
+        _opPolicyNote(defaults) +
       '</div>' +
     '</div>';
 }
@@ -832,14 +842,15 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
   // unticking "Schedule for later" puts back what the operator had chosen.
   var notifyChoice = notify ? notify.checked : false;
   if (notify) notify.addEventListener("change", function () { notifyChoice = notify.checked; });
-  function emailing() { return scheduling() || !!(notify && notify.checked); }
+  var policyOn = _opPolicyLocks(defaults);
+  function emailing() { return scheduling() || policyOn || !!(notify && notify.checked); }
   function sync(ev) {
     var sel = fw.image ? _fwSelectedApproval() : null;
     if (ev && ev.target && ev.target.name === "fw-approve-image" && ack && sel && sel.imageId !== bookedImage) ack.checked = false;
     if (fields && later) fields.style.display = later.checked ? "" : "none";
     if (notify && mode !== "schedule-only") {
-      notify.disabled = scheduling();
-      notify.checked = scheduling() || notifyChoice;
+      notify.disabled = scheduling() || policyOn;
+      notify.checked = scheduling() || policyOn || notifyChoice;
     }
     if (notifyFields) notifyFields.style.display = emailing() ? "" : "none";
     if (notifyHint && notify) notifyHint.textContent = scheduling() ? _FW_NOTIFY_HINT_SCHEDULED : _FW_NOTIFY_HINT_NOW;
@@ -1541,6 +1552,7 @@ function _rebootNotifyEditor(defaults, existing) {
  * someone. Pure.
  */
 function _rebootNotifyHTML(defaults, locked, existing) {
+  locked = locked || _opPolicyLocks(defaults);
   var ed = _rebootNotifyEditor(defaults, existing);
   return '<div style="margin-top:0.75rem">' +
       '<label style="display:flex;gap:0.5rem;align-items:center;font-size:0.85rem;cursor:' + (locked ? "default" : "pointer") + '">' +
@@ -1549,6 +1561,7 @@ function _rebootNotifyHTML(defaults, locked, existing) {
       '<div id="rb-notify-fields" style="margin-top:0.6rem' + (locked ? '' : ';display:none') + '">' +
         (ed ? ed.html() : '') +
         '<p class="hint" id="rb-notify-hint" style="margin:0.35rem 0 0">' + escapeHtml(locked ? _RB_NOTIFY_HINT_SCHEDULED : _RB_NOTIFY_HINT_NOW) + '</p>' +
+        _opPolicyNote(defaults) +
       '</div>' +
     '</div>';
 }
@@ -1658,13 +1671,14 @@ async function _openRebootModal(a, rb, existing) {
   // unticking "Schedule for later" puts back the operator's own choice.
   var notifyChoice = notify ? notify.checked : false;
   if (notify) notify.addEventListener("change", function () { notifyChoice = notify.checked; });
-  function emailing() { return scheduling() || !!(notify && notify.checked); }
+  var policyOn = _opPolicyLocks(defaults);
+  function emailing() { return scheduling() || policyOn || !!(notify && notify.checked); }
   function noteValue() { return noteEl ? noteEl.value.trim() : ""; }
   function sync() {
     if (fields && later) fields.style.display = later.checked ? "" : "none";
     if (notify && mode !== "schedule-only") {
-      notify.disabled = scheduling();
-      notify.checked = scheduling() || notifyChoice;
+      notify.disabled = scheduling() || policyOn;
+      notify.checked = scheduling() || policyOn || notifyChoice;
     }
     if (notifyFields) notifyFields.style.display = emailing() ? "" : "none";
     if (notifyHint && notify) notifyHint.textContent = scheduling() ? _RB_NOTIFY_HINT_SCHEDULED : _RB_NOTIFY_HINT_NOW;

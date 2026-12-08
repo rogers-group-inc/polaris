@@ -146,3 +146,5 @@ send, the remembered spec is `User.lastRebootNotify`, and the sender is
 dialog shows its stored To / Cc / Bcc as address pills; saving it replaces them with the spec.
 Pinned by the notify cases in `tests/unit/assetPanelHeaderActionsDom.test.ts` and
 `tests/unit/mobileUptimeReboot.test.ts`.
+**Where the switch lives (2026-12-08).** The owner moved "Require a reason for every reboot" from Server Settings → Customization (the Reboots card, `GET|PUT /server-settings/reboot` at `serverSettingsSystem:write`) to the Assets page Settings modal, beside rule 217's notification policy, in one **Reboots & Firmware Upgrades** section. It now saves through `PUT /assets/operation-notify-policy` (`requireNote` beside the policy fields) at `assetMonitorSettings:fullwrite` — the modal's own key — and the Server Settings route was removed rather than kept as a second way to change it. The Setting (`rebootConfig`) and `resolveRebootNote` are unchanged.
+

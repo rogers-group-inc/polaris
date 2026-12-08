@@ -22,6 +22,10 @@ const h = vi.hoisted(() => {
     resolved: { to: ["a@example.com"], cc: [] as string[], bcc: [] as string[] },
     resolveCalls: [] as unknown[],
     failVia: new Set<string>(),
+    /** Rule 217: a per-spec resolver (the policy's spec vs the operation's); null = `resolved` for every spec. */
+    resolveBy: null as null | ((spec: any) => { to: string[]; cc: string[]; bcc: string[] }),
+    policyRow: undefined as unknown,
+    events: [] as Array<Record<string, unknown>>,
   };
   return { state, FakeAppError };
 });
@@ -35,6 +39,10 @@ vi.mock("../../src/db.js", () => ({
         .map((c) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, (c as any)[k]])) : c))),
     },
     asset: { findUnique: vi.fn(async () => ({ tags: ["region:North", "core"] })) },
+    setting: {
+      findUnique: vi.fn(async () => (h.state.policyRow === undefined ? null : { value: h.state.policyRow })),
+      upsert: vi.fn(async ({ create }: any) => { h.state.policyRow = create.value; return create; }),
+    },
     user: {
       findMany: vi.fn(async ({ where }: any) => h.state.users.filter((u) =>
         where.id ? where.id.in.includes(u.id) : where.email.in.map((e: string) => e.toLowerCase()).includes(String(u.email).toLowerCase()))),
@@ -44,7 +52,10 @@ vi.mock("../../src/db.js", () => ({
   },
 }));
 vi.mock("../../src/services/notificationRecipientService.js", () => ({
-  resolveRebootActionRecipients: vi.fn(async (spec: unknown, opts: unknown) => { h.state.resolveCalls.push({ spec, opts }); return h.state.resolved; }),
+  resolveRebootActionRecipients: vi.fn(async (spec: unknown, opts: unknown) => {
+    h.state.resolveCalls.push({ spec, opts });
+    return h.state.resolveBy ? h.state.resolveBy(spec) : h.state.resolved;
+  }),
   listRecipientUsers: vi.fn(async () => [{ id: "u1", username: "alice", displayName: "Alice", email: "alice@example.com", pushDevices: 2 }]),
 }));
 vi.mock("../../src/services/notificationRuleService.js", () => ({
@@ -59,10 +70,13 @@ vi.mock("../../src/services/notificationDeliveryService.js", () => ({
     h.state.sent.push({ via, ...m });
   }),
 }));
+vi.mock("../../src/services/eventLogService.js", () => ({ logEvent: vi.fn(async (e: Record<string, unknown>) => { h.state.events.push(e); }) }));
 vi.mock("../../src/services/userTimezoneService.js", () => ({ resolveTimeZone: (tz: string) => tz, serverTimeZone: () => "America/Chicago" }));
 
 import {
   prepareNotify, targetFor, deliverOperationEmail, defaultNotifyFor, rememberNotifyFor, notifyDialogDefaults, assertNotifyChannels,
+  parseOperationNotifyPolicy, recipientsNameAnyone, mergeNotifyTargets, getOperationNotifyPolicy, saveOperationNotifyPolicy,
+  invalidateOperationNotifyPolicyCache, enforceRunNotifyPolicy, policyRequiresNotices, policyRecipientsFor,
 } from "../../src/services/operationNotifyService.js";
 
 const render = (zone: string) => ({ subject: "S", text: `zone ${zone}`, html: "<p/>" });
@@ -82,6 +96,10 @@ beforeEach(() => {
   h.state.resolved = { to: ["a@example.com"], cc: [], bcc: [] };
   h.state.resolveCalls = [];
   h.state.failVia = new Set();
+  h.state.resolveBy = null;
+  h.state.policyRow = undefined;
+  h.state.events = [];
+  invalidateOperationNotifyPolicyCache();
 });
 
 describe("channels", () => {
@@ -205,5 +223,136 @@ describe("what the dialog pre-fills", () => {
     expect(d.catalog.regions).toEqual(["North"]);
     expect(d.users).toEqual([{ id: "u1", username: "alice", displayName: "Alice", email: "alice@example.com" }]);
     expect(d.channels.map((c) => c.id)).toEqual(["ch-smtp", "ch-m365"]);
+  });
+});
+
+// ─── Business rule 217: the install's notification policy ────────────────────
+
+const POLICY_SPEC = { to: { recipientRoles: ["role-change-board"] }, cc: null, bcc: { addresses: ["audit@example.com"] } };
+/** The policy's spec resolves to the change board + audit; anything else to the operator's own. */
+function resolveSplit(spec: any) {
+  if (spec?.recipientRoles?.[0] === "role-change-board") return { to: ["board@example.com"], cc: [], bcc: ["audit@example.com"] };
+  return { to: ["op@example.com"], cc: [], bcc: [] };
+}
+
+describe("rule 217 — parsing and saving the policy", () => {
+  it("anything but a literal true is off; recipients that name nobody read as none", () => {
+    expect(parseOperationNotifyPolicy(undefined)).toEqual({ required: false, recipients: null });
+    expect(parseOperationNotifyPolicy({ required: "yes", recipients: POLICY_SPEC })).toEqual({ required: false, recipients: POLICY_SPEC });
+    expect(parseOperationNotifyPolicy({ required: true, recipients: { to: {}, cc: null, bcc: null } })).toEqual({ required: true, recipients: null });
+    expect(parseOperationNotifyPolicy({ required: true, recipients: { nonsense: 1 } })).toEqual({ required: true, recipients: null });
+  });
+
+  it("a recipients spec names someone through any list or a dynamic kind", () => {
+    expect(recipientsNameAnyone(null)).toBe(false);
+    expect(recipientsNameAnyone({ to: { addresses: [] }, cc: null, bcc: null })).toBe(false);
+    expect(recipientsNameAnyone({ to: { recipientAssetContacts: true } })).toBe(true);
+    expect(recipientsNameAnyone({ to: {}, cc: null, bcc: { addresses: ["x@example.com"] } })).toBe(true);
+  });
+
+  it("saving lower-cases typed addresses, drops an empty list, and writes ONE Event per real change", async () => {
+    const saved = await saveOperationNotifyPolicy({ required: true, recipients: { to: { addresses: ["Boss@Example.com"] }, cc: null, bcc: null } }, "admin");
+    expect(saved).toEqual({ required: true, recipients: { to: { addresses: ["boss@example.com"] }, cc: null, bcc: null } });
+    expect(h.state.events).toHaveLength(1);
+    expect(h.state.events[0]).toMatchObject({ action: "setting.operation_notify_policy_updated", actor: "admin" });
+    await saveOperationNotifyPolicy({ required: true, recipients: { to: { addresses: ["boss@example.com"] }, cc: null, bcc: null } }, "admin");
+    expect(h.state.events).toHaveLength(1);
+    const off = await saveOperationNotifyPolicy({ required: false, recipients: { to: {}, cc: null, bcc: null } }, "admin");
+    expect(off).toEqual({ required: false, recipients: null });
+  });
+
+  it("a settings read failure reads as OFF — a settings outage never blocks a reboot", async () => {
+    const { prisma } = await import("../../src/db.js");
+    (prisma.setting.findUnique as any).mockRejectedValueOnce(new Error("db down"));
+    expect(await getOperationNotifyPolicy()).toEqual({ required: false, recipients: null });
+  });
+});
+
+describe("rule 217 — merging targets", () => {
+  it("adds without duplicates, case-blind; an address keeps its first line (To beats Cc beats Bcc)", () => {
+    const t = mergeNotifyTargets(
+      { to: ["Op@example.com"], cc: ["boss@example.com"], bcc: [], channelIds: ["ch-smtp"] },
+      { to: ["op@example.com", "board@example.com"], cc: [], bcc: ["boss@example.com", "audit@example.com"] },
+    );
+    expect(t).toEqual({ to: ["Op@example.com", "board@example.com"], cc: ["boss@example.com"], bcc: ["audit@example.com"], channelIds: ["ch-smtp"] });
+  });
+});
+
+describe("rule 217 — targetFor adds the policy's recipients to every send", () => {
+  it("policy on with a list: the booking's own readers plus the policy's, on the booking's channels", async () => {
+    h.state.policyRow = { required: true, recipients: POLICY_SPEC };
+    h.state.resolveBy = resolveSplit;
+    const t = await targetFor({ assetId: "a", notifyEmails: ["op@example.com"], notifyRecipients: { to: { addresses: ["op@example.com"] } }, notifyChannelIds: ["ch-m365"] });
+    expect(t).toEqual({ to: ["op@example.com", "board@example.com"], cc: [], bcc: ["audit@example.com"], channelIds: ["ch-m365"] });
+  });
+
+  it("an automation's plain lists get the policy too", async () => {
+    h.state.policyRow = { required: true, recipients: POLICY_SPEC };
+    h.state.resolveBy = resolveSplit;
+    const t = await targetFor({ assetId: "a", notifyEmails: ["oncall@example.com"], notifyCc: [], notifyBcc: [] });
+    expect(t.to).toEqual(["oncall@example.com", "board@example.com"]);
+    expect(t.bcc).toEqual(["audit@example.com"]);
+  });
+
+  it("policy off, or on with no list: unchanged, and the policy's spec is never resolved", async () => {
+    h.state.policyRow = { required: false, recipients: POLICY_SPEC };
+    expect(await targetFor({ assetId: "a", notifyEmails: ["x@example.com"] })).toEqual({ to: ["x@example.com"], cc: [], bcc: [], channelIds: [] });
+    invalidateOperationNotifyPolicyCache();
+    h.state.policyRow = { required: true, recipients: null };
+    expect((await targetFor({ assetId: "a", notifyEmails: ["x@example.com"] })).to).toEqual(["x@example.com"]);
+    expect(h.state.resolveCalls).toHaveLength(0);
+  });
+
+  it("a send with no readers of its own stays empty — the policy never starts one the operator turned off", async () => {
+    h.state.policyRow = { required: true, recipients: POLICY_SPEC };
+    h.state.resolveBy = resolveSplit;
+    expect((await targetFor({ assetId: "a", notifyEmails: [] })).to).toEqual([]);
+  });
+
+  it("policyRecipientsFor answers the policy's readers for the device, null while it adds nobody", async () => {
+    expect(await policyRecipientsFor("a")).toBeNull();
+    invalidateOperationNotifyPolicyCache();
+    h.state.policyRow = { required: true, recipients: POLICY_SPEC };
+    h.state.resolveBy = resolveSplit;
+    expect(await policyRecipientsFor("a")).toEqual({ to: ["board@example.com"], cc: [], bcc: ["audit@example.com"] });
+  });
+});
+
+describe("rule 217 — a run started now", () => {
+  it("policy off: no recipients is allowed (no email)", async () => {
+    expect(await enforceRunNotifyPolicy("a", { notifyEmails: [] })).toEqual({ notifyEmails: [] });
+    expect(await policyRequiresNotices()).toBe(false);
+  });
+
+  it("with recipients of its own it goes as asked", async () => {
+    h.state.policyRow = { required: true, recipients: null };
+    const own = { notifyEmails: ["op@example.com"], notifyRecipients: { to: {} }, notifyChannelIds: [] };
+    expect(await enforceRunNotifyPolicy("a", own)).toBe(own);
+  });
+
+  it("policy on, no list: refused with a 400 that says what to do", async () => {
+    h.state.policyRow = { required: true, recipients: null };
+    await expect(enforceRunNotifyPolicy("a", { notifyEmails: [] })).rejects.toMatchObject({ httpStatus: 400, message: expect.stringMatching(/requires an email notification/) });
+    expect(await policyRequiresNotices()).toBe(true);
+  });
+
+  it("policy on with a list: the run takes the policy's To as resolved now, and its spec", async () => {
+    h.state.policyRow = { required: true, recipients: POLICY_SPEC };
+    h.state.resolveBy = resolveSplit;
+    expect(await enforceRunNotifyPolicy("a", { notifyEmails: [] })).toEqual({ notifyEmails: ["board@example.com"], notifyRecipients: POLICY_SPEC, notifyChannelIds: [] });
+  });
+
+  it("a policy list that only Cc's someone puts them on the To; one that reaches nobody is refused", async () => {
+    h.state.policyRow = { required: true, recipients: { to: {}, cc: { addresses: ["cc@example.com"] }, bcc: null } };
+    h.state.resolveBy = () => ({ to: [], cc: ["cc@example.com"], bcc: [] });
+    expect((await enforceRunNotifyPolicy("a", { notifyEmails: [] })).notifyEmails).toEqual(["cc@example.com"]);
+    h.state.resolveBy = () => ({ to: [], cc: [], bcc: [] });
+    await expect(enforceRunNotifyPolicy("a", { notifyEmails: [] })).rejects.toThrow(/reaches nobody/);
+  });
+
+  it("the dialog's defaults carry the policy so it can lock the box", async () => {
+    h.state.policyRow = { required: true, recipients: POLICY_SPEC };
+    const d = await notifyDialogDefaults(null, "reboot");
+    expect(d.policy).toEqual({ required: true, recipients: POLICY_SPEC });
   });
 });

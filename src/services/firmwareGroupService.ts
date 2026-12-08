@@ -55,6 +55,7 @@ import {
 } from "./firmwareUpgradeService.js";
 import { CONFLICT_WAIT_MS, LATE_GRACE_MS, assertSchedulableTime, normalizeRecipients } from "./firmwareScheduleService.js";
 import { applyBrandLetterhead, sendEmailThroughChannel } from "./notificationDeliveryService.js";
+import { policyRecipientsFor } from "./operationNotifyService.js";
 import { resolveSummaryChannel } from "./quietTimeSummaryService.js";
 import { resolveTimeZone, serverTimeZone } from "./userTimezoneService.js";
 import { buildInfraParentIndex, controllerGateIdOf, readParentSwitchStamp, resolveInfraParentAsset, type InfraParentCandidate } from "../utils/fortinetParentKey.js";
@@ -1076,15 +1077,21 @@ async function sendGroupResults(groupId: string, outcome: GroupOutcome): Promise
     await recordNotifyError(g, "no enabled email channel (SMTP or Microsoft 365) is configured");
     return;
   }
+  // Rule 217: the install's always-notify list hears the summary too — each
+  // address its own message, as the booking's own recipients are.
+  const policyAdd = await policyRecipientsFor(g.gateAssetId);
+  const seen = new Set<string>();
+  const addresses = [...g.notifyEmails, ...(policyAdd ? [...policyAdd.to, ...policyAdd.cc, ...policyAdd.bcc] : [])]
+    .filter((a) => { const k = a.trim().toLowerCase(); if (!k || seen.has(k)) return false; seen.add(k); return true; });
   const users = await prisma.user.findMany({
-    where: { email: { in: g.notifyEmails, mode: "insensitive" } },
+    where: { email: { in: addresses, mode: "insensitive" } },
     select: { email: true, timezone: true, detectedTimezone: true },
   });
   const zoneOf = new Map<string, string>();
   for (const u of users) if (u.email) zoneOf.set(u.email.toLowerCase(), resolveTimeZone(u.timezone, u.detectedTimezone));
 
   const failures: string[] = [];
-  for (const address of g.notifyEmails) {
+  for (const address of addresses) {
     try {
       const rendered = renderFirmwareGroupResultEmail({
         outcome,

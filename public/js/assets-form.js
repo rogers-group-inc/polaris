@@ -1965,6 +1965,7 @@ var _monsetIntegrations  = [];   // for the source picker on add/edit
 var _monsetOverrides     = [];   // class override rows currently rendered
 var _monsetManualValues  = null; // last-fetched manual-tier settings (or null = not yet seeded)
 var _monsetLifecycle     = { inactivityMonths: 0, historyRetentionDays: 0 }; // Asset Lifecycle section values
+var _monsetOpPolicy      = null; // GET /assets/operation-notify-policy (rule 217), null = not readable
 
 async function openMonitoringSettingsModal() {
   // Loading shell first so the operator sees instant feedback. Replaced by
@@ -1983,7 +1984,9 @@ async function openMonitoringSettingsModal() {
       _ensureCredentials(),
       api.events.getAssetDecommissionSettings().catch(function () { return null; }),
       api.assets.getHistorySettings().catch(function () { return null; }),
+      api.assets.getOperationNotifyPolicy().catch(function () { return null; }),
     ]);
+    _monsetOpPolicy = results[6];
     _monsetManualValues = results[0] || Object.assign({}, MON_TIER_DEFAULTS);
     _monsetOverrides    = Array.isArray(results[1]) ? results[1] : [];
     var intgResp        = results[2];
@@ -2010,7 +2013,8 @@ function _monsetRender() {
   // load, which drops the section and its rule).
   var massPinBody   = window.PolarisMassPin ? window.PolarisMassPin.sectionHTML() : "";
   var hr = '<hr style="margin:1.5rem 0;border:none;border-top:1px solid var(--color-border)">';
-  var body = lifecycleBody + hr + manualBody + hr + overridesBody +
+  var opPolicyBody  = _monsetOpPolicySectionHTML(_monsetOpPolicy);
+  var body = lifecycleBody + (opPolicyBody ? hr + opPolicyBody : "") + hr + manualBody + hr + overridesBody +
     (massPinBody ? hr + massPinBody : "");
   openModal(
     "Settings",
@@ -2019,6 +2023,7 @@ function _monsetRender() {
     { wide: true }
   );
   document.getElementById("btn-monset-save-lifecycle").addEventListener("click", _monsetSaveLifecycle);
+  if (opPolicyBody) _monsetWireOpPolicy();
   // Mass Pinning mounts its own condition builder + fetches its vocabulary;
   // idempotent per render via a dataset stamp that dies with the section DOM.
   if (massPinBody) window.PolarisMassPin.init();
@@ -2114,6 +2119,92 @@ async function _monsetSaveLifecycle() {
   } finally {
     if (btn) btn.disabled = false;
   }
+}
+
+// ─── Reboots & Firmware Upgrades (business rules 115(d), 217) ────────────────
+// Two install-wide switches and a list, saved together:
+//   * "Require a reason for every reboot" (`rebootConfig.requireNote`, rule
+//     115(d) — moved here from Server Settings → Customization, 2026-12-08);
+//   * "Require an email for every reboot and firmware upgrade" (rule 217): no
+//     reboot or flash — booked, run now, or booked by an automation — goes
+//     ahead without emailing someone, and the Always notify list hears every
+//     one of them.
+// Changed at assetMonitorSettings Full Read-Write (`canEdit` from the GET);
+// everyone else who opens the modal sees it read-only.
+
+function _monsetOpPolicyEditor(p) {
+  if (!p || !p.canEdit || !window.PolarisRecipientPicker || !PolarisRecipientPicker.notifyEditor) return null;
+  var rec = p.policy && p.policy.recipients;
+  return PolarisRecipientPicker.notifyEditor({
+    prefix: "onp",
+    defaults: { catalog: p.catalog, users: p.users, channels: [] },
+    spec: { to: (rec && rec.to) || {}, cc: (rec && rec.cc) || null, bcc: (rec && rec.bcc) || null, channelIds: [] },
+    withBook: !!(window.PolarisAddressBook && typeof permAtLeast === "function" && permAtLeast("contacts", "read")),
+    noChannels: true,
+  });
+}
+
+/** The section. "" when the policy could not be read (the caller drops it). */
+function _monsetOpPolicySectionHTML(p) {
+  if (!p || !p.policy) return "";
+  var pol = p.policy;
+  var noteRequired = !!(p.reboot && p.reboot.requireNote);
+  var head = '<h4 style="margin:0 0 0.75rem">Reboots &amp; Firmware Upgrades</h4>';
+  if (!p.canEdit) {
+    // No catalogue at read level (it lists users), so the list is not named.
+    return head + '<p class="hint" style="margin:0">' +
+      (noteRequired ? 'Every reboot must give a reason. ' : 'A reboot reason is optional. ') +
+      (pol.required
+        ? 'Every reboot and firmware upgrade emails someone' + (pol.recipients ? ', and the install’s always-notify list hears every one' : '') + '.'
+        : 'Email notifications for reboots and firmware upgrades are optional.') +
+      ' An administrator changes this.</p>';
+  }
+  var ed = _monsetOpPolicyEditor(p);
+  return head +
+    '<label style="display:flex;gap:0.5rem;align-items:flex-start;font-size:0.85rem;cursor:pointer;margin-bottom:0.75rem">' +
+      '<input type="checkbox" id="f-reboot-require-note"' + (noteRequired ? ' checked' : '') + ' style="margin-top:0.2rem">' +
+      '<span>Require a reason for every reboot' +
+        '<span class="hint" style="display:block;margin-top:0.15rem">The Reboot dialog always offers a <strong>Reason</strong> field — recorded on the device’s Events, shown in its reboot history and printed in a scheduled reboot’s results email. Ticked, a reboot or a scheduled reboot without one is refused — in the dialog, on the phone and over the API. Reboots an automation books give the automation’s name as their reason. Bookings made before this was turned on still run.</span>' +
+      '</span>' +
+    '</label>' +
+    '<label style="display:flex;gap:0.5rem;align-items:flex-start;font-size:0.85rem;cursor:pointer">' +
+      '<input type="checkbox" id="f-onp-required"' + (pol.required ? ' checked' : '') + ' style="margin-top:0.2rem">' +
+      '<span>Require an email for every reboot and firmware upgrade' +
+        '<span class="hint" style="display:block;margin-top:0.15rem">Booked, run now, or booked by an automation. The <strong>Email notifications</strong> box in the reboot and upgrade dialogs is locked on, and an automation’s reboot also sends its scheduled and started emails.</span>' +
+      '</span>' +
+    '</label>' +
+    '<div id="onp-fields" style="margin-top:0.75rem' + (pol.required ? '' : ';display:none') + '">' +
+      '<label style="display:block;font-size:0.8rem;margin-bottom:0.25rem">Always notify <span style="color:var(--color-text-tertiary);font-weight:normal">(optional)</span></label>' +
+      (ed ? ed.html() : '') +
+      '<p class="hint" style="margin:0.35rem 0 0">Added to every reboot and firmware upgrade email, alongside whoever the operator picks, and sent through the same email channels. Roles, regions and the device’s own recipients are worked out when each email is sent.</p>' +
+    '</div>' +
+    '<button class="btn btn-primary btn-sm" id="btn-monset-save-onp" style="margin-top:0.9rem">Save Reboot &amp; Firmware Settings</button>';
+}
+
+function _monsetWireOpPolicy() {
+  var p = _monsetOpPolicy;
+  var btn = document.getElementById("btn-monset-save-onp");
+  if (!p || !p.canEdit || !btn) return;
+  var box = document.getElementById("f-onp-required");
+  var fields = document.getElementById("onp-fields");
+  var ed = _monsetOpPolicyEditor(p);
+  if (ed && fields) ed.wire(fields, function () {});
+  if (box && fields) box.addEventListener("change", function () { fields.style.display = box.checked ? "" : "none"; });
+  btn.addEventListener("click", async function () {
+    btn.disabled = true;
+    try {
+      var spec = ed && fields ? ed.read(fields) : null;
+      var recipients = spec ? { to: spec.to || {}, cc: spec.cc, bcc: spec.bcc } : null;
+      var noteBox = document.getElementById("f-reboot-require-note");
+      var res = await api.assets.updateOperationNotifyPolicy({ required: !!(box && box.checked), recipients: recipients, requireNote: !!(noteBox && noteBox.checked) });
+      _monsetOpPolicy = Object.assign({}, p, { policy: res.policy, reboot: res.reboot });
+      showToast("Reboot and firmware settings saved");
+    } catch (err) {
+      showToast((err && err.message) || "Failed to save reboot and firmware settings", "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
 }
 
 function _monsetManualSectionHTML(v) {

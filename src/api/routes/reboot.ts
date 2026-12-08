@@ -17,7 +17,7 @@
 
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
-import { requirePermission, credentialUseActor } from "../middleware/permissions.js";
+import { requirePermission, credentialUseActor, hasPermission } from "../middleware/permissions.js";
 import { scopeAssetParam } from "../middleware/writeScope.js";
 import { requestActor } from "../middleware/auth.js";
 import { AppError } from "../../utils/errors.js";
@@ -30,9 +30,12 @@ import {
   cancelRebootSchedule,
 } from "../../services/rebootScheduleService.js";
 import { normalizeRecipients, MAX_RECIPIENTS } from "../../services/firmwareScheduleService.js";
-import { notifySpecSchema, prepareNotify, rememberNotifyFor, notifyDialogDefaults } from "../../services/operationNotifyService.js";
+import {
+  notifySpecSchema, prepareNotify, rememberNotifyFor, notifyDialogDefaults, enforceRunNotifyPolicy,
+  getOperationNotifyPolicy, saveOperationNotifyPolicy, operationNotifyPolicyInputSchema, notifyPickerCatalog,
+} from "../../services/operationNotifyService.js";
 import { setAgentRebootEnabled } from "../../services/agentRebootPermissionService.js";
-import { getRebootSettings } from "../../services/rebootSettingsService.js";
+import { getRebootSettings, saveRebootSettings } from "../../services/rebootSettingsService.js";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -89,9 +92,11 @@ rebootAssetRouter.post("/", requirePermission("assets", "write"), scopeAssetPara
   if (!body.success) throw new AppError(400, body.error.issues[0]?.code === "unrecognized_keys" ? "A reboot takes only a note and notifyEmails" : firstIssue(body.error));
   const assetId = String(req.params.id);
   // Validated (channels, a To that reaches someone) BEFORE anything is sent.
-  const who = body.data.notify
+  // Rule 217: with the install's policy on, no recipients is refused or
+  // filled from the policy's always-notify list.
+  const who = await enforceRunNotifyPolicy(assetId, body.data.notify
     ? await prepareNotify(assetId, body.data.notify)
-    : { notifyEmails: normalizeRecipients(body.data.notifyEmails ?? [], { allowEmpty: true }) };
+    : { notifyEmails: normalizeRecipients(body.data.notifyEmails ?? [], { allowEmpty: true }) });
   const run = await startReboot({ assetId, actor: requestActor(req) ?? "unknown", note: body.data.note, ...who });
   // The caller's next reboot dialog pre-fills this.
   if (body.data.notify) await rememberNotifyFor(req.session?.userId, "reboot", body.data.notify);
@@ -168,4 +173,35 @@ rebootAssetRouter.put("/agent", requirePermission("agentDeploy", "write"), handl
   const body = AgentPermissionSchema.safeParse(req.body ?? {});
   if (!body.success) throw new AppError(400, firstIssue(body.error));
   res.json(await setAgentRebootEnabled({ assetId: String(req.params.id), enabled: body.data.enabled, actor: requestActor(req) ?? "unknown" }));
+}));
+
+// ─── /assets/operation-notify-policy (business rules 217, 115(d)) ─────────────
+// The Assets page Settings modal's "Reboots & Firmware Upgrades" section: the
+// install's "every reboot and firmware upgrade emails someone" switch and its
+// always-notify list (rule 217), and "Require a reason for every reboot"
+// (`rebootConfig.requireNote`, rule 115(d) — moved here from Server Settings →
+// Customization on 2026-12-08). Read at `assetMonitorSettings:read` (the
+// modal's own gate); the picker's catalogue (users, roles, regions, tags) only
+// to whoever may change it. Changing either is `assetMonitorSettings:fullwrite`
+// — an administrator's act, fleet-wide.
+
+export const operationNotifyPolicyRouter: Router = Router();
+
+// The policy fields, plus the reboot-reason switch when sent.
+const OperationSettingsSchema = operationNotifyPolicyInputSchema.extend({ requireNote: z.boolean().optional() }).strict();
+
+operationNotifyPolicyRouter.get("/", requirePermission("assetMonitorSettings", "read"), handle(async (req, res) => {
+  const [policy, reboot] = await Promise.all([getOperationNotifyPolicy(), getRebootSettings()]);
+  const canEdit = hasPermission(req, "assetMonitorSettings", "fullwrite");
+  res.json({ policy, reboot, canEdit, ...(canEdit ? await notifyPickerCatalog() : {}) });
+}));
+
+operationNotifyPolicyRouter.put("/", requirePermission("assetMonitorSettings", "fullwrite"), handle(async (req, res) => {
+  const body = OperationSettingsSchema.safeParse(req.body ?? {});
+  if (!body.success) throw new AppError(400, firstIssue(body.error));
+  const { requireNote, ...policyInput } = body.data;
+  const actor = requestActor(req) ?? "unknown";
+  const policy = await saveOperationNotifyPolicy(policyInput, actor);
+  const reboot = requireNote === undefined ? await getRebootSettings() : await saveRebootSettings({ requireNote }, actor);
+  res.json({ policy, reboot });
 }));

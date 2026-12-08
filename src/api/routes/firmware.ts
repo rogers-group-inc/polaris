@@ -68,7 +68,7 @@ import {
   normalizeRecipients,
   MAX_RECIPIENTS,
 } from "../../services/firmwareScheduleService.js";
-import { notifySpecSchema, prepareNotify, rememberNotifyFor, defaultNotifyFor, notifyDialogDefaults } from "../../services/operationNotifyService.js";
+import { notifySpecSchema, prepareNotify, rememberNotifyFor, defaultNotifyFor, notifyDialogDefaults, enforceRunNotifyPolicy } from "../../services/operationNotifyService.js";
 import {
   MAX_GROUP_SIZE,
   MAX_CONCURRENCY,
@@ -361,9 +361,11 @@ firmwareAssetRouter.post("/", requirePermission("assets", "write"), scopeAssetPa
   if (!body.success) throw new AppError(400, firstIssue(body.error));
   const assetId = String(req.params.id);
   // Validated (channels, a To that reaches someone) BEFORE anything is flashed.
-  const who = body.data.notify
+  // Rule 217: with the install's policy on, no recipients is refused or
+  // filled from the policy's always-notify list.
+  const who = await enforceRunNotifyPolicy(assetId, body.data.notify
     ? await prepareNotify(assetId, body.data.notify)
-    : { notifyEmails: normalizeRecipients(body.data.notifyEmails ?? [], { allowEmpty: true }) };
+    : { notifyEmails: normalizeRecipients(body.data.notifyEmails ?? [], { allowEmpty: true }) });
   const run = await startFirmwareUpgrade({ assetId, imageId: body.data.imageId, actor: requestActor(req) ?? "unknown", ...who });
   // The caller's next upgrade dialog pre-fills this.
   if (body.data.notify) await rememberNotifyFor(req.session?.userId, "firmware", body.data.notify);
