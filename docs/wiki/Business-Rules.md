@@ -4282,12 +4282,22 @@ browser they are on is a registered device of their account. On a new browser th
 screen, **This device is not registered**, where they ask for registration (an administrator
 approves it from that user's **Devices** on the Users page, where a flashing yellow dot
 marks the user, and Users in the navigation bar) or enter a one-time enrollment code an
-administrator issued them. A pending, rejected, revoked or expired device is refused the same way. Revoking
+approver issued them. A pending, rejected, revoked or expired device is refused the same way. Revoking
 a device signs it out at once. A device's registration renews itself while it is used; one
 unused for 90 days must register again. Devices registered before the gate was switched on
 stay registered. The gate needs Polaris to be reached over HTTPS. To turn it off, set
 `POLARIS_DEVICE_GATE=off` on the server and restart; there is no switch in the app. See
 [Registered devices](Users-Roles-and-Permissions#registered-devices).
+
+**Who approves, and the emails.** The people who approve devices are a list set in Users ›
+**Settings** › **Device Registration**: administrators (which can be turned off), chosen
+roles, users carrying chosen tags, and named people. It is not part of a role's permissions.
+Everyone on the list can approve, reject and revoke devices and issue enrollment codes, sees
+the yellow dots, and is emailed when a device is waiting. That email has a **Review request**
+button that opens an approval page, which works on a phone; the reader signs in as usual,
+and nothing is approved until they press Approve. When a device is approved, its owner and
+the other approvers get an email naming who approved it (or who issued the enrollment code).
+The list cannot be saved unless at least one person on it has an email address.
 
 ### Rule 213
 

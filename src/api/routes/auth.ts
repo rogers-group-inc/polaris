@@ -15,6 +15,7 @@ import { claimTotpStep } from "../../services/totpStepService.js";
 import { revokeUserSessions } from "../../services/sessionRevocationService.js";
 import { listUserDevices, removeDevice, renameDevice, signOutDevice, signOutOtherDevices } from "../../services/userDeviceService.js";
 import { pendingRequestFor, redeemEnrollmentCode, requestRegistration } from "../../services/deviceGateService.js";
+import { isDeviceApprover } from "../../services/deviceApproverService.js";
 import { readDeviceToken, setDeviceCookie } from "../../utils/deviceCookie.js";
 import { deviceGateConfig } from "../../utils/deviceGateConfig.js";
 import { resolveSessionDevice } from "../middleware/deviceRegistration.js";
@@ -888,6 +889,10 @@ router.get("/me", async (req, res, next) => {
       ipv6Enabled: ipv6Enabled(),
       // On AND reachable: only then is an IPv6-only asset polled on its IPv6.
       ipv6Dialable: ipv6Dialable(),
+      // Rule 212(c): is this account on the device approver list? Drives the
+      // pending dots and the Approve / Reject / Issue code controls. False
+      // while the gate is off (nothing to approve).
+      deviceApprover: deviceGateConfig().enabled && (await isDeviceApprover(req.session.userId)),
     });
   } catch (err) {
     next(err);

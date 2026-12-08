@@ -222,11 +222,9 @@ export const FUNCTION_KEYS: readonly FunctionKeyDef[] = [
 
   // ── Users ─────────────────────────────────────────────────────────────────
   { key: "users", section: "users", label: "Users", description: "User accounts, role assignment, TOTP and passkey reset. Full Read-Write also manages IdP group mappings." },
-  // Rule 212(b): the registered-device gate's admin half — the pending queue,
-  // approve / reject / revoke, and one-time enrollment codes. Its own key so
-  // deciding which machines may use the install is never a side effect of a
-  // broader grant (20261208180000_device_gate seeds it narrowly from `users`).
-  { key: "devices", section: "users", label: "Devices", description: "Every account's registered devices and the pending registration queue. Read-Write approves, rejects and revokes devices and issues one-time enrollment codes.", levels: UP_TO_WRITE },
+  // Rule 212(c): the former `devices` key (212(b)) was retired 2026-12-08 —
+  // who approves devices is the approver list (services/deviceApproverService),
+  // set in Users › Settings › Device Registration, not a role-matrix grant.
   { key: "roles", section: "users", label: "Roles", description: "This permission matrix itself. Full Read-Write, together with Users Full Read-Write, is admin-equivalent." },
   // Split out of `serverSettingsSystem` on 2026-09-23 (migration
   // 20260923000000_authentication_function_key). Every route it gates used to

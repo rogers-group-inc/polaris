@@ -66,7 +66,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
   await userReady;
   _restoreUsersPrefs();
-  loadUsers();
+  loadUsers().then(openDevicesFromLink);
   loadRoles();          // also drives the role dropdowns in the user modals
   loadGroupMappings();  // IdP group → role + tags
   loadRegionList();     // best-effort; used by the region pickers
@@ -126,6 +126,37 @@ document.addEventListener("DOMContentLoaded", async function () {
     });
   }
 });
+
+/** The Devices slide-over for one account (rule 212). */
+function openUserDevices(u) {
+  if (!window.PolarisDevices) return;
+  PolarisDevices.openForUser(
+    { id: u.id, username: u.username, authProviderLabel: isIdpManaged(u) ? idpProviderLabel(u.authProvider) : "Local" },
+    {
+      canWrite: typeof permAtLeast !== "function" || permAtLeast("users", "write"),
+      // Rule 212(c): Approve / Reject and the enrollment code are the
+      // approver list's, not a role key.
+      canApprove: typeof currentDeviceApprover !== "undefined" && currentDeviceApprover === true,
+      isSelf: currentUsername === u.username,
+      onChange: function () {
+        loadUsers();
+        if (typeof window.refreshDeviceDot === "function") window.refreshDeviceDot();
+      },
+    }
+  );
+}
+
+/**
+ * `/users.html?devices=<userId>` opens that account's Devices slide-over —
+ * the approval page's "Open <user>'s devices" link (rule 212(c)).
+ */
+function openDevicesFromLink() {
+  var id = null;
+  try { id = new URL(window.location.href).searchParams.get("devices"); } catch (_) { id = null; }
+  if (!id || !Array.isArray(_usersRaw)) return;
+  var u = _usersRaw.find(function (x) { return x.id === id; });
+  if (u) openUserDevices(u);
+}
 
 async function loadUsers() {
   var tbody = document.getElementById("users-tbody");
@@ -315,7 +346,7 @@ function _devicesCellHtml(u) {
 /**
  * Business rule 212(b): a flashing warning-colour dot beside the username while
  * one of the account's devices waits for approval (the server sends
- * pendingDeviceCount only to a devices:read caller, and only with the gate
+ * pendingDeviceCount only to a device approver (rule 212(c)), and only with the gate
  * on). Approval is the row menu's Devices slide-over.
  */
 function _pendingDeviceDotHtml(u) {
@@ -363,21 +394,7 @@ function _userMenuItems(u) {
     items.push({
       label: "Devices",
       title: "Browsers and apps this account has signed in from; sign one out or remove it",
-      onSelect: function () {
-        PolarisDevices.openForUser(
-          { id: u.id, username: u.username, authProviderLabel: isIdpManaged(u) ? idpProviderLabel(u.authProvider) : "Local" },
-          {
-            canWrite: typeof permAtLeast !== "function" || permAtLeast("users", "write"),
-            // Rule 212(b): Approve / Reject and the enrollment code.
-            canApprove: typeof permAtLeast === "function" && permAtLeast("devices", "write"),
-            isSelf: isSelf,
-            onChange: function () {
-              loadUsers();
-              if (typeof window.refreshDeviceDot === "function") window.refreshDeviceDot();
-            },
-          }
-        );
-      },
+      onSelect: function () { openUserDevices(u); },
     });
   }
   if (items.length) items.push({ separator: true });
@@ -858,7 +875,12 @@ async function confirmPasskeyRevoke(id, username, count) {
   }
 }
 
-// ─── Authentication Settings ───────────────────────────────────────────────
+// ─── Users settings (the Settings button) ──────────────────────────────────
+
+/** The tabs with a provider connectivity test behind the footer's Test button. */
+function _authTabHasTest(tab) {
+  return tab === "saml" || tab === "oidc" || tab === "ldap" || tab === "entra-proxy";
+}
 
 async function initAuthSettingsButton() {
   var btn = document.getElementById("btn-auth-settings");
@@ -890,11 +912,15 @@ async function openAuthSettingsModal() {
     api.auth.passwordPolicy().catch(function () { return { policy: { minLength: 8, requireLowercase: true, requireUppercase: true, requireNumber: true, requireSpecial: true, forceChangeOnLogin: false } }; }),
     api.serverSettings.loginAccessGet().catch(function () { return { loginAccess: { enabled: false, ipScope: "rfc1918", allowedCidrs: [] }, callerIp: "" }; }),
     api.auth.passkeySettings().catch(function () { return { settings: { mode: "both", rpId: "", requireUserVerification: true }, availability: {} }; }),
+    // Device Registration (rule 212(c)). null = could not load; the tab says so.
+    api.devices.approvers().catch(function () { return null; }),
   ]);
   var saml = results[0], oidc = results[1], ldap = results[2], entraProxy = results[3];
   var policy = results[4].policy;
   var loginAccess = { settings: results[5].loginAccess, callerIp: results[5].callerIp || "" };
   var passkeys = results[6];
+  var approvers = results[7];
+  var canWriteAuth = typeof permAtLeast !== "function" || permAtLeast("authentication", "write");
 
   var body =
     '<div class="settings-tabs">' +
@@ -902,20 +928,23 @@ async function openAuthSettingsModal() {
       '<button class="settings-tab' + (_authActiveTab === "oidc" ? ' active' : '') + '" data-tab="oidc">OIDC</button>' +
       '<button class="settings-tab' + (_authActiveTab === "ldap" ? ' active' : '') + '" data-tab="ldap">LDAP</button>' +
       '<button class="settings-tab' + (_authActiveTab === "entra-proxy" ? ' active' : '') + '" data-tab="entra-proxy">App Proxy</button>' +
-      '<button class="settings-tab' + (_authActiveTab === "settings" ? ' active' : '') + '" data-tab="settings">Settings</button>' +
+      '<button class="settings-tab' + (_authActiveTab === "settings" ? ' active' : '') + '" data-tab="settings">Authentication</button>' +
+      '<button class="settings-tab' + (_authActiveTab === "device-registration" ? ' active' : '') + '" data-tab="device-registration">Device Registration</button>' +
     '</div>' +
     '<div class="settings-tab-panel' + (_authActiveTab === "saml" ? ' active' : '') + '" id="tab-saml">' + buildSamlTab(saml) + '</div>' +
     '<div class="settings-tab-panel' + (_authActiveTab === "oidc" ? ' active' : '') + '" id="tab-oidc">' + buildOidcTab(oidc) + '</div>' +
     '<div class="settings-tab-panel' + (_authActiveTab === "ldap" ? ' active' : '') + '" id="tab-ldap">' + buildLdapTab(ldap) + '</div>' +
     '<div class="settings-tab-panel' + (_authActiveTab === "entra-proxy" ? ' active' : '') + '" id="tab-entra-proxy">' + buildEntraProxyTab(entraProxy) + '</div>' +
-    '<div class="settings-tab-panel' + (_authActiveTab === "settings" ? ' active' : '') + '" id="tab-settings">' + buildSettingsTab(saml, policy, loginAccess, passkeys) + '</div>';
+    '<div class="settings-tab-panel' + (_authActiveTab === "settings" ? ' active' : '') + '" id="tab-settings">' + buildSettingsTab(saml, policy, loginAccess, passkeys) + '</div>' +
+    '<div class="settings-tab-panel' + (_authActiveTab === "device-registration" ? ' active' : '') + '" id="tab-device-registration">' +
+      PolarisDeviceRegistrationSettings.tabHtml(approvers, canWriteAuth) + '</div>';
 
   var footer =
     '<div style="margin-right:auto"><button class="btn btn-secondary" id="btn-test-auth">Test</button></div>' +
     '<button class="btn btn-secondary" id="btn-cancel-auth">Cancel</button>' +
     '<button class="btn btn-primary" id="btn-save-auth">Save</button>';
 
-  openModal("Authentication", body, footer);
+  openModal("Users settings", body, footer);
 
   // Tab switching
   document.querySelectorAll(".settings-tab").forEach(function (tab) {
@@ -926,10 +955,18 @@ async function openAuthSettingsModal() {
       document.querySelectorAll(".settings-tab-panel").forEach(function (p) { p.classList.remove("active"); });
       tab.classList.add("active");
       document.getElementById("tab-" + target).classList.add("active");
-      document.getElementById("btn-test-auth").style.display = (target === "settings") ? "none" : "";
+      document.getElementById("btn-test-auth").style.display = _authTabHasTest(target) ? "" : "none";
     });
   });
-  document.getElementById("btn-test-auth").style.display = (_authActiveTab === "settings") ? "none" : "";
+  document.getElementById("btn-test-auth").style.display = _authTabHasTest(_authActiveTab) ? "" : "none";
+
+  // Save is held while the approver list would email nobody (rule 212(c)).
+  PolarisDeviceRegistrationSettings.wire(function (ok) {
+    var save = document.getElementById("btn-save-auth");
+    if (!save) return;
+    save.disabled = !ok;
+    save.title = ok ? "" : "Choose at least one device approver with an email address";
+  });
 
   // The trusted-networks list only means anything under the "custom" scope.
   wireLoginAccessScope();
@@ -1054,15 +1091,16 @@ async function openAuthSettingsModal() {
         api.auth.updatePasswordPolicy(getPasswordPolicyFormData()),
         api.serverSettings.loginAccessPut(getLoginAccessFormData()),
         api.auth.updatePasskeySettings(getPasskeyFormData()),
+        PolarisDeviceRegistrationSettings.save(),
       ]);
       closeModal();
-      showToast("Authentication settings saved");
+      showToast("Users settings saved");
     } catch (err) {
       // Promise.all rejects on the first failure while the rest may still have
       // landed, so the toast must not claim nothing was saved.
       showToast(err.message, "error");
     } finally {
-      btn.disabled = false;
+      btn.disabled = PolarisDeviceRegistrationSettings.blocked();
     }
   });
 }

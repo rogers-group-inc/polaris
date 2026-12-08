@@ -48,6 +48,7 @@ import {
   signOutOtherDevices,
 } from "../../services/userDeviceService.js";
 import { pendingDevicesByUser } from "../../services/deviceGateService.js";
+import { isDeviceApprover } from "../../services/deviceApproverService.js";
 import { deviceGateConfig } from "../../utils/deviceGateConfig.js";
 import { findUserWithRoleById } from "../../services/loginUserService.js";
 import { requestActor } from "../middleware/auth.js";
@@ -170,9 +171,9 @@ router.get("/", async (req, res, next) => {
     // endpoint, and the answer is a single indexed group-by.
     const ids = users.map((u) => u.id);
     // Rule 212(b): devices waiting for approval, for the flashing dot beside a
-    // username — only to a caller who can see devices, and only while the gate
-    // is on (a request left from when it was on waits for nothing).
-    const showPending = deviceGateConfig().enabled && hasPermission(req, "devices", "read");
+    // username — only to a device approver (rule 212(c)), and only while the
+    // gate is on (a request left from when it was on waits for nothing).
+    const showPending = deviceGateConfig().enabled && (await isDeviceApprover(req.session?.userId));
     const [passkeyCounts, deviceSummary, pendingDevices] = await Promise.all([
       countPasskeysByUser(ids),
       deviceSummaryByUser(ids),

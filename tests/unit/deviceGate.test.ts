@@ -43,6 +43,12 @@ vi.mock("../../src/utils/logger.js", () => {
 });
 vi.mock("../../src/services/subnetService.js", () => ({ networksForAddresses: async () => new Map() }));
 vi.mock("../../src/services/entraProxyAuthService.js", () => ({ isTrustedEntraProxySource: async () => false }));
+// Rule 212(c)'s emails are their own test (deviceRegistrationNotify.test.ts).
+const notified = vi.hoisted(() => ({ requested: [] as string[], approved: [] as Array<[string, string, boolean]> }));
+vi.mock("../../src/services/deviceRegistrationNotifyService.js", () => ({
+  notifyDeviceRequested: async (id: string) => void notified.requested.push(id),
+  notifyDeviceApproved: async (id: string, by: string, viaCode: boolean) => void notified.approved.push([id, by, viaCode]),
+}));
 const gateEnv = vi.hoisted(() => ({ enabled: true }));
 vi.mock("../../src/utils/deviceGateConfig.js", () => ({
   deviceGateConfig: () => ({
@@ -472,9 +478,13 @@ describe("requesting registration", () => {
     expect(r.newToken).toBeTruthy();
     expect((await resolveDevice("u1", r.newToken, CFG)).state).toBe("pending");
     expect(events.at(-1)).toMatchObject({ action: "user.device.requested", actor: "alice" });
+    // Rule 212(c): the approvers are emailed that a device is waiting…
+    expect(notified.requested.at(-1)).toBe(r.deviceId);
     await approveDevice(r.deviceId, "admin", CFG);
     expect((await resolveDevice("u1", r.newToken, CFG)).state).toBe("active");
     expect(events.at(-1)).toMatchObject({ action: "user.device.approved", actor: "admin" });
+    // …and the owner and the other approvers that it was approved, and by whom.
+    expect(notified.approved.at(-1)).toEqual([r.deviceId, "admin", false]);
   });
 
   it("a rejected request is revoked, never deleted, and its token is dead", async () => {
@@ -507,6 +517,8 @@ describe("enrollment codes", () => {
     const r = await redeemEnrollmentCode({ ...who, cookieToken: null, code: issued.code.toLowerCase() }, CFG);
     expect((await resolveDevice("u1", r.newToken, CFG)).state).toBe("active");
     expect(db.devices[0]).toMatchObject({ status: "active", approvedBy: "code:admin" });
+    // A redemption is an approval too: the email names the code's issuer.
+    expect(notified.approved.at(-1)).toEqual([r.deviceId, "admin", true]);
     await expect(redeemEnrollmentCode({ ...who, cookieToken: null, code: issued.code }, CFG)).rejects.toMatchObject({ httpStatus: 400 });
     expect(events.map((e) => e.action)).toEqual(["user.device.enroll_code_issued", "user.device.enroll_code_used"]);
   });

@@ -8,6 +8,9 @@
  *   - an enrollment code registers the browser (an HttpOnly Secure __Host-
  *     cookie), after which data loads;
  *   - parallel requests racing a renewal all succeed and renew exactly once;
+ *   - approval is the approver LIST's (rule 212(c)): an account off it gets
+ *     403 from the approver routes; on it, it sees the pending counts and the
+ *     approval page's GET /devices/:id;
  *   - revoking the device deletes its session rows, so the next request is
  *     signed out.
  *
@@ -32,6 +35,7 @@ import { prisma } from "../../src/db.js";
 import { hashPassword } from "../../src/utils/password.js";
 import { FUNCTION_KEYS } from "../../src/api/middleware/permissions.js";
 import { clearDeviceCacheForTests, issueEnrollmentCode, revokeDevice } from "../../src/services/deviceGateService.js";
+import { DEVICE_APPROVERS_SETTING_KEY, invalidateDeviceApproverCache } from "../../src/services/deviceApproverService.js";
 import { dbDescribe, dbReachable } from "./_helpers.js";
 
 const d = dbDescribe;
@@ -74,10 +78,21 @@ async function cleanup() {
   await prisma.role.deleteMany({ where: { name: { startsWith: PFX } } });
 }
 
+let savedApprovers: unknown = undefined;
+async function setApprovers(value: unknown) {
+  await prisma.setting.upsert({
+    where: { key: DEVICE_APPROVERS_SETTING_KEY },
+    create: { key: DEVICE_APPROVERS_SETTING_KEY, value: value as object },
+    update: { value: value as object },
+  });
+  invalidateDeviceApproverCache();
+}
+
 beforeAll(async () => {
   if (!dbReachable) return;
   await prisma.$connect();
   await cleanup();
+  savedApprovers = (await prisma.setting.findUnique({ where: { key: DEVICE_APPROVERS_SETTING_KEY } }))?.value ?? null;
   const permissions: Record<string, string> = {};
   for (const { key } of FUNCTION_KEYS) permissions[key] = "read";
   const role = await prisma.role.create({ data: { name: `${PFX}-role`, permissions } });
@@ -95,6 +110,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!dbReachable) return;
+  if (savedApprovers === null) await prisma.setting.deleteMany({ where: { key: DEVICE_APPROVERS_SETTING_KEY } });
+  else if (savedApprovers !== undefined) await setApprovers(savedApprovers);
   await cleanup();
   await prisma.$disconnect();
 });
@@ -163,7 +180,28 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
     jar.clear();
     for (const [k, v] of saved) jar.set(k, v);
 
-    // The approver (this account holds devices:read and an active device).
+    // Off the approver list (it holds every key at read, and is no
+    // administrator): the approver routes refuse it, and no pending count.
+    await setApprovers({ admins: true, roleIds: [], tags: [], userIds: [] });
+    const pendingId = (await prisma.userDevice.findFirstOrThrow({ where: { userId, status: "pending" } })).id;
+    expect((await get("/api/v1/devices/pending-count")).status).toBe(403);
+    expect((await get(`/api/v1/devices/${pendingId}`)).status).toBe(403);
+    expect((await get("/api/v1/auth/me")).body.deviceApprover).toBe(false);
+    // The list itself is the Settings modal's, at authentication:read / write.
+    const list = await get("/api/v1/devices/approvers");
+    expect(list.status).toBe(200);
+    expect(list.body).toMatchObject({ gate: true, config: { admins: true } });
+    expect(list.body.accounts.some((a: { id: string }) => a.id === userId)).toBe(true);
+    expect((await request(app).put("/api/v1/devices/approvers")
+      .set("X-Forwarded-Proto", "https").set("Cookie", cookieHeader()).set("X-CSRF-Token", jar.get("polaris_csrf") ?? "")
+      .send({ admins: true, roleIds: [], tags: [], userIds: [userId] })).status).toBe(403);
+
+    // Named on the list: it approves.
+    await setApprovers({ admins: true, roleIds: [], tags: [], userIds: [userId] });
+    expect((await get("/api/v1/auth/me")).body.deviceApprover).toBe(true);
+    const one = await get(`/api/v1/devices/${pendingId}`);
+    expect(one.status).toBe(200);
+    expect(one.body.device).toMatchObject({ id: pendingId, status: "pending", displayName: "Second laptop", expired: false });
     const count = await get("/api/v1/devices/pending-count");
     expect(count.body).toEqual({ gate: true, count: 1 });
     const users = await get("/api/v1/users");
