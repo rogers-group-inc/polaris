@@ -53,6 +53,15 @@ const APP_JS = readFileSync(join(process.cwd(), "public", "js", "app.js"), "utf-
 const CORE_JS = readFileSync(join(process.cwd(), "public", "js", "theme-core.js"), "utf-8");
 const STYLES_CSS = readFileSync(join(process.cwd(), "public", "css", "styles.css"), "utf-8");
 
+// The band's markup lives in _themeBannerHTML (business rule 216: the slot
+// shows the band on the time-of-day set and the theme's name otherwise).
+function bannerSource(): string {
+  return APP_JS.slice(
+    APP_JS.indexOf("function _themeBannerHTML("),
+    APP_JS.indexOf('document.addEventListener("themesetchange"'),
+  );
+}
+
 /**
  * app.js's band HOST — the createThemeEngine call and the shell's names for
  * its verbs — lifted verbatim, from the engine call to the last alias.
@@ -132,7 +141,9 @@ function bandPos(): number {
 describe("sidebar theme band placement", () => {
   it("renders the band between the Server Settings link and the version line", () => {
     const serverSettings = APP_JS.indexOf('href="/server-settings.html" class="sidebar-bottom-link');
-    const band = APP_JS.indexOf('id="btn-theme-band"');
+    // The band (or, on Default / Custom, the theme's name — rule 216) is
+    // drawn into this slot by _themeBannerHTML.
+    const band = APP_JS.indexOf('id="theme-banner-slot"');
     const version = APP_JS.indexOf('<div id="sidebar-version"');
     expect(serverSettings).toBeGreaterThan(-1);
     expect(band).toBeGreaterThan(serverSettings);
@@ -144,27 +155,23 @@ describe("sidebar theme band placement", () => {
     // three cover the window either side. With two, bare surface shows on the
     // right as the position approaches the seam.
     expect(APP_JS).toContain('var THEME_BAND_ART = "/img/brand/time-strip-desktop.webp"');
-    const markup = APP_JS.slice(
-      APP_JS.indexOf('id="btn-theme-band"'),
-      APP_JS.indexOf('<div id="sidebar-version"'),
-    );
-    expect(markup.match(/src="\$\{bandSrc\}"/g)).toHaveLength(3);
+    const markup = bannerSource();
+    // One <img> string, used three times over.
+    expect(markup).toContain("img + img + img");
+    expect(markup).toContain("'<img src=\"' + bandSrc + '\"");
     // The art URL is versioned so it paints from cache, and every copy carries
     // the intrinsic size so the band can be measured and seated in the first
     // paint — without it the band painted unseated and jumped into place on
     // every page change.
     expect(APP_JS).toContain("var bandSrc = _brandArtUrl(THEME_BAND_ART);");
-    expect(markup.match(/width="\$\{THEME_BAND_ART_W\}" height="\$\{THEME_BAND_ART_H\}"/g)).toHaveLength(3);
+    expect(markup).toContain("width=\"' + THEME_BAND_ART_W + '\" height=\"' + THEME_BAND_ART_H");
     expect(APP_JS).toContain("var THEME_BAND_ART_W = 1676, THEME_BAND_ART_H = 64;");
   });
 
   it("draws nothing but the artwork — no caption, no centre marker", () => {
     // The slice of the engraving showing IS the answer to "which theme is
     // this"; the control was deliberately stripped back to it on 2026-09-21.
-    const markup = APP_JS.slice(
-      APP_JS.indexOf('id="btn-theme-band"'),
-      APP_JS.indexOf('<div id="sidebar-version"'),
-    );
+    const markup = bannerSource();
     expect(markup).not.toContain("theme-band-label");
     expect(markup).not.toContain("theme-band-marker");
     expect(STYLES_CSS).not.toContain(".theme-band-label");
@@ -174,7 +181,8 @@ describe("sidebar theme band placement", () => {
   it("keeps the aria-label, which is now the ONLY place the theme is named", () => {
     // With no caption on screen, dropping this leaves an unlabelled button
     // that changes every colour on the page.
-    expect(APP_JS).toContain('aria-label="Time of day: ${_getTheme(_getCurrentTheme()).label}');
+    expect(bannerSource()).toContain("aria-label=\"Time of day: ' +");
+    expect(bannerSource()).toContain("_getTheme(_getCurrentTheme()).label + '. Move through the day.\"");
     expect(APP_JS).toContain('"Time of day: " + t.label + ". Move through the day."');
   });
 

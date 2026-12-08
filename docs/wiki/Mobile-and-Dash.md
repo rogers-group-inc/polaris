@@ -49,7 +49,7 @@ it, and the phone remembers which; FortiGates inside regions you
 fits the ones that remain, and a line at the bottom says how many are hidden —
 a search for one still opens its sheet and topology) and **Blocks**; **Events** (the audit log, last 7 days); the **Notification
 preference**; **Add to Home Screen** when the app is not installed yet; the
-**theme strip** (tap to move through the day, as the desktop's theme band
+**theme strip** when your account uses the Erdtree themes, or the name of your Default or Custom theme otherwise (change it on the desktop: account menu, [Themes](Navigation-and-Account#themes)) (tap the strip to move through the day, as the desktop's theme band
 does; on Android the phone's status bar takes the theme's colour too); your **Account**; **Desktop view**; and **Sign out**. Its **Account** row shows your name, your
 role and, under them, the regions and tags your account is scoped to — the ones
 on your user and from your sign-in groups together, regions first. An

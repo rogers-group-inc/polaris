@@ -58,6 +58,18 @@ var TRANSIT_THEMES = [
   { id: "afternoon", label: "Afternoon", family: "light", transit: true },
 ];
 
+// The plain pair (business rule 216): Default Dark / Default Light, neutral
+// grays with no glow and no band. Real token blocks in styles.css and
+// mobile.css, chosen only through the account's theme preference (the Themes
+// dialog) — never by the band, so not in THEMES, and not acceptable as a bare
+// saved `polaris-theme` either (_themeExists): with no preference the browser
+// is on the time-of-day set, as it always was. A CUSTOM theme paints on one of
+// these two ids with its grounds replaced inline (themeCustomVars).
+var PLAIN_THEMES = [
+  { id: "default-dark",  label: "Dark",  family: "dark",  plain: true },
+  { id: "default-light", label: "Light", family: "light", plain: true },
+];
+
 // The fallback for an unknown or retired saved value. Deliberately NOT
 // THEMES[0]: display order and the default move independently, so reordering
 // the band never changes what a new install lands on.
@@ -122,6 +134,7 @@ function _themeExists(id) {
 function _getTheme(id) {
   for (var i = 0; i < THEMES.length; i++) if (THEMES[i].id === id) return THEMES[i];
   for (var j = 0; j < TRANSIT_THEMES.length; j++) if (TRANSIT_THEMES[j].id === id) return TRANSIT_THEMES[j];
+  for (var p = 0; p < PLAIN_THEMES.length; p++) if (PLAIN_THEMES[p].id === id) return PLAIN_THEMES[p];
   for (var k = 0; k < THEMES.length; k++) if (THEMES[k].id === DEFAULT_THEME) return THEMES[k];
   return THEMES[0];
 }
@@ -344,6 +357,16 @@ function createThemeEngine(host) {
     document.documentElement.setAttribute("data-theme", t.id);
     // Waypoints are never saved: a reload mid-turn must land on a real theme.
     if (!t.transit) { try { localStorage.setItem("polaris-theme", t.id); } catch (e) {} }
+    // A step of the band on the time-of-day set is the account's choice of
+    // hour (rule 216): remember it, and tell the account so the phone and the
+    // other browsers follow. Only the band moves the engine onto a THEMES id
+    // while the set is erdtree; a preview from the Themes dialog goes through
+    // applyThemePref, which does not save.
+    if (!t.transit && !t.plain && host.savesAccountTheme && _themeSetShowing() === "erdtree" && !_themePreviewing) {
+      var stepped = { set: "erdtree", hour: t.id };
+      writeThemePref(stepped);
+      _queueAccountThemeSave(stepped);
+    }
     travel(t.id, prevId);
     onApply(t, prevId);
     // Anything that cached colors at render time — canvases, Leaflet layers,
@@ -456,4 +479,247 @@ function createThemeEngine(host) {
     });
   }
   return engine;
+}
+
+// ─── The account's theme (business rule 216) ─────────────────────────────────
+//
+// What the Themes dialog chooses, stored on the account (GET/PUT /me/theme,
+// and the resolved value on /auth/me) so the desktop and the phone paint the
+// same theme:
+//
+//   { set: "default", variant: "dark" | "light" | "auto" }   ("auto": server default only)
+//   { set: "erdtree", hour: "morning" | "noon" | "nightfall" }
+//   { set: "custom",  base: "dark" | "light", colors: { five #rrggbb } }
+//
+// null = nothing chosen and no server default: the time-of-day set, with the
+// hour this browser last showed — exactly the behaviour before rule 216.
+//
+// This browser keeps three things so the first paint is right before
+// /auth/me answers: `polaris-theme` (the data-theme id), `polaris-theme-pref`
+// (the preference) and `polaris-theme-vars` (a custom theme's inline tokens).
+// theme-init.js applies the last two in <head> without knowing what they mean.
+//
+// The Dash wallboard does NOT take part: it is unauthenticated, shows the
+// time-of-day ribbon, and never calls any of this.
+
+var THEME_PREF_KEY = "polaris-theme-pref";
+var THEME_VARS_KEY = "polaris-theme-vars";
+
+// The five grounds a custom theme replaces, ground → raised, as the CSS
+// custom properties without `--color-`. Mirrors CUSTOM_COLOR_KEYS in
+// src/services/userThemeService.ts.
+var THEME_CUSTOM_KEYS = ["bg-secondary", "bg-tertiary", "bg-primary", "surface", "bg-elevated"];
+
+// Default Dark / Light's grounds — the custom editor starts from these and
+// "Reset to base" returns to them. Mirror the token blocks in styles.css.
+var THEME_PLAIN_GROUNDS = {
+  dark:  { "bg-secondary": "#121212", "bg-tertiary": "#181818", "bg-primary": "#1e1e1e", "surface": "#272727", "bg-elevated": "#303030" },
+  light: { "bg-secondary": "#ebebeb", "bg-tertiary": "#f4f4f4", "bg-primary": "#ffffff", "surface": "#ffffff", "bg-elevated": "#f0f0f0" },
+};
+
+// Every inline property a custom theme may set, so switching away clears them
+// all — a leftover one would tint a plain or time-of-day theme.
+var THEME_INLINE_PROPS = THEME_CUSTOM_KEYS.map(function (k) { return "--color-" + k; }).concat([
+  "--md-surface", "--md-surface-cont-lowest", "--md-surface-cont-low", "--md-surface-cont",
+  "--md-surface-cont-high", "--md-surface-cont-highest", "--status-bar-color",
+]);
+
+// True while applyThemePref is moving the engine, so the band-step save in
+// apply() does not mistake a preview or an adopted preference for a click.
+var _themePreviewing = false;
+
+function _validHex(c) { return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c); }
+
+/** The preference as a clean object, or null when it is not one. Mirrors normalizeThemePreference. */
+function normalizeThemePref(p) {
+  if (!p || typeof p !== "object") return null;
+  if (p.set === "default" && (p.variant === "dark" || p.variant === "light" || p.variant === "auto")) {
+    return { set: "default", variant: p.variant };
+  }
+  if (p.set === "erdtree" && _themeExists(p.hour)) return { set: "erdtree", hour: p.hour };
+  if (p.set === "custom" && (p.base === "dark" || p.base === "light") && p.colors) {
+    var colors = {};
+    for (var i = 0; i < THEME_CUSTOM_KEYS.length; i++) {
+      var c = p.colors[THEME_CUSTOM_KEYS[i]];
+      if (!_validHex(c)) return null;
+      colors[THEME_CUSTOM_KEYS[i]] = c.toLowerCase();
+    }
+    return { set: "custom", base: p.base, colors: colors };
+  }
+  return null;
+}
+
+function _prefersLight() {
+  try { return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches); } catch (e) { return false; }
+}
+
+/** The data-theme id a preference paints on. `fallback` answers for null (the time-of-day set's saved hour). */
+function themeIdForPref(p, fallback) {
+  p = normalizeThemePref(p);
+  if (!p) return fallback;
+  if (p.set === "erdtree") return p.hour;
+  if (p.set === "custom") return "default-" + p.base;
+  var v = p.variant === "auto" ? (_prefersLight() ? "light" : "dark") : p.variant;
+  return "default-" + v;
+}
+
+/** "default" | "erdtree" | "custom" — null is the time-of-day set. */
+function themeSetOf(p) {
+  p = normalizeThemePref(p);
+  return p ? p.set : "erdtree";
+}
+
+/** The set painted right now, from <html data-theme-set>. */
+function _themeSetShowing() {
+  return document.documentElement.getAttribute("data-theme-set") || "erdtree";
+}
+
+/** The sidebar / More-tab banner's words, or null for the time-of-day set (which shows the band). */
+function themeBannerLabel(p) {
+  p = normalizeThemePref(p);
+  if (!p || p.set === "erdtree") return null;
+  if (p.set === "custom") return "Custom Theme";
+  return _getTheme(themeIdForPref(p)).family === "light" ? "Light Theme" : "Dark Theme";
+}
+
+function _mix(a, b, pct) { return "color-mix(in srgb, " + a + " " + pct + "%, " + b + ")"; }
+
+/**
+ * A custom theme's inline tokens: the five desktop grounds, and the phone's
+ * container ladder derived from them by the mapping mobile.css documents —
+ * nightfall's for a dark base (surface ← panels, lowest ← page ground, low ←
+ * raised, high ← elevated), noon's for a light one (lowest ← raised, low ←
+ * chrome, cont ← elevated, high ← page ground). {} for anything not custom.
+ */
+function themeCustomVars(p) {
+  p = normalizeThemePref(p);
+  if (!p || p.set !== "custom") return {};
+  var c = p.colors, out = {};
+  for (var i = 0; i < THEME_CUSTOM_KEYS.length; i++) out["--color-" + THEME_CUSTOM_KEYS[i]] = c[THEME_CUSTOM_KEYS[i]];
+  out["--md-surface"] = c["bg-primary"];
+  out["--status-bar-color"] = c["bg-primary"];
+  if (p.base === "dark") {
+    out["--md-surface-cont-lowest"] = c["bg-secondary"];
+    out["--md-surface-cont-low"] = c["surface"];
+    out["--md-surface-cont"] = _mix(c["surface"], c["bg-elevated"], 50);
+    out["--md-surface-cont-high"] = c["bg-elevated"];
+    out["--md-surface-cont-highest"] = _mix(c["bg-elevated"], "#ffffff", 94);
+  } else {
+    out["--md-surface-cont-lowest"] = c["surface"];
+    out["--md-surface-cont-low"] = c["bg-tertiary"];
+    out["--md-surface-cont"] = c["bg-elevated"];
+    out["--md-surface-cont-high"] = c["bg-secondary"];
+    out["--md-surface-cont-highest"] = _mix(c["bg-secondary"], "#000000", 96);
+  }
+  return out;
+}
+
+/** Writes a vars map onto <html>, clearing every custom property not in it. */
+function _paintThemeVars(vars) {
+  var style = document.documentElement.style;
+  for (var i = 0; i < THEME_INLINE_PROPS.length; i++) {
+    var prop = THEME_INLINE_PROPS[i];
+    if (vars[prop]) style.setProperty(prop, vars[prop]);
+    else style.removeProperty(prop);
+  }
+}
+
+function readThemePref() {
+  try { return normalizeThemePref(JSON.parse(localStorage.getItem(THEME_PREF_KEY) || "null")); } catch (e) { return null; }
+}
+
+/** Remembers the preference (and a custom theme's tokens) for theme-init.js's first paint. */
+function writeThemePref(p) {
+  p = normalizeThemePref(p);
+  try {
+    if (p) localStorage.setItem(THEME_PREF_KEY, JSON.stringify(p));
+    else localStorage.removeItem(THEME_PREF_KEY);
+    var vars = themeCustomVars(p);
+    if (Object.keys(vars).length) localStorage.setItem(THEME_VARS_KEY, JSON.stringify(vars));
+    else localStorage.removeItem(THEME_VARS_KEY);
+  } catch (e) { /* storage blocked: this page still paints, the next one starts from /auth/me */ }
+}
+
+/**
+ * Paints a preference: the set marker, a custom theme's inline tokens and the
+ * data-theme id (through the engine, so a real change crossfades). Does NOT
+ * remember or save it — `opts.persist` remembers it in this browser; saving
+ * to the account is the caller's (the dialog's Save, adoptAccountTheme).
+ * Fires `themesetchange` so the banner can redraw. A null preference is the
+ * time-of-day set at this browser's saved hour.
+ */
+function applyThemePref(p, opts) {
+  p = normalizeThemePref(p);
+  opts = opts || {};
+  var root = document.documentElement;
+  var hourFallback = null;
+  try { hourFallback = localStorage.getItem("polaris-theme"); } catch (e) {}
+  if (!_themeExists(hourFallback)) hourFallback = _prefersLight() ? "morning" : DEFAULT_THEME;
+  var id = themeIdForPref(p, hourFallback);
+  var prevSet = _themeSetShowing();
+  root.setAttribute("data-theme-set", themeSetOf(p));
+  _paintThemeVars(themeCustomVars(p));
+  if (opts.persist) writeThemePref(p);
+  var engine = window.__polarisThemeEngine;
+  _themePreviewing = true;
+  try {
+    if (engine) engine.set(id);
+    else root.setAttribute("data-theme", id);
+  } finally {
+    _themePreviewing = false;
+  }
+  // engine.set remembers the id; a preview must not leave its id behind for
+  // the next page's first paint, so the remembered one is put back.
+  if (!opts.persist) {
+    var kept = readThemePref();
+    var keptId = themeIdForPref(kept, hourFallback);
+    try { localStorage.setItem("polaris-theme", keptId); } catch (e) {}
+  }
+  document.dispatchEvent(new CustomEvent("themesetchange", { detail: { pref: p, set: themeSetOf(p), prevSet: prevSet } }));
+  return id;
+}
+
+/**
+ * The page's first paint of the account's theme, from what this browser
+ * remembered (before /auth/me). Returns the id painted. For the desktop shell
+ * and the phone; the wallboard calls _applySavedTheme instead.
+ */
+function applyRememberedThemePref() {
+  var p = readThemePref();
+  if (!p) {
+    document.documentElement.setAttribute("data-theme-set", "erdtree");
+    _paintThemeVars({});
+    return _applySavedTheme();
+  }
+  var id = themeIdForPref(p, DEFAULT_THEME);
+  document.documentElement.setAttribute("data-theme-set", p.set);
+  _paintThemeVars(themeCustomVars(p));
+  document.documentElement.setAttribute("data-theme", id);
+  return id;
+}
+
+/**
+ * /auth/me's answer: adopt it when it differs from what this browser painted
+ * (another device changed it, an admin set a default). `theme` null keeps the
+ * time-of-day set at this browser's hour.
+ */
+function adoptAccountTheme(theme) {
+  var p = normalizeThemePref(theme);
+  var had = readThemePref();
+  if (JSON.stringify(p) === JSON.stringify(had) && themeSetOf(p) === _themeSetShowing()) return false;
+  applyThemePref(p, { persist: true });
+  return true;
+}
+
+// Band steps are saved to the account a moment after the last click, so a
+// run of clicks through the day is one request rather than one per step.
+var _accountThemeSaveTimer = null;
+function _queueAccountThemeSave(p) {
+  if (_accountThemeSaveTimer) clearTimeout(_accountThemeSaveTimer);
+  _accountThemeSaveTimer = setTimeout(function () {
+    _accountThemeSaveTimer = null;
+    if (window.api && api.theme && typeof api.theme.set === "function") {
+      api.theme.set(p).catch(function () { /* the next boot's /auth/me puts it right */ });
+    }
+  }, 1000);
 }

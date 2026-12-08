@@ -112,6 +112,7 @@ import {
 } from "../../utils/passwordPolicy.js";
 import { normalizeNotificationPreference } from "../../services/notificationPreferenceService.js";
 import { normalizeUserTimezone, serverTimeZone } from "../../services/userTimezoneService.js";
+import { getServerDefaultTheme, resolveTheme } from "../../services/userThemeService.js";
 import { resolveTagScopesForUser } from "../../services/regionScopeService.js";
 import { isBlockedOutboundHost } from "../../utils/netGuard.js";
 import {
@@ -835,6 +836,7 @@ router.get("/me", async (req, res, next) => {
     // GroupMapping edit takes effect on next page load without re-login.
     // Shared with the notifications region-scope filter via regionScopeService.
     const tagScopes = await resolveTagScopesForUser(u);
+    const resolvedTheme = resolveTheme(u.themePreference, await getServerDefaultTheme());
 
     res.json({
       authenticated: true,
@@ -876,6 +878,11 @@ router.get("/me", async (req, res, next) => {
       // /detected — this endpoint is hit on every page load, and without the
       // echo every one of those loads would be a write.
       detectedTimezone: u.detectedTimezone ?? null,
+      // Business rule 216: the theme to paint — the account's own choice, else
+      // the server default, else null (the browser keeps its own). On the boot
+      // request so a page repaints once, not after a second round trip.
+      theme: resolvedTheme.theme,
+      themeSource: resolvedTheme.source,
       // Business rule 128: every IPv6 surface (the primary IPv6 row, the
       // Interfaces IPv6 column, observed rows) is drawn only while this is true.
       ipv6Enabled: ipv6Enabled(),
