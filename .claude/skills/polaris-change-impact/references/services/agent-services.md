@@ -301,7 +301,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **Cross-service deps:** `settingsStore.createSettingStore` (10 s TTL); `eventLogService.logEvent` (`setting.reboot_updated`, only when the switch actually changes); `AppError`; `logger`.
 
-**Used by:** `src/services/rebootService.ts` (`startReboot`); `src/services/rebootScheduleService.ts` (`createRebootSchedule`, `updateRebootSchedule`); `src/api/routes/reboot.ts` (`GET /assets/:id/reboot` → `noteRequired`); `src/api/routes/serverSettings.ts` (`GET|PUT /server-settings/reboot`). Client: `public/js/server-settings-customization.js → _rebootSettingsCardHtml` / `saveRebootSettings` (Customization tab, Reboots card); the reboot dialog (`public/js/assets.js → _rebootNoteFieldHTML`) and the phone sheet (`public/js/mobile/asset-detail.js → rbConfirmBodyHtml`) read `noteRequired`.
+**Used by:** `src/services/rebootService.ts` (`startReboot`); `src/services/rebootScheduleService.ts` (`createRebootSchedule`, `updateRebootSchedule`); `src/api/routes/reboot.ts` (`GET /assets/:id/reboot` → `noteRequired`; `GET|PUT /assets/operation-notify-policy` → `reboot` / `requireNote`, at `assetMonitorSettings` — moved from `/server-settings/reboot` 2026-12-08). Client: `public/js/assets-form.js → _monsetOpPolicySectionHTML` / `_monsetWireOpPolicy` (the Assets page Settings modal, Reboots & Firmware Upgrades section); the reboot dialog (`public/js/assets.js → _rebootNoteFieldHTML`) and the phone sheet (`public/js/mobile/asset-detail.js → rbConfirmBodyHtml`) read `noteRequired`.
 
 **Invariants:**
 - **Enforced in the service, not the dialog** — the desktop dialog, the phone and a bearer token all meet the same 400.
