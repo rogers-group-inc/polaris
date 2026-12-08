@@ -248,7 +248,7 @@ are.
 
 ---
 
-## The five built-in roles
+## The six built-in roles
 
 | Role | Editable? | Grants |
 |---|---|---|
@@ -257,6 +257,7 @@ are.
 | **`networkadmin`** | editable, not deletable | IP space / integrations / map regions / conflicts at write; `subnets` + `reservations` at **Full RW**; assets, topology layouts and maintenance windows at write |
 | **`assetsadmin`** | editable, not deletable | assets / quarantine / monitor settings / maintenance / automations at write; **Alert Clear**; own-row write on networks, reservations and **credentials**; integrations readable |
 | **`user`** | editable, not deletable | own-network / own-reservation write; read elsewhere |
+| **`restricted`** | protected, hidden from the Roles list | **nothing**. Every permission is *none*, including ones added in later versions. A first-time SSO / LDAP / App Proxy user whose groups match no group mapping lands here, and their dashboard tells them to contact an administrator ([rule 214](Business-Rules#rule-214)) |
 
 Only **`admin`** holds **Merge Assets**, **Agent Deploy** and **Tags** Read-Write;
 `admin` and `assetsadmin` hold **Alert Clear**. The update of 2026-11-03 seeded
@@ -264,7 +265,8 @@ each act key onto exactly the roles that held the rung it used to live on, so
 nobody gained or lost an act — except tagging, which left `assets:write` on
 purpose (above).
 
-**`readonly` is the floor.** No built-in role reaches *less* of Polaris than the
+**`readonly` is the floor** for the roles that exist to do something (`restricted`
+exists to do nothing). No such built-in role reaches *less* of Polaris than the
 look-only role does — a role that exists to do more than look should never see
 less. There is exactly one deliberate exception: `user` holds `networkScan: none`
 where `readonly` holds `read`, because that role exists for address-space
@@ -537,8 +539,10 @@ App Proxy app uses "groups assigned to the application".
 **Users → Group Mappings**, gated `users:fullwrite`.
 
 IdP group → role + tags. **Highest-privilege role wins**; tags from all matched
-groups union. No match keeps an existing user's role; a new user gets `readonly`
-and a review flag.
+groups union. No match keeps an existing user's role; a new user gets the
+`restricted` role (no access at all) and a review flag
+([rule 214](Business-Rules#rule-214)). To give newcomers from a group some
+access straight away, map that group to a role.
 
 > **Security caveat, and Polaris says so with a warning Event when you create
 > one:** a mapping to an admin-equivalent role makes IdP group membership a path

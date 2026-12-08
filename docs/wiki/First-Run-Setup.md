@@ -127,8 +127,8 @@ almost always the database connection or a missing TimescaleDB extension.
 
 Setup is not a blank slate. It creates:
 
-- **Five built-in roles** — `admin`, `readonly`, `networkadmin`, `assetsadmin`,
-  `user`. See [Users, roles and permissions](Users-Roles-and-Permissions).
+- **Six built-in roles** — `admin`, `readonly`, `networkadmin`, `assetsadmin`,
+  `user`, `restricted`. See [Users, roles and permissions](Users-Roles-and-Permissions).
 - **The asset-type registry** — the built-ins `server`, `switch`, `router`,
   `firewall`, `workstation`, `printer`, `access_point`, `other`,
   `hypervisor`, `kubernetes_cluster` and `container` (a Docker

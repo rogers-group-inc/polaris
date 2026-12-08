@@ -95,7 +95,7 @@ describe("createRole", () => {
     await expect(createRole({ name, permissions: {} })).rejects.toMatchObject({ httpStatus: 400 });
   });
 
-  it.each(["admin", "ADMIN", "ReadOnly"])("409s on the reserved name %j in any case", async (name) => {
+  it.each(["admin", "ADMIN", "ReadOnly", "restricted", "Restricted"])("409s on the reserved name %j in any case", async (name) => {
     await expect(createRole({ name, permissions: {} })).rejects.toMatchObject({ httpStatus: 409 });
     expect(prisma.role.create).not.toHaveBeenCalled();
   });

@@ -34,7 +34,7 @@ real explanation.
 | A 403 creating a role or a user | The **no-escalation guard** — you cannot mint admin-equivalence you do not hold ([rule 48](Business-Rules#rule-48)) |
 | An API token can create rows but not edit them | **A token has no username**, so ownership-scoped `write` reaches nothing. Bind it to a role with `fullwrite` on those keys. [API](API#the-ownership-trap) |
 | Header SSO does not log anyone in | The connector IP is not allowlisted. An **empty allowlist disables header login, failing closed**. The Test button reports the IP as Polaris sees it |
-| An SSO user landed on `readonly` | No group mapping matched. New users get `readonly` plus a review flag |
+| A new SSO / LDAP user sees only "restricted access" | No group mapping matched. New users get the `restricted` role (no access) plus a review flag. Give them a role on the Users page, or map their group ([rule 214](Business-Rules#rule-214)) |
 | Azure group mapping matches nothing | Azure AD emits group **object IDs**. Map the GUIDs unless the IdP is configured to emit names |
 | "Too many login attempts" when clicking **Sign in with Microsoft**, before typing anything | SSO sign-in has its own allowance, separate from the password form's budget of 10 attempts per 15 minutes per source address, so a site behind one NAT address that exhausts the password budget keeps SSO. If the SSO allowance itself is spent, wait for its window to pass |
 

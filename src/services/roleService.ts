@@ -2,7 +2,9 @@
  * src/services/roleService.ts
  *
  * CRUD over the Role table. Enforces the built-in / protected invariants:
- *   - isProtected (admin / readonly): cannot be edited, renamed, or deleted.
+ *   - isProtected (admin / readonly / restricted): cannot be edited, renamed,
+ *     or deleted. `restricted` (business rule 214) holds every key at `none`
+ *     and is where a first-time SSO / LDAP user lands with no group mapping.
  *   - isBuiltIn (networkadmin / assetsadmin / user): can be edited, NOT deleted.
  *   - Custom roles: full edit + delete.
  *   - Delete refuses with 409 when any user holds the role (admin reassigns
@@ -97,7 +99,7 @@ function normalizeColor(input: string | null | undefined): string | null {
 // shadow the built-in identities even with a different case (the unique
 // index is case-sensitive at the DB; we add a case-insensitive guard at
 // the service layer).
-const RESERVED_NAMES_LC = new Set(["admin", "readonly"]);
+const RESERVED_NAMES_LC = new Set(["admin", "readonly", "restricted"]);
 
 function summarize(role: {
   id: string;

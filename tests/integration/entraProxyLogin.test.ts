@@ -137,7 +137,7 @@ d("entra-proxy login — session + provisioning", () => {
     const user = await prisma.user.findUnique({ where: { azureOid: GUID_A }, include: { role: true } });
     expect(user).not.toBeNull();
     expect(user!.authProvider).toBe("entra-proxy");
-    expect(user!.role.name).toBe("readonly"); // no group match → readonly + review
+    expect(user!.role.name).toBe("restricted"); // no group match → restricted + review (rule 214)
     expect(user!.needsRoleReview).toBe(true);
 
     const me = await agent.get("/api/v1/auth/me");
