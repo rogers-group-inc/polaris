@@ -58,12 +58,12 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **Public API:** `planEntityRowWrites` (pure; carries a reading's `index` as `rowIndex`), `buildWidgetTableRows` (pure: the rows of a layout table made of widgets alone), `EntityExtraColumn`, `persistEntityTablePass`, `persistEntityTables`, `pruneStaleEntityRows`, `getAssetEntityTable`, `getAssetEntityRow`, `entityRowsByAddress`.
 
-**Cross-service deps:** `db.ts` only. The caller supplies the VIP list (`assetVipService → resolveAssetVips`), so this service never reads reservations.
+**Cross-service deps:** `db.ts`; `entityRowLookupService → lookUpEntityRows` for the ticked Polaris lookups (rule 202(a)). It no longer takes a VIP list from the caller: Published by comes from `firewall_translations`, by address and port, only when the widget ticks it.
 
 **Used by:**
 - `services/monitoringService.ts → collectManufacturerWidgetSamples` builds an `EntityTablePass` per switched-on entityTable widget (one SNMP walk per column, `joinEntityRows`); `recordWidgetSampleSet` hands them to `persistEntityTables` after the scalar / state transaction.
 - `services/monitoring/retentionPrune.ts → pruneSystemInfoSamples` — `asset_entity_samples` via `pruneTierByDays` on `interfaces.detail`; `pruneStaleEntityRows` on the same window (at least one day).
-- `api/routes/assets/telemetry.ts` — `GET /assets/:id/entity-tables/:widgetId`, `…/row`, and the `entityRows` annotation on `GET /assets/:id/vips`.
+- `api/routes/assets/telemetry.ts` — `GET /assets/:id/entity-tables/:widgetId`, `…/row` (both pass `networks: hasPermission(req, "subnets", "read")`), and the `entityRows` annotation on `GET /assets/:id/vips` — `entityRowsByAddress` names only rows of widgets that tick **Published by**, so a VIP moves off the General tab only when the list will show it.
 
 **Invariants:**
 - **Single writer.** Only `persistEntityTablePass` writes either table, in one transaction: delete the reported row keys, re-create them, append the samples. `firstSeen` and `stateSince` are carried from the rows read just before.
@@ -72,12 +72,34 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - **Timestamps in raw SQL are naive UTC literals** (`naiveUtc`), never `now()` or a tz-aware parameter: the columns are `timestamp(3)` written by Prisma in UTC, and the session zone is not UTC on every install.
 - **The slot list is built from validated integers**, never from request text; `rowKey` is always a bound parameter.
 - **No FK from `asset_entity_samples` to assets** (a cascade DELETE into a compressed chunk bloats it); `asset_entity_rows` is a plain table and does cascade.
+- **A row's stored DNS name rides on its address** (rule 202(a)). `planEntityRowWrites` carries `dnsName` / `dnsAddress` / `dnsCheckedAt` only while `dnsAddress` equals the row's address; a moved or lost address writes them null, so the DNS pass asks again. The persist select and the re-create both name the three columns — leaving either out silently forgets every name each poll.
 
 **When changing this:**
 - A new value-column property goes in `utils/entityTable.ts` (normalize + problem + its test) first; the profile file carries `displayOptions` verbatim, so no file-format change — but record it in the `polaris-manufacturer-profiles` skill of `../polaris-toolbox`.
 - More than eight columns means a migration adding slots to `asset_entity_samples` and to the insert in `persistEntityTablePass`.
 - Adding rollups: follow "Tiered time-series rollups" — the slots are gauges (rates included), so avg / max per slot, no first / last.
-- Scale check: a pass is one `findMany` + one transaction per widget; the list read is one `findMany` + one grouped query. Neither grows with fleet size, only with rows per device (capped at 500).
+- Scale check: a pass is one `findMany` + one transaction per widget; the list read is one `findMany` + one grouped query, plus at most three batched lookup queries when lookups are ticked. Neither grows with fleet size, only with rows per device (capped at 500).
+- A new Polaris lookup: a key in `EntityLookups` (`utils/entityTable.ts`, normalize + problem), a branch in `entityRowLookupService → lookUpEntityRows`, a column in `assets-entity-table.js → _etLookupColumns`, a checkbox in `server-settings-profiles.js → _mfgEtLookupDefs`, and a line in the row page's lookup box.
+
+## services/entityRowLookupService.ts
+
+**What it owns:** What Polaris works out about a table-with-history row's address (business rule 202(a)) — the opt-in lookups DNS name, Published by, Network and Asset — and the DNS pass that fills the stored name.
+
+**Public API:** `lookUpEntityRows` (read-time: Published by, Network, Asset for a set of rows), `translationsForRow` and `portSpecAdmits` (pure, port-aware matching), `pickDnsAddresses` (pure: which addresses the pass asks), `runEntityRowDnsLookups` (the job body).
+
+**Cross-service deps:** `db.ts`; `subnetService → networksForAddresses` (most-specific network per address); `dnsService → getConfiguredResolver` (the operator's resolver, the same one reservations use); `utils/timeout → withTimeout`, `utils/concurrency → mapSettledWithConcurrency`.
+
+**Used by:** `entityTableService → getAssetEntityTable` / `getAssetEntityRow`; `jobs/entityRowDnsLookups.ts`.
+
+**Invariants:**
+- **Nothing is looked up unless the widget ticks it** — `cfg.lookups`, all false by default and false without an address column. No migration turns one on.
+- **Published by matches address AND port.** A VIP matches on `mappedIps` with `mappedport`; a virtual server on a real server's ip and port. A row or a translation with no port admits any port. The address need not be one of the asset's own IPs (that limit was why the old automatic column was often blank).
+- **Network is only computed for a caller who may read networks** (`networks: false` → the key is absent, not null). Shown by name, CIDR when unnamed.
+- **The DNS name is stored, the others are not.** The pass writes `dnsName` / `dnsAddress` / `dnsCheckedAt` with one `updateMany` per address; a blank answer, NXDOMAIN or timeout stores null and is not asked again until the address moves or a day passes. No `Event` — enrichment, not an audit-worthy change.
+
+**When changing this:**
+- Scale check: a read is one `firewallTranslation.findMany`, one `asset.findMany` (take 2000) and one network query per table, never per row. The pass reads only widgets that tick DNS, caps at 200 addresses, 8 at a time, 1.5 s each — so a slow resolver costs at most ~40 s a pass and cannot stall the monitors (the 2026-12-03 fping/DNS incident).
+- A rename of a returned key is a change to `public/js/assets-entity-table.js` and its DOM tests in the same commit.
 
 ---
 

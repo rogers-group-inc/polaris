@@ -21,8 +21,9 @@ import { logger } from "../utils/logger.js";
 import {
   type EntityTableConfig, type EntityRowReading, type EntityLevelName, type EntityState,
   deriveEntityValues, rowLevel, entityStateCode, entityStateFromCode, MAX_ENTITY_COLUMNS,
-  ENTITY_TABLE_WIDGET_TYPE, normalizeEntityTableConfig, bareRowIndex, decodeTextIndex,
+  ENTITY_TABLE_WIDGET_TYPE, normalizeEntityTableConfig, bareRowIndex, decodeTextIndex, hasEntityLookups,
 } from "../utils/entityTable.js";
+import { lookUpEntityRows, type EntityRowLookups } from "./entityRowLookupService.js";
 
 export interface EntityTablePass {
   widgetId: string;
@@ -39,6 +40,9 @@ interface ExistingRow {
   state: number | null;
   stateSince: Date | null;
   firstSeen: Date;
+  dnsName?: string | null;
+  dnsAddress?: string | null;
+  dnsCheckedAt?: Date | null;
 }
 
 export interface EntityRowWrite {
@@ -54,6 +58,10 @@ export interface EntityRowWrite {
   values: Record<string, number | null>;
   raw: Record<string, number | null>;
   firstSeen: Date;
+  /** Polaris's PTR answer (rule 202(a)), carried while the address is the one it was looked up for. */
+  dnsName: string | null;
+  dnsAddress: string | null;
+  dnsCheckedAt: Date | null;
 }
 
 function asNumRecord(v: unknown): Record<string, number | null> {
@@ -80,6 +88,9 @@ export function planEntityRowWrites(
     const prev = byKey.get(r.rowKey) ?? null;
     const values = deriveEntityValues(cfg, r.raw, prev ? { raw: asNumRecord(prev.raw), at: prev.rawAt } : null, now);
     const state = entityStateCode(r.state);
+    // Each poll deletes and re-creates the row: the name looked up for this
+    // address rides across; a changed address drops it, so the job asks again.
+    const keepDns = !!prev && !!r.address && prev.dnsAddress === r.address;
     return {
       rowKey: r.rowKey,
       rowIndex: r.index ?? null,
@@ -93,6 +104,9 @@ export function planEntityRowWrites(
       values,
       raw: r.raw,
       firstSeen: prev?.firstSeen ?? now,
+      dnsName: keepDns ? (prev!.dnsName ?? null) : null,
+      dnsAddress: keepDns ? r.address : null,
+      dnsCheckedAt: keepDns ? (prev!.dnsCheckedAt ?? null) : null,
     };
   });
 }
@@ -102,7 +116,7 @@ export async function persistEntityTablePass(assetId: string, pass: EntityTableP
   if (pass.rows.length === 0) return;
   const existing = await prisma.assetEntityRow.findMany({
     where: { assetId, widgetId: pass.widgetId },
-    select: { rowKey: true, raw: true, rawAt: true, state: true, stateSince: true, firstSeen: true },
+    select: { rowKey: true, raw: true, rawAt: true, state: true, stateSince: true, firstSeen: true, dnsName: true, dnsAddress: true, dnsCheckedAt: true },
   });
   const writes = planEntityRowWrites(existing, pass.rows, pass.cfg, now);
   const keys = writes.map((w) => w.rowKey);
@@ -113,6 +127,7 @@ export async function persistEntityTablePass(assetId: string, pass: EntityTableP
         assetId, widgetId: pass.widgetId, rowKey: w.rowKey, rowIndex: w.rowIndex, label: w.label, address: w.address, port: w.port,
         state: w.state, stateRaw: w.stateRaw, stateSince: w.stateSince, level: w.level,
         values: w.values as object, raw: w.raw as object, rawAt: now, firstSeen: w.firstSeen, lastSeen: now,
+        dnsName: w.dnsName, dnsAddress: w.dnsAddress, dnsCheckedAt: w.dnsCheckedAt,
       })),
     }),
     prisma.assetEntitySample.createMany({
@@ -168,6 +183,8 @@ interface EntityTableView {
   widgetId: string;
   lastPollAt: string | null;
   rows: EntityRowView[];
+  /** rowKey -> the stored PTR answer and the address it was for. */
+  dns: Map<string, { dnsName: string | null; dnsAddress: string | null }>;
 }
 
 /** Naive-UTC literal for a `timestamp(3)` column — never a tz-aware compare. */
@@ -226,10 +243,10 @@ async function getEntityTable(assetId: string, widgetId: string): Promise<Entity
     where: { assetId, widgetId },
     select: {
       rowKey: true, rowIndex: true, label: true, address: true, port: true, state: true, stateRaw: true, stateSince: true,
-      level: true, values: true, firstSeen: true, lastSeen: true,
+      level: true, values: true, firstSeen: true, lastSeen: true, dnsName: true, dnsAddress: true,
     },
   });
-  if (stored.length === 0) return { widgetId, lastPollAt: null, rows: [] };
+  if (stored.length === 0) return { widgetId, lastPollAt: null, rows: [], dns: new Map() };
   const lastPoll = stored.reduce((m, r) => (r.lastSeen > m ? r.lastSeen : m), stored[0].lastSeen);
   const rank = (r: { state: number | null; level: string }) =>
     r.state === 0 ? 0 : r.level === "critical" ? 1 : r.level === "warning" ? 2 : r.state === 2 ? 4 : 3;
@@ -254,7 +271,7 @@ async function getEntityTable(assetId: string, widgetId: string): Promise<Entity
     const rb = rank({ state: entityStateCode(b.state), level: b.level });
     return ra - rb || a.label.localeCompare(b.label);
   });
-  return { widgetId, lastPollAt: lastPoll.toISOString(), rows };
+  return { widgetId, lastPollAt: lastPoll.toISOString(), rows, dns: new Map(stored.map((r) => [r.rowKey, { dnsName: r.dnsName, dnsAddress: r.dnsAddress }])) };
 }
 
 /** One row's page: its stored row plus every slot's bucketed series. */
@@ -263,12 +280,12 @@ async function getEntityRowHistory(
   widgetId: string,
   rowKey: string,
   opts: { rangeSeconds: number; slots: readonly number[]; points?: number },
-): Promise<{ row: EntityRowView | null; bucketSeconds: number; series: Array<{ t: number; state: number | null; v: Record<string, number | null> }> }> {
+): Promise<{ row: EntityRowView | null; dns: { dnsName: string | null; dnsAddress: string | null }; bucketSeconds: number; series: Array<{ t: number; state: number | null; v: Record<string, number | null> }> }> {
   const r = await prisma.assetEntityRow.findUnique({
     where: { assetId_widgetId_rowKey: { assetId, widgetId, rowKey } },
     select: {
       rowKey: true, rowIndex: true, label: true, address: true, port: true, state: true, stateRaw: true, stateSince: true,
-      level: true, values: true, firstSeen: true, lastSeen: true,
+      level: true, values: true, firstSeen: true, lastSeen: true, dnsName: true, dnsAddress: true,
     },
   });
   const bucketSeconds = rowBucketSeconds(opts.rangeSeconds, opts.points);
@@ -289,6 +306,7 @@ async function getEntityRowHistory(
       values: asNumRecord(r.values), firstSeen: r.firstSeen.toISOString(), lastSeen: r.lastSeen.toISOString(),
       current: !lastPoll || r.lastSeen.getTime() === lastPoll.getTime(),
     } : null,
+    dns: { dnsName: r?.dnsName ?? null, dnsAddress: r?.dnsAddress ?? null },
     bucketSeconds,
     series: buckets.get(rowKey) ?? [],
   };
@@ -300,10 +318,20 @@ async function getEntityRowHistory(
  * whose address is here; the row shows it instead).
  */
 export async function entityRowsByAddress(assetId: string): Promise<Map<string, Array<{ widgetId: string; rowKey: string; label: string }>>> {
-  const rows = await prisma.assetEntityRow.findMany({
+  const all = await prisma.assetEntityRow.findMany({
     where: { assetId, address: { not: null } },
     select: { widgetId: true, rowKey: true, label: true, address: true },
   });
+  // Rule 202(a): a VIP moves onto a row only when that widget ticks the
+  // Published by lookup; otherwise it stays on the General tab.
+  const widgetIds = [...new Set(all.map((r) => r.widgetId))];
+  const widgets = widgetIds.length
+    ? await prisma.manufacturerCustomWidget.findMany({ where: { id: { in: widgetIds } }, select: { id: true, displayOptions: true } })
+    : [];
+  const ticked = new Set(widgets
+    .filter((w) => normalizeEntityTableConfig((w.displayOptions as Record<string, unknown> | null)?.entityTable).lookups.firewallVip)
+    .map((w) => w.id));
+  const rows = all.filter((r) => ticked.has(r.widgetId));
   const out = new Map<string, Array<{ widgetId: string; rowKey: string; label: string }>>();
   for (const r of rows) {
     if (!r.address) continue;
@@ -519,15 +547,6 @@ function rowBucketSeconds(rangeSeconds: number, points = 360): number {
 
 // ─── Route-facing reads ─────────────────────────────────────────────────────
 
-/** A firewall VIP shown on the row whose address it maps to. */
-export interface EntityRowVip {
-  name: string;
-  extip: string | null;
-  device: string;
-  isVirtualServer: boolean;
-  asset: { id: string; hostname: string | null } | null;
-}
-
 async function loadEntityWidget(widgetId: string): Promise<{ id: string; name: string; cfg: EntityTableConfig } | null> {
   const w = await prisma.manufacturerCustomWidget.findUnique({
     where: { id: widgetId },
@@ -538,9 +557,10 @@ async function loadEntityWidget(widgetId: string): Promise<{ id: string; name: s
 }
 
 /**
- * GET /assets/:id/entity-tables/:widgetId. `vips` is the asset's firewall VIP
- * list when the caller may read reservations, else null: each VIP is attached
- * to the rows whose address it maps to.
+ * GET /assets/:id/entity-tables/:widgetId. Each row carries `lookups`: what
+ * Polaris looked up on its address, for the lookups the widget ticks (rule
+ * 202(a)). `access.networks` is the caller's subnets:read; without it the
+ * Network lookup is left out.
  *
  * `widgetId` is a table-with-history widget, or the id of a layout table made
  * of widgets alone (`custom`). Either way `extras` are the columns member
@@ -549,13 +569,13 @@ async function loadEntityWidget(widgetId: string): Promise<{ id: string; name: s
 export async function getAssetEntityTable(
   assetId: string,
   widgetId: string,
-  opts: { vips: ReadonlyArray<EntityRowVip & { ip: string }> | null },
+  access: { networks: boolean },
 ): Promise<null | {
   widget: { id: string; name: string; config: EntityTableConfig };
   lastPollAt: string | null;
   /** Rows the device returned at the last poll; above `config.maxRows` the rest are not stored. */
   totalRows: number | null;
-  rows: Array<EntityRowView & { vips: EntityRowVip[] }>;
+  rows: Array<EntityRowView & { lookups: EntityRowLookups }>;
   extras: EntityExtraColumn[];
   custom: boolean;
 }> {
@@ -569,7 +589,7 @@ export async function getAssetEntityTable(
     const last = rows.reduce<string | null>((m, r) => (!m || r.lastSeen > m ? r.lastSeen : m), null);
     return {
       widget: { id: layout.id, name: layout.name, config: normalizeEntityTableConfig({}) },
-      lastPollAt: last, totalRows: null, rows: rows.map((r) => ({ ...r, vips: [] })), extras, custom: true,
+      lastPollAt: last, totalRows: null, rows: rows.map((r) => ({ ...r, lookups: {} })), extras, custom: true,
     };
   }
   const [table, latestCount] = await Promise.all([
@@ -578,18 +598,18 @@ export async function getAssetEntityTable(
       where: { assetId, widgetId }, orderBy: { timestamp: "desc" }, select: { value: true },
     }),
   ]);
-  const byIp = new Map<string, EntityRowVip[]>();
-  for (const v of opts.vips ?? []) {
-    const arr = byIp.get(v.ip) ?? [];
-    arr.push({ name: v.name, extip: v.extip, device: v.device, isVirtualServer: v.isVirtualServer, asset: v.asset });
-    byIp.set(v.ip, arr);
-  }
+  const looked = hasEntityLookups(widget.cfg)
+    ? await lookUpEntityRows(assetId, table.rows.map((r) => ({
+        rowKey: r.rowKey, address: r.address, port: r.port,
+        dnsName: table.dns.get(r.rowKey)?.dnsName ?? null, dnsAddress: table.dns.get(r.rowKey)?.dnsAddress ?? null,
+      })), widget.cfg.lookups, access)
+    : new Map<string, EntityRowLookups>();
   return {
     widget: { id: widget.id, name: widget.name, config: widget.cfg },
     lastPollAt: table.lastPollAt,
     totalRows: typeof latestCount?.value === "number" ? latestCount.value : null,
     rows: table.rows.map((r) => ({
-      ...r, extra: extraValuesFor(r.rowIndex, extras, readings), vips: r.address ? (byIp.get(r.address) ?? []) : [],
+      ...r, extra: extraValuesFor(r.rowIndex, extras, readings), lookups: looked.get(r.rowKey) ?? {},
     })),
     extras,
     custom: false,
@@ -601,7 +621,7 @@ export async function getAssetEntityRow(
   assetId: string,
   widgetId: string,
   rowKey: string,
-  opts: { rangeSeconds: number; vips: ReadonlyArray<EntityRowVip & { ip: string }> | null },
+  opts: { rangeSeconds: number; networks: boolean },
 ) {
   const widget = await loadEntityWidget(widgetId);
   const layout = await layoutTableForAsset(assetId, widgetId, !!widget);
@@ -614,7 +634,7 @@ export async function getAssetEntityRow(
     const bucketSeconds = rowBucketSeconds(opts.rangeSeconds);
     return {
       widget: { id: layout.id, name: layout.name, config: normalizeEntityTableConfig({}) },
-      row, vips: [], bucketSeconds, series: [],
+      row, lookups: {} as EntityRowLookups, bucketSeconds, series: [],
       extras: await extrasWithSeries(assetId, extras, row.rowIndex, since, bucketSeconds),
       custom: true,
     };
@@ -623,15 +643,17 @@ export async function getAssetEntityRow(
     rangeSeconds: opts.rangeSeconds, slots: widget.cfg.columns.map((c) => c.slot),
   });
   if (!hist.row) return null;
-  const address = hist.row.address;
-  const readings = extras.length ? await loadExtraReadings(assetId, extras) : new Map<string, Map<string, ExtraReading>>();
+  const row = hist.row;
+  const [readings, looked] = await Promise.all([
+    extras.length ? loadExtraReadings(assetId, extras) : Promise.resolve(new Map<string, Map<string, ExtraReading>>()),
+    hasEntityLookups(widget.cfg)
+      ? lookUpEntityRows(assetId, [{ rowKey: row.rowKey, address: row.address, port: row.port, ...hist.dns }], widget.cfg.lookups, { networks: opts.networks })
+      : Promise.resolve(new Map<string, EntityRowLookups>()),
+  ]);
   return {
     widget: { id: widget.id, name: widget.name, config: widget.cfg },
-    row: { ...hist.row, extra: extraValuesFor(hist.row.rowIndex, extras, readings) },
-    vips: address
-      ? (opts.vips ?? []).filter((v) => v.ip === address)
-          .map((v) => ({ name: v.name, extip: v.extip, device: v.device, isVirtualServer: v.isVirtualServer, asset: v.asset }))
-      : [],
+    row: { ...row, extra: extraValuesFor(row.rowIndex, extras, readings) },
+    lookups: looked.get(row.rowKey) ?? {},
     bucketSeconds: hist.bucketSeconds,
     series: hist.series,
     extras: await extrasWithSeries(assetId, extras, hist.row.rowIndex, since, hist.bucketSeconds),

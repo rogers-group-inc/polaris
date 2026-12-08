@@ -61,6 +61,30 @@ export interface EntityColumn {
 
 type EntityAddressRows = "all" | "with" | "without";
 
+/**
+ * What Polaris looks up on each row's address (business rule 202(a)). Every
+ * one is off until the profile ticks it, and each is its own column under
+ * "Looked up by Polaris" — never mistaken for what the device returned.
+ */
+export interface EntityLookups {
+  /** Reverse (PTR) name, looked up in the background and kept on the row. */
+  dns: boolean;
+  /** The firewall translations (VIPs / virtual servers) that publish the address. */
+  firewallVip: boolean;
+  /** The IP management network the address falls in. */
+  ipam: boolean;
+  /** Another inventory asset that holds the address. */
+  owningAsset: boolean;
+}
+
+const NO_LOOKUPS: EntityLookups = { dns: false, firewallVip: false, ipam: false, owningAsset: false };
+
+/** True when the definition ticks any lookup. */
+export function hasEntityLookups(cfg: EntityTableConfig): boolean {
+  const l = cfg.lookups;
+  return l.dns || l.firewallVip || l.ipam || l.owningAsset;
+}
+
 /** A row's address reading that is no address: nothing, or the unspecified address. */
 function entityRowHasAddress(address: string | null): boolean {
   return !!address && address !== "0.0.0.0" && address !== "::";
@@ -86,6 +110,8 @@ export interface EntityTableConfig {
   portSymbol: string | null;
   columns: EntityColumn[];
   maxRows: number;
+  /** Lookups on the row's address; all false without an address column. */
+  lookups: EntityLookups;
 }
 
 const DEFAULT_LABELS = { ok: "Up", idle: "Out of service", problem: "Not up", expected: "Down by design" };
@@ -182,7 +208,15 @@ export function normalizeEntityTableConfig(raw: unknown): EntityTableConfig {
     portSymbol: str(o.portSymbol) || null,
     columns,
     maxRows: Number.isInteger(maxRows) && maxRows >= 1 ? Math.min(maxRows, HARD_ENTITY_MAX_ROWS) : DEFAULT_ENTITY_MAX_ROWS,
+    lookups: normalizeLookups(o.lookups, !!str(o.addressSymbol)),
   };
+}
+
+/** Only `true` ticks a lookup; with no address column there is nothing to look up. */
+function normalizeLookups(raw: unknown, hasAddress: boolean): EntityLookups {
+  if (!hasAddress || !raw || typeof raw !== "object") return { ...NO_LOOKUPS };
+  const o = raw as Record<string, unknown>;
+  return { dns: o.dns === true, firewallVip: o.firewallVip === true, ipam: o.ipam === true, owningAsset: o.owningAsset === true };
 }
 
 /** Why a posted definition cannot be saved, or null when it can. */
@@ -226,6 +260,15 @@ export function entityTableConfigProblem(raw: unknown): string | null {
   if (o.addressRows !== undefined && o.addressRows !== null && o.addressRows !== "all") {
     if (o.addressRows !== "with" && o.addressRows !== "without") return "Rows to include must be all, with or without";
     if (!str(o.addressSymbol)) return "Including rows by address needs an address column";
+  }
+  if (o.lookups !== undefined && o.lookups !== null) {
+    if (typeof o.lookups !== "object" || Array.isArray(o.lookups)) return "Polaris lookups must be an object";
+    const l = o.lookups as Record<string, unknown>;
+    for (const k of Object.keys(l)) {
+      if (!(k in NO_LOOKUPS)) return `Unknown Polaris lookup "${k}"`;
+      if (typeof l[k] !== "boolean") return `Polaris lookup "${k}" must be true or false`;
+    }
+    if (Object.values(l).some((v) => v === true) && !str(o.addressSymbol)) return "Polaris lookups need an address column";
   }
   if (o.maxRows !== undefined) {
     const n = Number(o.maxRows);

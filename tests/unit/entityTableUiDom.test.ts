@@ -32,7 +32,7 @@ const profileFn = extractor(serverSettingsFileSource("server-settings-profiles.j
 
 const ASSET_FNS = [
   "_etFormat", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
-  "_etFilterRows", "_etCounts", "_etVipCellHTML", "_etAddressText",
+  "_etFilterRows", "_etCounts", "_etDim", "_etLookupText", "_etPublishedText", "_etPublishedByCellHTML", "_etNetworkCellHTML", "_etAssetsCellHTML", "_etDnsCellHTML", "_etLookupColumns", "_etBandRowHTML", "_etPaintBands", "_etRowLookupsHTML", "_etAddressText",
   "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etExtraText", "_etExtraCellHTML", "_etRowCharts", "_etColFormat", "_etChartGroups", "_etSeriesStats", "_etChartWidth", "_etAxisTitle", "_etChartSVG", "_etPollingBadgeHTML", "_etRowWindow", "_etRowBodyHTML", "_etRangeMs",
   "_decodeTextIndex",
   "_splitMovedVips", "assetVipMovedRowHTML", "_assetHistoryOpen", "_assetHistoryOpenEntity", "_assetHistoryEntryName",
@@ -75,10 +75,13 @@ const cfg = {
   ],
 };
 
+// The same definition with three of Polaris's lookups ticked (rule 202(a)).
+const lookCfg = { ...cfg, lookups: { dns: true, firewallVip: true, ipam: true, owningAsset: false } };
+
 const row = (label: string, over: Record<string, unknown> = {}) => ({
   rowKey: label, label, address: "10.20.40.10", port: 443, state: "ok", stateRaw: "7", stateSince: null, level: "none",
   values: { "1": 100, "2": 38_200_000, "3": 96_400_000 }, firstSeen: "x", lastSeen: "x", current: true,
-  vips: [], ...over,
+  lookups: {}, ...over,
 });
 
 describe("_etFormat", () => {
@@ -98,15 +101,22 @@ describe("_etFormat", () => {
 
 describe("the list", () => {
   const rows = [
-    row("vs_web", { vips: [{ name: "web_prod", extip: "203.0.113.10", device: "fw-edge-01", isVirtualServer: false, asset: { id: "fw1", hostname: "fw-edge-01" } }] }),
-    row("vs_reports", { state: "problem", values: { "1": 0, "2": 0, "3": 0 }, level: "critical" }),
+    row("vs_web", { lookups: {
+      dnsName: "portal.example.local",
+      publishedBy: [{ gate: { id: "fw1", hostname: "fw-edge-01" }, device: "fw-edge-01", name: "web_prod", kind: "vip", extip: "203.0.113.10", extport: "443", port: "443" }],
+      network: { id: "n1", name: "App tier", cidr: "10.20.40.0/24" },
+      assets: [],
+    } }),
+    row("vs_reports", { state: "problem", values: { "1": 0, "2": 0, "3": 0 }, level: "critical", lookups: { dnsName: null, publishedBy: [], network: null, assets: [] } }),
     row("vs_legacy", { state: "idle", values: { "1": 0, "2": null, "3": null }, address: "10.20.40.16", port: 8080 }),
   ];
 
-  it("filters on name, state label, address and firewall", () => {
+  it("filters on name, state label, address and Polaris's lookups", () => {
     expect(g._etFilterRows(rows, cfg, "").length).toBe(3);
     expect(g._etFilterRows(rows, cfg, "not up").map((r: any) => r.label)).toEqual(["vs_reports"]);
     expect(g._etFilterRows(rows, cfg, "fw-edge").map((r: any) => r.label)).toEqual(["vs_web"]);
+    expect(g._etFilterRows(rows, cfg, "app tier").map((r: any) => r.label)).toEqual(["vs_web"]);
+    expect(g._etFilterRows(rows, cfg, "portal.example").map((r: any) => r.label)).toEqual(["vs_web"]);
     expect(g._etFilterRows(rows, cfg, "8080").map((r: any) => r.label)).toEqual(["vs_legacy"]);
     expect(g._etFilterRows(rows, cfg, "vs_ nothing").length).toBe(0);
   });
@@ -139,18 +149,31 @@ describe("the list", () => {
     expect(g._etCounts(rows)).toEqual({ ok: 1, problem: 1, idle: 1, expected: 0, warning: 0, critical: 1 });
   });
 
-  it("draws the columns the definition asks for, the publishing firewall, and leaves every value plain", () => {
-    g._et.tables.w1 = { data: { widget: { id: "w1", name: "Virtual Servers", config: cfg }, rows }, filter: "" };
+  it("draws the columns the definition asks for, Polaris's lookups under their own band, and leaves every value plain", () => {
+    g._et.tables.w1 = { data: { widget: { id: "w1", name: "Virtual Servers", config: lookCfg }, rows }, filter: "" };
     const host = document.createElement("div");
     host.innerHTML = g._etTableHTML("w1");
-    const heads = Array.from(host.querySelectorAll("th")).map((th) => (th.textContent || "").replace(/ [▲▼]$/, ""));
-    expect(heads).toEqual(["Name", "State", "Address", "Published by", "Health", "In"]);
+    const band = host.querySelector("thead tr[data-band-row]")!;
+    expect(Array.from(band.children).map((th) => [th.textContent, th.getAttribute("colspan")])).toEqual([
+      ["From the device", "5"], ["Looked up by Polaris", "3"],
+    ]);
+    const heads = Array.from(host.querySelectorAll("thead tr:not([data-band-row]) th")).map((th) => (th.textContent || "").replace(/ [▲▼]$/, ""));
+    expect(heads).toEqual(["Name", "State", "Address", "Health", "In", "DNS name", "Published by", "Network"]);
+    expect(Array.from(host.querySelectorAll("thead tr:not([data-band-row]) th.et-lookup")).length).toBe(3);
     const trs = host.querySelectorAll("tbody tr");
     expect(trs.length).toBe(3);
     expect(trs[0].querySelector("a.et-open")!.getAttribute("data-row-key")).toBe("vs_web");
     expect(trs[0].querySelector("a.dep-tree-link")!.getAttribute("data-asset-id")).toBe("fw1");
-    expect(trs[0].textContent).toContain("203.0.113.10");
+    expect(trs[0].textContent).toContain("203.0.113.10:443");
     expect(trs[0].textContent).toContain("38.2 Mb/s");
+    expect(trs[0].textContent).toContain("portal.example.local");
+    // The network by its IP management name, the range on hover.
+    const net = trs[0].querySelector("a.et-net-link")!;
+    expect([net.textContent, net.getAttribute("title"), net.getAttribute("data-subnet-id")]).toEqual(["App tier", "10.20.40.0/24", "n1"]);
+    // A row with nothing found says so in words.
+    expect(trs[1].textContent).toContain("no DNS name");
+    expect(trs[1].textContent).toContain("not published");
+    expect(trs[1].textContent).toContain("Not in IP management");
     // The problem row's 0 % health is past its critical level, and still plain text:
     // colour on a value is an automation's severity, never the column's level.
     expect(trs[1].querySelector(".widget-pill")).toBeNull();
@@ -166,9 +189,11 @@ describe("the list", () => {
     expect(host.querySelector("table")!.id).toBe("et-table-wk");
     expect(host.querySelector("tbody")!.id).toBe("et-tbody-wk");
     const ths = Array.from(host.querySelectorAll("th"));
-    expect(ths.map((th) => th.getAttribute("data-sf-key"))).toEqual(["name", "state", "address", "vip", "v1", "v2"]);
-    expect(ths.map((th) => th.getAttribute("data-col-id"))).toEqual(["name", "state", "address", "vip", "v1", "v2"]);
-    expect(ths.map((th) => th.getAttribute("data-sf-type"))).toEqual(["natural", "string", "string", "string", "number", "number"]);
+    expect(ths.map((th) => th.getAttribute("data-sf-key"))).toEqual(["name", "state", "address", "v1", "v2"]);
+    expect(ths.map((th) => th.getAttribute("data-col-id"))).toEqual(["name", "state", "address", "v1", "v2"]);
+    expect(ths.map((th) => th.getAttribute("data-sf-type"))).toEqual(["natural", "string", "string", "number", "number"]);
+    // No lookup ticked: no band row and no lookup column, VIPs or not.
+    expect(host.querySelector("tr[data-band-row]")).toBeNull();
     // The name is the row's identity: the gear cannot hide it.
     expect(ths[0]!.getAttribute("data-col-required")).toBe("true");
     expect(ths.slice(1).every((th) => !th.hasAttribute("data-col-required"))).toBe(true);
@@ -208,7 +233,26 @@ describe("the list", () => {
     expect(g._etFilterRows(withRedirect, cfg, "down by design").map((r: any) => r.label)).toEqual(["vs_httpredir"]);
   });
 
-  it("leaves the Published by column out when no row has a VIP", () => {
+  it("redraws the band over the columns as they stand: moved and hidden ones change its spans", () => {
+    expect(g._etBandRowHTML([{ band: "device" }, { band: "device" }])).toBe("");
+    const html = g._etBandRowHTML([{ band: "device" }, { band: "polaris" }, { band: "device" }, { band: "polaris" }, { band: "polaris" }]);
+    const tr = document.createElement("tr");
+    tr.innerHTML = html;
+    expect(Array.from(tr.children).map((th) => [th.textContent, th.getAttribute("colspan")])).toEqual([
+      ["From the device", "1"], ["Looked up by Polaris", "1"], ["From the device", "1"], ["Looked up by Polaris", "2"],
+    ]);
+  });
+
+  it("leaves Network out for a user who may not read networks, and every lookup out when none is ticked", () => {
+    const noNet = rows.map((r: any) => ({ ...r, lookups: { dnsName: null, publishedBy: [] } }));
+    g._et.tables.wn = { data: { widget: { id: "wn", name: "x", config: lookCfg }, rows: noNet }, filter: "" };
+    const host = document.createElement("div");
+    host.innerHTML = g._etTableHTML("wn");
+    const heads = Array.from(host.querySelectorAll("thead tr:not([data-band-row]) th")).map((th) => th.textContent || "");
+    expect(heads.slice(-2)).toEqual(["DNS name", "Published by"]);
+  });
+
+  it("leaves the Published by column out when the lookup is not ticked", () => {
     g._et.tables.w2 = { data: { widget: { id: "w2", name: "Outlets", config: { ...cfg, addressSymbol: null } }, rows: [row("a")] }, filter: "" };
     const host = document.createElement("div");
     host.innerHTML = g._etTableHTML("w2");
@@ -373,7 +417,7 @@ describe("firewall VIPs on the General tab", () => {
 });
 
 describe("the definition form on the profile", () => {
-  const FNS = ["_widgetFormField", "_mfgEtColumnRowHTML", "_widgetEntityTableForm", "_mfgEtSyncRows", "_readWidgetEntityTable", "_entityTableSummary"];
+  const FNS = ["_widgetFormField", "_mfgEtColumnRowHTML", "_mfgEtLookupDefs", "_mfgEtLookupsHTML", "_readMfgEtLookups", "_widgetEntityTableForm", "_mfgEtSyncRows", "_readWidgetEntityTable", "_entityTableSummary"];
   const toasts: string[] = [];
   const p = new Function(
     "toasts",
@@ -408,7 +452,18 @@ describe("the definition form on the profile", () => {
       expectedPattern: null,
       addressSymbol: "addr", portSymbol: "port", addressRows: "all", maxRows: 200,
       columns: cfg.columns,
+      lookups: { dns: false, firewallVip: false, ipam: false, owningAsset: false },
     });
+  });
+
+  it("round-trips the Polaris lookups, unticked by default and greyed out with no address column (rule 202(a))", () => {
+    const ticked = mount({ ...cfg, lookups: { dns: true, firewallVip: true, ipam: false, owningAsset: true } });
+    expect(Array.from(ticked.querySelectorAll(".mfg-et-lookup")).map((b) => (b as HTMLInputElement).checked)).toEqual([true, true, false, true]);
+    expect(p._readWidgetEntityTable(ticked).lookups).toEqual({ dns: true, firewallVip: true, ipam: false, owningAsset: true });
+    const noAddr = mount({ ...cfg, addressSymbol: null, lookups: { dns: true } });
+    expect(Array.from(noAddr.querySelectorAll(".mfg-et-lookup")).every((b) => (b as HTMLInputElement).disabled)).toBe(true);
+    expect(p._readWidgetEntityTable(noAddr).lookups).toEqual({ dns: false, firewallVip: false, ipam: false, owningAsset: false });
+    expect(p._entityTableSummary({ ...cfg, lookups: { dns: true, ipam: true } })).toContain("looks up DNS name, Network");
   });
 
   it("round-trips the down-by-design name pattern and its label", () => {
