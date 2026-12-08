@@ -294,6 +294,7 @@
     "currentUserRole",
     "currentUserRoleColor",
     "currentUsername",
+    "currentDeviceApprover",
     "polarisIpv6Dialable",
     "polarisIpv6Enabled",
     "userReady",

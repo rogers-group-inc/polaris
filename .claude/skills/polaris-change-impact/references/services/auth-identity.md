@@ -709,15 +709,43 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **What it owns:** The registered-device gate (business rule 212(b)): whether a request's device cookie names an ACTIVE, unexpired device of the signed-in account; token renewal; pending registration requests; approve / reject / revoke; one-time enrollment codes; the admin device list; and the per-session "active" cache.
 
-**Public API:** pure — `matchToken`, `planRenewal` (`none` / `stamp` / `rotate`: the current token under half its lifetime → rotate; a previous token while the current one was never presented and `reissueAfterMs` (at most 30 s) has passed → rotate; otherwise none), `rotateTokenState` (the outgoing and presented hashes go into `previousTokenHashes` with `acceptUntil = now + grace`, at most `MAX_PREVIOUS_TOKENS` = 3), `findTokenRow`, `parsePreviousTokens`, `newEnrollmentCode` / `normalizeEnrollmentCode` / `hashEnrollmentCode`; DB — `resolveDevice(userId, token, cfg?)` → `{ state: active|pending|none, deviceId, newToken }` (only the account's own active/pending rows are searched, so another account's device is `none`), `renewDeviceToken` (`SELECT … FOR UPDATE`, re-decides on the locked row), `requestRegistration`, `issueEnrollmentCode(userId, issuer)`, `redeemEnrollmentCode`, `accountForEnrollmentCode`, `deviceOwnerForAct`, `approveDevice`, `revokeDevice(id, "revoked"|"rejected"|"removed", { actor, keepSid })`, `listAllDevices({ status })`, `pendingDeviceCount()` (unexpired pending, fleet-wide: the nav dot), `pendingDevicesByUser(userIds)` (one groupBy → Map: the Users list's per-row count), `pendingRequestFor(userId, deviceId)` (the device screen's thumbprint), `adminsWithActiveDevice` (boot warning); cache — `cachedActiveDevice` / `rememberActiveDevice` / `forgetResolvedDevice` (15 s, positive answers only).
+**Public API:** pure — `matchToken`, `planRenewal` (`none` / `stamp` / `rotate`: the current token under half its lifetime → rotate; a previous token while the current one was never presented and `reissueAfterMs` (at most 30 s) has passed → rotate; otherwise none), `rotateTokenState` (the outgoing and presented hashes go into `previousTokenHashes` with `acceptUntil = now + grace`, at most `MAX_PREVIOUS_TOKENS` = 3), `findTokenRow`, `parsePreviousTokens`, `newEnrollmentCode` / `normalizeEnrollmentCode` / `hashEnrollmentCode`; DB — `resolveDevice(userId, token, cfg?)` → `{ state: active|pending|none, deviceId, newToken }` (only the account's own active/pending rows are searched, so another account's device is `none`), `renewDeviceToken` (`SELECT … FOR UPDATE`, re-decides on the locked row), `requestRegistration`, `issueEnrollmentCode(userId, issuer)`, `redeemEnrollmentCode`, `accountForEnrollmentCode`, `deviceOwnerForAct`, `approveDevice`, `revokeDevice(id, "revoked"|"rejected"|"removed", { actor, keepSid })`, `listAllDevices({ status })`, `pendingDeviceCount()` (unexpired pending, fleet-wide: the nav dot), `pendingDevicesByUser(userIds)` (one groupBy → Map: the Users list's per-row count), `pendingRequestFor(userId, deviceId)` (the device screen's thumbprint), `getDeviceForApproval(id)` (`/device-approve.html`; `expired` = pending past `expiresAt`), `approversWithActiveDevice` (boot warning — rule 212(c): approvers, not admins); cache — `cachedActiveDevice` / `rememberActiveDevice` / `forgetResolvedDevice` (15 s, positive answers only).
 
-**Cross-service deps:** `prisma.userDevice`, `prisma.deviceEnrollmentCode`, `prisma.user`; `userDeviceService` (token helpers, `deviceThumbprint`, `endDeviceSessions`); `eventLogService.logEvent`; `utils/deviceGateConfig`, `utils/deviceLabel`; `middleware/permissions` (`isAdminEquivalentPermissions`).
+**Cross-service deps:** `prisma.userDevice`, `prisma.deviceEnrollmentCode`, `prisma.user`; `userDeviceService` (token helpers, `deviceThumbprint`, `endDeviceSessions`); `eventLogService.logEvent`; `utils/deviceGateConfig`, `utils/deviceLabel`; `deviceApproverService.resolveDeviceApprovers`; `deviceRegistrationNotifyService` (the waiting / approved emails, fire-and-forget).
 
 **Used by:** `middleware/deviceRegistration.ts` (`resolveSessionDevice`, which `middleware/deviceGate.ts` reads), `routes/auth.ts` (`/auth/device`, `/auth/device/request`, `/auth/device/enroll`), `routes/devices.ts` (admin + `/pending-count`), `routes/users.ts` (`pendingDeviceCount` on the list), `userDeviceService.removeDevice` (lazy import), `src/cli/deviceEnrollCode.ts`, `app.ts` (boot warning).
 
 **Invariants:** rule 212(b). Every refusal is indistinguishable (the gate never says why). Tokens and codes are never logged or put in a body — only hashes are stored (the issue response carries the code once). Rows are never deleted. Revoke ends the device's sessions (`endDeviceSessions`) and drops it from this process's cache. Events: `user.device.requested` (warning), `.approved`, `.rejected`, `.revoked`, `.removed`, `.enroll_code_issued` (warning), `.enroll_code_used` (warning). Pinned by `tests/unit/deviceGate.test.ts` and `tests/integration/deviceGate.test.ts`.
 
 **When changing this:** the renewal state machine is what keeps devices from being locked out — any change re-runs the PARALLEL and LOST RESPONSE tests; a new allowlisted route goes in `middleware/deviceGate.ts → DEVICE_GATE_ALLOWED` and must name a real route (the sweep test checks); scale is per signed-in session: one indexed `findMany` per session per 15 s, independent of fleet size.
+
+## services/deviceApproverService.ts
+
+**What it owns:** Who approves registered devices (business rule 212(c)): the `deviceApprovers` Setting — `{ admins, roleIds, tags, userIds }` — its parse, resolution, summary and save.
+
+**Public API:** `DEVICE_APPROVERS_SETTING_KEY`, `parseDeviceApproverConfig` (pure; missing/malformed → administrators only; de-duplicated, ≤ 200 entries of ≤ 128 chars), `getDeviceApproverConfig`, `resolveDeviceApprovers(cfg?)` (admin-equivalent roles when `admins`, plus roles, tags, accounts — one union by id), `isDeviceApprover(userId)` (false without an account), `summarizeDeviceApprovers(cfg?)` → `{ approvers, withoutEmail }`, `saveDeviceApproverConfig(input, actor)`, `listApproverChoices()`, `invalidateDeviceApproverCache`.
+
+**Cross-service deps:** `settingsStore.createSettingStore` (30 s TTL), `prisma.role` / `prisma.user`, `notificationRecipientService` (`resolveUsersByRoles`, `resolveRecipientUsers`, `resolveRecipientUsersByIds` — disabled accounts out, group-derived tags in), `middleware/permissions` (`isAdminEquivalentPermissions`), `eventLogService.logEvent`.
+
+**Used by:** `routes/devices.ts` (`/approvers`, `requireDeviceApprover`), `routes/auth.ts` (`/auth/me` `deviceApprover`), `routes/users.ts` (`pendingDeviceCount` only for an approver), `deviceGateService.approversWithActiveDevice` (boot warning), `deviceRegistrationNotifyService` (recipients).
+
+**Invariants:** rule 212(c). A save leaving nobody with an email address is refused (400) — a waiting device must reach someone. Unknown role/account ids are dropped on save, not refused. Event `settings.device_approvers_updated` with before/after. A bearer token is never an approver. Pinned by `tests/unit/deviceApproverService.test.ts`.
+
+**When changing this:** `isDeviceApprover` resolves the whole list per call (cached setting, then three recipient-index lookups) — it runs on the approver routes, `/auth/me` and `GET /users`, never per row; at 2000 accounts keep it one set query per dimension.
+
+## services/deviceRegistrationNotifyService.ts
+
+**What it owns:** The device registration emails (business rule 212(c)).
+
+**Public API:** `deviceApproveUrl(id)` (`<POLARIS_PUBLIC_URL>/device-approve.html?id=…`, null without it), `notifyDeviceRequested(deviceId)`, `notifyDeviceApproved(deviceId, approvedBy, viaCode)`.
+
+**Cross-service deps:** `prisma.userDevice` / `prisma.user`, `deviceApproverService.resolveDeviceApprovers`, `operationNotifyService.deliverOperationEmail` (one message per address, the reader's zone, the first enabled email channel, the letterhead), `utils/deviceRegistrationEmail`, `utils/publicUrl`, `eventLogService.logEvent`.
+
+**Used by:** `deviceGateService` (`requestRegistration`, `approveDevice`, `redeemEnrollmentCode` — fire-and-forget).
+
+**Invariants:** never throws and never fails the request that triggered it; a failure (no approver with an address, no email channel, a transport error) is the warning Event `user.device.email_failed`. The requester is never on the waiting email; the approver is never on the approved email; the owner gets their own wording; each address once, case-blind. Pinned by `tests/unit/deviceRegistrationNotify.test.ts` and `deviceRegistrationEmail.test.ts`.
+
+**When changing this:** the email links to a GET page; approving must stay a POST (mail gateways prefetch links).
 
 ## services/userDeviceService.ts
 

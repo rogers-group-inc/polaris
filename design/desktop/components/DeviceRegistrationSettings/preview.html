@@ -1,0 +1,62 @@
+<!-- @dsCard group="Overlays" -->
+<!DOCTYPE html>
+<html lang="en" data-theme="nightfall">
+<head>
+<meta charset="UTF-8">
+<title>Device Registration settings</title>
+<style>
+  body { padding: 24px; }
+  .demo-modal { max-width: 760px; position: relative; }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>Device Registration settings</h2></div>
+  <p class="hint" style="max-width:640px">
+    Users › Settings › Device Registration (business rule 212(c)): who approves registered devices, and is
+    emailed about them. Save is held while nobody on the list has an email address.
+  </p>
+  <div class="modal demo-modal">
+    <div class="modal-header"><h3>Users settings</h3><button class="btn-icon modal-close" aria-label="Close dialog">&times;</button></div>
+    <div class="modal-body">
+      <div class="settings-tabs">
+        <button class="settings-tab">SAML</button>
+        <button class="settings-tab">OIDC</button>
+        <button class="settings-tab">LDAP</button>
+        <button class="settings-tab">App Proxy</button>
+        <button class="settings-tab">Authentication</button>
+        <button class="settings-tab active">Device Registration</button>
+      </div>
+      <div class="settings-tab-panel active">
+        <div class="dr-status"><span class="badge badge-active">On</span> The registered-device gate is on. It is switched on and off in the server's .env file (POLARIS_DEVICE_GATE), not here.</div>
+        <p class="dr-sec">Approvers</p>
+        <p class="hint" style="margin:0 0 .4rem">These people can approve and reject device requests and issue enrollment codes. Each of them is emailed when a device is waiting, and again when it is approved.</p>
+        <label class="dr-row"><input type="checkbox" checked> Administrators <span class="dr-meta">2 people</span></label>
+        <p class="dr-sec">Roles</p>
+        <div class="dr-grid">
+          <label class="dr-row"><input type="checkbox" checked> helpdesk <span class="dr-meta">5 people</span></label>
+          <label class="dr-row"><input type="checkbox"> netops <span class="dr-meta">3 people</span></label>
+          <label class="dr-row"><input type="checkbox"> user <span class="dr-meta">41 people</span></label>
+          <label class="dr-row"><input type="checkbox"> readonly <span class="dr-meta">12 people</span></label>
+        </div>
+        <p class="dr-sec">Tags</p>
+        <div class="dr-chips"><span class="badge dr-chip">Service Desk <button type="button" aria-label="Remove Service Desk">&times;</button></span></div>
+        <button class="btn btn-sm btn-secondary" type="button">Choose tags</button>
+        <p class="hint" style="margin:.4rem 0 0">Anyone whose account carries one of these tags.</p>
+        <p class="dr-sec">Specific people</p>
+        <div class="dr-chips">
+          <span class="badge dr-chip">rkhan (Rahul Khan) <button type="button" aria-label="Remove rkhan">&times;</button></span>
+          <span class="badge dr-chip">tward <button type="button" aria-label="Remove tward">&times;</button></span>
+        </div>
+        <button class="btn btn-sm btn-secondary" type="button">Choose people</button>
+        <p class="dr-sum">10 approvers. 1 has no email address, so they can approve but won't be emailed.</p>
+        <p class="dr-sum dr-err" role="alert">Nobody would be emailed when a device is waiting. Choose at least one approver with an email address before you save.</p>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <div style="margin-right:auto"></div>
+      <button class="btn btn-secondary">Cancel</button>
+      <button class="btn btn-primary">Save</button>
+    </div>
+  </div>
+</body>
+</html>

@@ -155,7 +155,7 @@ describe("pending devices (rule 212(b))", () => {
     expect(items.find((i) => i.label === "Reject")).toMatchObject({ danger: true });
   });
 
-  it("without devices:write, Approve and Reject are greyed and nothing is primary", () => {
+  it("for a non-approver, Approve and Reject are greyed and nothing is primary", () => {
     const items = PD._menuItems(pending(), { ...admin, canApprove: false });
     expect(items.find((i) => i.label === "Approve")).toMatchObject({ disabled: true });
     expect(items.find((i) => i.label === "Reject")).toMatchObject({ disabled: true });
