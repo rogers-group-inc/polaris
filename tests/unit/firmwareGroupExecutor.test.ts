@@ -38,6 +38,7 @@ const h = vi.hoisted(() => {
     state,
     FakeConflict,
     sendEmail: vi.fn(async () => {}),
+    policyFor: vi.fn(async (): Promise<{ to: string[]; cc: string[]; bcc: string[] } | null> => null),
   };
 });
 
@@ -119,6 +120,7 @@ vi.mock("../../src/services/notificationDeliveryService.js", () => ({
 }));
 vi.mock("../../src/services/quietTimeSummaryService.js", () => ({ resolveSummaryChannel: async () => ({ type: "smtp", config: {} }) }));
 vi.mock("../../src/services/userTimezoneService.js", () => ({ resolveTimeZone: () => "UTC", serverTimeZone: () => "UTC" }));
+vi.mock("../../src/services/operationNotifyService.js", () => ({ policyRecipientsFor: h.policyFor }));
 
 import { advanceGroup } from "../../src/services/firmwareGroupService.js";
 
@@ -245,6 +247,17 @@ describe("group executor (rule 122)", () => {
     expect(msg.text).toMatch(/SKIPPED — UPSTREAM OF A DEVICE THAT DID NOT FINISH CLEANLY \(2\)/);
     await advanceGroup("g1");
     expect(h.sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("rule 217: the install's always-notify list hears the summary too, one message each, no duplicates", async () => {
+    setup(1);
+    h.state.members = h.state.members.filter((m) => m.assetId === "A1");
+    h.policyFor.mockResolvedValueOnce({ to: ["OPS@example.com", "board@example.com"], cc: [], bcc: ["audit@example.com"] });
+    await advanceGroup("g1");
+    await finishRunning();
+    const to = (h.sendEmail.mock.calls as unknown as Array<[unknown, { to: string[] }]>).map((c) => c[1].to);
+    expect(to).toEqual([["ops@example.com"], ["board@example.com"], ["audit@example.com"]]);
+    expect(h.policyFor).toHaveBeenCalledWith("G");
   });
 
   it("waits on a related flash elsewhere, then gives up after the conflict wait", async () => {

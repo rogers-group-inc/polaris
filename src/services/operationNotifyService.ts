@@ -27,6 +27,16 @@
  *
  * Each user's last spec per kind is remembered on the User
  * (`lastFirmwareNotify` / `lastRebootNotify`) and pre-fills the next dialog.
+ *
+ * The install's notification POLICY (business rule 217): one Setting row,
+ * `operationNotifyPolicy` = { required, recipients }, edited on the Assets
+ * page's Settings modal at `assetMonitorSettings:fullwrite`. While `required`
+ * is on, no reboot or firmware upgrade goes ahead without emailing someone —
+ * `enforceRunNotifyPolicy` refuses (or fills from the policy) a run started
+ * now with no recipients, an automation's reboot booking gets the scheduled /
+ * started notices it otherwise skips (`policyRequiresNotices`) — and the
+ * policy's own To / Cc / Bcc are added to EVERY send by `targetFor`, so
+ * bookings already pending hear the policy as it stands when each email goes.
  */
 
 import { z } from "zod";
@@ -40,6 +50,8 @@ import { listRecipientCatalog } from "./notificationRuleService.js";
 import { applyBrandLetterhead, sendEmailThroughChannel } from "./notificationDeliveryService.js";
 import { resolveSummaryChannel } from "./quietTimeSummaryService.js";
 import { resolveTimeZone, serverTimeZone } from "./userTimezoneService.js";
+import { createSettingStore } from "./settingsStore.js";
+import { logEvent } from "./eventLogService.js";
 
 /** The channel types an upgrade / reboot email may go out on. */
 const EMAIL_CHANNEL_TYPES = ["smtp", "oauth_m365"] as const;
@@ -158,6 +170,10 @@ export async function targetFor(row: {
   notifyCc?: string[] | null;
   notifyBcc?: string[] | null;
 }): Promise<NotifyTarget> {
+  return withPolicyRecipients(await ownTargetFor(row), row.assetId);
+}
+
+async function ownTargetFor(row: Parameters<typeof targetFor>[0]): Promise<NotifyTarget> {
   const channelIds = row.notifyChannelIds ?? [];
   const fallback: NotifyTarget = { to: row.notifyEmails, cc: row.notifyCc ?? [], bcc: row.notifyBcc ?? [], channelIds };
   if (!row.notifyRecipients) return fallback;
@@ -170,6 +186,154 @@ export async function targetFor(row: {
     logger.warn({ err, assetId: row.assetId }, "operation notify: recipients could not be resolved — using the addresses saved with the booking");
     return fallback;
   }
+}
+
+// ─── The install's policy (business rule 217) ─────────────────────────────────
+
+const OPERATION_NOTIFY_POLICY_KEY = "operationNotifyPolicy";
+
+export interface OperationNotifyPolicy {
+  /** true = every reboot and firmware upgrade emails someone. */
+  required: boolean;
+  /** Who always hears while `required` is on (null = nobody added). Rides each operation's own channels. */
+  recipients: NotifyRecipients | null;
+}
+
+const policyRecipientsSchema = notifySpecSchema.omit({ channelIds: true });
+
+/** Does a recipients spec name anyone at all (a list entry or a dynamic kind)? Pure. */
+export function recipientsNameAnyone(r: NotifyRecipients | null | undefined): boolean {
+  if (!r) return false;
+  const any = (x: Record<string, unknown> | null | undefined): boolean =>
+    !!x && Object.values(x).some((v) => (Array.isArray(v) ? v.length > 0 : v === true));
+  return any(r.to as Record<string, unknown>) || any(r.cc as Record<string, unknown> | null) || any(r.bcc as Record<string, unknown> | null);
+}
+
+/** Pure — exported for tests. Anything but a literal `true` is off; unusable recipients read as none. */
+export function parseOperationNotifyPolicy(raw: unknown): OperationNotifyPolicy {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const parsed = r.recipients ? policyRecipientsSchema.safeParse(r.recipients) : null;
+  const recipients = parsed?.success && recipientsNameAnyone(parsed.data) ? parsed.data : null;
+  return { required: r.required === true, recipients };
+}
+
+const policyStore = createSettingStore<OperationNotifyPolicy>({
+  key: OPERATION_NOTIFY_POLICY_KEY,
+  ttlMs: 10_000,
+  parse: parseOperationNotifyPolicy,
+});
+
+export function invalidateOperationNotifyPolicyCache(): void {
+  policyStore.invalidate();
+}
+
+/**
+ * The policy as it stands. A settings outage reads as OFF — the
+ * rebootSettingsService precedent: a settings read failure must not be the
+ * reason a device cannot be rebooted or upgraded.
+ */
+export async function getOperationNotifyPolicy(): Promise<OperationNotifyPolicy> {
+  try {
+    return await policyStore.get();
+  } catch (err) {
+    logger.warn({ err }, "operation notify policy: read failed — treating it as off");
+    return { required: false, recipients: null };
+  }
+}
+
+export const operationNotifyPolicyInputSchema = z.object({
+  required: z.boolean(),
+  recipients: policyRecipientsSchema.nullable().optional(),
+}).strict();
+
+export async function saveOperationNotifyPolicy(input: z.infer<typeof operationNotifyPolicyInputSchema>, actor: string): Promise<OperationNotifyPolicy> {
+  const recipients = input.recipients && recipientsNameAnyone(input.recipients)
+    ? { to: lowerAddresses(input.recipients.to), cc: input.recipients.cc ? lowerAddresses(input.recipients.cc) : null, bcc: input.recipients.bcc ? lowerAddresses(input.recipients.bcc) : null }
+    : null;
+  const before = await getOperationNotifyPolicy();
+  const saved = await policyStore.save({ required: input.required, recipients });
+  if (JSON.stringify(before) !== JSON.stringify(saved)) {
+    await logEvent({
+      action: "setting.operation_notify_policy_updated", resourceType: "setting", resourceName: OPERATION_NOTIFY_POLICY_KEY, actor, level: "info",
+      message: saved.required
+        ? `Reboots and firmware upgrades now always email someone${saved.recipients ? ", and the install's always-notify list" : ""}`
+        : "Reboot and firmware upgrade emails are optional again",
+      details: { before, after: saved },
+    });
+  }
+  return saved;
+}
+
+/** true while the policy is on — an automation's reboot booking then sends its scheduled / started notices too. */
+export async function policyRequiresNotices(): Promise<boolean> {
+  return (await getOperationNotifyPolicy()).required;
+}
+
+/**
+ * Merge one target into another: addresses compared case-blind, each address
+ * on one line only (To beats Cc beats Bcc — a Bcc that is also on To would be
+ * named by the footer otherwise, rule 60). Channels are the base's. Pure.
+ */
+export function mergeNotifyTargets(base: NotifyTarget, add: { to: string[]; cc: string[]; bcc: string[] }): NotifyTarget {
+  const seen = new Set<string>();
+  const take = (list: readonly string[]): string[] => {
+    const out: string[] = [];
+    for (const a of list) {
+      const k = a.trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(a);
+    }
+    return out;
+  };
+  const to = take([...base.to, ...add.to]).slice(0, MAX_RESOLVED);
+  const cc = take([...base.cc, ...add.cc]).slice(0, MAX_RESOLVED);
+  const bcc = take([...base.bcc, ...add.bcc]).slice(0, MAX_RESOLVED);
+  return { to, cc, bcc, channelIds: base.channelIds };
+}
+
+/** The policy's recipients for this device, now; null while the policy adds nobody. Never throws. */
+export async function policyRecipientsFor(assetId: string): Promise<{ to: string[]; cc: string[]; bcc: string[] } | null> {
+  const p = await getOperationNotifyPolicy();
+  if (!p.required || !p.recipients) return null;
+  try {
+    return await resolveNotifyRecipients(p.recipients, assetId);
+  } catch (err) {
+    logger.warn({ err, assetId }, "operation notify policy: its recipients could not be resolved — the operation's own recipients only");
+    return null;
+  }
+}
+
+/**
+ * A target with the policy's recipients added (rule 217) — only to a send that
+ * is going out anyway: an empty To stays empty, so nothing the operator turned
+ * off starts emailing (a run started now is given recipients up front instead,
+ * by `enforceRunNotifyPolicy`).
+ */
+async function withPolicyRecipients(target: NotifyTarget, assetId: string): Promise<NotifyTarget> {
+  if (target.to.length === 0) return target;
+  const add = await policyRecipientsFor(assetId);
+  return add ? mergeNotifyTargets(target, add) : target;
+}
+
+/**
+ * A reboot or flash started NOW (rule 217): with recipients of its own it goes
+ * as asked; with none, and the policy on, it takes the policy's — the To as
+ * resolved now is what it stores (the "Email notifications" box the policy
+ * locks on) — or is refused with a 400 when the policy names nobody. The
+ * policy's Cc / Bcc are added at each send by `targetFor`.
+ */
+export async function enforceRunNotifyPolicy<T extends { notifyEmails: string[] }>(assetId: string, prepared: T): Promise<T | { notifyEmails: string[]; notifyRecipients: NotifyRecipients; notifyChannelIds: string[] }> {
+  if (prepared.notifyEmails.length > 0) return prepared;
+  const p = await getOperationNotifyPolicy();
+  if (!p.required) return prepared;
+  const refuse = "This install requires an email notification for every reboot and firmware upgrade — tick Email notifications and add a recipient";
+  if (!p.recipients) throw new AppError(400, refuse);
+  const resolved = await resolveNotifyRecipients(p.recipients, assetId);
+  // A policy that only Cc's someone still has a reader: they go on the To.
+  const to = resolved.to.length > 0 ? resolved.to : [...resolved.cc, ...resolved.bcc];
+  if (to.length === 0) throw new AppError(400, `${refuse}. The install's always-notify list reaches nobody with an email address for this device`);
+  return { notifyEmails: to, notifyRecipients: p.recipients, notifyChannelIds: [] };
 }
 
 // ─── Sending ──────────────────────────────────────────────────────────────────
@@ -286,7 +450,9 @@ export async function notifyPickerCatalog(): Promise<{
  * user's last spec for the kind, else themselves), its device-free addresses
  * (`notifyEmails`, for a surface with no picker), and the picker's catalogue.
  */
-export async function notifyDialogDefaults(userId: string | null, kind: NotifyKind): Promise<Awaited<ReturnType<typeof defaultNotifyFor>> & Awaited<ReturnType<typeof notifyPickerCatalog>>> {
-  const [defaults, catalog] = await Promise.all([defaultNotifyFor(userId, kind), notifyPickerCatalog()]);
-  return { ...defaults, ...catalog };
+export async function notifyDialogDefaults(userId: string | null, kind: NotifyKind): Promise<Awaited<ReturnType<typeof defaultNotifyFor>> & Awaited<ReturnType<typeof notifyPickerCatalog>> & { policy: OperationNotifyPolicy }> {
+  // `policy` (rule 217): while `required`, the dialog locks "Email
+  // notifications" on and lists who the install always adds.
+  const [defaults, catalog, policy] = await Promise.all([defaultNotifyFor(userId, kind), notifyPickerCatalog(), getOperationNotifyPolicy()]);
+  return { ...defaults, ...catalog, policy };
 }
