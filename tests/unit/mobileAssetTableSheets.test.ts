@@ -1,7 +1,7 @@
 /**
  * tests/unit/mobileAssetTableSheets.test.ts — the phone's current-state table
- * buttons on the asset sheet: "View ARP Table" on a firewall, "View MAC Table"
- * on a switch, "View Wireless" on a monitored access point.
+ * views on the asset sheet, each a row of the hero's Views sheet: ARP Table
+ * on a firewall, MAC Table on a switch, Wireless on a monitored access point.
  *
  * Pinned here:
  *
@@ -154,7 +154,19 @@ async function openAsset(id: string) {
   await flush();
 }
 
-const btn = (key: string) => document.getElementById("asset-" + key + "-btn") as HTMLButtonElement | null;
+// Every table opens from the hero's Views button: the sheet's row for `key`
+// (null when the asset has no such view, or its gate has not said yes).
+const viewKeys = () => {
+  document.getElementById("asset-views-btn")!.click();
+  return Array.from(document.querySelectorAll("#asset-views-sheet [data-view]"))
+    .filter((b) => !(b as HTMLButtonElement).disabled)
+    .map((b) => b.getAttribute("data-view"));
+};
+const btn = (key: string) => {
+  document.getElementById("asset-views-btn")!.click();
+  const row = document.querySelector('#asset-views-sheet [data-view="' + key + '"]') as HTMLButtonElement | null;
+  return row && !row.disabled ? row : null;
+};
 // The tables are pages of the asset sheet now: the page's own element.
 const tableSheet = () => document.querySelector("#asset-host .asset-page") as HTMLElement | null;
 const sheetText = () => (tableSheet()?.textContent || "").replace(/\s+/g, " ");
@@ -184,11 +196,9 @@ describe("which device gets which table button", () => {
     expect(have).toEqual(want);
   });
 
-  it("the table buttons sit below the SD-WAN button", async () => {
+  it("the tables follow Dependency Tree in the Views sheet", async () => {
     await openAsset("fw");
-    const sdwan = document.getElementById("asset-sdwan-btn-wrap")!;
-    const arp = btn("arp")!;
-    expect(sdwan.compareDocumentPosition(arp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(viewKeys()).toEqual(["deptree", "arp"]);
   });
 });
 
@@ -312,11 +322,9 @@ describe("a FortiGate's Wireless / MAC Table buttons", () => {
     childCountsResult = { accessPoints: 2, switches: 0 };
     await openAsset("fw");
     expect(childCounts).toHaveBeenCalledWith("fw");
-    const shown = (key: string) => document.getElementById("asset-" + key + "-btn-wrap")!.style.display !== "none";
-    expect(shown("childwireless")).toBe(true);
-    expect(shown("childmac")).toBe(false);
-    // Desktop tab order: Wireless, MAC Table, then ARP Table.
-    expect(btn("childwireless")!.compareDocumentPosition(btn("arp")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Desktop tab order: Wireless, then ARP Table; no MAC Table (no switches).
+    expect(viewKeys()).toEqual(["deptree", "childwireless", "arp"]);
+    expect(btn("childwireless")!.textContent).toContain("Clients of 2 FortiAPs");
   });
 
   it("are not drawn on anything but a firewall", async () => {
