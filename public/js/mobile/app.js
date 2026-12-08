@@ -176,6 +176,26 @@ window.PolarisTheme = {
 
     currentUser = user;
 
+    // Business rule 214: the built-in Restricted role reaches nothing, so the
+    // shell would open on an Alerts tab that can only refuse. Say why and who
+    // can fix it, and keep the one verb that still means something: sign out.
+    if (user.role === "restricted") {
+      app.innerHTML = ''
+        + '<div class="empty-state" style="padding-top:64px;">'
+        + '  <div class="icon"><svg viewBox="0 0 24 24"><use href="#i-warn"/></svg></div>'
+        + '  <div class="ttl">Restricted access</div>'
+        + '  <div class="desc">You are signed in as <strong>' + escapeHtml(user.username || "") + '</strong> with the Restricted role, which cannot see anything in Polaris yet. Contact your Polaris administrator to be given access.</div>'
+        + '  <button class="btn-filled" style="margin-top:24px;" id="restricted-sign-out-btn">Sign out</button>'
+        + '</div>';
+      document.getElementById("restricted-sign-out-btn").addEventListener("click", function () {
+        // Same sequence as the More tab's Sign out (more-tab.js).
+        PolarisAuth.markSignedOut();
+        fetch("/api/v1/auth/logout", { method: "POST", headers: _csrfHeaders() })
+          .finally(function () { boot(); });
+      });
+      return;
+    }
+
     // Chat takes the Networks slot only when the assistant is usable here:
     // the last answer this phone saw decides the first paint, the live
     // status corrects it (refreshChatSlot).

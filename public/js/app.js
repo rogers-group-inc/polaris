@@ -211,6 +211,10 @@ function permAtLeast(key, level) {
 // identity (sidebar admin-only menu items, role-name display badge). DO
 // NOT use these for new capability checks — use permAtLeast(key, level).
 function isAdmin() { return currentUserRole === "admin"; }
+// Business rule 214: the built-in no-access role a first-time SSO / LDAP user
+// lands on. Identity, not capability — it decides whether the dashboard says
+// "ask your administrator" instead of drawing an empty canvas.
+function isRestrictedRole() { return currentUserRole === "restricted"; }
 
 // Capability shims — rewritten to consult the permission matrix. The
 // names map to the closest function-key check that matches the old
@@ -1482,6 +1486,7 @@ function _getRoleLabel(role) {
     case "networkadmin": return "Network Admin";
     case "assetsadmin":  return "Assets Admin";
     case "user":         return "User";
+    case "restricted":   return "Restricted";
     default:             return role || "";
   }
 }

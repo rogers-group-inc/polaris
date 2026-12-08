@@ -7962,6 +7962,29 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
   letter-spacing: 0.3px;
 }
 
+/* Business rule 214: the Restricted-role notice drawn into the empty-state
+   slot. A card, not a fault: amber edge says "look", nothing here is broken. */
+.dashboard-restricted {
+  display: inline-block;
+  max-width: 520px;
+  padding: 20px 24px;
+  text-align: left;
+  font-size: 0.95rem;
+  letter-spacing: normal;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-warning, #ffc107);
+  border-radius: 8px;
+}
+.dashboard-restricted-title {
+  margin-bottom: 8px;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.dashboard-restricted p { margin: 6px 0 0; }
+
 /* Dashboard tabs (multiple named dashboards) — shown only when >1 exists.
    Drawn like the Assets view tabs (.table-tab) and .page-tabs-glass: rounded-
    top chips, glass on hover, a frosted chip with the accent underline when

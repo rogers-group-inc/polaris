@@ -40,7 +40,7 @@ dimension for `subnets` / `reservations` / `contacts` / `credentials` / `network
 
 ## Built-in roles (seeded, see auth-rbac.md for the full table)
 
-`admin` (protected, every key `fullwrite`) · `readonly` (protected) · `networkadmin` (IP space / integrations / map regions / discovery conflicts write) · `assetsadmin` (assets / quarantine / monitor settings write + own-row IPAM write) · `user` (own-row IPAM write). Custom roles are edited under Users → Manage Roles.
+`admin` (protected, every key `fullwrite`) · `readonly` (protected) · `networkadmin` (IP space / integrations / map regions / discovery conflicts write) · `assetsadmin` (assets / quarantine / monitor settings write + own-row IPAM write) · `user` (own-row IPAM write) · `restricted` (protected, nothing at all — where a first-time SSO / LDAP / App Proxy user with no group mapping lands, rule 214). Custom roles are edited under Users → Manage Roles.
 
 Related: `polaris-change-impact` → `cross-cutting/dynamic-roles-permission-matrix.md`,
 `cross-cutting/sso-login-and-group-mapping.md`, `cross-cutting/csp-inline-script-policy.md`,
