@@ -206,9 +206,9 @@ router.use("/saved-dashboards", savedDashboardsRouter);
 router.use("/users", requirePermission("users", "read"), usersRouter);
 router.use("/roles", rolesRouter);
 router.use("/group-mappings", requirePermission("users", "fullwrite"), groupMappingsRouter);
-// Registered-device gate admin (rule 212(b)): the pending queue, approve /
-// reject / revoke, enrollment codes. Its own key, never a broader one.
-router.use("/devices", requirePermission("devices", "read"), devicesRouter);
+// Registered-device gate (rules 212(b)/(c)): the approver list, approve /
+// reject / revoke, enrollment codes. Gated INSIDE: the approver list, not a key.
+router.use("/devices", devicesRouter);
 router.use("/integrations", requirePermission("integrations", "read"), integrationsRouter);
 // The floating AI assistant (business rule 95). Session-only and owner-scoped
 // inside the route file; every lookup it makes re-checks the caller's own

@@ -706,7 +706,7 @@ app.get("/networks/:id", assetLinkLimiter, openLinkHandler(resolveNetworkOpenTar
 app.get("/blocks/:id", assetLinkLimiter, openLinkHandler(resolveBlockOpenTarget));
 
 // Protect dashboard pages — redirect unauthenticated users to login
-const protectedPages = ["/", "/index.html", "/ipam.html", "/blocks.html", "/subnets.html", "/reservations.html", "/users.html", "/integrations.html", "/assets.html", "/events.html", "/notifications.html", "/automations.html", "/server-settings.html", "/map.html", "/appmap.html", "/path-monitor.html", "/alert-ack.html"];
+const protectedPages = ["/", "/index.html", "/ipam.html", "/blocks.html", "/subnets.html", "/reservations.html", "/users.html", "/integrations.html", "/assets.html", "/events.html", "/notifications.html", "/automations.html", "/server-settings.html", "/map.html", "/appmap.html", "/path-monitor.html", "/alert-ack.html", "/device-approve.html"];
 
 // Page-level gating — each protected page requires at least `read` on the
 // matching function key. Maps to the same matrix the API guards use, so
@@ -1135,11 +1135,11 @@ export async function startApp(): Promise<void> {
     try {
       const { deviceGateConfig } = await import("./utils/deviceGateConfig.js");
       if (!deviceGateConfig().enabled) return;
-      const { adminsWithActiveDevice } = await import("./services/deviceGateService.js");
-      if ((await adminsWithActiveDevice()) === 0) {
+      const { approversWithActiveDevice } = await import("./services/deviceGateService.js");
+      if ((await approversWithActiveDevice()) === 0) {
         logger.warn(
-          "[Device gate] POLARIS_DEVICE_GATE is on but no administrator has a registered device, so nobody can "
-            + "approve devices from the web. On this host run: npm run device:enroll-code -- <admin username> "
+          "[Device gate] POLARIS_DEVICE_GATE is on but no device approver has a registered device, so nobody can "
+            + "approve devices from the web. On this host run: npm run device:enroll-code -- <approver username> "
             + "(or set POLARIS_DEVICE_GATE=off and restart).",
         );
       }
