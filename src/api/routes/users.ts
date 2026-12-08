@@ -39,6 +39,16 @@ import { releaseUserOwnership, type ReleasedOwnership } from "../../services/sav
 import { bumpRecipientIndex } from "../../services/notificationRecipientService.js";
 import { listPendingBookingsBy } from "../../services/userBookingService.js";
 import { inWriteScope, resolveWriteScope } from "../../services/writeScopeService.js";
+import {
+  deviceSummaryByUser,
+  listUserDevices,
+  removeDevice,
+  renameDevice,
+  signOutDevice,
+  signOutOtherDevices,
+} from "../../services/userDeviceService.js";
+import { findUserWithRoleById } from "../../services/loginUserService.js";
+import { requestActor } from "../middleware/auth.js";
 
 /** "3 private filters deleted; 2 public items now ownerless" — for the audit Event. */
 function releasedSummary(r: ReleasedOwnership): string {
@@ -77,6 +87,10 @@ const ResetPasswordSchema = z.object({
 
 const UpdateRoleSchema = z.object({
   roleId: z.string().guid("roleId must be a UUID"),
+});
+
+const RenameDeviceSchema = z.object({
+  name: z.string().max(80).nullable(),
 });
 
 const UpdateRegionsSchema = z.object({
@@ -152,14 +166,21 @@ router.get("/", async (_req, res, next) => {
     // One grouped count for the whole page rather than a per-row query: at a
     // few hundred accounts the N+1 would be the most expensive thing on this
     // endpoint, and the answer is a single indexed group-by.
-    const passkeyCounts = await countPasskeysByUser(users.map((u) => u.id));
+    const ids = users.map((u) => u.id);
+    const [passkeyCounts, deviceSummary] = await Promise.all([
+      countPasskeysByUser(ids),
+      deviceSummaryByUser(ids),
+    ]);
     res.json(users.map((u) => {
       const { totpEnabledAt, ...rest } = u;
+      const devices = deviceSummary.get(u.id);
       return {
         ...rest,
         isOnline: onlineUserIds.has(u.id),
         totpEnabled: !!totpEnabledAt,
         passkeyCount: passkeyCounts.get(u.id) ?? 0,
+        deviceCount: devices?.total ?? 0,
+        signedInDeviceCount: devices?.signedIn ?? 0,
       };
     }));
   } catch (err) {
@@ -435,6 +456,90 @@ router.delete("/:id/totp", requirePermission("users", "write"), async (req, res,
 router.get("/:id/passkeys", requirePermission("users", "read"), async (req, res, next) => {
   try {
     res.json({ passkeys: await listPasskeys(req.params.id as string) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── Devices (business rule 212) ─────────────────────────────────────────────
+// The browsers and apps an account has signed in from. Reading is users:read;
+// every act on another account's devices is users:write AND passes
+// assertMayActOnAccount (rule 48: ending an admin's sessions is not a lever a
+// lesser role gets). Acting on your OWN account keeps the session you are using.
+
+async function loadAccountForDeviceAct(req: Request) {
+  const user = await findUserWithRoleById(req.params.id as string);
+  if (!user) throw new AppError(404, "User not found");
+  assertMayActOnAccount(req, user);
+  return user;
+}
+
+/** The device the caller is on is signed out from the account menu, not here. */
+function refuseOwnCurrentDevice(req: Request, targetUserId: string): void {
+  if (req.session?.userId === targetUserId && req.session.deviceId === req.params.deviceId) {
+    throw new AppError(400, "This is the device you are using. Sign out from the account menu instead.");
+  }
+}
+
+function deviceActor(req: Request, targetUserId: string) {
+  return {
+    actor: requestActor(req),
+    keepSid: req.session?.userId === targetUserId ? req.sessionID : undefined,
+  };
+}
+
+// GET /api/v1/users/:id/devices
+router.get("/:id/devices", requirePermission("users", "read"), async (req, res, next) => {
+  try {
+    const id = req.params.id as string;
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+    if (!user) throw new AppError(404, "User not found");
+    const current = req.session?.userId === id ? req.session.deviceId : undefined;
+    res.json({ devices: await listUserDevices(id, current) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/users/:id/devices/sign-out-all — "Sign out everywhere"
+router.post("/:id/devices/sign-out-all", requirePermission("users", "write"), async (req, res, next) => {
+  try {
+    const user = await loadAccountForDeviceAct(req);
+    res.json(await signOutOtherDevices(user.id, deviceActor(req, user.id)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/users/:id/devices/:deviceId/sign-out
+router.post("/:id/devices/:deviceId/sign-out", requirePermission("users", "write"), async (req, res, next) => {
+  try {
+    const user = await loadAccountForDeviceAct(req);
+    refuseOwnCurrentDevice(req, user.id);
+    res.json(await signOutDevice(user.id, req.params.deviceId as string, deviceActor(req, user.id)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/v1/users/:id/devices/:deviceId — rename (null clears)
+router.patch("/:id/devices/:deviceId", requirePermission("users", "write"), async (req, res, next) => {
+  try {
+    const { name } = RenameDeviceSchema.parse(req.body);
+    const user = await loadAccountForDeviceAct(req);
+    await renameDevice(user.id, req.params.deviceId as string, name, deviceActor(req, user.id));
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/v1/users/:id/devices/:deviceId — Remove: sign out AND forget
+router.delete("/:id/devices/:deviceId", requirePermission("users", "write"), async (req, res, next) => {
+  try {
+    const user = await loadAccountForDeviceAct(req);
+    refuseOwnCurrentDevice(req, user.id);
+    res.json(await removeDevice(user.id, req.params.deviceId as string, deviceActor(req, user.id)));
   } catch (err) {
     next(err);
   }

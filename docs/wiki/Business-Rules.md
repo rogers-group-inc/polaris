@@ -4244,3 +4244,15 @@ and shows each as its own column, under its MIB name, in its own form: a number,
 enumerated name, an IP address, text, or a MAC address or WWN in colon hex. Hover a row for
 the raw index. If the MIBs do not describe the index, or a row does not fit it, the card shows
 the index as before.
+### Rule 212
+
+**Polaris remembers each browser a user signs in from.** The first time an account signs in
+from a browser, Polaris gives that browser a long-lived cookie and records it as a device,
+named from the browser and system ("Safari on iPhone"). The [Users](Users-Roles-and-Permissions#devices) page shows how many
+devices each account has and how many are signed in; **Devices** in a user's row menu lists
+them. **Sign out** ends that device's sessions, so it must sign in again; **Remove device**
+also forgets it, so its next sign-in counts as new. Users manage their own devices from
+**My devices** in the account menu. The device you are using can't be signed out or removed
+from the list. A new device records an `auth.device.new` event; the automation wizard's
+**Start from a common event → User signs in from a new device** fires on it, but not for an
+account's very first device. Clearing cookies or using a private window counts as a new device.
