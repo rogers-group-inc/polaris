@@ -307,6 +307,13 @@
       + '  <div class="trailing"><svg viewBox="0 0 24 24"><use href="#i-chev-right"/></svg></div>'
       + '</a>'
       + '<div class="list-divider"></div>'
+      // Business rule 212: the desktop account menu's My devices, as a sheet.
+      + '<button class="list-item two-line" id="my-devices-row">'
+      + '  <span class="leading"><svg viewBox="0 0 24 24"><use href="#i-shield"/></svg></span>'
+      + '  <div class="content"><div class="headline">My devices</div><div class="supporting">Where you are signed in</div></div>'
+      + '  <div class="trailing"><svg viewBox="0 0 24 24"><use href="#i-chev-right"/></svg></div>'
+      + '</button>'
+      + '<div class="list-divider"></div>'
       + '<button class="list-item" id="sign-out-btn">'
       + '  <span class="leading error"><svg viewBox="0 0 24 24"><use href="#i-logout"/></svg></span>'
       + '  <div class="content"><div class="headline" style="color:var(--md-error);">Sign out</div></div>'
@@ -333,6 +340,8 @@
 
     wireNotifPrefRow();
     wireInstallRow();
+    var devicesRow = document.getElementById("my-devices-row");
+    if (devicesRow) devicesRow.addEventListener("click", openMyDevicesSheet);
 
     document.getElementById("sign-out-btn").addEventListener("click", function () {
       // _csrfHeaders is the api.js canonical (carries the stale-Secure-cookie
@@ -563,6 +572,100 @@
 
   // `sub` is a More sub-page key (#more/<sub>), or `{ route: "<name>" }` for a
   // row that opens a top-level route that has no navbar slot (the Device Map).
+  /**
+   * My devices (business rule 212) — the phone's copy of the desktop dialog in
+   * public/js/user-devices.js, over the same /auth/devices routes. Sign out a
+   * signed-in device, Remove a signed-out one (the desktop's row menu offers
+   * both on every row; a phone row has room for one verb, so it shows the one
+   * that applies). The device in hand is never a target.
+   */
+  function openMyDevicesSheet() {
+    var scrim = document.createElement("div");
+    scrim.className = "scrim";
+    var sheet = document.createElement("div");
+    sheet.className = "sheet";
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-label", "My devices");
+    sheet.innerHTML = ''
+      + '<div class="sheet-handle"></div>'
+      + '<h3 class="sheet-title" style="margin:0 0 4px;">My devices</h3>'
+      + '<div id="my-devices-list"><div class="empty-state">Loading…</div></div>'
+      + '<div style="padding:16px 0 0;"><button class="btn btn-outlined btn-block" id="my-devices-others">Sign out all other devices</button></div>';
+    document.body.appendChild(scrim);
+    document.body.appendChild(sheet);
+    function close() { scrim.remove(); sheet.remove(); }
+    scrim.addEventListener("click", close);
+    var list = sheet.querySelector("#my-devices-list");
+    var devices = [];
+
+    function supportingLine(d) {
+      var parts = [];
+      if (d.isCurrent) parts.push("This device");
+      parts.push(d.signedIn ? "Signed in" : "Signed out");
+      if (d.lastIp) parts.push(d.lastIp);
+      if (d.lastSeenAt && typeof timeAgo === "function") parts.push(timeAgo(d.lastSeenAt));
+      return parts.join(" · ");
+    }
+
+    function render() {
+      if (!devices.length) { list.innerHTML = '<div class="empty-state">No devices yet.</div>'; return; }
+      list.innerHTML = devices.map(function (d, i) {
+        var action = d.isCurrent
+          ? '<span class="status-pill up">Signed in</span>'
+          : (d.signedIn
+            ? '<button class="btn btn-tonal" data-act="signout" data-i="' + i + '">Sign out</button>'
+            : '<button class="btn btn-text" data-act="remove" data-i="' + i + '">Remove</button>');
+        return (i ? '<div class="list-divider"></div>' : '')
+          + '<div class="list-item two-line">'
+          + '  <div class="content"><div class="headline">' + escapeHtml(d.displayName) + '</div>'
+          + '  <div class="supporting">' + escapeHtml(supportingLine(d)) + '</div></div>'
+          + '  <div class="trailing">' + action + '</div>'
+          + '</div>';
+      }).join("");
+    }
+
+    function load() {
+      api.auth.devices().then(function (res) {
+        devices = (res && res.devices) || [];
+        render();
+      }).catch(function (err) {
+        list.innerHTML = '<div class="empty-state">' + escapeHtml((err && err.message) || "Could not load your devices") + '</div>';
+      });
+    }
+
+    list.addEventListener("click", function (e) {
+      var btn = e.target.closest("[data-act]");
+      if (!btn) return;
+      var d = devices[Number(btn.getAttribute("data-i"))];
+      if (!d) return;
+      btn.disabled = true;
+      var act = btn.getAttribute("data-act");
+      var call = act === "signout" ? api.auth.signOutDevice(d.id) : api.auth.removeDevice(d.id);
+      call.then(function () {
+        PolarisTabs.showSnackbar((act === "signout" ? "Signed out " : "Removed ") + d.displayName);
+        load();
+      }).catch(function (err) {
+        btn.disabled = false;
+        PolarisTabs.showSnackbar((err && err.message) || "That did not work", { error: true });
+      });
+    });
+
+    sheet.querySelector("#my-devices-others").addEventListener("click", function () {
+      var btn = this;
+      btn.disabled = true;
+      api.auth.signOutOtherDevices().then(function (r) {
+        PolarisTabs.showSnackbar("Signed out " + ((r && r.sessionsEnded) || 0) + " session(s) on other devices");
+        btn.disabled = false;
+        load();
+      }).catch(function (err) {
+        btn.disabled = false;
+        PolarisTabs.showSnackbar((err && err.message) || "That did not work", { error: true });
+      });
+    });
+
+    load();
+  }
+
   function menuRow(sub, iconId, title, supporting) {
     var supLine = supporting ? '<div class="supporting">' + escapeHtml(supporting) + '</div>' : '';
     var target = (sub && typeof sub === "object")
