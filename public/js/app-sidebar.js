@@ -574,6 +574,35 @@ async function openDiscoveryDevice(name) {
   openAssetById(match.id);
 }
 
+// ─── Full text on hover for cut-off notice lines ──────────────────────────
+// Every sidebar notice line is a single ellipsised row, so a long user name,
+// integration name or progress line is cut off. One delegated listener gives
+// any truncated line a native tooltip holding its whole text, whichever panel
+// rendered it. A line that carries its own authored title (the slow-FortiGate
+// hint, the signing error) keeps it; only titles set here are replaced or
+// cleared, and only when the line is actually cut off. Wrapped so it adds no
+// shell globals (appSplit.test.ts pins the inventory).
+(function () {
+  var LINE_SELECTOR =
+    ".query-status-label, .query-status-name, .query-status-progress, .query-status-device";
+  document.addEventListener("mouseover", function (e) {
+    var target = e.target;
+    if (!target || typeof target.closest !== "function") return;
+    var line = target.closest(LINE_SELECTOR);
+    if (!line || !line.closest(".query-status")) return;
+    var auto = line.getAttribute("data-auto-title") === "1";
+    if (line.hasAttribute("title") && !auto) return;
+    var text = (line.textContent || "").replace(/\s+/g, " ").trim();
+    if (text && line.scrollWidth > line.clientWidth) {
+      line.setAttribute("title", text);
+      line.setAttribute("data-auto-title", "1");
+    } else if (auto) {
+      line.removeAttribute("title");
+      line.removeAttribute("data-auto-title");
+    }
+  });
+})();
+
 // ─── New-user role-review notifications ────────────────────────────────────
 // Renders the admin-only "new user — review role" panel in the sidebar.
 // Reads from the closure-scoped _roleReviewUsers array populated by
