@@ -28,6 +28,8 @@ declare module "express-session" {
     mfaVerified: boolean;     // True when the session has cleared TOTP (local accounts only)
     csrfToken: string;        // Synchronizer token for state-changing requests
     checkedAt: number;        // Last time the user row was re-checked against this session (sessionRevalidate.ts)
+    deviceId: string;         // The UserDevice this session is on (deviceRegistration.ts, business rule 212)
+    deviceSeenAt: number;     // Last time this session refreshed its device's last-seen stamp
   }
 }
 

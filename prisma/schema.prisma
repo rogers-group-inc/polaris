@@ -4174,6 +4174,7 @@ model User {
   savedFolders           SavedFolder[]
   tableTabs         UserTableTabs[]
   passkeys          UserPasskey[]
+  devices           UserDevice[]
   assistantConversations AssistantConversation[]
   assistantMemoryEntries AssistantMemoryEntry[]
 
@@ -4233,6 +4234,41 @@ model UserPasskey {
 
   @@index([userId])
   @@map("user_passkeys")
+}
+
+// A browser or app a user has signed in from (business rule 212). Recognised
+// by a long-lived httpOnly cookie (`polaris_device`) holding a random token;
+// only the token's SHA-256 is stored. One browser signed into two accounts is
+// two rows (one per user). Registered on the first authenticated request after
+// sign-in (`middleware/deviceRegistration.ts`), never in the login handler: the
+// SAML callback is a cross-site POST that carries no Lax cookie. A session
+// names its device in `sess.deviceId`; Sign out deletes those sessions, Remove
+// deletes this row too, so the next sign-in from it counts as new.
+model UserDevice {
+  id            String    @id @default(uuid())
+  userId        String    @map("user_id")
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash     String    @map("token_hash")
+  /// Guessed from the User-Agent at registration ("Chrome on Windows").
+  label         String
+  /// Operator- or owner-set name; shown in place of `label` when set.
+  name          String?
+  userAgent     String?   @map("user_agent")
+  /// "active" only today. Kept as text so a later approval state
+  /// ("pending" / "blocked") needs no schema change.
+  status        String    @default("active")
+  authProvider  String?   @map("auth_provider")
+  firstSeenAt   DateTime  @default(now()) @map("first_seen_at")
+  lastSeenAt    DateTime  @default(now()) @map("last_seen_at")
+  lastIp        String?   @map("last_ip")
+  /// The express-session id that last attached to this row. Lets the parallel
+  /// first requests of one fresh sign-in (none of which carry the new cookie
+  /// yet) land on the SAME row instead of minting one each.
+  lastSessionId String?   @map("last_session_id")
+
+  @@unique([userId, tokenHash])
+  @@index([lastSessionId])
+  @@map("user_devices")
 }
 
 // Per-user list-page TABS — the operator's own set of open views on one table

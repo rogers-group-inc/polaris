@@ -13,6 +13,7 @@ import {
 } from "../../services/totpService.js";
 import { claimTotpStep } from "../../services/totpStepService.js";
 import { revokeUserSessions } from "../../services/sessionRevocationService.js";
+import { listUserDevices, removeDevice, renameDevice, signOutDevice, signOutOtherDevices } from "../../services/userDeviceService.js";
 import {
   findUserWithRoleByUsername,
   findUserWithRoleById,
@@ -1612,6 +1613,72 @@ router.delete("/passkeys/:id", requireSessionUser, async (req, res, next) => {
       details: { ip: req.ip },
     });
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── My devices (business rule 212) ─────────────────────────────────────────
+//
+// Self-service, so a person can sign out a lost phone without an admin. Session
+// only (requireSessionUser): a bearer token has no devices and no "self". The
+// device the caller is on is never a target here — signing out of it is the
+// account menu's Sign out.
+
+function refuseCurrentDevice(req: Request): void {
+  if (req.session.deviceId && req.session.deviceId === req.params.deviceId) {
+    throw new AppError(400, "This is the device you are using. Use Sign out in the account menu instead.");
+  }
+}
+
+function selfDeviceActor(req: Request) {
+  return { actor: req.session.username, keepSid: req.sessionID };
+}
+
+// GET /api/v1/auth/devices
+router.get("/devices", requireSessionUser, async (req, res, next) => {
+  try {
+    res.json({ devices: await listUserDevices(req.session.userId!, req.session.deviceId) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/auth/devices/sign-out-others — every device but this one
+router.post("/devices/sign-out-others", requireSessionUser, async (req, res, next) => {
+  try {
+    res.json(await signOutOtherDevices(req.session.userId!, { ...selfDeviceActor(req), keepDeviceId: req.session.deviceId }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/auth/devices/:deviceId/sign-out
+router.post("/devices/:deviceId/sign-out", requireSessionUser, async (req, res, next) => {
+  try {
+    refuseCurrentDevice(req);
+    res.json(await signOutDevice(req.session.userId!, req.params.deviceId as string, selfDeviceActor(req)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/v1/auth/devices/:deviceId — rename (null clears); the current device may be renamed
+router.patch("/devices/:deviceId", requireSessionUser, async (req, res, next) => {
+  try {
+    const { name } = z.object({ name: z.string().max(80).nullable() }).parse(req.body);
+    await renameDevice(req.session.userId!, req.params.deviceId as string, name, selfDeviceActor(req));
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/v1/auth/devices/:deviceId — Remove: sign out AND forget
+router.delete("/devices/:deviceId", requireSessionUser, async (req, res, next) => {
+  try {
+    refuseCurrentDevice(req);
+    res.json(await removeDevice(req.session.userId!, req.params.deviceId as string, selfDeviceActor(req)));
   } catch (err) {
     next(err);
   }
