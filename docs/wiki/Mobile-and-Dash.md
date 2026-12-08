@@ -492,7 +492,9 @@ acknowledge.
 ## My devices
 
 **More → My devices** lists the browsers your account is signed in from
-([rule 212](Business-Rules#rule-212)). The phone you are using is marked. A
+([rule 212](Business-Rules#rule-212)). The phone you are using is marked. Each
+row shows the last address (with its network, if you can see networks) and the
+device's thumbprint, the code an admin sees for it under **Devices**. A
 signed-in device can be signed out and a signed-out one removed; **Sign out all
 other devices** ends every session but this one.
 

@@ -562,7 +562,8 @@ trigger.
   `auth.device.new` on `user` resources, with the condition
   `firstDeviceForAccount` `is` `false`, so an account's very first sign-in does not
   alert. Remove that row to alert on first devices too, or add `username` `is`
-  `jsmith` to watch one account. Leave the **Devices** step on all assets: a
+  `jsmith` to watch one account. The event's details also carry `deviceLabel`
+  and `deviceThumbprint`, which match the device's row in **Devices**. Leave the **Devices** step on all assets: a
   device filter never matches a user event.
 
 ### Capacity alert hold

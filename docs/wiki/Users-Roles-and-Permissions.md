@@ -493,7 +493,15 @@ path is covered: local, LDAP, SAML, OIDC and App Proxy.
 
 - The Users list's **Devices** column shows how many devices an account has and
   how many are signed in now. **Devices** in a user's row menu opens the list:
-  status, last seen, last address and first seen.
+  status, last seen, last address and first seen. If the last address is in a
+  network Polaris manages, a **Network** column names it (only for people who
+  can read networks).
+- Each device has a **thumbprint**, a short code such as `a3f9-1c22` taken from
+  its cookie. Hover over a device's name to see it, and click it to copy it.
+  The same code shows in **My devices** on the user's own laptop or phone, so
+  you can tell which of two "Chrome on Windows" rows is theirs. Click a last
+  address to copy it. A thumbprint belongs to one browser: clear its cookies or
+  switch browsers and it gets a new one.
 - **Sign out** ends that device's sessions; it has to sign in again but stays
   known. **Remove device** also forgets it, so its next sign-in counts as a new
   device. **Sign out everywhere** ends every session of the account. These need
