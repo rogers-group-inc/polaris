@@ -4387,6 +4387,29 @@ released. A virtual server's reservation is never pushed to a FortiGate and cann
 be edited or released by hand. See [IPAM](IPAM#virtual-server-reservations) and
 [Conflict resolution](Conflict-Resolution#address-in-use).
 
+### Rule 219
+
+**Raw monitoring data is stored in one-day pieces and compressed once it is a day
+old.** Polaris keeps its monitoring history in TimescaleDB tables cut into time
+chunks. Every table of raw samples (response time and packet loss, CPU and memory,
+sensors, interfaces, storage, IPsec, SD-WAN, path checks, processes, logs and the
+rest) uses one-day chunks. A chunk is compressed once its day has been over for a
+day, typically to a tenth of its size or less. Interfaces, storage and IPsec wait
+two days. The hourly and daily summaries keep one-week chunks and are compressed
+after seven days, never sooner than three, because Polaris still rewrites their
+last few days.
+
+Before this rule, most raw tables used one-week chunks and were deleted at seven
+days, the same moment they became old enough to compress. Nothing was ever
+compressed, and a table could hold up to two weeks of uncompressed data. A busy
+install's response-time table reached 40 GB that way. After an update, chunks that
+already exist keep their old size, so the saving arrives over the following week.
+
+`TIMESCALE_COMPRESS_AFTER_DAYS` overrides the window for every table, within those
+floors. `0` turns compression off. The steady-state size on the
+[Server Settings](Server-Settings) Maintenance tab takes compression into account
+once a table has compressed its first chunk.
+
 ### Rule 217
 
 **An install may require every reboot and firmware upgrade to email someone, and name

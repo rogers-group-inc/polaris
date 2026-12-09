@@ -227,9 +227,12 @@ describe("dropChunks", () => {
 // ─── getEffectiveCompressAfterDays ─────────────────────────────────────────
 
 describe("getEffectiveCompressAfterDays", () => {
-  it("defaults to 7 days for every table", () => {
-    expect(getEffectiveCompressAfterDays("asset_monitor_samples")).toBe(7);
-    expect(getEffectiveCompressAfterDays("asset_interface_samples")).toBe(7);
+  it("defaults to 1 day for detail tables, 2 for the selection-aware ones, 7 for rollups (rule 219)", () => {
+    expect(getEffectiveCompressAfterDays("asset_monitor_samples")).toBe(1);
+    expect(getEffectiveCompressAfterDays("asset_state_samples")).toBe(1);
+    expect(getEffectiveCompressAfterDays("asset_interface_samples")).toBe(2);
+    expect(getEffectiveCompressAfterDays("asset_monitor_samples_hourly")).toBe(7);
+    expect(getEffectiveCompressAfterDays("asset_monitor_samples_daily")).toBe(7);
   });
 
   it("honours the operator's window", () => {
@@ -244,19 +247,27 @@ describe("getEffectiveCompressAfterDays", () => {
     expect(getEffectiveCompressAfterDays("asset_storage_samples")).toBe(2);
     expect(getEffectiveCompressAfterDays("asset_ipsec_tunnel_samples")).toBe(2);
     expect(getEffectiveCompressAfterDays("asset_monitor_samples")).toBe(1);
-    // The rollups of a selection-aware source are not themselves selection-aware.
-    expect(getEffectiveCompressAfterDays("asset_interface_samples_hourly")).toBe(1);
+  });
+
+  it("floors every rollup at 3 days — the daily rollup upserts buckets up to ~3 days old", () => {
+    process.env.TIMESCALE_COMPRESS_AFTER_DAYS = "1";
+    expect(getEffectiveCompressAfterDays("asset_interface_samples_hourly")).toBe(3);
+    expect(getEffectiveCompressAfterDays("asset_monitor_samples_daily")).toBe(3);
+    process.env.TIMESCALE_COMPRESS_AFTER_DAYS = "10";
+    expect(getEffectiveCompressAfterDays("asset_monitor_samples_daily")).toBe(10);
   });
 
   it("0 disables compression everywhere — the floor does not resurrect it", () => {
     process.env.TIMESCALE_COMPRESS_AFTER_DAYS = "0";
     expect(getEffectiveCompressAfterDays("asset_interface_samples")).toBe(0);
     expect(getEffectiveCompressAfterDays("asset_monitor_samples")).toBe(0);
+    expect(getEffectiveCompressAfterDays("asset_monitor_samples_daily")).toBe(0);
   });
 
-  it.each(["", "-1", "abc"])("an unusable value (%j) falls back to 7", (raw) => {
+  it.each(["", "-1", "abc"])("an unusable value (%j) falls back to the class defaults", (raw) => {
     process.env.TIMESCALE_COMPRESS_AFTER_DAYS = raw;
-    expect(getEffectiveCompressAfterDays("asset_monitor_samples")).toBe(7);
+    expect(getEffectiveCompressAfterDays("asset_monitor_samples")).toBe(1);
+    expect(getEffectiveCompressAfterDays("asset_monitor_samples_hourly")).toBe(7);
   });
 
   it("parses leniently as an integer: '2.9' is 2, '5days' is 5", () => {
@@ -322,12 +333,12 @@ describe("migrateToHypertables — gating and conversion", () => {
     expect(alter("asset_monitor_samples_daily")).toContain(`timescaledb.compress_orderby = '"bucketStart" DESC'`);
   });
 
-  it("gives only the selection-aware source tables a 1-day chunk interval", async () => {
+  it("gives every detail table — tiered source and standalone — a 1-day chunk interval, and no rollup (rule 219)", async () => {
     await detectTimescale();
     await migrateToHypertables();
     const intervals = execCalls().filter(([sql]) => sql.includes("set_chunk_time_interval"));
-    expect(intervals.map(([, t]) => t).sort()).toEqual(["asset_interface_samples", "asset_ipsec_tunnel_samples", "asset_storage_samples"]);
-    expect(intervals[0][0]).toContain("INTERVAL '1 day'");
+    expect(intervals.map(([, t]) => t).sort()).toEqual([...SAMPLE_TABLES, ...STANDALONE_SAMPLE_TABLES].sort());
+    for (const [sql] of intervals) expect(sql).toContain("INTERVAL '1 day'");
   });
 
   it("a failure on one table is logged and the loop carries on to the next", async () => {
@@ -383,7 +394,9 @@ describe("migrateToHypertables — the compression policy", () => {
     const add = calls.findIndex((s) => s.includes("add_compression_policy"));
     expect(rm).toBeGreaterThanOrEqual(0);
     expect(add).toBeGreaterThan(rm);
-    expect(calls[add]).toContain("INTERVAL '7 days'");
+    expect(calls[add]).toContain("INTERVAL '1 days'");
+    const rollupAdd = execFor("asset_monitor_samples_daily").map(([sql]) => sql).find((sql) => sql.includes("add_compression_policy"));
+    expect(rollupAdd).toContain("INTERVAL '7 days'");
     expect(calls[rm]).toContain("if_exists => TRUE");
   });
 

@@ -8,7 +8,7 @@ This is the canonical TimescaleDB failure mode behind the FK-less sample tables.
 
 ## Background — why this happens
 
-Polaris stores its monitoring time-series in TimescaleDB hypertables (`asset_*_samples`, plus their `*_hourly` / `*_daily` rollups). Old chunks are compressed (columnstore) per the `TIMESCALE_COMPRESS_AFTER_DAYS` window (default 7).
+Polaris stores its monitoring time-series in TimescaleDB hypertables (`asset_*_samples`, plus their `*_hourly` / `*_daily` rollups). Old chunks are compressed (columnstore) per the `TIMESCALE_COMPRESS_AFTER_DAYS` window — unset, per class (business rule 219): detail tables on 1-day chunks compressed after 1 day (2 for interface/storage/ipsec), rollups on 7-day chunks compressed after 7 (floor 3).
 
 The selection-aware detail tables — `asset_interface_samples`, `asset_storage_samples`, `asset_ipsec_tunnel_samples` — carry a mix of operator-selected (`cadence="fast"`, full retention) and unselected (`cadence="slow"` / legacy NULL) rows. Unselected rows are pruned at 24h via a row-level `deleteMany`.
 
