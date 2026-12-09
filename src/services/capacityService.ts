@@ -994,6 +994,49 @@ async function measureDetailDailyBytes(
 }
 
 /**
+ * Compressed ÷ uncompressed bytes per detail hypertable, summed over its
+ * compressed chunks (`chunk_compression_stats`, totals with indexes + TOAST —
+ * the same footing as `measureDetailDailyBytes`' `pg_total_relation_size`).
+ * Lets a detail tier that compresses before it is dropped (business rule 219)
+ * be projected from its measured rate: its compressed days are held at this
+ * ratio. A table with no compressed chunk yet is omitted, and the projection
+ * keeps its fallback estimate for it until one compresses. Bounded like the
+ * daily-rate scan: one query per table, a fixed list, fanned out.
+ */
+async function measureCompressionRatios(): Promise<Record<string, number>> {
+  const measured = await Promise.all(
+    DETAIL_TABLE_NAMES.filter((name) => isHypertable(name)).map(async (name) => {
+      try {
+        const rows = await prisma.$queryRawUnsafe<{ before: bigint | null; after: bigint | null }[]>(
+          `SELECT sum(before_compression_total_bytes) AS before,
+                  sum(after_compression_total_bytes)  AS after
+             FROM chunk_compression_stats($1::regclass)
+            WHERE compression_status = 'Compressed'`,
+          name,
+        );
+        const before = Number(rows[0]?.before ?? 0);
+        const after = Number(rows[0]?.after ?? 0);
+        return compressionRatioFrom(before, after) != null ? { name, ratio: compressionRatioFrom(before, after) as number } : null;
+      } catch (err) {
+        logger.debug({ err, table: name }, "measureCompressionRatios: compression-stats scan failed; using fallback");
+        return null;
+      }
+    }),
+  );
+  const out: Record<string, number> = {};
+  for (const m of measured) if (m) out[m.name] = m.ratio;
+  return out;
+}
+
+/** The ratio a table's compression stats imply, or null when they cannot be
+ *  trusted (nothing compressed, or "compressed" bigger than the original).
+ *  Pure. */
+export function compressionRatioFrom(beforeBytes: number, afterBytes: number): number | null {
+  if (!(beforeBytes > 0) || !(afterBytes > 0) || afterBytes > beforeBytes) return null;
+  return afterBytes / beforeBytes;
+}
+
+/**
  * Per-table chunk interval in days, for every managed hypertable. Feeds
  * `effectiveRetentionDays`: a table's chunk interval is the granularity at which
  * `drop_chunks` can reclaim anything, so it is also the slack between the
@@ -1067,11 +1110,14 @@ function tierRetentionDays(def: (typeof SAMPLE_TABLES)[number], retention: Sampl
 
 /**
  * May a DETAIL tier be projected from its MEASURED uncompressed daily rate?
- * Only when the tier genuinely never compresses (retention ≤ compress-after, or
- * compression disabled) — then that rate is the accurate on-disk density.
- * Otherwise (no measurement, or retention reaches past the frontier so part of
- * the data IS compressed and the uncompressed rate would over-project) the
- * caller falls back to a flat estimate.
+ * When the tier genuinely never compresses (retention ≤ compress-after, or
+ * compression disabled) that rate is the accurate on-disk density on its own.
+ * When retention reaches past the frontier, part of the data IS compressed, so
+ * the rate is usable only together with a MEASURED compression ratio
+ * (`compressedRatio`, from the table's own compressed chunks) — the footprint
+ * then holds its compressed days at that density (see footprintDaysAt). With
+ * neither (no measurement, or a compressing tier whose first chunk has not
+ * compressed yet) the caller falls back to a flat estimate.
  *
  * The gate reads the operator's CONFIGURED window, never the chunk-widened one.
  * Whether a chunk is ever compressed is decided by the compression policy and
@@ -1088,13 +1134,12 @@ export function measuredRateUsable(opts: {
   measuredDailyBytes: number | null | undefined;
   configuredRetentionDays: number;
   compressAfterDays: number;
+  compressedRatio?: number | null;
 }): boolean {
-  const { measuredDailyBytes, configuredRetentionDays, compressAfterDays } = opts;
-  return (
-    measuredDailyBytes != null &&
-    measuredDailyBytes > 0 &&
-    (compressAfterDays <= 0 || configuredRetentionDays <= compressAfterDays)
-  );
+  const { measuredDailyBytes, configuredRetentionDays, compressAfterDays, compressedRatio } = opts;
+  if (measuredDailyBytes == null || measuredDailyBytes <= 0) return false;
+  if (compressAfterDays <= 0 || configuredRetentionDays <= compressAfterDays) return true;
+  return compressedRatio != null && compressedRatio > 0 && compressedRatio <= 1;
 }
 
 /**
@@ -1136,6 +1181,20 @@ export interface SampleFootprint {
   chunkIntervalDays: number;
   /** From `prunesExpiredRows`. */
   rowDelete: boolean;
+  /** Compress-after window (days). A chunk whose range ended at least this
+   *  long ago is held at `compressedRatio` density. 0 / absent = never. */
+  compressAfterDays?: number;
+  /** Compressed bytes ÷ uncompressed bytes (0–1], measured from the table's
+   *  own compressed chunks. Absent = 1 (no saving assumed). */
+  compressedRatio?: number;
+}
+
+/** True when the footprint's compressed days are held at a smaller density —
+ *  i.e. a chunk is compressed before it is dropped. Pure. */
+function compressesBeforeDrop(f: SampleFootprint, life: number): boolean {
+  const ca = f.compressAfterDays ?? 0;
+  const r = f.compressedRatio ?? 1;
+  return ca > 0 && ca < life && r < 1;
 }
 
 /**
@@ -1150,6 +1209,12 @@ export interface SampleFootprint {
  * full cadence) everywhere, as `effectiveRetentionDays` does. A plain table has
  * no chunks and holds a flat `retention + prune`.
  *
+ * A chunk whose range ended `compressAfterDays` or more ago counts at
+ * `compressedRatio` of its days (business rule 219: detail tables compress
+ * after a day), so the result is days of UNCOMPRESSED-equivalent bytes. The
+ * policy's own scheduling lag is not modelled; the boot backlog pass and the
+ * policy's half-chunk schedule keep it under a day.
+ *
  * `beforeT` returns the limit from the left — the footprint an instant before
  * `t`, so a chunk dropping exactly at `t` still counts. That is the instant a
  * peak happens. Pure.
@@ -1159,6 +1224,9 @@ export function footprintDaysAt(f: SampleFootprint, t: number, pruneCadenceDays:
   const C = f.chunkIntervalDays;
   if (C <= 0) return life;
   const cap = f.rowDelete ? life : Number.POSITIVE_INFINITY;
+  const compresses = compressesBeforeDrop(f, life);
+  const ca = f.compressAfterDays ?? 0;
+  const ratio = f.compressedRatio ?? 1;
   const current = Math.floor(t / C);
   const back = Math.ceil(life / C) + 1;
   let days = 0;
@@ -1166,7 +1234,10 @@ export function footprintDaysAt(f: SampleFootprint, t: number, pruneCadenceDays:
     const s = (current - k) * C;
     const before = (edge: number) => (beforeT ? t <= edge : t < edge);
     if (before(s + C)) days += Math.min(t - s, cap);
-    else if (before(s + C + life)) days += Math.min(C, cap);
+    else if (before(s + C + life)) {
+      const held = Math.min(C, cap);
+      days += compresses && !before(s + C + ca) ? held * ratio : held;
+    }
   }
   return days;
 }
@@ -1184,8 +1255,8 @@ const MAX_PEAK_SCAN_DAYS = 366;
  * different retentions peak on different days of the chunk cycle (a 7-day tier
  * peaks just before its oldest chunk drops, a 3-day tier on the same 7-day
  * chunks three days later, when the 7-day tier has just dropped). Every table
- * only grows between drops, so the combined maximum sits just before one of the
- * drops — those instants are the only candidates evaluated. Pure.
+ * only grows between drops and compressions, so the combined maximum sits just
+ * before one of those events — they are the only candidates evaluated. Pure.
  */
 export function peakCombinedBytes(
   footprints: SampleFootprint[],
@@ -1212,11 +1283,17 @@ export function peakCombinedBytes(
     if (C <= 0) continue;
     // Drops land at s + C + life for every chunk start s = n·C; visit the ones
     // falling in [0, period].
-    const offset = C + f.retentionDays + pruneCadenceDays;
-    for (let n = Math.floor(-offset / C); n * C + offset <= period + C; n++) {
-      const tDrop = n * C + offset;
-      if (tDrop <= 0) continue;
-      peak = Math.max(peak, total(tDrop, true));
+    const life = f.retentionDays + pruneCadenceDays;
+    const offsets = [C + life];
+    // A compression shrinks the total too, so the instant before one is a
+    // candidate as well.
+    if (compressesBeforeDrop(f, life)) offsets.push(C + (f.compressAfterDays ?? 0));
+    for (const offset of offsets) {
+      for (let n = Math.floor(-offset / C); n * C + offset <= period + C; n++) {
+        const tEvent = n * C + offset;
+        if (tEvent <= 0) continue;
+        peak = Math.max(peak, total(tEvent, true));
+      }
     }
   }
   return peak;
@@ -1239,8 +1316,12 @@ export function projectSteadyStateSize(args: {
    *  workload model. Omitted → pure workload model (existing behavior). */
   measuredDetailDailyBytes?: Record<string, number>;
   /** Effective compress-after window (days) per table; gates the measured-rate
-   *  path (only trusted when retention ≤ this). */
+   *  path (trusted alone when retention ≤ this, otherwise only with a measured
+   *  compression ratio) and sets when a footprint's chunks go compressed. */
   compressAfterByTable?: Record<string, number>;
+  /** Compressed ÷ uncompressed bytes per DETAIL table, from its compressed
+   *  chunks (`measureCompressionRatios`). Absent for a table with none yet. */
+  compressedRatioByTable?: Record<string, number>;
   /** Chunk interval (days) per table, from `getChunkIntervalDays()`. Drives
    *  each table's sawtooth in `peakCombinedBytes` (and the fallback's
    *  `effectiveRetentionDays` slack) — a table absent here is treated as a
@@ -1252,7 +1333,7 @@ export function projectSteadyStateSize(args: {
    *  conservative per-asset default. */
   pinnedInterfaceCount?: number;
 }): number {
-  const { currentDbBytes, sampleTables, monitoredCount, telemetryEligibleCount, systemInfoEligibleCount, monitor, retention, measuredDetailDailyBytes, compressAfterByTable, chunkIntervalByTable, pinnedInterfaceCount } = args;
+  const { currentDbBytes, sampleTables, monitoredCount, telemetryEligibleCount, systemInfoEligibleCount, monitor, retention, measuredDetailDailyBytes, compressAfterByTable, compressedRatioByTable, chunkIntervalByTable, pinnedInterfaceCount } = args;
 
   // Subtract current sample-table bytes so we don't double-count when adding
   // the projected sample-table bytes back in.
@@ -1312,25 +1393,29 @@ export function projectSteadyStateSize(args: {
       chunkIntervalDays,
     });
     const compressAfterDays = compressAfterByTable?.[def.name] ?? 0;
-    const footprintOf = (dailyBytes: number): SampleFootprint => ({
+    const compressedRatio = compressedRatioByTable?.[def.name];
+    const footprintOf = (dailyBytes: number, ratio?: number): SampleFootprint => ({
       dailyBytes,
       retentionDays: configuredRetentionDays,
       chunkIntervalDays,
       rowDelete: prunesExpiredRows({ entity: def.entity, tier: def.tier, retentionDays: configuredRetentionDays, compressAfterDays }),
+      compressAfterDays,
+      compressedRatio: ratio,
     });
     // The measured-rate path (see measuredRateUsable). An unbounded (FOREVER) or OFF tier contributes nothing,
-    // matching effectiveRetentionDays' 0.
+    // matching effectiveRetentionDays' 0. The measured rate is uncompressed
+    // density, so it carries the table's measured compression ratio.
     const measured = measuredDetailDailyBytes?.[def.name] ?? 0;
     const measuredUsable =
       def.tier === "detail" &&
-      measuredRateUsable({ measuredDailyBytes: measured, configuredRetentionDays, compressAfterDays });
+      measuredRateUsable({ measuredDailyBytes: measured, configuredRetentionDays, compressAfterDays, compressedRatio });
 
     // The standalone hypertables have no per-asset cadence row model. They are
     // measured-only: projected from their real daily byte-rate, and otherwise
     // left at their current size rather than guessed at.
     if (def.countKey === null) {
       if (measuredUsable) {
-        if (fullRetentionDays > 0) footprints.push(footprintOf(measured));
+        if (fullRetentionDays > 0) footprints.push(footprintOf(measured, compressedRatio));
       } else {
         flatSampleBytes += t.bytes;
       }
@@ -1378,7 +1463,7 @@ export function projectSteadyStateSize(args: {
         fallbackRetentionDays = Math.min(fullRetentionDays || unselectedCapDays, unselectedCapDays);
       }
       if (measuredUsable) {
-        if (fullRetentionDays > 0) footprints.push(footprintOf(measured));
+        if (fullRetentionDays > 0) footprints.push(footprintOf(measured, compressedRatio));
       } else {
         flatSampleBytes += count * rowsPerAssetPerDay * fallbackRetentionDays * bytesPerRow;
       }
@@ -2239,7 +2324,8 @@ export async function getCapacitySnapshot(opts: {
   // uncompressed chunks) so the projection reflects actual on-disk size —
   // indexes, overhead, and the true pinned-interface/cadence mix — instead of
   // the hardcoded workload multipliers. Per-table compress-after gates which
-  // detail tiers can trust the measurement (only those that never compress).
+  // detail tiers can trust the measurement: those that never compress, and
+  // those that do once their own compression ratio has been measured.
   // Rollups get a compress-after too: it decides whether their prune
   // row-deletes (prunesExpiredRows), though only detail tiers gate on it.
   const compressAfterByTable: Record<string, number> = {};
@@ -2256,9 +2342,10 @@ export async function getCapacitySnapshot(opts: {
       fillSpanCapDays[def.name] = retentionDays + pruneCadenceDays;
     }
   }
-  const [measuredDetailDailyBytes, chunkIntervalByTable] = await Promise.all([
+  const [measuredDetailDailyBytes, chunkIntervalByTable, compressedRatioByTable] = await Promise.all([
     measureDetailDailyBytes(fillSpanCapDays),
     getChunkIntervalDays(),
+    measureCompressionRatios(),
   ]);
 
   const steadyStateSizeBytes = projectSteadyStateSize({
@@ -2271,6 +2358,7 @@ export async function getCapacitySnapshot(opts: {
     retention: sampleRetention,
     measuredDetailDailyBytes,
     compressAfterByTable,
+    compressedRatioByTable,
     chunkIntervalByTable,
     // Since the pinned-only cutover the interface tables' row rate scales with
     // what operators pinned, not with port count.
