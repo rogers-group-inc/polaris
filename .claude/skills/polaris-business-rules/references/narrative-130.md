@@ -15,7 +15,7 @@ Each rule records the decision *and the incident or constraint that forced it*. 
 
 2026-10-23. An operator built an APC profile with four PowerNet-MIB widgets (UPS status,
 battery status, replace indicator, last fail cause) for a data-center UPS. The asset's
-Manufacturer tab showed every card as "No sample collected yet". An SNMP Walk from the same
+Manufacturer Profile tab showed every card as "No sample collected yet". An SNMP Walk from the same
 asset, with the same MIB and credential, read `upsBasicOutputStatus = onLine(2)` at once, so
 the device, the MIB and the credential were all fine.
 
@@ -39,7 +39,7 @@ specific widget on that asset" — so a widget showing on an asset does not poll
 switches it on there. Creating a widget opens "a popup to enable it on the following devices".
 
 - **Applies vs polls.** Applying stays a matter of definition (profile manufacturer + optional
-  model pattern), and the Manufacturer tab still shows every widget that applies. Since rule 131
+  model pattern), and the Manufacturer Profile tab still shows every widget that applies. Since rule 131
   "profile manufacturer" means the profile that GOVERNS the asset, so a profile's "also
   applies when" `matchPattern` reaches its widgets exactly as it reaches its metric rows. Polling is a
   per-(asset, widget) decision, stored as an `AssetCustomWidgetEnable` row; presence is the

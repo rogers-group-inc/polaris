@@ -172,12 +172,12 @@ Type each column's name exactly as the MIB spells it. The asset's
 
 A new widget polls **no** device until you switch it on, either from the device
 list Polaris opens when you save it or from the switch on each card of the
-asset's Manufacturer tab ([rule 130](Business-Rules#rule-130)). The tab hides a
+asset's Manufacturer Profile tab ([rule 130](Business-Rules#rule-130)). The tab hides a
 switched-off widget until you click its pencil. A switched-on widget
 polls on the device's hardware-sensor interval, using its first SNMP credential.
 
 This page decides what is gathered. How it is shown is decided on the asset's
-Manufacturer tab: the card layout, and whether a widget that reads rows is a
+Manufacturer Profile tab: the card layout, and whether a widget that reads rows is a
 card or a column of a table (see [Assets](Assets)). Both are saved on the
 profile and travel with its export file.
 

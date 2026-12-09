@@ -46,7 +46,7 @@ const ProcessConfigSchema = z.object({
   notes:       z.string().max(255).nullable().optional(),
 });
 
-// GET /assets/:id/custom-widgets — Manufacturer tab data (Slice 7). Resolves
+// GET /assets/:id/custom-widgets — Manufacturer Profile tab data (Slice 7). Resolves
 // the asset's manufacturer profile, filters widgets by optional modelPattern,
 // and returns each widget's definition plus its latest sample (kind = "scalar"
 // returns the most recent point; kind = "line" / "table" returns a window of
@@ -61,7 +61,7 @@ router.get("/:id/custom-widgets", requirePermission("assets", "read"), async (re
 });
 
 // PUT /assets/:id/custom-widgets/:widgetId/enabled — the per-card switch on the
-// Manufacturer tab (business rule 130). Writes an asset.custom_widget.* Event.
+// Manufacturer Profile tab (business rule 130). Writes an asset.custom_widget.* Event.
 router.put("/:id/custom-widgets/:widgetId/enabled", requirePermission("assets", "write"), scopeAssetParam("assets", "edit assets"), async (req, res, next) => {
   try {
     const parsed = CustomWidgetEnabledSchema.safeParse(req.body);

@@ -78,7 +78,7 @@ export async function getCustomWidgetPolling(id: string): Promise<CustomWidgetPo
   };
 }
 
-/** GET /assets/:id/custom-widgets — the Manufacturer tab: the profile's widgets for this model with their latest samples. */
+/** GET /assets/:id/custom-widgets — the Manufacturer Profile tab: the profile's widgets for this model with their latest samples. */
 export async function getAssetCustomWidgets(id: string) {
   const asset = await prisma.asset.findUnique({
     where:  { id },

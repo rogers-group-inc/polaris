@@ -2,7 +2,7 @@
  * tests/unit/entityTableUiDom.test.ts — the desktop screens of a "table with
  * history" profile widget (business rule 202):
  *
- *   - the list on the asset's Manufacturer tab (public/js/assets-entity-table.js)
+ *   - the list on the asset's Manufacturer Profile tab (public/js/assets-entity-table.js)
  *   - the row page's entry in the asset panel history (assets-panel.js)
  *   - the firewall VIPs that move from the General tab onto their rows
  *   - the definition form on the manufacturer profile
@@ -31,7 +31,7 @@ const assetFn = extractor(assetsSource() + "\n" + assetsFileSource("assets-entit
 const profileFn = extractor(serverSettingsFileSource("server-settings-profiles.js"));
 
 const ASSET_FNS = [
-  "_etFormat", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
+  "_etFormat", "_etLevelCaption", "_etStateText", "_etStateOptions", "_etStateBadge", "_etPageSize", "_etSetPageSize",
   "_etFilterRows", "_etCounts", "_etDim", "_etLookupText", "_etPublishedText", "_etPublishedByCellHTML", "_etNetworkCellHTML", "_etAssetsCellHTML", "_etDnsCellHTML", "_etLookupColumns", "_etBandRowHTML", "_etPaintBands", "_etRowLookupsHTML", "_etAddressText",
   "_etSectionsHTML", "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML", "_etExtraText", "_etExtraCellHTML", "_etRowCharts", "_etColFormat", "_etChartGroups", "_etSeriesStats", "_etChartWidth", "_etAxisTitle", "_etChartSVG", "_etPollingBadgeHTML", "_etRowWindow", "_etRowBodyHTML", "_etRangeMs",
   "_decodeTextIndex",

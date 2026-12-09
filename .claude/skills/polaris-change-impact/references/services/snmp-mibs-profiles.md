@@ -133,7 +133,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 ## services/customWidgetEnablementService.ts
 
-**What it owns:** Which manufacturer custom widgets POLL which assets (business rule 130) — the `AssetCustomWidgetEnable` rows. A widget applies to every asset its profile GOVERNS (business rule 131: keyed by the canonical manufacturer, else the profile's `matchPattern`) and whose model satisfies its `modelPattern`; it polls only where switched on. Also owns `widgetProfileForAsset`, the one answer to "which profile's widgets does this asset get" that the collector, the Manufacturer tab and the switch share.
+**What it owns:** Which manufacturer custom widgets POLL which assets (business rule 130) — the `AssetCustomWidgetEnable` rows. A widget applies to every asset its profile GOVERNS (business rule 131: keyed by the canonical manufacturer, else the profile's `matchPattern`) and whose model satisfies its `modelPattern`; it polls only where switched on. Also owns `widgetProfileForAsset`, the one answer to "which profile's widgets does this asset get" that the collector, the Manufacturer Profile tab and the switch share.
 
 **Public API:** `widgetProfileForAsset()`, `widgetAppliesToModel()`, `enabledWidgetIdsForAsset()`, `assetIdsWithEnabledWidgets()`, `listWidgetCandidates()`, `setWidgetAssets()`, `setWidgetEnabledForAsset()`, types `WidgetCandidate`, `WidgetAssetIdentity`.
 
@@ -166,7 +166,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **Cross-service deps:** `prisma`, `normalizeManufacturer`, transform/combiner-kind guards, `AppError`, `logger`, `stateProbes` (`normalizeStateMap` / `validateStateMap`), `ouiService.getOuiOverrides` (dynamic import, suggestions only).
 
-**Used by:** `src/api/routes/manufacturerProfiles.ts` (full CRUD), `src/api/routes/assets.ts` (profile read + the Manufacturer tab's state rows), `src/services/monitoringService.ts` (metric resolver + the state-probe collector), `src/services/notificationDimensionService.ts` + `src/api/routes/notificationRules.ts` (`listStateProbes` — probe names/labels for the automation builder), `src/jobs/seedManufacturerProfiles.ts`, `src/app.ts` (the every-role boot warm + the staleness interval), `src/services/profileResolver.ts` (`getProfileFor` + `listCachedProfiles` as `pickDbProfile`'s default lookups).
+**Used by:** `src/api/routes/manufacturerProfiles.ts` (full CRUD), `src/api/routes/assets.ts` (profile read + the Manufacturer Profile tab's state rows), `src/services/monitoringService.ts` (metric resolver + the state-probe collector), `src/services/notificationDimensionService.ts` + `src/api/routes/notificationRules.ts` (`listStateProbes` — probe names/labels for the automation builder), `src/jobs/seedManufacturerProfiles.ts`, `src/app.ts` (the every-role boot warm + the staleness interval), `src/services/profileResolver.ts` (`getProfileFor` + `listCachedProfiles` as `pickDbProfile`'s default lookups).
 
 **Invariants:**
 - Metric row type gates transform validity (double_scalar takes a combiner; scalar takes a unary transform only when `symbolTransforms.ts → metricRowTransforms(metricKey, type)` lists it — today `tenths_to_units` on temperature — and table takes none; widgets take the whole unary registry). Wiring a transform for another metric = the collector applies it AND it joins `METRIC_ROW_TRANSFORMS`, in one change; override rows always carry a symbol while metric rows may be unconfigured (null = use built-in seed).
@@ -267,7 +267,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 ## services/mibIndexService.ts
 
-**What it owns:** Business rule 210 — decoding a table widget's OID index into its MIB's INDEX objects, so the Manufacturer tab's table card shows one column per object instead of the raw suffix.
+**What it owns:** Business rule 210 — decoding a table widget's OID index into its MIB's INDEX objects, so the Manufacturer Profile tab's table card shows one column per object instead of the raw suffix.
 
 **Public API:** `indexColumnsForWidget(mibId, symbol)` → `IndexColumn[] | null`, `indexColumnsFromKnowledge(symbol, own, all)` (pure; the testable half), `decodeTableRows(rows, columns)` (copies, adds `indexParts` where the suffix fits).
 

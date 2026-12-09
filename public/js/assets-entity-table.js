@@ -1,7 +1,7 @@
 /**
  * public/js/assets-entity-table.js — a "table with history" profile widget on
  * the asset panel (business rule 202): the list of a device's named rows on
- * the Manufacturer tab (a load balancer's virtual servers, a PDU's outlets), and
+ * the Manufacturer Profile tab (a load balancer's virtual servers, a PDU's outlets), and
  * one row's page with its charts.
  *
  * The profile says which columns exist (`config`, from the read endpoint), so
@@ -82,6 +82,23 @@ function _etLevelCaption(col) {
   return parts.join(", ");
 }
 
+/** A row state in the words its badge shows ("" when the device returned none). */
+function _etStateText(cfg, state) {
+  var labels = (cfg && cfg.stateLabels) || {};
+  var dflt = { ok: "Up", idle: "Out of service", problem: "Not up", expected: "Down by design" };
+  return state && dflt[state] ? (labels[state] || dflt[state]) : "";
+}
+
+/** The State column's checkbox list (TableSF data-sf-options): value and label are the badge's words. */
+function _etStateOptions(cfg) {
+  var states = ["ok", "problem", "idle"];
+  if (cfg && cfg.expectedPattern) states.push("expected");
+  return states.map(function (s) {
+    var t = _etStateText(cfg, s).replace(/[|=]/g, " ");
+    return t + "=" + t;
+  }).join("|");
+}
+
 function _etStateBadge(cfg, state) {
   var labels = (cfg && cfg.stateLabels) || {};
   if (state === "ok") return '<span class="badge badge-active">' + escapeHtml(labels.ok || "Up") + '</span>';
@@ -137,10 +154,9 @@ function _etExtraCellHTML(e, v) {
 function _etFilterRows(rows, cfg, text, extras) {
   var words = String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return rows;
-  var labels = (cfg && cfg.stateLabels) || {};
   return rows.filter(function (r) {
     var hay = [r.label, r.address || "", r.port === null || r.port === undefined ? "" : String(r.port),
-      r.state ? (labels[r.state] || r.state) : "", r.level === "none" ? "" : r.level]
+      _etStateText(cfg, r.state), r.level === "none" ? "" : r.level]
       .concat([_etLookupText(r.lookups)])
       .concat((extras || []).map(function (e) { return _etExtraText(e, (r.extra || {})[e.id]); }))
       .join(" ").toLowerCase();
@@ -270,11 +286,10 @@ function _etShape(widgetId) {
 
 /** One row as the flat record TableSF sorts and filters: a key per column. */
 function _etSfRecord(row, cfg, extras) {
-  var labels = (cfg && cfg.stateLabels) || {};
   var rec = {
     _row: row,
     name: row.label || "",
-    state: row.state ? (labels[row.state] || row.state) : "",
+    state: _etStateText(cfg, row.state),
     address: _etAddressText(row),
     dns: (row.lookups || {}).dnsName || "",
     vip: ((row.lookups || {}).publishedBy || []).map(_etPublishedText).join(" "),
@@ -320,7 +335,8 @@ function _etHeadHTML(widgetId) {
   }
   var dev = ' data-band="device"';
   return th("name", "name", "natural", "Name", dev + ' data-col-required="true" style="width:220px"') +
-    (sh.showState ? th("state", "state", "string", "State", dev + ' style="width:120px"') : "") +
+    // State filters by a checkbox list of its states, in the badges' own words.
+    (sh.showState ? th("state", "state", "string", "State", dev + ' data-sf-options="' + escapeHtml(_etStateOptions(sh.cfg)) + '" style="width:120px"') : "") +
     (sh.showAddr ? th("address", "address", "string", "Address", dev + ' style="width:150px"') : "") +
     sh.cols.map(function (c) {
       return th("v" + c.slot, "v" + c.slot, "number", c.label, dev + ' data-sf-nofilter style="width:96px;text-align:right"');
@@ -449,7 +465,11 @@ function _etWireTable(section, widgetId) {
       var keys = {};
       section.querySelectorAll("thead th[data-sf-key]").forEach(function (h) { keys[h.getAttribute("data-sf-key")] = true; });
       var filters = {};
-      Object.keys(saved.sfFilters || {}).forEach(function (k) { if (keys[k]) filters[k] = saved.sfFilters[k]; });
+      Object.keys(saved.sfFilters || {}).forEach(function (k) {
+        // State was a text filter before it was a checkbox list: a saved text value is dropped.
+        if (k === "state" && !Array.isArray(saved.sfFilters[k])) return;
+        if (keys[k]) filters[k] = saved.sfFilters[k];
+      });
       sf.applyState({ sortKey: keys[saved.sortKey] ? saved.sortKey : null, sortDir: saved.sortDir, sfFilters: filters });
     }
     st.sf = sf;
@@ -567,7 +587,7 @@ async function _etLoadOne(section, assetId, widgetId) {
   }
 }
 
-/** Fill every placeholder on the open Manufacturer tab. Safe to call after any re-render of it. */
+/** Fill every placeholder on the open Manufacturer Profile tab. Safe to call after any re-render of it. */
 function _loadEntityTables() {
   var tab = document.querySelector("#asset-view-tab-customMib .custom-mib-tab");
   if (!tab) return;

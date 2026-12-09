@@ -20,7 +20,7 @@ profile page reports disagreed with what the collectors could actually resolve.
 - **Widgets ignored "also applies when".** Phase 4 of uniform SNMP gave a profile a
   `matchPattern` for spellings no alias folds in ("Aruba Networks" under the HP profile),
   OS-only identity and the MIB-pin redirect, and `pickDbProfile` honoured it for the four
-  telemetry streams. The custom-widget collector, the Manufacturer tab and rule 130's
+  telemetry streams. The custom-widget collector, the Manufacturer Profile tab and rule 130's
   enablement service each looked the profile up by the manufacturer KEY only
   (`getProfileFor`). So the same Aruba switch read its CPU from the HP profile and showed none
   of the HP profile's widgets, and the "enable on these devices" picker never offered it.
@@ -38,8 +38,8 @@ The operator's instruction was to fix both rather than document them.
 
 - **One governing answer.** `findDbProfile` is the only place that decides which profile
   governs an asset. Widgets reach it through `customWidgetEnablementService →
-  widgetProfileForAsset`, which the collector, the Manufacturer tab route and the enable checks
-  all call, so the System tab, the Manufacturer tab and the switch can never disagree. The MIB
+  widgetProfileForAsset`, which the collector, the Manufacturer Profile tab route and the enable checks
+  all call, so the System tab, the Manufacturer Profile tab and the switch can never disagree. The MIB
   pin is left out for widgets: it redirects a telemetry stream, and widgets are not one.
 - **Two scopes, asset first.** The asset's own scope stays first, because the comment that
   kept it there was right: a device- or model-scoped upload for the asset's real
