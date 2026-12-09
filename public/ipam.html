@@ -101,6 +101,17 @@
 
       <template id="ipam-tpl-networks">
         <div data-head-controls style="display:contents">
+          <!-- Import: networks (+ their IP assignments) from a CSV / .xlsx —
+               network-import.js. Gated like + Add Network. -->
+          <div class="btn-dropdown-wrap" data-create-networks>
+            <button class="btn btn-glyph btn-glyph-upload btn-secondary" id="btn-network-import" title="Import" aria-haspopup="menu">Import</button>
+            <div class="btn-dropdown-menu" id="network-import-menu">
+              <div class="dropdown-heading">Import networks</div>
+              <button id="btn-network-import-file">From CSV or Excel file</button>
+              <button id="btn-network-import-template">Download template</button>
+            </div>
+            <input type="file" id="network-import-input" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+          </div>
           <button class="btn btn-secondary btn-sm" id="btn-exclusions">Exclusions</button>
           <button class="btn btn-secondary btn-sm" id="btn-auto-alloc" data-create-networks>Auto-Allocate Next</button>
           <button class="btn btn-primary btn-sm" id="btn-add-subnet" data-create-networks>+ Add Network</button>
@@ -184,6 +195,7 @@
   <script src="/js/ip-panel.js"></script>
   <script src="/js/ipam-tabs-flag.js"></script>
   <script src="/js/blocks.js"></script>
+  <script src="/js/network-import.js"></script>
   <script src="/js/subnets.js"></script>
   <script src="/js/ipam.js"></script>
 </body>
