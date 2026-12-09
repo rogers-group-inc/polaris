@@ -1927,8 +1927,9 @@ function _agentScriptHasChoicesFor(os) {
 }
 
 // ─── Monitoring Settings Modal ──────────────────────────────────────────────
-// Opened from the "Monitoring Settings" button in the Assets page header.
-// Two sections, both admin/assetsadmin only:
+// Opened from the "Settings" button in the Assets page header. Three tabs —
+// General (Asset Lifecycle, Reboots & Firmware Upgrades), Monitoring (the two
+// sections below) and Mass Pinning (assets-masspin.js). The Monitoring tab:
 //
 //   1. Manual Monitoring tier — settings for orphan / manually-created assets.
 //      One form with the eight tier-3 fields. Save via
@@ -2005,28 +2006,51 @@ async function openMonitoringSettingsModal() {
   _monsetRender();
 }
 
+// Settings modal tabs (prefix "monset-settings" — distinct from the nested
+// "monset-manual-streams" strip, so neither wireModalTabs call touches the
+// other's panels):
+//   General      — Asset Lifecycle + Reboots & Firmware Upgrades
+//   Monitoring   — Manual Monitoring + Class Overrides
+//   Mass Pinning — present only when assets-masspin.js loaded
+// The active tab survives a re-render (deleting a class override re-renders).
+var _monsetActiveTab = "general";
+
 function _monsetRender() {
+  var hr = '<hr style="margin:1.5rem 0;border:none;border-top:1px solid var(--color-border)">';
   var lifecycleBody = _monsetLifecycleSectionHTML(_monsetLifecycle);
+  var opPolicyBody  = _monsetOpPolicySectionHTML(_monsetOpPolicy);
   var manualBody    = _monsetManualSectionHTML(_monsetManualValues);
   var overridesBody = _monsetOverridesSectionHTML(_monsetOverrides);
-  // Mass Pinning renders as a section like the rest ("" when its module didn't
-  // load, which drops the section and its rule).
+  // "" when its module didn't load, which drops the tab.
   var massPinBody   = window.PolarisMassPin ? window.PolarisMassPin.sectionHTML() : "";
-  var hr = '<hr style="margin:1.5rem 0;border:none;border-top:1px solid var(--color-border)">';
-  var opPolicyBody  = _monsetOpPolicySectionHTML(_monsetOpPolicy);
-  var body = lifecycleBody + (opPolicyBody ? hr + opPolicyBody : "") + hr + manualBody + hr + overridesBody +
-    (massPinBody ? hr + massPinBody : "");
+  var tabs = [
+    { key: "general",    label: "General",    html: lifecycleBody + (opPolicyBody ? hr + opPolicyBody : "") },
+    { key: "monitoring", label: "Monitoring", html: manualBody + hr + overridesBody },
+  ];
+  if (massPinBody) tabs.push({ key: "masspin", label: "Mass Pinning", html: massPinBody });
+  if (!tabs.some(function (t) { return t.key === _monsetActiveTab; })) _monsetActiveTab = "general";
   openModal(
     "Settings",
-    body,
+    tabbedBodyHTML("monset-settings", tabs),
     '<button class="btn btn-secondary" onclick="closeModal()">Close</button>',
     { wide: true }
   );
+  wireModalTabs("monset-settings");
+  document.querySelectorAll("#monset-settings-tabs .page-tab").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      _monsetActiveTab = btn.getAttribute("data-tab");
+      // Mass Pinning mounts its own condition builder + fetches its vocabulary
+      // on first open only; idempotent via a dataset stamp that dies with the
+      // section DOM.
+      if (_monsetActiveTab === "masspin" && massPinBody) window.PolarisMassPin.init();
+    });
+  });
+  if (_monsetActiveTab !== "general") {
+    var activeBtn = document.querySelector('#monset-settings-tabs .page-tab[data-tab="' + _monsetActiveTab + '"]');
+    if (activeBtn) activeBtn.click();
+  }
   document.getElementById("btn-monset-save-lifecycle").addEventListener("click", _monsetSaveLifecycle);
   if (opPolicyBody) _monsetWireOpPolicy();
-  // Mass Pinning mounts its own condition builder + fetches its vocabulary;
-  // idempotent per render via a dataset stamp that dies with the section DOM.
-  if (massPinBody) window.PolarisMassPin.init();
 
   // Wire the Manual Monitoring stream-subtab tab strip so clicking a stream
   // tab activates its panel. Same shared helper the integration Monitoring

@@ -164,8 +164,8 @@ document.addEventListener("DOMContentLoaded", async function () {
     _assetsUpdateSelectAll();
     _assetsUpdateBulkBar();
   });
-  // The merged "Settings" modal (Asset Lifecycle + Manual Monitoring +
-  // Class Overrides) — the standalone Asset Settings modal was folded in.
+  // The "Settings" modal — General / Monitoring / Mass Pinning tabs
+  // (openMonitoringSettingsModal in assets-form.js).
   var monsetBtn = document.getElementById("btn-monitoring-settings");
   if (monsetBtn) monsetBtn.addEventListener("click", openMonitoringSettingsModal);
   // Warm the server-clock skew once per page load. The status-pill maintenance
