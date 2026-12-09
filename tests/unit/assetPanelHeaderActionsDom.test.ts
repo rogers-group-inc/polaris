@@ -164,7 +164,9 @@ describe("asset panel frozen tab strip", () => {
 
   it("moves the rendered strip into the slot and clears it in the loading reset", () => {
     expect(assetsSrc).toMatch(/var tabBar = bodyEl\.querySelector\("#asset-view-tabs"\);/);
-    expect(assetsSrc).toMatch(/tabsSlot\.appendChild\(tabBar\);/);
+    // Replaced, never appended: two overlapping opens would stack two strips.
+    expect(assetsSrc).toMatch(/tabsSlot\.replaceChildren\(tabBar\);/);
+    expect(assetsSrc).not.toMatch(/tabsSlot\.appendChild\(tabBar\)/);
     const loading = assetsSrc.indexOf(
       'bodyEl.innerHTML = \'<p class="empty-state" style="padding:1rem 1.25rem">Loading...</p>\';',
     );

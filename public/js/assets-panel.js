@@ -906,7 +906,10 @@ async function openViewModal(id, opts) {
     var tabBar = bodyEl.querySelector("#asset-view-tabs");
     if (tabsSlot && tabBar) {
       tabBar.style.marginBottom = "0";
-      tabsSlot.appendChild(tabBar);
+      // Replace, not append: two opens that overlap (a link wired twice, a
+      // double click) both cleared the slot before their awaits, and appending
+      // left both strips in the header.
+      tabsSlot.replaceChildren(tabBar);
     }
 
     titleEl.innerHTML = 'Asset Details' + (a.hostname
