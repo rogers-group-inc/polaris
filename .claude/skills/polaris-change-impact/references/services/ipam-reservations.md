@@ -84,12 +84,13 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **What it owns:** Reverse (IP → PTR) and forward (hostname → A/AAAA) DNS lookup via three modes (standard/UDP, DoT/TLS, DoH/HTTPS); per-asset TTL caching; resolver configuration storage.
 
-**Public API:** DnsSettings, PtrRecord, ARecord, ResolverLike, DnsTestTarget, getDnsSettings, updateDnsSettings, createResolver, getConfiguredResolver, parseDnsTestTarget.
+**Public API:** DnsSettings, PtrRecord, ARecord, ResolverLike, DnsTestTarget, DnsBreaker, getDnsSettings, updateDnsSettings, createResolver, getConfiguredResolver, parseDnsTestTarget, isDnsUnreachableError, createDnsBreaker.
 
 **Used by:**
 - src/api/routes/assets.ts — GET /assets/:id, resolve PTR names for associated IPs
 - src/services/discovery/discoveryEngine.ts — resolve PTR during discovery (dispatched from POST /integrations/discover)
 - src/api/routes/serverSettings.ts — GET/PUT /server-settings/dns, CRUD DNS config + test endpoint (`parseDnsTestTarget`: an IP runs a PTR lookup; a hostname, host:port or full URL runs an A/AAAA lookup — the Test DNS Lookup card accepts an integration URL pasted as-is)
+- src/services/discovery/integrationDns.ts + discovery/dhcp/dnsOui.ts — the rule 11(b) pass: forward `lookup` + PTR `reverse`, sharing one `createDnsBreaker` (dnsOui's `reverseDnsForAssets` takes it as an optional third argument; Phase 8 passes none)
 - src/services/discovery/workloadSync.ts — `getConfiguredResolver().lookup` resolves an Unraid / TrueNAS host (or a Proxmox node whose cluster IP is a name) configured by name
 
 **Invariants:**
@@ -99,7 +100,9 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - Per-asset PTR caching lives on AssetAssociatedIp.ptrName/ptrTtl/ptrFetchedAt (separate call path for bulk DNS job).
 - IPv6 PTR queries use fully-expanded form with nibble reversal (e.g., 2001:db8::1 → 1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa).
 - DoH and DoT timeouts are 5 seconds. TLS verification on the DoH/DoT connection is operator-controlled via `DnsSettings.verifyTls` (Server Settings → DNS) — read-side is `verifyTls === true`, so a stored setting with no flag keeps the prior no-verify behavior (migrate-safe; 2026-06-03 review M3). Threaded from `createResolver` → `dohFetchJson(url, verifyTls)` / `sendTlsQuery(host, port, query, verifyTls)`.
-- Standard mode resolver is constructed with `{ timeout: 5000, tries: 1 }` to keep one unresponsive upstream from compounding into ~20s of per-host wall-clock (c-ares defaults to 4 tries) — critical for the AD forward-DNS pre-pass which can fan out hundreds of names.
+- Standard mode resolver is constructed with `{ timeout: 5000, tries: 1 }` to keep one unresponsive upstream from compounding into ~20s of per-host wall-clock (c-ares defaults to 4 tries) — critical for the rule 11(b) DNS pass which can fan out thousands of names.
+- **2026-12-09: `lookup` asks AAAA only when A could not settle it by an answer.** Standard: only after `ENODATA` (name exists, no A) — a timeout, refusal or `ENOTFOUND` is rethrown. DoH: an A `DOH_TIMEOUT` is thrown and an A `Status: 3` (NXDOMAIN) returns at once; other A errors still skip to AAAA. DoT: no server answered A → throw the last error; A RCODE 3 → `[]`. Asking AAAA after a dead A doubled every dead name's cost. DoT timeouts carry `code: "DOT_TIMEOUT"`.
+- `isDnsUnreachableError` = `ETIMEOUT` / `ECONNREFUSED` / `DOH_TIMEOUT` / `DOT_TIMEOUT` — the resolver did not answer. `ENOTFOUND` / `ENODATA` are ANSWERS and reset `createDnsBreaker`'s run; keep it that way, or an AD full of stale computer objects trips the breaker on a healthy resolver.
 
 **When changing this:**
 - Test all three modes end-to-end; verify TTL handling (null for standard, numeric for DoT/DoH).

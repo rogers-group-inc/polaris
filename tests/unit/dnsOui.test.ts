@@ -21,10 +21,14 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
-vi.mock("../../src/services/dnsService.js", () => ({ getConfiguredResolver: m.getConfiguredResolver }));
+vi.mock("../../src/services/dnsService.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/services/dnsService.js")>()),
+  getConfiguredResolver: m.getConfiguredResolver,
+}));
 vi.mock("../../src/services/ouiService.js", () => ({ lookupOui: m.lookupOui, lookupOuiOverride: m.lookupOuiOverride }));
 
 const { reverseDnsForAssets, applyOuiManufacturers } = await import("../../src/services/discovery/dhcp/dnsOui.js");
+const { createDnsBreaker } = await import("../../src/services/dnsService.js");
 
 const db = {
   assetUpdate: stubbed(prisma.asset.update),
@@ -154,6 +158,27 @@ describe("reverseDnsForAssets (Phase 8)", () => {
     expect(db.assetUpdate).not.toHaveBeenCalled();
     expect(db.assetUpdateMany).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledTimes(1); // the "resolving N" line only
+  });
+
+  it("with a breaker: stops after a run of timeouts, never restamps the skipped rows, and says so", async () => {
+    const rows = Array.from({ length: 120 }, (_, i) => ({ id: `a${i}`, ipAddress: `10.0.${i >> 8}.${i & 255}` }));
+    m.reverse.mockRejectedValue(Object.assign(new Error("queryPtr ETIMEOUT"), { code: "ETIMEOUT" }));
+    const breaker = createDnsBreaker(10);
+    await reverseDnsForAssets(rows, log, breaker);
+    expect(breaker.tripped).toBe(true);
+    // 10 to trip, plus at most the 50 already in flight.
+    expect(m.reverse.mock.calls.length).toBeLessThanOrEqual(60);
+    expect(db.assetUpdateMany).not.toHaveBeenCalled();
+    const skipped = 120 - m.reverse.mock.calls.length;
+    expect(log).toHaveBeenCalledWith("warning", `DNS lookup: the resolver stopped answering (10 timeouts in a row) — skipped ${skipped} PTR lookup(s); they will be tried next run`);
+  });
+
+  it("with an already-tripped breaker: asks nothing", async () => {
+    const breaker = createDnsBreaker(1);
+    breaker.record(Object.assign(new Error("t"), { code: "ETIMEOUT" }));
+    await reverseDnsForAssets([{ id: "a", ipAddress: "10.0.0.1" }], log, breaker);
+    expect(m.reverse).not.toHaveBeenCalled();
+    expect(db.assetUpdateMany).not.toHaveBeenCalled();
   });
 
   it("resolves an IPv6-only asset by its ipAddress field only (no address, no lookup)", async () => {
