@@ -258,16 +258,27 @@ describe("pickDeviceAsset", () => {
 });
 
 describe("deviceSummaryByUser", () => {
-  it("totals per user from one group-by and one session scan", async () => {
+  it("totals per user from one group-by, and the online set from the same single session scan", async () => {
     stubbed(prisma.userDevice.groupBy).mockResolvedValue([{ userId: "u1", _count: { _all: 3 } }]);
-    stubbed(prisma.$queryRaw).mockResolvedValue([{ user_id: "u1", n: 1n }, { user_id: "ghost", n: 4n }]);
-    const m = await deviceSummaryByUser(["u1", "u2"]);
-    expect(m.get("u1")).toEqual({ total: 3, signedIn: 1 });
-    expect(m.has("u2")).toBe(false);
+    stubbed(prisma.$queryRaw).mockResolvedValue([{ user_id: "u1", n: 1n }, { user_id: "u3", n: 0n }, { user_id: null, n: 0n }]);
+    const { devices, online } = await deviceSummaryByUser(["u1", "u2"]);
+    expect(devices.get("u1")).toEqual({ total: 3, signedIn: 1 });
+    expect(devices.has("u2")).toBe(false);
+    // u3 is signed in through a session with no browser id: online, no browser counted.
+    expect([...online].sort()).toEqual(["u1", "u3"]);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
   });
 
-  it("asks nothing for an empty page", async () => {
-    expect((await deviceSummaryByUser([])).size).toBe(0);
+  it("a missing session table (first boot) gives totals alone", async () => {
+    stubbed(prisma.userDevice.groupBy).mockResolvedValue([{ userId: "u1", _count: { _all: 2 } }]);
+    stubbed(prisma.$queryRaw).mockRejectedValue(new Error('relation "session" does not exist'));
+    const { devices, online } = await deviceSummaryByUser(["u1"]);
+    expect(devices.get("u1")).toEqual({ total: 2, signedIn: 0 });
+    expect(online.size).toBe(0);
+  });
+
+  it("asks no device count for an empty page", async () => {
+    expect((await deviceSummaryByUser([])).devices.size).toBe(0);
     expect(prisma.userDevice.groupBy).not.toHaveBeenCalled();
   });
 });

@@ -103,6 +103,12 @@ describe("validateDeviceGateInput", () => {
     expect(() => validateDeviceGateInput(bad([]))).toThrow(/no range/);
     expect(validateDeviceGateInput(bad(["10.1.0.0/16", " 10.1.0.0/16 ", "10.2.0.0/16"])).autoRegister.cidrs).toEqual(["10.1.0.0/16", "10.2.0.0/16"]);
   });
+
+  it("Private ranges keeps no Custom list, so a leftover one never trips the cap or a range check", () => {
+    const leftover = Array.from({ length: 300 }, (_, i) => "10." + (i % 256) + "." + Math.floor(i / 256) + ".0/24").concat(["0.0.0.0/0"]);
+    const out = validateDeviceGateInput({ ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: leftover } });
+    expect(out.autoRegister).toEqual({ enabled: true, scope: "rfc1918", cidrs: [] });
+  });
 });
 
 describe("saveDeviceGateSettings", () => {
@@ -196,5 +202,16 @@ describe("rfc1918Prefill", () => {
       { cidr: "192.168.10.0/24", name: "Lab" },
       { cidr: "172.20.0.0/16", name: "Plant" },
     ]);
+  });
+
+  it("an inner network listed BEFORE its outer one is still left out", () => {
+    expect(rfc1918Prefill([{ cidr: "10.0.5.0/24", name: "inner" }, { cidr: "10.0.0.0/8", name: "outer" }])).toEqual([{ cidr: "10.0.0.0/8", name: "outer" }]);
+  });
+
+  it("stays fast at a large registry (it used to compare every network with every other)", () => {
+    const nets = Array.from({ length: 20_000 }, (_, i) => ({ cidr: `10.${(i >> 8) & 255}.${i & 255}.0/24`, name: `n${i}` }));
+    const t0 = performance.now();
+    expect(rfc1918Prefill(nets)).toHaveLength(20_000);
+    expect(performance.now() - t0).toBeLessThan(1500);
   });
 });
