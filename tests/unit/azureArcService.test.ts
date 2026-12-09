@@ -20,6 +20,7 @@ import {
   buildArcMachinesQuery,
   normalizeVmUuid,
   swapVmUuidEndianness,
+  vmUuidFromVmwareSerial,
   parseArmResourceId,
   normalizeArcMachine,
   extractIpAddresses,
@@ -162,6 +163,35 @@ describe("buildArcMachinesQuery", () => {
   it("omits the subscription clause entirely when nothing validates", () => {
     const q = buildArcMachinesQuery({ subscriptionIds: ["nope"] });
     expect(q).not.toContain("subscriptionId in~");
+  });
+});
+
+// ─── vmUuidFromVmwareSerial ────────────────────────────────────────────────
+// A VMware guest's SMBIOS serial IS its BIOS UUID; the Arc sync indexes it so
+// an asset holding the serial is found without its vcenter-vm row (rule 91(k)).
+
+describe("vmUuidFromVmwareSerial", () => {
+  it("decodes the prod pair: serial → vCenter biosUuid, whose swap is Arc's vmUuid", () => {
+    const u = vmUuidFromVmwareSerial("VMware-42 0a a4 13 c5 43 29 1c-52 64 60 f3 9d 15 fb bb");
+    expect(u).toBe("420aa413-c543-291c-5264-60f39d15fbbb");
+    expect(swapVmUuidEndianness(u)).toBe("13a40a42-43c5-1c29-5264-60f39d15fbbb");
+  });
+
+  it("is case- and whitespace-blind", () => {
+    expect(vmUuidFromVmwareSerial("  vmware-56 4D AA 01 02 03 04 05-06 07 08 09 0a 0b 0c 0d ")).toBe(
+      "564daa01-0203-0405-0607-08090a0b0c0d",
+    );
+  });
+
+  it.each([
+    null,
+    "",
+    "5CG1234XYZ",
+    "VMware-42 0a a4",
+    "VMware-00 00 00 00 00 00 00 00-00 00 00 00 00 00 00 00",
+    "VMware-ZZ 0a a4 13 c5 43 29 1c-52 64 60 f3 9d 15 fb bb",
+  ])("refuses %j", (v) => {
+    expect(vmUuidFromVmwareSerial(v)).toBeNull();
   });
 });
 

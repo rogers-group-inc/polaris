@@ -4157,6 +4157,29 @@ export async function syncArcDevices(
     }
   }
 
+  // A VMware serial on the asset itself is the BIOS UUID in another spelling
+  // (azureArc.vmUuidFromVmwareSerial), so it joins the vmUuid index — after the
+  // source rows, which keep the first claim. Without it, an asset whose
+  // vcenter-vm row was not attached at the moment Arc ran (re-attached a pass
+  // later, or still in its own review card) fell through to the hostname step
+  // and raised an Arc Conflict for a machine the inventory already identified
+  // (prod 2026-12-08/09: one VM, four Accepts in a day). Guards: an asset that
+  // already carries an Arc source belongs to another Arc machine and is not
+  // offered, and a UUID two assets spell out (a cloned template) is no identity.
+  {
+    const serialUuidOwners = new Map<string, any[]>();
+    for (const a of allAssets as any[]) {
+      if (assetIdsWithArcSource.has(a.id)) continue;
+      const u = azureArc.vmUuidFromVmwareSerial(a.serialNumber);
+      if (!u) continue;
+      const list = serialUuidOwners.get(u);
+      if (list) list.push(a); else serialUuidOwners.set(u, [a]);
+    }
+    for (const [u, owners] of serialUuidOwners) {
+      if (owners.length === 1) indexVmUuid(u, owners[0]);
+    }
+  }
+
   // Hostname collision maps, split the way the Entra sync splits them: assets
   // that already carry an arc source (a duplicate-registration signal) vs
   // everything else (an untagged collision worth a Conflict).

@@ -48,7 +48,9 @@ import { prisma } from "../db.js";
 import { afterAssetMerged } from "./assetRemovalService.js";
 import { logger } from "../utils/logger.js";
 import { logEvent } from "./eventLogService.js";
-import { transferAssetSideTables } from "./assetMergeService.js";
+import { absorbAssetRelations, transferAssetSideTables } from "./assetMergeService.js";
+import { ALL_WORKLOAD_SOURCE_KINDS } from "../utils/workloadSources.js";
+import { GENERIC_API_SOURCE_KIND } from "../utils/genericApiSource.js";
 import { recomputeMonitorOverrideForAssets } from "./monitorOverrideService.js";
 import { macHexKeyOrNull } from "../utils/mac.js";
 import { bumpLastSeen } from "../utils/assetInvariants.js";
@@ -64,6 +66,10 @@ import { normalizeMacOrNull } from "../utils/mac.js";
  * endpoint placeholders (fortigate-endpoint, plus at most the empty
  * "manual" row an operator edit stamps) qualify.
  */
+// The inventory kinds (Arc, vCenter, the workload / storage platforms, a
+// Generic API feed) are as authoritative as a directory: each is keyed on an
+// id its own system minted, and a merge that deleted one would leave the next
+// sync unable to find the device (business rule 91(k)).
 const AUTHORITATIVE_SOURCE_KINDS: ReadonlySet<string> = new Set([
   "entra",
   "intune",
@@ -72,6 +78,12 @@ const AUTHORITATIVE_SOURCE_KINDS: ReadonlySet<string> = new Set([
   "fortigate-firewall",
   "fortiswitch",
   "fortiap",
+  "arc",
+  "arc-k8s",
+  "vcenter-vm",
+  "vcenter-host",
+  GENERIC_API_SOURCE_KIND,
+  ...ALL_WORKLOAD_SOURCE_KINDS,
 ]);
 
 /**
@@ -181,6 +193,16 @@ const KIND_TIER: Record<string, SourceTier> = {
   intune: 1,
   ad: 1,
   "polaris-agent": 1,
+  // Inventory kinds rank with the directories (rule 91(k)); unlisted they
+  // ranked with "no sources at all", so an asset holding an Arc machine and a
+  // vCenter VM lost to a bare AD record. The Generic API feed never outranks
+  // a first-party source (rule 100), so it sits with the endpoint tier.
+  arc: 1,
+  "arc-k8s": 1,
+  "vcenter-vm": 1,
+  "vcenter-host": 1,
+  ...Object.fromEntries(ALL_WORKLOAD_SOURCE_KINDS.map((k) => [k, 1 as SourceTier])),
+  [GENERIC_API_SOURCE_KIND]: 5,
   fortiswitch: 2,
   fortiap: 3,
   "fortigate-firewall": 4,
@@ -706,7 +728,8 @@ export async function mergeInterfaceMacGhosts(opts: { dryRun?: boolean } = {}): 
 
 /**
  * Absorb one duplicate-hostname ghost into its canonical, in one transaction:
- * side-table transfer (shared delete-on-conflict helper), null-fill scalar
+ * its sources, side tables, dependency edges and agent re-bound
+ * (`absorbAssetRelations`, rule 91(k)), null-fill scalar
  * absorption + tag union (mirrors acceptAssetConflict), lastSeen adoption
  * through bumpLastSeen (business-rule-12 gates apply; unlabeled ghost
  * sightings are treated as discovery-origin), then the ghost cascade-delete
@@ -717,7 +740,18 @@ export async function mergeDuplicateHostnameGhost(
   ghost: DuplicateHostnameAssetRow,
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    await transferAssetSideTables(tx, ghost.id, canonical.id);
+    // Rule 91(k): the ghost's sources are RE-BOUND onto the canonical, never
+    // cascaded. A hostname sibling is often a real multi-source record (an
+    // Arc machine + a vCenter VM on one row, an AD computer on the other);
+    // deleting its rows left Arc — which carries no MAC to re-find the device
+    // by — raising the same hostname Conflict after every Accept. Only the
+    // ghost's own `manual` placeholder (externalId = the ghost's id) goes:
+    // on the survivor it would name a row that no longer exists. Side tables,
+    // dependency edges and an agent enrolment the canonical lacks move too.
+    await absorbAssetRelations(tx, ghost.id, canonical.id);
+    await tx.assetSource.deleteMany({
+      where: { assetId: canonical.id, sourceKind: "manual", externalId: ghost.id },
+    });
 
     const update: Record<string, unknown> = {};
     if (!canonical.macAddress && ghost.macAddress) update.macAddress = ghost.macAddress;

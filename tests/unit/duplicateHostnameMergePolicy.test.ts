@@ -68,6 +68,33 @@ describe("decideDuplicateHostnameGroup", () => {
     if (d.kind === "merge") expect(d.canonical.id).toBe(want);
   });
 
+  // Rule 91(k): the inventory kinds rank with the directories. Unlisted, an
+  // asset holding an Arc machine + a vCenter VM ranked with "no sources" and
+  // was absorbed into a bare AD record (prod 2026-12-08/09).
+  it.each(["arc", "vcenter-vm", "vcenter-host", "proxmox-qemu", "unraid-vm", "cohesity-node"])(
+    "%s ranks tier 1, above a fortigate-endpoint row",
+    (kind) => {
+      const d = decideDuplicateHostnameGroup([
+        row({ id: "ep", sources: [{ sourceKind: "fortigate-endpoint" }], lastSeen: new Date("2026-06-01") }),
+        row({ id: "inv", sources: [{ sourceKind: kind }], lastSeen: new Date("2026-01-01") }),
+      ]);
+      expect(d.kind).toBe("merge");
+      if (d.kind === "merge") {
+        expect(d.canonical.id).toBe("inv");
+        expect(d.tiers).toEqual([1, 5]);
+      }
+    },
+  );
+
+  it("a Generic API record never outranks a first-party source (tier 5, rule 100)", () => {
+    const d = decideDuplicateHostnameGroup([
+      row({ id: "feed", sources: [{ sourceKind: "generic-api" }], lastSeen: new Date("2026-06-01") }),
+      row({ id: "fw", sources: [{ sourceKind: "fortigate-firewall" }], lastSeen: new Date("2026-01-01") }),
+    ]);
+    expect(d.kind).toBe("merge");
+    if (d.kind === "merge") expect(d.canonical.id).toBe("fw");
+  });
+
   it("the best tier across an asset's sources wins (endpoint+ad row ranks tier 1)", () => {
     const d = decideDuplicateHostnameGroup([
       row({ id: "hybrid", sources: [{ sourceKind: "fortigate-endpoint" }, { sourceKind: "ad" }] }),
