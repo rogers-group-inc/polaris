@@ -29,34 +29,69 @@
  *    SKIPPED whole with a reason in the response, never a batch-wide 400 —
  *    one chassis must not veto pins on 400 other switches.
  *
- * Deliberate non-actions on unpin (nothing to clean up):
+ * Deliberate non-actions on an interface / tunnel / storage unpin:
  *  - Alert state: interface/tunnel/storage triggers all gate on the pin set
  *    (interfaceIsPinned / tunnelIsPinned / storageIsPinned), so readings stop
  *    and the engine's clearVanishedStates sweep closes any firing rows — which
  *    is what makes a bulk unpin here safe without an alert-cleanup path of its
  *    own. Storage was the exception until 2026-09; it no longer is.
  *  - monitorOverrideService recompute: it reads only `monitored`, never pins.
- *  - recordOperatorPinChanges: process/service pins only.
+ *
+ * The SERVICES facet (service units, and process programs when the operator
+ * includes them) edits the four Services-tab pin arrays — monitoredServices /
+ * mappedServices / monitoredProcesses / mappedProcesses — and runs what the
+ * single-asset PUT runs for them (assetWriteService):
+ *  - Rule 206: a unit is mapped only while monitored. Un-monitoring cascades
+ *    the unmap; a map without the monitor pin skips the asset with a reason.
+ *  - An unmap deletes the asset's accumulated AssetProcessConnection rows for
+ *    that program / unit now, so the Application Map stops drawing them.
+ *  - recordOperatorPinChanges: every flip updates the discovery AUTO rules, or
+ *    the reconcile job would put back what this just removed.
+ *  - NOT done, by rule 158(c): an un-monitored process's AssetProcessConfig is
+ *    left for the daily sweep (7 days untouched), because a bulk unpin is not
+ *    treated as the operator's decision about that one log path.
  */
 
 import { chunkArray } from "../utils/chunk.js";
 import { prisma } from "../db.js";
 import { AppError } from "../utils/errors.js";
+import { logger } from "../utils/logger.js";
+import { resolveServiceMapPins } from "../utils/serviceMapPins.js";
 import { logEvent } from "./eventLogService.js";
 import { loadLatestInterfaces } from "./autoMonitorInterfacesService.js";
 import { loadLatestStorage } from "./autoMonitorStorageService.js";
+import { recordOperatorPinChanges, type OperatorPinChange } from "./appMapDiscoveryService.js";
 
 // ─── Public types ───────────────────────────────────────────────────────────
 
-export type MassPinFacet = "interfaces" | "storage";
+export type MassPinFacet = "interfaces" | "storage" | "services";
 
 /**
  * Which Asset array a delta targets. "interfaces" → monitoredInterfaces,
  * "ipsecTunnels" → monitoredIpsecTunnels, "storage" → monitoredStorage.
  * The client learns a row's field from the inventory response's
  * `isIpsecTunnel` flag (same provenance splitPinsByProvenance uses).
+ * The services facet's four: "serviceMonitor" → monitoredServices,
+ * "serviceMap" → mappedServices, "processMonitor" → monitoredProcesses,
+ * "processMap" → mappedProcesses (a row's `kind` picks the pair).
  */
-export type PinField = "interfaces" | "ipsecTunnels" | "storage";
+export type PinField =
+  | "interfaces" | "ipsecTunnels" | "storage"
+  | "serviceMonitor" | "serviceMap" | "processMonitor" | "processMap";
+
+/** Asset column per services-facet field. */
+const SERVICE_FIELD_COLUMN = {
+  serviceMonitor: "monitoredServices",
+  serviceMap: "mappedServices",
+  processMonitor: "monitoredProcesses",
+  processMap: "mappedProcesses",
+} as const;
+type ServicePinField = keyof typeof SERVICE_FIELD_COLUMN;
+type ServicePinColumn = (typeof SERVICE_FIELD_COLUMN)[ServicePinField];
+
+function isServicePinField(f: PinField): f is ServicePinField {
+  return f in SERVICE_FIELD_COLUMN;
+}
 
 /**
  * Refuse the full inventory above this many matched assets rather than
@@ -79,12 +114,17 @@ export const MASS_PIN_ARRAY_CAP = 64;
 interface PinInventoryDevice {
   /** Index into PinInventory.assets — hostnames/IPs are encoded once, not per row. */
   a: number;
+  /** Services facet: the Monitor pin. */
   pinned: boolean;
+  /** Services facet only: the Map pin. */
+  mapped?: boolean;
 }
 
 interface PinInventoryRow {
-  /** ifName or mountPath. */
+  /** ifName, mountPath, unit name or process program name. */
   name: string;
+  /** Services facet only: which pin pair the row's checkboxes write. */
+  kind?: "service" | "process";
   /** Interfaces facet only; null for storage rows and unknown ifTypes. */
   ifType: string | null;
   /** True for synthetic IPsec tunnel rows — pins route to monitoredIpsecTunnels. */
@@ -101,11 +141,13 @@ export interface PinInventory {
   rows: PinInventoryRow[];
 }
 
-/** One item of an asset's inventory, normalized across the two facets. */
+/** One item of an asset's inventory, normalized across the facets. */
 export interface InventoryItem {
   name: string;
   ifType?: string | null;
   isIpsecTunnel?: boolean;
+  /** Services facet: a unit or a process program. */
+  kind?: "service" | "process";
 }
 
 export interface MassPinAssetState {
@@ -115,15 +157,29 @@ export interface MassPinAssetState {
   monitoredInterfaces: string[];
   monitoredStorage: string[];
   monitoredIpsecTunnels: string[];
+  monitoredServices?: string[];
+  mappedServices?: string[];
+  monitoredProcesses?: string[];
+  mappedProcesses?: string[];
 }
 
 // ─── Pure: inventory aggregation ─────────────────────────────────────────────
 
-/** Which pin array answers "is this item pinned on this asset?". */
+/** Which pin array answers "is this item pinned on this asset?" (Monitor, for the services facet). */
 function pinnedIn(asset: MassPinAssetState, item: InventoryItem, facet: MassPinFacet): boolean {
+  if (facet === "services") {
+    const arr = item.kind === "process" ? asset.monitoredProcesses : asset.monitoredServices;
+    return (arr ?? []).includes(item.name);
+  }
   if (facet === "storage") return asset.monitoredStorage.includes(item.name);
   if (item.isIpsecTunnel) return asset.monitoredIpsecTunnels.includes(item.name);
   return asset.monitoredInterfaces.includes(item.name);
+}
+
+/** Services facet: the Map pin of the item on this asset. */
+function mappedIn(asset: MassPinAssetState, item: InventoryItem): boolean {
+  const arr = item.kind === "process" ? asset.mappedProcesses : asset.mappedServices;
+  return (arr ?? []).includes(item.name);
 }
 
 /**
@@ -156,9 +212,12 @@ export function buildPinInventory(
     // anyway — a duplicate device entry would double-count the tri-state math.
     const seen = new Set<string>();
     for (const item of items) {
-      if (seen.has(item.name)) continue;
-      seen.add(item.name);
-      let row = byName.get(item.name);
+      // Services facet: a unit and a process may share a name, and they write
+      // different arrays — so the row key carries the kind.
+      const key = facet === "services" ? (item.kind ?? "service") + "\u0000" + item.name : item.name;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let row = byName.get(key);
       if (!row) {
         row = {
           name: item.name,
@@ -167,7 +226,8 @@ export function buildPinInventory(
           deviceCount: 0,
           devices: [],
         };
-        byName.set(item.name, row);
+        if (facet === "services") row.kind = item.kind ?? "service";
+        byName.set(key, row);
       }
       // Prefer a non-null ifType when one shows up later (getInterfaceAggregate
       // precedent), and let ANY tunnel sighting mark the row — provenance must
@@ -175,11 +235,17 @@ export function buildPinInventory(
       if (row.ifType === null && item.ifType != null) row.ifType = item.ifType;
       if (item.isIpsecTunnel === true) row.isIpsecTunnel = true;
       row.deviceCount += 1;
-      row.devices.push({ a: idx, pinned: pinnedIn(a, item, facet) });
+      row.devices.push(facet === "services"
+        ? { a: idx, pinned: pinnedIn(a, item, facet), mapped: mappedIn(a, item) }
+        : { a: idx, pinned: pinnedIn(a, item, facet) });
     }
   }
 
+  // Services facet: units before processes (the Services tab's order), then
+  // device count desc, then name.
+  const kindRank = (r: PinInventoryRow) => (r.kind === "process" ? 1 : 0);
   const rows = Array.from(byName.values()).sort((x, y) => {
+    if (kindRank(x) !== kindRank(y)) return kindRank(x) - kindRank(y);
     if (y.deviceCount !== x.deviceCount) return y.deviceCount - x.deviceCount;
     return x.name.localeCompare(y.name);
   });
@@ -200,20 +266,44 @@ export function buildPinInventory(
 export async function getPinInventoryForAssets(
   assetIds: string[],
   facet: MassPinFacet,
+  opts: { includeProcesses?: boolean } = {},
 ): Promise<PinInventory> {
   if (assetIds.length === 0) return { facet, assets: [], rows: [] };
+  const services = facet === "services";
   const assets = await prisma.asset.findMany({
     where: { id: { in: assetIds } },
     select: {
       id: true, hostname: true, ipAddress: true, assetType: true,
       monitoredInterfaces: true, monitoredStorage: true, monitoredIpsecTunnels: true,
+      // Only the facet that reads them pays for the four extra arrays.
+      ...(services ? { monitoredServices: true, mappedServices: true, monitoredProcesses: true, mappedProcesses: true } : {}),
     },
     orderBy: { hostname: "asc" },
   });
   const ids = assets.map((a) => a.id);
 
   const itemsByAsset = new Map<string, InventoryItem[]>();
-  if (facet === "interfaces") {
+  const push = (assetId: string, item: InventoryItem) => {
+    let list = itemsByAsset.get(assetId);
+    if (!list) { list = []; itemsByAsset.set(assetId, list); }
+    list.push(item);
+  };
+  if (services) {
+    // Both tables are current-state, replaced per report (a unit or program
+    // that stopped is gone from them), so there is no staleness bound to add.
+    // AssetService is agent-fed only, so every device a unit row lists can
+    // honour its pins; AssetProcess is agent or agentless (ssh/winrm), and both
+    // read the process pins. Two narrow selects; processes only when asked —
+    // at the 1000-asset cap they are the large read (~100-200 programs a host).
+    const [units, procs] = await Promise.all([
+      prisma.assetService.findMany({ where: { assetId: { in: ids } }, select: { assetId: true, unit: true } }),
+      opts.includeProcesses
+        ? prisma.assetProcess.findMany({ where: { assetId: { in: ids } }, select: { assetId: true, name: true } })
+        : Promise.resolve([] as Array<{ assetId: string; name: string }>),
+    ]);
+    for (const u of units) push(u.assetId, { name: u.unit, kind: "service" });
+    for (const p of procs) push(p.assetId, { name: p.name, kind: "process" });
+  } else if (facet === "interfaces") {
     const includeTunnels = assets.some((a) => String(a.assetType) === "firewall");
     const ifacesByAsset = await loadLatestInterfaces(ids, includeTunnels);
     for (const [assetId, ifaces] of ifacesByAsset) {
@@ -252,11 +342,37 @@ export interface FinalPinArrays {
   removed: number;
   /** Non-null when a final array would exceed MASS_PIN_ARRAY_CAP — caller skips the asset. */
   capField: PinField | null;
+  /** Rule 206: units this write would map without monitoring — caller skips the asset. */
+  unmonitoredMapped: string[];
   data: {
     monitoredInterfaces: string[];
     monitoredStorage: string[];
     monitoredIpsecTunnels: string[];
+    monitoredServices: string[];
+    mappedServices: string[];
+    monitoredProcesses: string[];
+    mappedProcesses: string[];
   };
+  /** Only the arrays that differ from `current` — what the update writes. */
+  writeData: Partial<FinalPinArrays["data"]>;
+  /** Services-facet flips, in recordOperatorPinChanges' shape (assetId left blank). */
+  pinChanges: Array<Omit<OperatorPinChange, "assetId">>;
+}
+
+export interface CurrentPinArrays {
+  monitoredInterfaces: string[];
+  monitoredStorage: string[];
+  monitoredIpsecTunnels: string[];
+  monitoredServices?: string[];
+  mappedServices?: string[];
+  monitoredProcesses?: string[];
+  mappedProcesses?: string[];
+}
+
+function sameMembers(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const s = new Set(a);
+  return b.every((x) => s.has(x));
 }
 
 /**
@@ -271,33 +387,53 @@ export interface FinalPinArrays {
  *   between the inventory fetch and the apply (a tunnel re-classified by a
  *   fresher scrape), and "stop fast-polling this name" is what the operator
  *   meant either way. Storage unpins touch only monitoredStorage.
+ * - Services facet: each field names its own array. Rule 206 is applied the
+ *   way PUT /assets/:id applies it — un-monitoring a unit un-maps it, and a
+ *   unit newly mapped but not monitored is reported in unmonitoredMapped.
  * - capField: any final array over MASS_PIN_ARRAY_CAP marks the whole asset
  *   for skipping — no partial field writes, so the asset's arrays stay
  *   mutually consistent.
  */
 export function computeFinalPinArrays(
-  current: { monitoredInterfaces: string[]; monitoredStorage: string[]; monitoredIpsecTunnels: string[] },
+  current: CurrentPinArrays,
   pins: Array<{ name: string; field: PinField }>,
   unpins: Array<{ name: string; field: PinField }>,
 ): FinalPinArrays {
-  const ifaces = new Set(current.monitoredInterfaces);
-  const storage = new Set(current.monitoredStorage);
-  const tunnels = new Set(current.monitoredIpsecTunnels);
+  const before: FinalPinArrays["data"] = {
+    monitoredInterfaces: current.monitoredInterfaces,
+    monitoredStorage: current.monitoredStorage,
+    monitoredIpsecTunnels: current.monitoredIpsecTunnels,
+    monitoredServices: current.monitoredServices ?? [],
+    mappedServices: current.mappedServices ?? [],
+    monitoredProcesses: current.monitoredProcesses ?? [],
+    mappedProcesses: current.mappedProcesses ?? [],
+  };
+  const ifaces = new Set(before.monitoredInterfaces);
+  const storage = new Set(before.monitoredStorage);
+  const tunnels = new Set(before.monitoredIpsecTunnels);
+  const svc: Record<ServicePinColumn, Set<string>> = {
+    monitoredServices: new Set(before.monitoredServices),
+    mappedServices: new Set(before.mappedServices),
+    monitoredProcesses: new Set(before.monitoredProcesses),
+    mappedProcesses: new Set(before.mappedProcesses),
+  };
   let added = 0;
   let removed = 0;
 
-  const setFor = (field: PinField) =>
-    field === "storage" ? storage : field === "ipsecTunnels" ? tunnels : ifaces;
+  const setFor = (field: PinField): Set<string> => {
+    if (isServicePinField(field)) return svc[SERVICE_FIELD_COLUMN[field]];
+    return field === "storage" ? storage : field === "ipsecTunnels" ? tunnels : ifaces;
+  };
 
   // Unpins first so a contradictory pin+unpin of the same name nets to the
   // pin (explicit intent to have it pinned wins over the removal half).
   for (const u of unpins) {
-    if (u.field === "storage") {
-      if (storage.delete(u.name)) removed += 1;
-    } else {
+    if (u.field === "interfaces" || u.field === "ipsecTunnels") {
       const a = ifaces.delete(u.name);
       const b = tunnels.delete(u.name);
       if (a || b) removed += 1;
+    } else if (setFor(u.field).delete(u.name)) {
+      removed += 1;
     }
   }
   for (const p of pins) {
@@ -308,23 +444,58 @@ export function computeFinalPinArrays(
     }
   }
 
-  let capField: PinField | null = null;
-  if (ifaces.size > MASS_PIN_ARRAY_CAP) capField = "interfaces";
-  else if (tunnels.size > MASS_PIN_ARRAY_CAP) capField = "ipsecTunnels";
-  else if (storage.size > MASS_PIN_ARRAY_CAP) capField = "storage";
+  // Rule 206 — judged against what this write changes, through the same
+  // helper PUT /assets/:id uses.
+  const r206 = resolveServiceMapPins(
+    { monitoredServices: before.monitoredServices, mappedServices: before.mappedServices },
+    { monitoredServices: [...svc.monitoredServices], mappedServices: [...svc.mappedServices] },
+  );
+  if (r206.mappedServices) {
+    const kept = new Set(r206.mappedServices);
+    for (const u of [...svc.mappedServices]) {
+      if (!kept.has(u)) { svc.mappedServices.delete(u); removed += 1; }
+    }
+  }
 
-  const data = {
+  const data: FinalPinArrays["data"] = {
     monitoredInterfaces: Array.from(ifaces),
     monitoredStorage: Array.from(storage),
     monitoredIpsecTunnels: Array.from(tunnels),
+    monitoredServices: Array.from(svc.monitoredServices),
+    mappedServices: Array.from(svc.mappedServices),
+    monitoredProcesses: Array.from(svc.monitoredProcesses),
+    mappedProcesses: Array.from(svc.mappedProcesses),
   };
-  const changed =
-    added > 0 || removed > 0 ||
-    data.monitoredInterfaces.length !== current.monitoredInterfaces.length ||
-    data.monitoredStorage.length !== current.monitoredStorage.length ||
-    data.monitoredIpsecTunnels.length !== current.monitoredIpsecTunnels.length;
 
-  return { changed, added, removed, capField, data };
+  let capField: PinField | null = null;
+  const capOrder: Array<[keyof FinalPinArrays["data"], PinField]> = [
+    ["monitoredInterfaces", "interfaces"], ["monitoredIpsecTunnels", "ipsecTunnels"], ["monitoredStorage", "storage"],
+    ["monitoredServices", "serviceMonitor"], ["mappedServices", "serviceMap"],
+    ["monitoredProcesses", "processMonitor"], ["mappedProcesses", "processMap"],
+  ];
+  for (const [col, field] of capOrder) {
+    if (data[col].length > MASS_PIN_ARRAY_CAP) { capField = field; break; }
+  }
+
+  const writeData: FinalPinArrays["writeData"] = {};
+  for (const [col] of capOrder) {
+    if (!sameMembers(before[col], data[col])) writeData[col] = data[col];
+  }
+
+  const pinChanges: FinalPinArrays["pinChanges"] = [];
+  const diff = (col: ServicePinColumn, kind: "service" | "process", surface: "monitor" | "map") => {
+    const was = new Set(before[col]);
+    const now = svc[col];
+    for (const n of now) if (!was.has(n)) pinChanges.push({ kind, name: n, surface, action: "added" });
+    for (const n of was) if (!now.has(n)) pinChanges.push({ kind, name: n, surface, action: "removed" });
+  };
+  diff("monitoredServices", "service", "monitor");
+  diff("mappedServices", "service", "map");
+  diff("monitoredProcesses", "process", "monitor");
+  diff("mappedProcesses", "process", "map");
+
+  const changed = added > 0 || removed > 0 || Object.keys(writeData).length > 0;
+  return { changed, added, removed, capField, unmonitoredMapped: r206.unmonitoredMapped, data, writeData, pinChanges };
 }
 
 // ─── DB: bulk apply ──────────────────────────────────────────────────────────
@@ -340,8 +511,11 @@ export interface MassPinResult {
  * Apply staged pin/unpin deltas across many assets. Chunked
  * Promise.allSettled writes (the applyAutoMonitorForClass pattern) — per-asset
  * arrays differ so updateMany can't apply, and one failed write must not
- * block the rest. One audit Event for the whole batch (asset.updated's
- * trackFields don't cover pin arrays, so this gets its own action).
+ * block the rest. Each asset writes only the arrays that changed, so a
+ * services-facet apply never rewrites (and so never races) the interface
+ * arrays, and the reverse. One audit Event for the whole batch
+ * (asset.updated's trackFields don't cover pin arrays, so this gets its own
+ * action), plus the Application Map follow-ups for the services facet.
  */
 export async function applyMassPins(changes: MassPinChanges, actor: string): Promise<MassPinResult> {
   const totalDeltas = changes.pin.length + changes.unpin.length;
@@ -363,10 +537,15 @@ export async function applyMassPins(changes: MassPinChanges, actor: string): Pro
     throw new AppError(400, `Too many assets in one apply (${byAsset.size} > ${MASS_PIN_MAX_ASSETS})`);
   }
 
+  const touchesServices = [...changes.pin, ...changes.unpin].some((d) => isServicePinField(d.field));
   const assetIds = Array.from(byAsset.keys());
   const assets = await prisma.asset.findMany({
     where: { id: { in: assetIds } },
-    select: { id: true, monitoredInterfaces: true, monitoredStorage: true, monitoredIpsecTunnels: true },
+    select: {
+      id: true, hostname: true, ipAddress: true,
+      monitoredInterfaces: true, monitoredStorage: true, monitoredIpsecTunnels: true,
+      ...(touchesServices ? { monitoredServices: true, mappedServices: true, monitoredProcesses: true, mappedProcesses: true } : {}),
+    },
   });
   const foundIds = new Set(assets.map((a) => a.id));
 
@@ -379,7 +558,8 @@ export async function applyMassPins(changes: MassPinChanges, actor: string): Pro
     assetId: string;
     added: number;
     removed: number;
-    data: FinalPinArrays["data"];
+    writeData: FinalPinArrays["writeData"];
+    pinChanges: OperatorPinChange[];
   }
   const pending: PendingUpdate[] = [];
   for (const a of assets) {
@@ -392,26 +572,31 @@ export async function applyMassPins(changes: MassPinChanges, actor: string): Pro
       });
       continue;
     }
+    if (result.unmonitoredMapped.length > 0) {
+      skipped.push({
+        assetId: a.id,
+        reason: `Monitor a service before mapping it (rule 206): ${result.unmonitoredMapped.join(", ")}`,
+      });
+      continue;
+    }
     if (!result.changed) continue;
-    pending.push({ assetId: a.id, added: result.added, removed: result.removed, data: result.data });
+    pending.push({
+      assetId: a.id,
+      added: result.added,
+      removed: result.removed,
+      writeData: result.writeData,
+      pinChanges: result.pinChanges.map((c) => ({ ...c, assetId: a.id })),
+    });
   }
 
   const BATCH_SIZE = 50;
   let updatedAssets = 0;
   let pinsAdded = 0;
   let pinsRemoved = 0;
+  const landed: PendingUpdate[] = [];
   for (const chunk of chunkArray(pending, BATCH_SIZE)) {
     const results = await Promise.allSettled(
-      chunk.map((p) =>
-        prisma.asset.update({
-          where: { id: p.assetId },
-          data: {
-            monitoredInterfaces: p.data.monitoredInterfaces,
-            monitoredStorage: p.data.monitoredStorage,
-            monitoredIpsecTunnels: p.data.monitoredIpsecTunnels,
-          },
-        }),
-      ),
+      chunk.map((p) => prisma.asset.update({ where: { id: p.assetId }, data: p.writeData })),
     );
     for (let k = 0; k < results.length; k++) {
       const r = results[k];
@@ -421,12 +606,16 @@ export async function applyMassPins(changes: MassPinChanges, actor: string): Pro
         updatedAssets += 1;
         pinsAdded += p.added;
         pinsRemoved += p.removed;
+        landed.push(p);
       } else {
         const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
         skipped.push({ assetId: p.assetId, reason: msg });
       }
     }
   }
+
+  const pinChanges = landed.flatMap((p) => p.pinChanges);
+  if (pinChanges.length > 0) await runServicePinFollowUps(pinChanges, actor);
 
   await logEvent({
     action: "asset.pins.bulk_updated",
@@ -439,4 +628,58 @@ export async function applyMassPins(changes: MassPinChanges, actor: string): Pro
   });
 
   return { updatedAssets, pinsAdded, pinsRemoved, skipped };
+}
+
+/**
+ * The services facet's follow-ups, run for the pins that LANDED:
+ *  - an unmap deletes the asset's accumulated connection rows for that
+ *    program (by processName) or unit (by unit) now — the PUT path's purge;
+ *  - every flip goes to recordOperatorPinChanges, which mints, widens or trims
+ *    the discovery auto rules so the reconcile job agrees with this write.
+ * The purge is chunked OR deletes (one statement per 200 asset/name pairs, not
+ * one per asset). Neither step can undo the pins, so a failure is logged.
+ */
+async function runServicePinFollowUps(pinChanges: OperatorPinChange[], actor: string): Promise<void> {
+  const unmaps = pinChanges.filter((c) => c.surface === "map" && c.action === "removed");
+  const byAssetKind = new Map<string, { assetId: string; kind: "service" | "process"; names: string[] }>();
+  for (const c of unmaps) {
+    const key = c.assetId + "\u0000" + c.kind;
+    let e = byAssetKind.get(key);
+    if (!e) { e = { assetId: c.assetId, kind: c.kind, names: [] }; byAssetKind.set(key, e); }
+    e.names.push(c.name);
+  }
+  try {
+    for (const chunk of chunkArray(Array.from(byAssetKind.values()), 200)) {
+      await prisma.assetProcessConnection.deleteMany({
+        where: {
+          OR: chunk.map((e) => (e.kind === "process"
+            ? { assetId: e.assetId, processName: { in: e.names } }
+            : { assetId: e.assetId, unit: { in: e.names } })),
+        },
+      });
+    }
+  } catch (err) {
+    logger.warn({ err }, "mass pinning: could not remove the connection rows of unmapped items");
+  }
+
+  try {
+    const outcome = await recordOperatorPinChanges(pinChanges);
+    if (outcome && outcome.changed) {
+      const bits: string[] = [];
+      if (outcome.createdRules.length) bits.push(`created ${outcome.createdRules.join(", ")}`);
+      if (outcome.updatedRules.length) bits.push(`widened ${outcome.updatedRules.join(", ")}`);
+      if (outcome.trimmedRules.length) bits.push(`trimmed ${outcome.trimmedRules.join(", ")}`);
+      if (outcome.prunedRules.length) bits.push(`deleted ${outcome.prunedRules.join(", ")}`);
+      await logEvent({
+        action: "application_map.autorule.synced",
+        resourceType: "application_map",
+        resourceId: "discovery",
+        actor,
+        message: `Discovery auto-rules updated from mass pinning: ${bits.join("; ")}`,
+        details: { changes: pinChanges.length, outcome } as Record<string, unknown>,
+      });
+    }
+  } catch (err) {
+    logger.warn({ err }, "mass pinning: discovery auto-rule bookkeeping failed");
+  }
 }

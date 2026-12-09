@@ -273,3 +273,69 @@ d("POST /assets/mass-pins", () => {
     expect(res.status).toBe(400);
   });
 });
+
+d("Services facet (units + processes, Monitor / Map)", () => {
+  async function seedServices(): Promise<void> {
+    await prisma.asset.update({
+      where: { id: idA },
+      data: { monitoredServices: ["nginx.service"], mappedServices: ["nginx.service"], monitoredProcesses: ["java"] },
+    });
+    await prisma.assetService.createMany({
+      data: [
+        { assetId: idA, unit: "nginx.service", platform: "systemd" },
+        { assetId: idB, unit: "nginx.service", platform: "systemd" },
+      ],
+    });
+    await prisma.assetProcess.createMany({
+      data: [{ assetId: idA, name: "java" }, { assetId: idB, name: "java" }],
+    });
+    await prisma.assetProcessConnection.create({
+      data: { assetId: idA, processName: "nginx", unit: "nginx.service", kind: "listen", proto: "tcp", localPort: 443 },
+    });
+  }
+
+  it("lists units, and processes only when asked, with Monitor and Map per device", async () => {
+    await seedServices();
+    const unitsOnly = await admin.agent.post("/api/v1/assets/pin-inventory").set("X-CSRF-Token", admin.csrf)
+      .send({ facet: "services", condition: TAG_CONDITION });
+    expect(unitsOnly.status).toBe(200);
+    expect(unitsOnly.body.inventory.rows.map((r: any) => r.kind + ":" + r.name)).toEqual(["service:nginx.service"]);
+
+    const res = await admin.agent.post("/api/v1/assets/pin-inventory").set("X-CSRF-Token", admin.csrf)
+      .send({ facet: "services", includeProcesses: true, condition: TAG_CONDITION });
+    const rows = res.body.inventory.rows;
+    expect(rows.map((r: any) => r.kind + ":" + r.name)).toEqual(["service:nginx.service", "process:java"]);
+    const assets = res.body.inventory.assets as Array<{ id: string }>;
+    const devA = rows[0].devices.find((dv: any) => assets[dv.a]!.id === idA);
+    expect(devA).toMatchObject({ pinned: true, mapped: true });
+  });
+
+  it("un-monitoring a unit un-maps it, purges its connections, and leaves the other arrays alone", async () => {
+    await seedServices();
+    const res = await admin.agent.post("/api/v1/assets/mass-pins").set("X-CSRF-Token", admin.csrf).send({
+      pin: [{ assetId: idB, name: "java", field: "processMonitor" }],
+      unpin: [{ assetId: idA, name: "nginx.service", field: "serviceMonitor" }],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.skipped).toEqual([]);
+    const a = await prisma.asset.findUniqueOrThrow({ where: { id: idA } });
+    expect(a.monitoredServices).toEqual([]);
+    expect(a.mappedServices).toEqual([]);         // rule 206 cascade
+    expect(a.monitoredInterfaces).toEqual(["port1"]); // untouched
+    const b = await prisma.asset.findUniqueOrThrow({ where: { id: idB } });
+    expect(b.monitoredProcesses).toEqual(["java"]);
+    expect(await prisma.assetProcessConnection.count({ where: { assetId: idA } })).toBe(0);
+  });
+
+  it("skips an asset that would map a unit it does not monitor (rule 206)", async () => {
+    await seedServices();
+    const res = await admin.agent.post("/api/v1/assets/mass-pins").set("X-CSRF-Token", admin.csrf).send({
+      pin: [{ assetId: idB, name: "nginx.service", field: "serviceMap" }],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.skipped).toHaveLength(1);
+    expect(res.body.skipped[0].reason).toMatch(/rule 206/);
+    const b = await prisma.asset.findUniqueOrThrow({ where: { id: idB } });
+    expect(b.mappedServices).toEqual([]);
+  });
+});

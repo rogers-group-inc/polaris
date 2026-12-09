@@ -1072,6 +1072,7 @@
     "_IPSEC_EXPORT_COLUMNS",
     "CMIB_MAX_TABLE_WIDGETS",
     "CMIB_MAX_TABLES",
-    "_monsetOpPolicy"
+    "_monsetOpPolicy",
+    "_monsetActiveTab"
   ]
 }
