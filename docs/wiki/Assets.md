@@ -2565,8 +2565,18 @@ Two things the delete does for you, and one it refuses:
 
 ## The Settings modal
 
-**Settings** on the toolbar — shown to the **admin** role — one modal of stacked
-sections:
+**Settings** on the toolbar — shown to the **admin** role — one modal with
+three tabs:
+
+- **General** — [Asset Lifecycle](#asset-lifecycle) and
+  [Reboots & Firmware Upgrades](#reboots--firmware-upgrades).
+- **Monitoring** — [Manual Monitoring](#manual-monitoring) and
+  [Class Overrides](#class-overrides).
+- **Mass Pinning** — [Mass Pinning](#mass-pinning). It loads only when you open
+  the tab.
+
+Each section keeps its own Save button. Deleting a class override redraws the
+modal on the same tab.
 
 ### Asset Lifecycle
 
