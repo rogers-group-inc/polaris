@@ -263,6 +263,38 @@ d("the DHCP duplicate-reservation conflict (rule 141 (f))", () => {
   });
 });
 
+d("My conflicts (rule 141 (g)) — kept on the account, and the count follows it", () => {
+  it("counts and lists only conflicts on a device carrying the caller's tag once the account chooses mine", async () => {
+    const pending = { entityType: "asset", status: "pending" as const, conflictFields: [] as string[] };
+    const onTagged = (await prisma.conflict.create({ data: { ...pending, assetId: tagged } })).id;
+    await prisma.conflict.create({ data: { ...pending, assetId: orphan } });
+
+    const s = await loginAs(alice);
+    expect((await s.agent.get("/api/v1/conflicts/scope")).body).toEqual({ scope: "all" });
+    const all = await s.agent.get("/api/v1/conflicts/count");
+    expect(all.body.scope).toBe("all");
+    expect(all.body.count).toBeGreaterThanOrEqual(2);
+
+    expect((await s.agent.put("/api/v1/conflicts/scope").set("X-CSRF-Token", s.csrf).send({ scope: "bogus" })).status).toBe(400);
+    const put = await s.agent.put("/api/v1/conflicts/scope").set("X-CSRF-Token", s.csrf).send({ scope: "mine" });
+    expect(put.status).toBe(200);
+    expect(put.body).toEqual({ scope: "mine" });
+
+    // A fresh sign-in (another browser) reads the same choice and the same count.
+    const again = await loginAs(alice);
+    const mine = await again.agent.get("/api/v1/conflicts/count");
+    expect(mine.body).toEqual({ count: 1, scope: "mine" });
+    const list = await again.agent.get("/api/v1/conflicts?mine=1");
+    expect(list.body.conflicts.map((c: { id: string }) => c.id)).toEqual([onTagged]);
+
+    // bob holds no tags: under mine, nothing is his; his choice is his own.
+    const b = await loginAs(bob);
+    expect((await b.agent.get("/api/v1/conflicts/count")).body.scope).toBe("all");
+    await b.agent.put("/api/v1/conflicts/scope").set("X-CSRF-Token", b.csrf).send({ scope: "mine" });
+    expect((await b.agent.get("/api/v1/conflicts/count")).body).toEqual({ count: 0, scope: "mine" });
+  });
+});
+
 d("stale reservations — the reservation's network; the threshold is Full Read-Write", () => {
   it("alice snoozes on her region's network, not on the untagged one; the threshold needs Full RW", async () => {
     const inScope = await prisma.reservation.create({ data: { subnetId: subnetA, ipAddress: "10.98.6.30", sourceType: "manual", status: "active" } });

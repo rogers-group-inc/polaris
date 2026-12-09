@@ -47,12 +47,14 @@
   }
 
   // Shared by fetchData and the refresh timer so the two can't drift.
+  // The count follows the account's My conflicts / All conflicts choice
+  // (rule 141 (g)) and says which it is; the rows follow the same choice.
   function fetchConflicts() {
-    return Promise.all([
-      api.conflicts.count().catch(function () { return { count: 0 }; }),
-      api.conflicts.list({ status: "pending", limit: 5 }).catch(function () { return []; }),
-    ]).then(function (out) {
-      return { count: (out[0] && out[0].count) || 0, rows: out[1] || [] };
+    return api.conflicts.count().catch(function () { return { count: 0 }; }).then(function (c) {
+      var mine = !!(c && c.scope === "mine");
+      return api.conflicts.list({ status: "pending", limit: 5, mine: mine ? 1 : undefined })
+        .catch(function () { return []; })
+        .then(function (rows) { return { count: (c && c.count) || 0, rows: rows || [] }; });
     });
   }
 

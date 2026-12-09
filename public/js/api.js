@@ -1380,6 +1380,7 @@ const api = {
   conflicts: {
     list:   (params) => request("GET", "/conflicts" + toQuery(params)),
     count:  ()       => request("GET", "/conflicts/count"),
+    setScope: (scope) => request("PUT", "/conflicts/scope", { scope: scope }),
     accept: (id)     => request("POST", `/conflicts/${id}/accept`),
     reject: (id)     => request("POST", `/conflicts/${id}/reject`),
     merge:  (id, body) => request("POST", `/conflicts/${id}/merge`, body),
