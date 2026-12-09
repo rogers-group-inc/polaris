@@ -574,6 +574,11 @@
 .theme-ground-label { display: block; font-size: 0.85rem; color: var(--color-text-primary); }
 .theme-ground-text .hint { margin: 0; }
 .theme-ground-hex { font-size: 0.75rem; }
+/* The custom theme's text colour row: an Automatic switch under the picker,
+   and a warning when a chosen colour is hard to read on the Panels colour. */
+.theme-text-auto { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 8px 50px; font-size: 0.82rem; color: var(--color-text-secondary); cursor: pointer; }
+.theme-text-auto input { margin: 0; }
+.theme-text-warn { margin: 0 0 8px 50px; color: var(--color-warning); }
 /* The Dash wallboard's band (dash.html): no sidebar, so the band is a ribbon
    cut across the bottom-left corner at 45°. Its centre sits 64px in from both
    edges, so the visible diagonal is 128·√2 ≈ 181px — the 184px width puts the

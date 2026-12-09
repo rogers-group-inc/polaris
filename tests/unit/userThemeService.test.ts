@@ -59,6 +59,16 @@ describe("normalizeThemePreference", () => {
     expect(normalizeThemePreference({ set: "default", variant: "dark", colors: COLORS })).toEqual({ set: "default", variant: "dark" });
   });
 
+  it("keeps an optional text colour, lower-cased; absent or null means automatic", () => {
+    expect(normalizeThemePreference({ set: "custom", base: "dark", colors: { ...COLORS, text: "#FAFAFA" } }))
+      .toEqual({ set: "custom", base: "dark", colors: { ...COLORS, text: "#fafafa" } });
+    expect(normalizeThemePreference({ set: "custom", base: "dark", colors: { ...COLORS, text: null } }))
+      .toEqual({ set: "custom", base: "dark", colors: COLORS });
+    for (const text of ["white", "#fff", 7, "#123456;color:red"]) {
+      expect(normalizeThemePreference({ set: "custom", base: "dark", colors: { ...COLORS, text } }), String(text)).toBeNull();
+    }
+  });
+
   it("refuses anything incomplete or malformed", () => {
     for (const bad of [
       null, "dark", [], {}, { set: "nope" },
