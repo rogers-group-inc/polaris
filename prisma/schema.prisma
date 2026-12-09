@@ -4205,6 +4205,16 @@ model User {
   // Validation is normalizeHiddenMapRegionIds() in userMapViewService.
   hiddenMapRegionIds String[] @default([]) @map("hidden_map_region_ids")
 
+  // Whose conflicts this account reviews (business rule 141 (g)): "all", or
+  // "mine" — only conflicts naming an asset that carries one of the account's
+  // tags. Chosen with the Events Alerts panel's My conflicts / All conflicts
+  // selector and kept on the USER, because it also decides the pending-
+  // conflict count that drives that page's Alerts badge and the sidebar's
+  // Events dot (GET /conflicts/count). A view preference only: it narrows
+  // what is counted and listed, never what the account may resolve.
+  // Validation is normalizeConflictScope() in conflictResolutionService.
+  conflictScope String @default("all") @map("conflict_scope")
+
   // The theme this account chose in the account menu's Themes dialog
   // (business rule 216): { set: "default", variant: "dark"|"light" },
   // { set: "erdtree", hour: "morning"|"noon"|"nightfall" } or

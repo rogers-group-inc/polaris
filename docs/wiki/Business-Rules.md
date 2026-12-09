@@ -3275,7 +3275,9 @@ and [Conflict resolution](Conflict-Resolution#two-dhcp-reservations-on-one-devic
 conflicts** choice shows only the conflicts naming a device that carries one
 of your tags — region or other, whatever your access level. A conflict that
 names no device (a reservation on its own, a FortiGate chassis swap) is never
-in it. What you may resolve is decided exactly as above.
+in it. The choice belongs to your account, and with **My conflicts** the
+Alerts badge, the sidebar's Events dot and the Conflict Queue widget count
+only those conflicts. What you may resolve is decided exactly as above.
 
 ### Rule 142
 

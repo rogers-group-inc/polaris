@@ -24,10 +24,24 @@ Each rule records the decision *and the incident or constraint that forced it*. 
 > reservation-only card or a chassis swap is never "mine"; (4) it is a view filter: the
 > server narrows the paged query (two narrow reads, then `id IN`), the per-row `canResolve`
 > is computed exactly as before, and a caller with no tags (or a bearer token) sees an empty
-> My view with a hint to pick All conflicts. The choice persists per browser
-> (`polaris.conflicts.scope`), default All conflicts so nothing changes for anyone who never
-> touches it. Rejected: filtering in the browser (the page would have to fetch every member
-> asset's tags) and folding it into the write scope (wrong for Full Read-Write callers).
+> My view with a hint to pick All conflicts. Default All conflicts so nothing changes for
+> anyone who never touches it. Rejected: filtering in the browser (the page would have to
+> fetch every member asset's tags) and folding it into the write scope (wrong for Full
+> Read-Write callers).
+>
+> **2026-12-09 — the choice is the account's, and the count follows it.** The owner: "When a
+> user changes the conflicts to My Conflicts, remember that setting and use that setting when
+> determining the number of conflicts to display in the Events page for that user as well as
+> whether there is a red dot flashing on the events nav bar for them." The first cut kept the
+> choice in `localStorage`, which the nav dot (polled from every page by `app.js`) could not
+> see, and which a second browser or the phone would not share. It moved to
+> `User.conflictScope` (migration `20261209000000_user_conflict_scope`, `GET` / `PUT
+> /conflicts/scope`, no Event — a view preference like `hiddenMapRegionIds`). The server, not
+> each caller, applies it: `GET /conflicts/count` reads the account's scope and returns it with
+> the count, so the Alerts badge and its "Conflicts (N)" label, the sidebar dot's red danger
+> half, and the Conflict Queue widget (whose five rows follow the same scope) cannot disagree.
+> A bearer token has no account to keep it on and always counts all. Under mine, the rule
+> 41(a) chassis-swap fold never applies — a swap names no asset.
 
 **What prompted it (2026-11-03).** The owner asked whether resolving a DHCP
 duplicate-reservation conflict had RBAC, and whether it could be regional: "could we say

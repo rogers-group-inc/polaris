@@ -251,6 +251,29 @@ export async function listConflicts(
   return { conflicts, total };
 }
 
+export const CONFLICT_SCOPES = ["all", "mine"] as const;
+export type ConflictScope = (typeof CONFLICT_SCOPES)[number];
+
+/** Anything that is not "mine" reads as "all" — the default, and the safe side. */
+export function normalizeConflictScope(v: unknown): ConflictScope {
+  return v === "mine" ? "mine" : "all";
+}
+
+/**
+ * Rule 141 (g): the account's stored My conflicts / All conflicts choice
+ * (`User.conflictScope`). An unknown user reads "all".
+ */
+export async function getConflictScope(userId: string): Promise<ConflictScope> {
+  const row = await prisma.user.findUnique({ where: { id: userId }, select: { conflictScope: true } });
+  return normalizeConflictScope(row?.conflictScope);
+}
+
+/** Store the account's choice. A view preference: no Event, like the hidden map regions. */
+export async function setConflictScope(userId: string, scope: ConflictScope): Promise<ConflictScope> {
+  const row = await prisma.user.update({ where: { id: userId }, data: { conflictScope: scope }, select: { conflictScope: true } });
+  return normalizeConflictScope(row.conflictScope);
+}
+
 /**
  * Business rule 141 (g) — the Conflicts panel's "My conflicts": the ids of the
  * conflicts (within `where`) that name at least one ASSET whose tags satisfy
@@ -298,7 +321,14 @@ export async function conflictIdsTouchingTaggedAssets(
 // bounded by pending chassis rows (tens), not by fleet size.
 export async function countPendingConflicts(
   entityTypes: ConflictEntityType[],
+  opts: { onlyTouchingTags?: (tags: readonly string[]) => boolean } = {},
 ): Promise<number> {
+  // Rule 141 (g): "My conflicts" counts only conflicts naming a tagged asset.
+  // A chassis swap names no asset, so the rule 41(a) fold below never applies.
+  if (opts.onlyTouchingTags) {
+    const ids = await conflictIdsTouchingTaggedAssets({ status: "pending", entityType: { in: entityTypes } }, opts.onlyTouchingTags);
+    return ids.length;
+  }
   const [total, subnetRows] = await Promise.all([
     prisma.conflict.count({
       where: { status: "pending", entityType: { in: entityTypes } },
