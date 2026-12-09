@@ -288,8 +288,8 @@ options on the same tab. It needs HTTPS as Polaris sees it, so get
 `npm run device:enroll-code -- <username>` on the host (from the install
 directory; in a container, `docker exec` / `podman exec` into it) and type the
 code into the registration screen. A value set in `.env` wins over the tab and
-is shown there locked; delete the line and restart once to manage it in the
-tab. To turn the gate off from the host, set `POLARIS_DEVICE_GATE=off` and
+is shown there with its value, locked. Delete the line and restart, and that
+setting goes back to its default in the tab (Require Browser Registration: off). To turn the gate off from the host, set `POLARIS_DEVICE_GATE=off` and
 restart. See the wiki's Users, Roles and Permissions page, "Registered
 browsers", before turning it on.
 
