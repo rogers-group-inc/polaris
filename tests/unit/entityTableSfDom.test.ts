@@ -2,7 +2,7 @@
  * tests/unit/entityTableSfDom.test.ts — the "table with history" list
  * (public/js/assets-entity-table.js, business rule 202) against the REAL
  * TableSF: clicking a column heading sorts, typing in a column's filter box
- * filters, and both survive the list being repainted with fresh data; the
+ * filters, State filters by a checkbox list of its states, and both survive the list being repainted with fresh data; the
  * list shows one page, and Clear Filters sits beside the rows-per-page select.
  *
  * entityTableUiDom.test.ts pins the markup; this pins the wiring, which only
@@ -27,7 +27,7 @@ function fnSrc(name: string): string {
 }
 
 const FNS = [
-  "_etFormat", "_etLevelCaption", "_etStateBadge", "_etPageSize", "_etSetPageSize",
+  "_etFormat", "_etLevelCaption", "_etStateText", "_etStateOptions", "_etStateBadge", "_etPageSize", "_etSetPageSize",
   "_etFilterRows", "_etCounts", "_etDim", "_etLookupText", "_etPublishedText", "_etPublishedByCellHTML", "_etNetworkCellHTML", "_etAssetsCellHTML", "_etDnsCellHTML", "_etLookupColumns", "_etBandRowHTML", "_etPaintBands", "_etRowLookupsHTML", "_etAddressText",
   "_etShape", "_etSfRecord", "_etRowsShown", "_etPageRows", "_etHeadHTML", "_etBodyHTML", "_etTableHTML",
   "_etWireTable", "_etSummaryHTML", "_etRenderPages", "_etRepaintTable",
@@ -117,7 +117,9 @@ describe("the list on the real table kit", () => {
   it("opens in the order the server sent, with a sort control and a filter box on the text columns", () => {
     expect(names()).toEqual(["vs_web", "vs_api", "vs_web_httpredir", "vs_reports"]);
     expect(doc.querySelector(`#et-table-${WID} th[data-sf-key="name"] .sf-header`)).not.toBeNull();
-    expect(doc.querySelector(`#et-table-${WID} th[data-sf-key="state"] input.sf-filter`)).not.toBeNull();
+    // State is a checkbox list of its states, not a text box.
+    expect(doc.querySelector(`#et-table-${WID} th[data-sf-key="state"] input.sf-filter`)).toBeNull();
+    expect(doc.querySelector(`#et-table-${WID} th[data-sf-key="state"] .sf-multi-button`)).not.toBeNull();
     // A value column sorts but carries no filter box.
     expect(doc.querySelector(`#et-table-${WID} th[data-sf-key="v2"] .sf-header`)).not.toBeNull();
     expect(doc.querySelector(`#et-table-${WID} th[data-sf-key="v2"] input.sf-filter`)).toBeNull();
@@ -139,12 +141,26 @@ describe("the list on the real table kit", () => {
     expect([asc, desc]).toContainEqual(["vs_api", "vs_web", "vs_reports", "vs_web_httpredir"]);
   });
 
-  it("filters on a column, by the state's label, and updates the count", async () => {
-    await typeFilter("state", "down by");
+  it("filters State by ticked states, in the badges' words, and updates the count", async () => {
+    const th = doc.querySelector(`#et-table-${WID} th[data-sf-key="state"]`) as any;
+    const boxes = Array.from(th.querySelectorAll(".sf-multi-popover input[type=checkbox]")) as any[];
+    expect(boxes.map((b) => b.value)).toEqual(["Up", "Not up", "Out of service", "Down by design"]);
+    const tick = (value: string, on: boolean) => {
+      const b = boxes.find((x) => x.value === value);
+      b.checked = on;
+      b.dispatchEvent(new (win as any).Event("change", { bubbles: true }));
+    };
+    tick("Down by design", true);
     expect(names()).toEqual(["vs_web_httpredir"]);
     expect(section.querySelector(".et-summary").textContent).toContain("1 of 4");
-    await typeFilter("state", "");
+    tick("Not up", true);
+    expect(names()).toEqual(["vs_web_httpredir", "vs_reports"]);
+    tick("Down by design", false);
+    tick("Not up", false);
     expect(names().length).toBe(4);
+  });
+
+  it("filters on a text column", async () => {
     await typeFilter("name", "web");
     expect(names()).toEqual(["vs_web", "vs_web_httpredir"]);
   });

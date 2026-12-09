@@ -8325,7 +8325,7 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
 .dashboard-column-remove:hover { color: var(--color-danger); background: var(--color-hover-tint); }
 
 /* Trailing "new column" drop target — only in edit mode. */
-/* ── Asset Manufacturer tab layout (the dashboard's column model, per
+/* ── Asset Manufacturer Profile tab layout (the dashboard's column model, per
    manufacturer profile). Same edit-mode language as the dashboard: accent
    dashed block outlines, green "something goes here" targets, a ⠿ grip. */
 .cmib-layout {

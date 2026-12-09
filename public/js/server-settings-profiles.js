@@ -16,7 +16,7 @@
 // Renders a per-profile expandable list under Identification. Click the
 // caret to load + show the full profile (metrics + per-model overrides);
 // inline-edit defaults + add/edit/delete overrides. Custom-widget editor
-// lives in Slice 7 (where the asset-details Manufacturer tab consumes it);
+// lives in Slice 7 (where the asset-details Manufacturer Profile tab consumes it);
 // for now we just surface the widget count per profile.
 // ────────────────────────────────────────────────────────────────────────
 
@@ -282,7 +282,7 @@ function renderProfileDetail(detail) {
   });
   html += '</tbody></table>';
   // ─── Custom widgets section ──────────────────────────────────────────
-  // Each widget here renders on the asset details Manufacturer tab for every
+  // Each widget here renders on the asset details Manufacturer Profile tab for every
   // asset whose alias-normalized manufacturer matches this profile (and
   // whose model satisfies the optional per-widget gate). Polaris probes
   // each widget on the telemetry cadence; the asset tab reads the latest
@@ -671,7 +671,7 @@ function _widgetTypeSelectHTML(cls, current) {
 }
 
 // Per-widgetType displayOptions sub-form. Fields match what the asset
-// Manufacturer tab consumes today:
+// Manufacturer Profile tab consumes today:
 //   gauge → min, max, unit, warningAt + criticalAt + warningWhen
 //   line  → unit, warningAt + criticalAt + warningWhen
 //   value → unit, warningAt + criticalAt + warningWhen
@@ -810,7 +810,7 @@ function _widgetEntityTableForm(et) {
   var head = ["Label", "Column", "Reading", "Unit", "Chart", "Levels", "Warning", "Critical", "In list"].map(function (h) {
     return '<span style="font-size:0.72rem;color:var(--color-text-secondary)">' + h + '</span>';
   }).join("");
-  return '<div class="hint" style="margin:0 0 8px;font-size:0.74rem">Every row of the table is kept over time and listed on the asset\'s Manufacturer tab, each with a page of charts. ' +
+  return '<div class="hint" style="margin:0 0 8px;font-size:0.74rem">Every row of the table is kept over time and listed on the asset\'s Manufacturer Profile tab, each with a page of charts. ' +
       'Rows are tracked by the Name column above, so a reordered table keeps its history. Type each column\'s name as the MIB spells it.</div>' +
     '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px">' +
       _widgetFormField("Address column (optional)", txt("mfg-et-address", o.addressSymbol, "the row's own IP address", true)) +
@@ -2756,7 +2756,7 @@ async function openProfileCodeModal(id) {
 var PROFILE_IMPORT_MAX_BYTES = 1024 * 1024;
 var PROFILE_IMPORT_GROUPS = [
   ["settings", "Profile"], ["metric", "Metric rows"], ["override", "Per-type / per-model rows"],
-  ["widget", "Custom widgets"], ["layout", "Manufacturer tab"],
+  ["widget", "Custom widgets"], ["layout", "Manufacturer Profile tab"],
 ];
 
 async function openProfileImportModal(fileObj) {
@@ -3329,7 +3329,7 @@ async function saveNewWidget(scope) {
 // Lists the assets a widget applies to (its profile's manufacturer + optional
 // model pattern) with a checkbox each. Opened right after a widget is created
 // (nothing is checked — a new widget polls nothing until chosen here or on an
-// asset's Manufacturer tab) and from the widget card's Devices… button (current
+// asset's Manufacturer Profile tab) and from the widget card's Devices… button (current
 // state pre-checked). Saves only the difference.
 async function openWidgetDevicesModal(profileId, widget, isNew) {
   var title = (isNew ? "Enable " : "Devices for ") + '"' + widget.name + '"';
@@ -3353,7 +3353,7 @@ async function openWidgetDevicesModal(profileId, widget, isNew) {
   if (!rows.length) {
     body.innerHTML = '<p style="margin:0">No assets match this widget yet' +
       (widget.modelPattern ? ' (manufacturer + model pattern <code>' + escapeHtml(widget.modelPattern) + '</code>)' : '') +
-      '. It can be switched on later from an asset\'s Manufacturer tab or this card\'s Devices… button.</p>';
+      '. It can be switched on later from an asset\'s Manufacturer Profile tab or this card\'s Devices… button.</p>';
     return;
   }
 
