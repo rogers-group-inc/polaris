@@ -1,7 +1,7 @@
 /**
  * public/js/assets-masspin.js
  *
- * "Mass Pinning" section of the Assets page Settings modal — a manual way to
+ * "Mass Pinning" tab of the Assets page Settings modal — a manual way to
  * pin AND unpin fast-cadence monitoring targets (interfaces incl. FortiGate
  * IPsec tunnels, storage mounts) across many devices at once:
  *
@@ -29,7 +29,7 @@
  * Pure helpers (stageKey/rowState/cycleRow/toggleDevice/buildApplyPayload/
  * summarize) are exposed on window.PolarisMassPin for the happy-dom unit
  * suite; everything DOM-bound lives in init(), which the Settings modal calls
- * once per render (idempotent via a dataset stamp that dies with the section
+ * when the tab is opened (idempotent via a dataset stamp that dies with the section
  * DOM, so the re-render an override delete triggers rebuilds cleanly).
  *
  * Depends on globals: api (api.js), escapeHtml/showToast/showConfirm (app.js),
@@ -137,12 +137,11 @@
     return { pins: pins, unpins: unpins, devices: Object.keys(devices).length };
   }
 
-  // ── Section shell (rendered by _monsetRender; content built in init) ───────
-  // A section in the stacked Settings modal, matching the sibling sections'
-  // <h4> + content idiom. The inner #mp-root is replaced wholesale by init().
+  // ── Tab shell (rendered by _monsetRender; content built in init) ───────────
+  // The whole Mass Pinning tab of the Settings modal (the tab label is its
+  // heading). init() runs on the tab's first open and replaces #mp-root.
   function sectionHTML() {
     return '<div id="mp-section">' +
-      '<h4 style="margin:0 0 0.75rem">Mass Pinning</h4>' +
       '<div id="mp-root"><div class="empty-state" style="padding:1rem 0">Loading&hellip;</div></div>' +
     '</div>';
   }
