@@ -159,21 +159,22 @@ router.delete("/:id/role-review", requirePermission("users", "write"), async (re
 // GET /api/v1/users
 router.get("/", async (req, res, next) => {
   try {
-    const [users, onlineUserIds] = await Promise.all([
+    // Rule 212(b): devices waiting for approval, for the flashing dot beside a
+    // username — only to a device approver (rule 212(c)), and only while the
+    // gate is on (a request left from when it was on waits for nothing).
+    // Decided alongside the account list, not after it.
+    const [users, onlineUserIds, showPending] = await Promise.all([
       prisma.user.findMany({
         select: USER_LIST_SELECT,
         orderBy: { username: "asc" },
       }),
       getOnlineUserIds(),
+      (async () => (await deviceGateConfig()).enabled && (await isDeviceApprover(req.session?.userId)))(),
     ]);
     // One grouped count for the whole page rather than a per-row query: at a
     // few hundred accounts the N+1 would be the most expensive thing on this
     // endpoint, and the answer is a single indexed group-by.
     const ids = users.map((u) => u.id);
-    // Rule 212(b): devices waiting for approval, for the flashing dot beside a
-    // username — only to a device approver (rule 212(c)), and only while the
-    // gate is on (a request left from when it was on waits for nothing).
-    const showPending = (await deviceGateConfig()).enabled && (await isDeviceApprover(req.session?.userId));
     const [passkeyCounts, deviceSummary, pendingDevices] = await Promise.all([
       countPasskeysByUser(ids),
       deviceSummaryByUser(ids),
@@ -202,14 +203,13 @@ router.get("/", async (req, res, next) => {
 // yet exist (e.g. first boot before anyone has logged in).
 async function getOnlineUserIds(): Promise<Set<string>> {
   try {
-    const rows = await prisma.$queryRaw<{ sess: unknown }[]>`
-      SELECT sess FROM session WHERE expire > NOW()
+    // The distinct user ids only — shipping every live session's whole JSON to
+    // Node to read one field from each grew with the session count.
+    const rows = await prisma.$queryRaw<{ user_id: string | null }[]>`
+      SELECT DISTINCT (sess::jsonb)->>'userId' AS user_id FROM session WHERE expire > NOW()
     `;
     const ids = new Set<string>();
-    for (const row of rows) {
-      const sess = row.sess as { userId?: unknown } | null;
-      if (sess && typeof sess.userId === "string") ids.add(sess.userId);
-    }
+    for (const row of rows) if (typeof row.user_id === "string") ids.add(row.user_id);
     return ids;
   } catch {
     return new Set();
