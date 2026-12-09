@@ -1,7 +1,7 @@
 # Users, roles and permissions
 
 **Users** in the sidebar (admin only). Three sections: **Users**, **Roles**
-and **Group Mappings**, plus a **Settings** button in the page header
+and **Group Mappings**, plus a gear (**Settings**) button in the page header
 that opens the sign-in configuration (tabs **SAML**, **OIDC**, **LDAP**,
 **App Proxy**, **Authentication** and **Device Registration**).
 
