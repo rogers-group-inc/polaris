@@ -539,8 +539,10 @@ function _etPaint(section, widgetId) {
     '<div id="et-pages-' + escapeHtml(widgetId) + '"></div>' +
     cut +
     (current ? '<div class="hint" style="margin-top:6px">Click a name to open that row\'s page. Right-click a row for its menu. Click a column heading to sort or filter; the gear at the right of the heading row shows and hides columns.</div>' : '');
+  // _etWireTable ends in _etRepaintTable, which wires the rows' asset links.
+  // Wiring them again here gave each link two listeners: one click opened the
+  // asset twice, and the two overlapping opens stacked two tab bars.
   _etWireTable(section, widgetId);
-  if (typeof _wireDependencyTreeLinks === "function") _wireDependencyTreeLinks(section.querySelector(".et-table-host"));
 }
 
 /** Page navigation under the list (the shared pager); none when everything fits on one page. */
