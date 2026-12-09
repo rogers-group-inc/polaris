@@ -2,7 +2,7 @@
  * tests/unit/entityTableUiDom.test.ts — the desktop screens of a "table with
  * history" profile widget (business rule 202):
  *
- *   - the list on the asset's Manufacturer tab (public/js/assets-entity-table.js)
+ *   - the list on the asset's Manufacturer Profile tab (public/js/assets-entity-table.js)
  *   - the row page's entry in the asset panel history (assets-panel.js)
  *   - the firewall VIPs that move from the General tab onto their rows
  *   - the definition form on the manufacturer profile

@@ -426,7 +426,7 @@ export async function previewProfileImport(raw: unknown): Promise<ImportPreview>
 
   if (file.layout && (file.layout.columns.length || file.layout.tables?.length)) {
     items.push({
-      ...base, id: "layout", kind: "layout", label: "Manufacturer tab layout",
+      ...base, id: "layout", kind: "layout", label: "Manufacturer Profile tab layout",
       action: existing?.widgetLayout ? "replace" : "create",
     });
   }

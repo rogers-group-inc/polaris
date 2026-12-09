@@ -1,6 +1,6 @@
 /**
  * src/utils/symbolTransforms.ts — Pure value-transform registries consumed by
- * the manufacturer-profile resolver and the Manufacturer tab.
+ * the manufacturer-profile resolver and the Manufacturer Profile tab.
  *
  * Two registries live here:
  *

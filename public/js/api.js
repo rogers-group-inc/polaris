@@ -1923,7 +1923,7 @@ const api = {
       request("POST", "/server-settings/manufacturer-profiles/import/preview", { file: file }),
     applyManufacturerProfileImport:   (file, items) =>
       request("POST", "/server-settings/manufacturer-profiles/import", { file: file, items: items }),
-    // The Manufacturer tab's widget arrangement for a profile (null = default grid).
+    // The Manufacturer Profile tab's widget arrangement for a profile (null = default grid).
     setProfileWidgetLayout:      (id, layout) =>
       request("PUT", `/server-settings/manufacturer-profiles/${encodeURIComponent(id)}/widget-layout`, { layout: layout }),
     setProfileWidgetAssets:      (id, widgetId, body) =>

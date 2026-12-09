@@ -233,7 +233,7 @@ export interface ProfileFull {
   manufacturer: string;
   /** "Also applies when" regex over `manufacturer os mibModuleName`, used only when no profile is keyed by the canonical manufacturer. */
   matchPattern: string | null;
-  /** The Manufacturer tab's arrangement of `widgets`; null = default grid. */
+  /** The Manufacturer Profile tab's arrangement of `widgets`; null = default grid. */
   widgetLayout: WidgetLayout | null;
   createdBy:    string | null;
   createdAt:    string;
@@ -242,10 +242,10 @@ export interface ProfileFull {
   widgets:      CustomWidgetRow[];
 }
 
-// ─── Manufacturer tab layout ────────────────────────────────────────────────
+// ─── Manufacturer Profile tab layout ────────────────────────────────────────────────
 // The dashboard's column model (public/js/dashboard.js), per profile: an
 // ordered list of columns on a 12-wide grid, each a vertical stack of widgets.
-// Edited with the Manufacturer tab's pencil button and shared by every asset
+// Edited with the Manufacturer Profile tab's pencil button and shared by every asset
 // under the profile.
 
 const LAYOUT_WIDTHS = [3, 4, 6, 12] as const;
@@ -255,7 +255,7 @@ const LAYOUT_MAX_TABLES = 24;
 const LAYOUT_MAX_TABLE_WIDGETS = 8;
 
 /**
- * Widgets shown as COLUMNS of a table on the Manufacturer tab instead of as
+ * Widgets shown as COLUMNS of a table on the Manufacturer Profile tab instead of as
  * cards (business rule 202). Display only: a member keeps polling, its history
  * and its automations. `entity` names the "table with history" widget the
  * members are added to; null makes a table of the members alone, called `name`.
@@ -1415,7 +1415,7 @@ export async function updateMetricRow(
  * manufacturer. Null clears it.
  */
 /**
- * Save (or clear, with null) the Manufacturer tab's layout for a profile. The
+ * Save (or clear, with null) the Manufacturer Profile tab's layout for a profile. The
  * layout is sanitized against the profile's own widgets, so a stale editor
  * can neither smuggle in another profile's widget nor keep a deleted one.
  */

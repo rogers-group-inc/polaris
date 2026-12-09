@@ -1,5 +1,5 @@
 /**
- * public/js/assets-snmp.js — SNMP-facing tabs: the Manufacturer tab (widgets, layout, drag), the SNMP
+ * public/js/assets-snmp.js — SNMP-facing tabs: the Manufacturer Profile tab (widgets, layout, drag), the SNMP
  * Walk tab and Device Query → API Query.
  *
  * Part of the Assets page script (CQ-F050): plain browser scripts sharing
@@ -8,7 +8,7 @@
  * runs at load beyond listener wiring. See tests/unit/assetsSplit.test.ts.
  */
 
-// ─── Manufacturer tab (Slice 7) ────────────────────────────────────────────
+// ─── Manufacturer Profile tab (Slice 7) ────────────────────────────────────────────
 // One tab per asset whose manufacturer has at least one
 // ManufacturerCustomWidget defined under its ManufacturerProfile. Widgets
 // are rendered per `widgetType`:

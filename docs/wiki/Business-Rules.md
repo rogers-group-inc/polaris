@@ -3032,9 +3032,9 @@ group upgrade, are not supported yet.
 on its own schedule at the hardware-sensor interval.** A widget shows on every
 asset its manufacturer profile and model pattern match, but it polls an asset
 only after you switch it on, either with the switch at the top right of its
-card on the asset's Manufacturer tab (in edit mode: click the pencil), or in the device list Polaris opens when
+card on the asset's Manufacturer Profile tab (in edit mode: click the pencil), or in the device list Polaris opens when
 you create a widget (and from the widget's **Devices…** button). A new widget
-starts switched off everywhere. The Manufacturer tab hides a switched-off widget
+starts switched off everywhere. The Manufacturer Profile tab hides a switched-off widget
 until you click its pencil, which is where you switch one back on. Switched-on widgets poll as often as the
 asset's hardware-sensor interval, whatever its CPU/memory polling is set to,
 using the first SNMP credential on the asset (custom widget, then hardware
@@ -3050,7 +3050,7 @@ profile's symbols are found where its MIBs were uploaded.** A device is covered
 by the profile named after its manufacturer, or, when there is none, by the
 first profile whose **Also applies when** pattern matches it. Every part of
 Polaris uses that same answer: the CPU, memory, sensor, storage and model
-readings, the Manufacturer tab, a widget's on/off switch and its device list. A
+readings, the Manufacturer Profile tab, a widget's on/off switch and its device list. A
 pattern never takes a device from the profile named after its manufacturer.
 When a profile covers a device of another name, Polaris looks for each symbol
 first among the MIBs uploaded for the device's own manufacturer and model, then

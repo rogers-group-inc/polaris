@@ -193,7 +193,7 @@ have.
 
 **Profiles can be edited as code, exported and imported.** **View Code** on a
 profile's header opens the whole profile as JSON: its settings, metric rows,
-per-type and per-model rows, custom widgets and Manufacturer tab layout.
+per-type and per-model rows, custom widgets and Manufacturer Profile tab layout.
 - **Save changes** makes the profile match the JSON. A row you remove is
   deleted (a metric row goes back to the built-in default), and Polaris lists
   those deletions for you to confirm first. Keep each row's `id` when editing it,
