@@ -3,9 +3,12 @@
  */
 
 import { intQuery, boolQuery } from "../../utils/queryParams.js";
-import { Router } from "express";
+import { Router, type Request, type Response, type NextFunction } from "express";
+import multer from "multer";
 import { z } from "zod";
 import * as subnetService from "../../services/subnetService.js";
+import * as subnetImportService from "../../services/subnetImportService.js";
+import { SHEET_LIMITS } from "../../utils/spreadsheetParse.js";
 import { refreshSubnet } from "../../services/subnetRefreshService.js";
 import * as subnetArchiveService from "../../services/subnetArchiveService.js";
 import * as subnetExclusionService from "../../services/subnetExclusionService.js";
@@ -14,6 +17,7 @@ import {
   requireOwnership,
   assertTagChangeAllowed,
   callerIsAdminEquivalent,
+  hasPermission,
 } from "../middleware/permissions.js";
 import { inWriteScope } from "../../services/writeScopeService.js";
 import { resolveWriteScope, assertInWriteScope, reservationScopeRecord } from "../../services/writeScopeService.js";
@@ -119,6 +123,61 @@ router.post("/next-available", requireOwnership("subnets"), async (req, res, nex
       actor: req.session?.username,
     });
     res.status(201).json(subnet);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /subnets/import[?dryRun=true]  (must come before /:id)
+// IP management's Import: one CSV / .xlsx file (multipart field "file") of
+// networks, each optionally followed by rows of IP assignments. dryRun returns
+// the plan — what would be created, what already exists, and every problem —
+// and creates nothing; without it the same plan is worked out again from the
+// re-sent file and everything marked `create` is created (the rest skipped).
+// Gated like Add Network (subnets:write); a file that would create addresses
+// also needs reservations:write — the gate POST /reservations carries — and a
+// file whose new networks carry tags needs the tag grant (rule 141).
+// 8 MB: the shipped nginx config's default client_max_body_size, so the app
+// never accepts a file the proxy in front of it would refuse first. Well past
+// what NETWORK_IMPORT_LIMITS' 10 000 assignments take as CSV.
+const NETWORK_IMPORT_MAX_BYTES = Math.min(SHEET_LIMITS.maxBytes, 8 * 1024 * 1024);
+const importUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: NETWORK_IMPORT_MAX_BYTES, files: 1, fields: 5 },
+});
+
+function uploadImportFile(req: Request, res: Response, next: NextFunction) {
+  importUpload.single("file")(req, res, (err: unknown) => {
+    if (!err) return next();
+    const code = (err as { code?: string }).code;
+    if (code === "LIMIT_FILE_SIZE") return next(new AppError(413, "The file must be 8 MB or smaller"));
+    if (code === "LIMIT_FILE_COUNT" || code === "LIMIT_UNEXPECTED_FILE") {
+      return next(new AppError(400, 'Send one file, in the "file" field'));
+    }
+    next(err);
+  });
+}
+
+router.post("/import", requireOwnership("subnets"), uploadImportFile, async (req, res, next) => {
+  try {
+    if (!req.file) throw new AppError(400, 'Attach a CSV or .xlsx file in the "file" field');
+    const dryRun = boolQuery(req.query.dryRun);
+    const sheet = await subnetImportService.readNetworkImportFile(req.file.buffer);
+    const plan = await subnetImportService.planNetworkImport(sheet);
+    const canAssign = hasPermission(req, "reservations", "write");
+    if (dryRun) {
+      res.json({ ...plan, canAssign });
+      return;
+    }
+    if (plan.summary.assignmentsToCreate > 0 && !canAssign) {
+      throw new AppError(403, "This file lists IP assignments — creating them needs Reservations Read-Write. Remove the IP Address column or ask an administrator.");
+    }
+    assertTagChangeAllowed(req, [], plan.tags.length ? plan.tags : undefined);
+    const result = await subnetImportService.applyNetworkImport(plan, {
+      createdBy: requestActor(req),
+      actor: req.session?.username,
+    });
+    res.status(201).json(result);
   } catch (err) {
     next(err);
   }

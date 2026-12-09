@@ -1470,6 +1470,27 @@
             <code>error</code> (HTTP 200) rather than a 4xx.</p>
         </div>
         <div class="endpoint">
+          <div class="endpoint-head"><span class="method m-post">POST</span> /subnets/import
+            <span class="gate">subnets:write (+ reservations:write for addresses)</span></div>
+          <p>Import networks, each with an optional list of IP assignments, from one file:
+            <code>multipart/form-data</code>, field <code>file</code>, a CSV or .xlsx of at most
+            8 MB. One row per network and/or per address; columns are matched by header —
+            <code>Network</code> (CIDR, required), <code>Name</code>, <code>VLAN</code>,
+            <code>Description</code>, <code>Tags</code> (separated by <code>;</code>), and for an
+            assignment <code>IP Address</code>, <code>Hostname</code>, <code>MAC Address</code>,
+            <code>Owner</code>, <code>Project</code>, <code>Notes</code>. Rows sharing a Network
+            are one network. <code>?dryRun=true</code> returns the plan —
+            <code>{ networks: [{ row, cidr, name, action: "create" | "existing" | "error", block,
+            errors, warnings, assignments: [{ row, ip, hostname, action, push, errors }] }],
+            rowErrors, ignoredColumns, summary, canAssign }</code> — and creates nothing. Without
+            it every <code>create</code> row is created (a network that already exists takes its
+            addresses and is otherwise unchanged) → <code>201 { networksCreated,
+            assignmentsCreated, failures: [{ row, cidr, ip?, message }], summary }</code>.
+            <code>403</code> when the file lists addresses and the caller lacks
+            <code>reservations:write</code>; <code>400</code> for a file with no Network column or
+            more than 1,000 networks / 10,000 assignments.</p>
+        </div>
+        <div class="endpoint">
           <div class="endpoint-head"><span class="method m-put">PUT</span> /subnets/:id
             <span class="gate">subnets:write (own rows) / fullwrite</span></div>
           <p>Body: <code>{ name?, purpose?, status?, vlan?, tags?, convertToManual? }</code>.</p>
