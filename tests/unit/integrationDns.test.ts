@@ -4,7 +4,8 @@
  * who is a forward-lookup candidate, the IPv4 pick, the collision split, and
  * the pass end to end against the db stub — filled addresses written with
  * ipSource "dns" and audited, misses and collisions negative-cached, the PTR
- * half handed only the rows that already had an address.
+ * half handed only the rows that already had an address, the day-long miss
+ * cache, and the DNS breaker that stops the pass when the resolver is silent.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -19,12 +20,16 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
-vi.mock("../../src/services/dnsService.js", () => ({ getConfiguredResolver: m.getConfiguredResolver }));
+vi.mock("../../src/services/dnsService.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/services/dnsService.js")>()),
+  getConfiguredResolver: m.getConfiguredResolver,
+}));
 vi.mock("../../src/services/discovery/dhcp/dnsOui.js", () => ({ reverseDnsForAssets: m.reverseDnsForAssets }));
 vi.mock("../../src/services/eventLogService.js", () => ({ logEventsBatch: m.logEventsBatch }));
 
 const {
   INTEGRATION_DNS_TYPES, forwardLookupName, pickForwardCandidates, firstIpv4, partitionResolved, runIntegrationDnsPass,
+  missTtlSeconds,
 } = await import("../../src/services/discovery/integrationDns.js");
 
 const db = {
@@ -106,14 +111,31 @@ describe("pickForwardCandidates", () => {
     ], new Set(["ct"]), now);
     expect(out.map((c) => c.asset.id)).toEqual(["ad"]);
   });
-  it("honours the negative cache for its TTL, default one hour", () => {
+  it("honours the negative cache for its TTL, default one day", () => {
     const ago = (s: number) => new Date(now - s * 1000);
     const out = pickForwardCandidates([
-      asset({ id: "fresh", dnsNameFetchedAt: ago(600) }),
-      asset({ id: "stale", dnsNameFetchedAt: ago(3601) }),
+      asset({ id: "hourOld", dnsNameFetchedAt: ago(3601) }),
+      asset({ id: "stale", dnsNameFetchedAt: ago(86_401) }),
       asset({ id: "shortTtl", dnsNameFetchedAt: ago(120), dnsNameTtl: 60 }),
     ], new Set(), now);
     expect(out.map((c) => c.asset.id)).toEqual(["stale", "shortTtl"]);
+  });
+  it("takes the miss TTL it is given for rows with no stored TTL", () => {
+    const ago = (s: number) => new Date(now - s * 1000);
+    const rows = [asset({ id: "a", dnsNameFetchedAt: ago(2 * 86_400) })];
+    expect(pickForwardCandidates(rows, new Set(), now, 3 * 86_400)).toEqual([]);
+    expect(pickForwardCandidates(rows, new Set(), now, 86_400)).toHaveLength(1);
+  });
+});
+
+describe("missTtlSeconds", () => {
+  it("is a day, or the poll interval when that is longer", () => {
+    expect(missTtlSeconds(1)).toBe(86_400);
+    expect(missTtlSeconds(24)).toBe(86_400);
+    expect(missTtlSeconds(72)).toBe(72 * 3600);
+  });
+  it("falls back to a day for a missing or nonsense interval", () => {
+    for (const v of [null, undefined, 0, -5, Number.NaN]) expect(missTtlSeconds(v)).toBe(86_400);
   });
 });
 
@@ -165,7 +187,7 @@ describe("runIntegrationDnsPass", () => {
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ action: "asset.dns.forward_resolved", resourceId: "a", actor: "system:discovery" });
     expect(m.reverseDnsForAssets.mock.calls[0]![0].map((x: any) => x.id)).toEqual(["b"]);
-    expect(r).toEqual({ ptrResolved: 1, forwardFilled: 1, forwardMissed: 0, forwardCollided: 0 });
+    expect(r).toEqual({ ptrResolved: 1, forwardFilled: 1, forwardMissed: 0, forwardCollided: 0, forwardSkipped: 0 });
   });
 
   it("negative-caches a miss and a collision without writing an address", async () => {
@@ -197,10 +219,49 @@ describe("runIntegrationDnsPass", () => {
     expect(m.getConfiguredResolver).not.toHaveBeenCalled();
   });
 
+  it("uses the integration's poll interval for the miss cache when it is longer than a day", async () => {
+    const twoDaysAgo = new Date(NOW.getTime() - 2 * 86_400_000);
+    seed([asset({ id: "a", dnsNameFetchedAt: twoDaysAgo })], [{ assetId: "a", sourceKind: "ad" }]);
+    await runIntegrationDnsPass("int1", log, undefined, { pollIntervalHours: 72 });
+    expect(m.lookup).not.toHaveBeenCalled();
+    await runIntegrationDnsPass("int1", log, undefined, { pollIntervalHours: 1 });
+    expect(m.lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops looking up after a run of resolver timeouts, leaves the rest unstamped, and skips PTR", async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => asset({ id: `a${i}`, dnsName: `pc${i}.corp.example` }));
+    seed(rows, rows.map((r) => ({ assetId: r.id, sourceKind: "ad" })));
+    m.lookup.mockRejectedValue(Object.assign(new Error("queryA ETIMEOUT"), { code: "ETIMEOUT" }));
+    m.reverseDnsForAssets.mockImplementation(async (_a: unknown, _l: unknown, breaker: any) => {
+      expect(breaker.tripped).toBe(true);
+      return 0;
+    });
+
+    const r = await runIntegrationDnsPass("int1", log, undefined);
+
+    // 64 to trip, plus at most the 16 already in flight.
+    expect(m.lookup.mock.calls.length).toBeGreaterThanOrEqual(64);
+    expect(m.lookup.mock.calls.length).toBeLessThanOrEqual(64 + 16);
+    expect(r.forwardMissed).toBe(m.lookup.mock.calls.length);
+    expect(r.forwardSkipped).toBe(200 - m.lookup.mock.calls.length);
+    const stamped = db.assetUpdateMany.mock.calls.flatMap((c: any) => c[0].where.id.in);
+    expect(stamped).toHaveLength(r.forwardMissed);
+    expect(log.mock.calls.some(([lvl, msg]) => lvl === "warning" && /stopped answering \(64 timeouts in a row\)/.test(msg))).toBe(true);
+  });
+
+  it("does not trip on names that do not exist — NXDOMAIN is an answer", async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => asset({ id: `a${i}`, dnsName: `gone${i}.corp.example` }));
+    seed(rows, rows.map((r) => ({ assetId: r.id, sourceKind: "ad" })));
+    m.lookup.mockRejectedValue(Object.assign(new Error("queryA ENOTFOUND"), { code: "ENOTFOUND" }));
+    const r = await runIntegrationDnsPass("int1", log, undefined);
+    expect(m.lookup).toHaveBeenCalledTimes(100);
+    expect(r).toMatchObject({ forwardMissed: 100, forwardSkipped: 0 });
+  });
+
   it("logs and returns zeros instead of throwing when the source read fails", async () => {
     db.sourceFindMany.mockRejectedValue(new Error("db down"));
     const r = await runIntegrationDnsPass("int1", log, undefined);
-    expect(r).toEqual({ ptrResolved: 0, forwardFilled: 0, forwardMissed: 0, forwardCollided: 0 });
+    expect(r).toEqual({ ptrResolved: 0, forwardFilled: 0, forwardMissed: 0, forwardCollided: 0, forwardSkipped: 0 });
     expect(log).toHaveBeenCalledWith("error", "DNS pass failed: db down");
   });
 });

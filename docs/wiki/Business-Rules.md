@@ -99,6 +99,10 @@ hostname. DNS never replaces an address another source reported or an
 operator pinned, never fills a container, and never writes an address
 another device already holds (stale DNS would otherwise create a duplicate).
 Each address it fills is recorded in Events as `asset.dns.forward_resolved`.
+A name that does not resolve is not asked again for a day (or for the
+integration's poll interval, if that is longer). If the DNS server stops
+answering, the pass stops after a short run of timeouts, writes a warning to
+the discovery log, and asks the remaining names on the next run.
 
 ---
 

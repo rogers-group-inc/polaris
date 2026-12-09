@@ -18,8 +18,13 @@
  *      (a bridged container shares its host's address — rule-of-the-sync in
  *      workloadSync). An answer another live asset already holds, or that two
  *      candidates both got, is not written — stale DNS must not mint a rule-40
- *      duplicate. A miss is negative-cached on `dnsNameFetchedAt` for the
- *      default PTR TTL so an unresolvable name is not retried every run.
+ *      duplicate. A miss is negative-cached on `dnsNameFetchedAt` for 24 h or
+ *      the integration's poll interval, whichever is longer, so an
+ *      unresolvable name (a stale AD computer object) is not retried every run.
+ *
+ * Both halves share one DNS breaker: BREAKER_THRESHOLD resolver timeouts in a
+ * row and the lookups not yet started are skipped (and left unstamped, so the
+ * next run asks again). A dead resolver costs seconds, not a timeout per name.
  *
  * Any real source that later reports an address outranks this one: projected
  * addresses overwrite it, and the pins apply to it like any other write.
@@ -27,12 +32,16 @@
  * Scale: one AssetSource read (this integration, ids only), assets read in
  * chunks of 500 with identity + DNS columns only, lookups through a bounded
  * pool. Never throws — a DNS outage costs this pass, not the discovery run.
+ * Why the breaker, the day-long miss cache and the A-only timeout exist: with
+ * none of them, 2000 dead names behind a silent resolver cost 2000 × (5 s A +
+ * 5 s AAAA) ÷ 16 ≈ 21 min, and with an hour's miss cache an hourly AD run paid
+ * it every run (reported 2026-12-09: AD discovery went from seconds to 20 min).
  */
 
 import { prisma } from "../../db.js";
 import type { SyncLog } from "./syncLog.js";
 import { reverseDnsForAssets } from "./dhcp/dnsOui.js";
-import { getConfiguredResolver } from "../dnsService.js";
+import { getConfiguredResolver, createDnsBreaker, type DnsBreaker } from "../dnsService.js";
 import { logEventsBatch, type LogEventInput } from "../eventLogService.js";
 import { mapSettledWithConcurrency } from "../../utils/concurrency.js";
 import { chunkArray } from "../../utils/chunk.js";
@@ -47,8 +56,13 @@ export const INTEGRATION_DNS_TYPES: ReadonlySet<string> = new Set([
   "cohesity", "pure",
 ]);
 
-/** Fallback TTL (seconds) for a forward-lookup miss — Phase 8's PTR default. */
-const DEFAULT_NEGATIVE_TTL_S = 3600;
+/** Floor (seconds) on how long a forward-lookup miss is remembered. */
+const MIN_MISS_TTL_S = 24 * 3600;
+/**
+ * Resolver timeouts in a row that stop the pass. Above the PTR half's 50-wide
+ * pool, so one slow wave of in-flight lookups cannot trip it on its own.
+ */
+const BREAKER_THRESHOLD = 64;
 /** Concurrent forward lookups — the assetLookupService fleet sweep's width. */
 const FORWARD_LOOKUP_CONCURRENCY = 16;
 const READ_CHUNK = 500;
@@ -75,6 +89,17 @@ export interface ForwardCandidate {
   name: string;
 }
 
+/**
+ * How long (seconds) a forward-lookup miss is remembered: 24 h, or the
+ * integration's poll interval (hours) when that is longer — never less than
+ * a day, so a daily-or-faster integration asks about a dead name once a day.
+ */
+export function missTtlSeconds(pollIntervalHours: number | null | undefined): number {
+  const poll = typeof pollIntervalHours === "number" && Number.isFinite(pollIntervalHours) && pollIntervalHours > 0
+    ? pollIntervalHours * 3600 : 0;
+  return Math.max(MIN_MISS_TTL_S, poll);
+}
+
 /** The name a forward lookup should ask for, or null when there is no usable one. */
 export function forwardLookupName(a: Pick<DnsPassAsset, "dnsName" | "hostname">): string | null {
   for (const raw of [a.dnsName, a.hostname]) {
@@ -93,6 +118,7 @@ export function pickForwardCandidates(
   assets: readonly DnsPassAsset[],
   containerOnly: ReadonlySet<string>,
   nowMs: number,
+  missTtlS: number = MIN_MISS_TTL_S,
 ): ForwardCandidate[] {
   const out: ForwardCandidate[] = [];
   for (const a of assets) {
@@ -103,7 +129,7 @@ export function pickForwardCandidates(
     if (containerOnly.has(a.id)) continue;
     if (a.dnsNameFetchedAt) {
       const fetched = new Date(a.dnsNameFetchedAt).getTime();
-      const ttlMs = (a.dnsNameTtl ?? DEFAULT_NEGATIVE_TTL_S) * 1000;
+      const ttlMs = (a.dnsNameTtl ?? missTtlS) * 1000;
       if (nowMs - fetched <= ttlMs) continue;
     }
     const name = forwardLookupName(a);
@@ -146,6 +172,8 @@ export interface IntegrationDnsResult {
   forwardFilled: number;
   forwardMissed: number;
   forwardCollided: number;
+  /** Forward lookups never started because the DNS breaker tripped. */
+  forwardSkipped: number;
 }
 
 async function loadIntegrationAssets(integrationId: string): Promise<{ assets: DnsPassAsset[]; containerOnly: Set<string> }> {
@@ -179,23 +207,38 @@ async function forwardFill(
   candidates: ForwardCandidate[],
   syncLog: SyncLog,
   actor: string | undefined,
+  breaker: DnsBreaker,
 ): Promise<Omit<IntegrationDnsResult, "ptrResolved">> {
-  const out = { forwardFilled: 0, forwardMissed: 0, forwardCollided: 0 };
+  const out = { forwardFilled: 0, forwardMissed: 0, forwardCollided: 0, forwardSkipped: 0 };
   if (candidates.length === 0) return out;
   syncLog("info", `Forward DNS: resolving ${candidates.length} asset name(s) with no address`);
   const resolver = await getConfiguredResolver();
   const stamp = new Date();
-  const settled = await mapSettledWithConcurrency(candidates, FORWARD_LOOKUP_CONCURRENCY, async (c) => ({
-    c, ip: firstIpv4(await resolver.lookup(c.name)),
-  }));
+  const settled = await mapSettledWithConcurrency(candidates, FORWARD_LOOKUP_CONCURRENCY, async (c) => {
+    if (breaker.tripped) return { c, ip: null, skipped: true };
+    let records;
+    try {
+      records = await resolver.lookup(c.name);
+    } catch (err) {
+      breaker.record(err);
+      throw err;
+    }
+    breaker.record();
+    return { c, ip: firstIpv4(records), skipped: false };
+  });
 
   const resolved: Array<{ assetId: string; ip: string }> = [];
   const byId = new Map(candidates.map((c) => [c.asset.id, c]));
   const missedIds: string[] = [];
   settled.forEach((r, i) => {
+    // Skipped (breaker tripped): never asked, so not a miss and not stamped.
+    if (r.status === "fulfilled" && r.value.skipped) { out.forwardSkipped++; return; }
     if (r.status === "fulfilled" && r.value.ip) resolved.push({ assetId: r.value.c.asset.id, ip: r.value.ip });
     else missedIds.push(candidates[i]!.asset.id);
   });
+  if (out.forwardSkipped > 0) {
+    syncLog("warning", `Forward DNS: the resolver stopped answering (${breaker.trippedAfter} timeouts in a row) — skipped ${out.forwardSkipped} lookup(s); they will be tried next run`);
+  }
 
   const ips = [...new Set(resolved.map((r) => r.ip))];
   const held = new Set<string>();
@@ -252,15 +295,19 @@ export async function runIntegrationDnsPass(
   integrationId: string,
   syncLog: SyncLog,
   actor: string | undefined,
+  opts: { pollIntervalHours?: number | null } = {},
 ): Promise<IntegrationDnsResult> {
-  const result: IntegrationDnsResult = { ptrResolved: 0, forwardFilled: 0, forwardMissed: 0, forwardCollided: 0 };
+  const result: IntegrationDnsResult = { ptrResolved: 0, forwardFilled: 0, forwardMissed: 0, forwardCollided: 0, forwardSkipped: 0 };
   try {
     const { assets, containerOnly } = await loadIntegrationAssets(integrationId);
-    const candidates = pickForwardCandidates(assets, containerOnly, Date.now());
-    Object.assign(result, await forwardFill(candidates, syncLog, actor));
+    const candidates = pickForwardCandidates(assets, containerOnly, Date.now(), missTtlSeconds(opts.pollIntervalHours));
+    // One breaker for both halves: a resolver that stopped answering the
+    // forward lookups is not asked for PTRs either.
+    const breaker = createDnsBreaker(BREAKER_THRESHOLD);
+    Object.assign(result, await forwardFill(candidates, syncLog, actor, breaker));
     // PTR after the fill, over the rows that had an address before it: a
     // freshly filled row was just stamped and its PTR waits for the next run.
-    result.ptrResolved = await reverseDnsForAssets(assets.filter((a) => a.ipAddress), syncLog);
+    result.ptrResolved = await reverseDnsForAssets(assets.filter((a) => a.ipAddress), syncLog, breaker);
   } catch (err: any) {
     syncLog("error", `DNS pass failed: ${err?.message || "Unknown error"}`);
   }
