@@ -1596,8 +1596,11 @@
           <code>fullwrite</code> to edit/delete/retry). Every reservation carries a
           <code>sourceType</code> — <code>manual</code> for API/UI-created rows, discovery types
           (<code>dhcp_lease</code>, <code>dhcp_reservation</code>, <code>vip</code>,
-          <code>interface_ip</code>, <code>dns_resolved</code>, <code>observed</code>, …) for rows
-          Polaris observed. <code>observed</code> is an IPv6 address a FortiGate saw a client
+          <code>interface_ip</code>, <code>dns_resolved</code>, <code>observed</code>,
+          <code>virtual_server</code>, …) for rows Polaris observed. <code>virtual_server</code> is a
+          load balancer's virtual server address, reserved by a table widget that ticks Reserve
+          addresses; like <code>vip</code> and <code>interface_ip</code> it cannot be edited,
+          deleted or released through the API (409). <code>observed</code> is an IPv6 address a FortiGate saw a client
           using without assigning it (SLAAC or static); it carries an <code>expiresAt</code> a
           day past its last sighting. An IPv6 <code>ipAddress</code> is stored in its compressed
           lower-case form, and is never pushed to a FortiGate.

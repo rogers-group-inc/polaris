@@ -1,0 +1,65 @@
+<!-- @dsCard group="Data" page -->
+<!DOCTYPE html>
+<html lang="en" data-theme="nightfall">
+<head>
+<meta charset="UTF-8">
+<title>Address in use card</title>
+<style>
+  body { padding: 24px; min-height: 640px; }
+  .stack { display: flex; flex-direction: column; gap: 16px; max-width: 860px; }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>Address in use</h2></div>
+  <p class="hint" style="max-width:640px">
+    A load balancer's virtual server wants an address another reservation holds (business rule 218).
+    A manual or DHCP holder can be released for it; a device's own address can only be dismissed.
+  </p>
+
+  <div class="stack">
+    <div class="conflict-card">
+      <div class="conflict-card-header">
+        <span class="badge badge-source-device">Virtual server</span>
+        <strong class="copy-cell mono" title="Click to copy">10.20.40.15</strong>
+        <span class="conflict-card-subnet">10.20.40.0/24 — App tier</span>
+        <span class="badge badge-level-warning" style="margin-left:auto">Address in use</span>
+      </div>
+      <p class="hint" style="margin:0;padding:8px 14px 0;font-size:0.82rem">The virtual server <strong>vs_reports</strong> on <strong>ns-01</strong> uses this address, but IP management already has it reserved for someone else.</p>
+      <div class="conflict-table" style="padding:0">
+        <table><thead><tr><th class="conflict-field">Field</th><th>Held by now</th><th>Virtual server</th></tr></thead>
+        <tbody>
+          <tr class="conflict-changed"><td class="conflict-field">Source</td><td>DHCP reservation · pushed to EDGE-FGT-1</td><td><strong>Virtual server · ns-01, ns-02 · Virtual Servers</strong></td></tr>
+          <tr class="conflict-changed"><td class="conflict-field">Hostname</td><td>reports-old</td><td><strong>reports.example.local</strong></td></tr>
+          <tr><td class="conflict-field">MAC</td><td class="mono">00:50:56:a1:22:9c</td><td><span style="color:var(--color-text-tertiary);font-style:italic">—</span></td></tr>
+          <tr><td class="conflict-field">Port</td><td><span style="color:var(--color-text-tertiary);font-style:italic">—</span></td><td class="mono">443</td></tr>
+        </tbody></table>
+      </div>
+      <div class="conflict-card-actions">
+        <span class="hint" style="margin-right:auto">Accept removes the DHCP reservation from EDGE-FGT-1, then reserves the address for the virtual server.</span>
+        <button class="btn btn-secondary btn-sm">Reject</button>
+        <button class="btn btn-primary btn-sm">Accept</button>
+      </div>
+    </div>
+
+    <div class="conflict-card">
+      <div class="conflict-card-header">
+        <span class="badge badge-source-device">Virtual server</span>
+        <strong class="copy-cell mono" title="Click to copy">10.20.40.21</strong>
+        <span class="conflict-card-subnet">10.20.40.0/24 — App tier</span>
+        <span class="badge badge-level-warning" style="margin-left:auto">Address in use</span>
+      </div>
+      <p class="hint" style="margin:0;padding:8px 14px 0;font-size:0.82rem">The virtual server <strong>vs_mail</strong> on <strong>ns-01</strong> uses an address that is the interface IP of <strong>sql-01</strong>. One of the two devices is configured wrongly: fix it on the device. Polaris cannot give the address to the virtual server, because discovery writes it back on every pass.</p>
+      <div class="conflict-table" style="padding:0">
+        <table><thead><tr><th class="conflict-field">Field</th><th>Held by now</th><th>Virtual server</th></tr></thead>
+        <tbody>
+          <tr class="conflict-changed"><td class="conflict-field">Source</td><td>Interface IP</td><td><strong>Virtual server · ns-01 · Virtual Servers</strong></td></tr>
+          <tr class="conflict-changed"><td class="conflict-field">Hostname</td><td>sql-01</td><td><strong>vs_mail</strong></td></tr>
+        </tbody></table>
+      </div>
+      <div class="conflict-card-actions">
+        <button class="btn btn-secondary btn-sm">Dismiss</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

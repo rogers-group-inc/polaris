@@ -170,6 +170,8 @@ export const DELIBERATE_RESERVATION_SOURCE_TYPES = [
   // An allocation made in another IPAM (rule 100(j)) is as deliberate as a
   // reservation made here.
   "external",
+  // A load balancer's virtual server (rule 218) is configured on purpose.
+  "virtual_server",
 ];
 
 /** Safety cap on the duplicate scan's result set (rows, not groups). */

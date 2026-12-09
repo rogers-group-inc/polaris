@@ -439,6 +439,18 @@ function _ipAllocationPresentation(r, active, ctx) {
       urgent: false,
     };
   }
+  if (active && r.sourceType === "virtual_server") {
+    // Business rule 218: a load balancer's virtual server, reserved by its
+    // widget. Its pass writes and releases it, so like an interface address it
+    // is reported and not edited here.
+    return {
+      dotClass: "ip-dot-device-config",
+      label: "Virtual server",
+      short: "Virtual server",
+      tooltip: "A load balancer's virtual server uses this address. Polaris reserved it from the table widget that reports it, and releases it when the virtual server goes. To stop it, untick Reserve each row's address on the widget.",
+      urgent: false,
+    };
+  }
   if (active && r.sourceType === "interface_ip") {
     return {
       dotClass: "ip-dot-device-config",
@@ -615,7 +627,9 @@ function _renderIpList(data) {
         ? '<button class="btn btn-sm ' + reserveBtnClass + ' ip-lease-reserve-btn" data-ip="' + escapeHtml(ip.address) + '" data-rid="' + escapeHtml(r.id) + '" data-mac="' + escapeHtml(macRaw || "") + '" data-hostname="' + escapeHtml(r.hostname || "") + '" title="' + reserveTitle + '">Reserve</button>'
         : '';
       actions = vipReserveBtn;
-    } else if (r && r.status === "active" && r.sourceType === "interface_ip") {
+    } else if (r && r.status === "active" && (r.sourceType === "interface_ip" || r.sourceType === "virtual_server")) {
+      // A virtual server's address (rule 218) is written and released by its
+      // widget's pass, so it takes the interface address's empty actions.
       // An address configured on the router/firewall's own interface. Unlike a
       // VIP this one genuinely cannot be handed to anything else, so Polaris
       // reports it and nothing more. The hostname link to the asset stays,

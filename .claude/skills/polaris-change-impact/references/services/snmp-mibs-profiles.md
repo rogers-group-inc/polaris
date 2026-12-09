@@ -106,6 +106,31 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 **Widgets as columns (rule 202, 2026-12-04):** `getAssetEntityTable` / `getAssetEntityRow` also answer for a layout table's id, and add `extras` to both answers. `layoutTableForAsset` reads the asset's profile from the CACHE (`widgetProfileForAsset`), so a process that never filled the profile cache sees no tables; members are read from `asset_custom_widget_samples` (kind `table`, newest sample) and `asset_state_samples` (newest sighting per row), and their row history by raw SQL over the same two tables. When changing this: the join key is the BARE index everywhere (`bareRowIndex`) — the entity row's `rowIndex`, a table sample's `index`, a state row's `rowKey`; a new kind of row-reading widget needs a branch in `loadExtraReadings` and `extraSeries` and admission in `manufacturerProfileService.layoutWidgetKinds`; the browser's preview in the Table dialog (`assets-snmp.js → _cmibWidgetReadings`) joins the same way and must be kept in step.
 
 
+## services/entityRowReservationService.ts
+
+**What it owns:** Business rule 218: a table-with-history row's address as a `virtual_server` reservation when its widget ticks **Reserve addresses**, the "address in use" card when another reservation holds the address, and that card's Accept.
+
+**Public API:** `planVirtualServerReservations` (pure: create / update / stamp / release / unstamp / raise / retire lists), `runEntityRowReservations(now)` (the job body), `acceptAddressClaim(conflict, actor)` (the card's Accept). The source type and the one-hour freshness window are module constants.
+
+**Cross-service deps:** `db.ts`; `subnetService → buildIpContexts` (the most specific network and the active holder per address; never discovery's first-match `findSubnetForIp`); `reservationService → releaseReservation` (Accept on a takeable holder, which also unpushes a pushed DHCP reservation); `dnsResolvedReservationService → releaseDnsResolvedAt` (the silent replace of a dns_resolved placeholder); `eventLogService → logEvent`.
+
+**Used by:** `jobs/entityRowDnsLookups.ts` (after the DNS pass); `conflictResolutionService → acceptConflict` (the `addressClaim` branch).
+
+**Invariants:**
+- **Only a ticked widget reserves** (`cfg.reserveAddresses`, false by default and false without an address column). Unticking releases everything the widget reserved on the next pass.
+- **One reservation per address**, holders listed in `serverInfo.holders` (an HA pair is co-holders, never a conflict). Hostname is the row's stored DNS name when it was looked up for this address, else the row label.
+- **Holders:** `dns_resolved` / `observed` are replaced silently; a `vip`, or a `manual` row already naming the virtual server, is stamped (`serverInfo`), no card; `manual` / `dhcp_reservation` / `dhcp_lease` raise a takeable card; anything else (an `interface_ip`, an external IPAM's row) raises a card whose Accept is refused (409). A rejected card is not raised again for that holder.
+- **Release only on evidence.** A row the table stops reporting is released, but nothing is released, unstamped or retired for a table whose newest row is over an hour old: the load balancer may simply be unreachable. A row over an hour behind its table's newest counts as gone.
+- **A virtual_server row is device-owned** (`DEVICE_OWNED_SOURCE_TYPES`): PUT / DELETE / release by hand are 409; only this pass changes it.
+- Every create, stamp, release, clear and card writes an `Event` (`reservation.virtual_server.*`, `conflict.detected` with `collisionReason: "address-in-use"`, `conflict.accepted`).
+
+**When changing this:**
+- Scale check: one `assetEntityRow.findMany` over the ticked widgets' rows, one `buildIpContexts` for all wanted addresses, one read of existing `virtual_server` / stamped rows and one of the cards; writes run 25 at a time, each in its own try/catch so one bad address never stops the pass.
+- A new source type must be placed: replaced silently, stamped, takeable, or not takeable. The planner's sets are the list.
+- A renamed `addressClaim` key is a change to `public/js/events.js → renderAddressClaimCard` and `widgets/conflictQueue.js` in the same commit.
+
+---
+
 ## services/customWidgetEnablementService.ts
 
 **What it owns:** Which manufacturer custom widgets POLL which assets (business rule 130) — the `AssetCustomWidgetEnable` rows. A widget applies to every asset its profile GOVERNS (business rule 131: keyed by the canonical manufacturer, else the profile's `matchPattern`) and whose model satisfies its `modelPattern`; it polls only where switched on. Also owns `widgetProfileForAsset`, the one answer to "which profile's widgets does this asset get" that the collector, the Manufacturer tab and the switch share.

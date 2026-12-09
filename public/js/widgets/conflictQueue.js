@@ -32,6 +32,9 @@
           reason = (Array.isArray(f.reservations) ? f.reservations.length : 2) + " DHCP bindings";
         }
         subtitle = (f.hostname || "(unnamed)") + ' · ' + reason;
+      } else if (c.addressClaim) {
+        // Business rule 218: a virtual server wants an address someone else holds.
+        subtitle = (c.addressClaim.ipAddress || "") + ' · address in use · ' + (c.proposedHostname || "virtual server");
       } else {
         subtitle = (c.proposedHostname || c.proposedOwner || "—") + ' · ' + (c.proposedSourceType || "reservation");
       }

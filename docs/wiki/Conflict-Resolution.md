@@ -46,6 +46,7 @@ shown only where your role and the device allow it).
 | **`duplicate-serial`** | asset | two asset records carry the **same serial number** — usually merged automatically, see below |
 | **`duplicate-reservation`** | asset | one device holds **two or more DHCP reservations, or a reservation and a lease** |
 | **`chassis-replaced`** | subnet | a network's serving FortiGate answers with a different chassis serial |
+| **Address in use** | reservation | a load balancer's virtual server wants an address another reservation holds |
 
 ---
 
@@ -397,6 +398,24 @@ Both serial conflicts are swept every 30 minutes and are covered by business
 rule [83](Business-Rules#rule-83).
 
 ---
+
+## Address in use
+
+A table widget that reserves its rows' addresses
+([rule 218](Business-Rules#rule-218)) wanted an address that another reservation
+holds. The card shows the address, its network, what holds it now and the virtual
+server that wants it.
+
+- **Held by a manual reservation, a DHCP reservation or a DHCP lease:** **Accept**
+  releases that reservation (and removes it from the FortiGate when it was pushed
+  there), then reserves the address for the virtual server. **Reject** keeps the
+  reservation, and the card is not raised again for it.
+- **Held by another device's own address** (an interface, a managed switch or AP,
+  a FortiGate, another IPAM): one of the two devices is configured wrongly, and
+  discovery would write the address back, so the card only explains. **Dismiss**
+  it once the device is fixed, or to stop seeing it.
+
+A card closes by itself when the virtual server stops using the address.
 
 ## Two DHCP reservations on one device
 

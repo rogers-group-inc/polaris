@@ -135,6 +135,10 @@ servers, a PDU's outlets, a router's BGP peers. The form asks for:
   **DNS name**, **Published by**, **Network** or **Asset** to add that column
   under *Looked up by Polaris*. Published by matches a firewall VIP or virtual
   server on the address and, when both have one, the port.
+- **Reserve each row's address** (needs an address column, off by default):
+  each address goes into IP management as a *Virtual server* reservation
+  ([rule 218](Business-Rules#rule-218)). An address someone else holds raises
+  an *Address in use* card instead.
 - **Rows to include**: every row, only rows with an address, or only rows with
   no address (empty or `0.0.0.0`). Use it to split one table between two
   widgets. A NetScaler lists its GSLB virtual servers in the same table as the

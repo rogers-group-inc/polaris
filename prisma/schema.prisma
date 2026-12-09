@@ -40,6 +40,11 @@ enum ReservationSourceType {
   fortimanager
   fortigate
   dns_resolved
+  // A table-with-history row's own address — a load balancer's virtual
+  // server — reserved because its widget ticks `reserveAddresses` (business
+  // rule 218). Device-owned like interface_ip: never pushed, not edited or
+  // released by hand while reported; `serverInfo` names its holders.
+  virtual_server
   // An address allocated in ANOTHER IPAM, read by a Generic API network
   // query (business rule 100(j)). Deliberate (rule 40), never pushed, never
   // supersedable by a create — released when the feed stops listing it.
@@ -163,6 +168,12 @@ model Reservation {
   createdBy       String?
   conflictMessage String?
   vipInfo         Json?
+  // Business rule 218: the table-with-history rows that use this address —
+  // `{ holders: [{ assetId, assetName, widgetId, widgetName, rowKey, label, port }] }`.
+  // Set on a `virtual_server` row, and STAMPED onto a `vip` row or a manual
+  // row that already names the virtual server (no card); cleared when no
+  // holder reports the address any more.
+  serverInfo      Json?
 
   // DHCP reservation push to FortiGate. Populated only when an FMG integration
   // with `pushReservations=true` discovered this subnet AND the reservation is
@@ -5505,6 +5516,12 @@ model Conflict {
   proposedProjectRef String?
   proposedNotes      String? @db.Text
   proposedSourceType String? // Required for reservations, null for assets
+  // Business rule 218: an "address in use" card — a table-with-history row
+  // wants an address another reservation holds. `reservationId` is the
+  // HOLDER; this carries `{ subnetId, ipAddress, hostname, holders[],
+  // holderSourceType, holderLabel, canTake }`. canTake false (a device's own
+  // address) means the card offers Dismiss only.
+  addressClaim       Json?
 
   // Asset-conflict proposed values
   proposedDeviceId      String? // Entra deviceId — used to de-dupe conflicts across discovery runs
