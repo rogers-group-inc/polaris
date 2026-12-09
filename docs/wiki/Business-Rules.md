@@ -4267,38 +4267,43 @@ the index as before.
 ### Rule 212
 
 **Polaris remembers each browser a user signs in from.** The first time an account signs in
-from a browser, Polaris gives that browser a long-lived cookie and records it as a device,
-named from the browser and system ("Safari on iPhone"). The [Users](Users-Roles-and-Permissions#devices) page shows how many
-devices each account has and how many are signed in; **Devices** in a user's row menu lists
-them. **Sign out** ends that device's sessions, so it must sign in again; **Remove device**
-also forgets it, so its next sign-in counts as new. Users manage their own devices from
-**My devices** in the account menu. The device you are using can't be signed out or removed
-from the list. A new device records an `auth.device.new` event; the automation wizard's
-**Start from a common event → User signs in from a new device** fires on it, but not for an
-account's very first device. Clearing cookies or using a private window counts as a new device.
-A browser update does not.
+from a browser, Polaris gives that browser a long-lived cookie and records it, named from the
+browser and system ("Safari on iPhone"). The [Users](Users-Roles-and-Permissions#browsers) page
+shows how many browsers each account has and how many are signed in; **Browsers** in a user's
+row menu lists them. **Sign out** ends that browser's sessions, so it must sign in again;
+**Remove browser** also forgets it, so its next sign-in counts as new. Users manage their own
+browsers from **My browsers** in the account menu. The browser you are using can't be signed
+out or removed from the list. A new browser records an `auth.device.new` event; the automation
+wizard's **Start from a common event → User signs in from a new device** fires on it, but not
+for an account's very first browser. Clearing cookies or using a private window counts as a new
+browser. A browser update does not.
 
-**Registered devices only (optional).** With `POLARIS_DEVICE_GATE=on` in the server's
-environment, signing in is not enough: a person sees nothing and can do nothing until the
-browser they are on is a registered device of their account. On a new browser they get one
-screen, **This device is not registered**, where they ask for registration (an administrator
-approves it from that user's **Devices** on the Users page, where a flashing yellow dot
-marks the user, and Users in the navigation bar) or enter a one-time enrollment code an
-approver issued them. A pending, rejected, revoked or expired device is refused the same way. Revoking
-a device signs it out at once. A device's registration renews itself while it is used; one
-unused for 90 days must register again. Devices registered before the gate was switched on
-stay registered. The gate needs Polaris to be reached over HTTPS. To turn it off, set
-`POLARIS_DEVICE_GATE=off` on the server and restart; there is no switch in the app. See
-[Registered devices](Users-Roles-and-Permissions#registered-devices).
+**Registered browsers only (optional).** With **Require Browser Registration** on (Users ›
+**Settings** › **Browser Registration**, administrators only), signing in is not enough: a
+person sees nothing and can do nothing until the browser they are on is registered to their
+account. On a new browser they get one screen, **Register this browser**, where they ask for
+registration (an approver approves it from that user's **Browsers** on the Users page, where a
+flashing yellow dot marks the user, and Users in the navigation bar), enter a one-time
+enrollment code an approver issued them, or, when **Self-Registration** is on, have a code
+emailed to their own address. **Auto-Registration** can register a browser by itself when it
+signs in from an internal address (private ranges, or a custom list). A pending, rejected,
+removed or expired browser is refused the same way. Removing a browser signs it out at once.
+A browser's registration renews itself while it is used; one not seen for 30 days (adjustable)
+expires, stays listed greyed, and must register again. Each person may have 5 registered
+browsers (adjustable); at the limit, approving a new one de-registers one they choose. The gate
+needs Polaris to be reached over HTTPS. Turning it on is refused unless your own browser and at
+least one approver's are registered. A setting in the server's `.env` wins over the tab and is
+shown there locked. See [Registered browsers](Users-Roles-and-Permissions#registered-browsers).
 
-**Who approves, and the emails.** The people who approve devices are a list set in Users ›
-**Settings** › **Device Registration**: administrators (which can be turned off), chosen
-roles, users carrying chosen tags, and named people. It is not part of a role's permissions.
-Everyone on the list can approve, reject and revoke devices and issue enrollment codes, sees
-the yellow dots, and is emailed when a device is waiting. That email has a **Review request**
-button that opens an approval page, which works on a phone; the reader signs in as usual,
-and nothing is approved until they press Approve. When a device is approved, its owner and
-the other approvers get an email naming who approved it (or who issued the enrollment code).
+**Who approves, and the emails.** The approvers are a list set on the same tab:
+administrators (which can be turned off), chosen roles, users carrying chosen tags, and named
+people; it is not part of a role's permissions. While Self-Registration is on the list is
+headed **Notify**. Everyone on it can approve, reject and remove browsers and issue enrollment
+codes, sees the yellow dots, and is emailed when a browser is waiting, registered (by any
+route), or when someone weakens browser registration. The person registering always gets
+their own emails: waiting, registered, not approved, their emailed code, and a notice when one
+of their browsers is de-registered to make room. The **Review request** button opens an
+approval page, which works on a phone; nothing is approved until the reader presses Approve.
 The list cannot be saved unless at least one person on it has an email address.
 
 ### Rule 213

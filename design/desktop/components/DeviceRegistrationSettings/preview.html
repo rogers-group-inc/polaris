@@ -3,17 +3,20 @@
 <html lang="en" data-theme="nightfall">
 <head>
 <meta charset="UTF-8">
-<title>Device Registration settings</title>
+<title>Browser Registration settings</title>
 <style>
   body { padding: 24px; }
   .demo-modal { max-width: 760px; position: relative; }
+  .demo-stack { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; margin-top: 24px; }
+  .demo-stack .modal { max-width: 440px; position: relative; }
 </style>
 </head>
 <body>
-  <div class="page-header"><h2>Device Registration settings</h2></div>
+  <div class="page-header"><h2>Browser Registration settings</h2></div>
   <p class="hint" style="max-width:640px">
-    Users › Settings › Device Registration (business rule 212(c)): who approves registered devices, and is
-    emailed about them. Save is held while nobody on the list has an email address.
+    Users › Settings › Browser Registration (business rules 212(c), 212(d)), for administrators only.
+    A value set in the server's .env wins and is drawn locked. Below: the weakening confirmation and
+    the refused gate-on, both stacked over the modal.
   </p>
   <div class="modal demo-modal">
     <div class="modal-header"><h3>Users settings</h3><button class="btn-icon modal-close" aria-label="Close dialog">&times;</button></div>
@@ -24,38 +27,90 @@
         <button class="settings-tab">LDAP</button>
         <button class="settings-tab">App Proxy</button>
         <button class="settings-tab">Authentication</button>
-        <button class="settings-tab active">Device Registration</button>
+        <button class="settings-tab active">Browser Registration</button>
       </div>
       <div class="settings-tab-panel active">
-        <div class="dr-status"><span class="badge badge-active">On</span> The registered-device gate is on. It is switched on and off in the server's .env file (POLARIS_DEVICE_GATE), not here.</div>
-        <p class="dr-sec">Approvers</p>
-        <p class="hint" style="margin:0 0 .4rem">These people can approve and reject device requests and issue enrollment codes. Each of them is emailed when a device is waiting, and again when it is approved.</p>
+        <div class="dr-info">Some of these settings are set in the server's .env file, which wins over this tab. To manage one here, delete its line from .env and restart Polaris once.</div>
+        <div class="dr-sw" style="margin-top:.9rem">
+          <label class="toggle-switch"><input type="checkbox" checked aria-label="Require Browser Registration"><span class="toggle-slider"></span></label>
+          <div><div class="dr-swt">Require Browser Registration</div></div>
+        </div>
+        <p class="dr-sec">Lifetimes and limits</p>
+        <div class="dr-num">
+          <div class="form-group"><label>Expire a browser not seen for (days)</label><input type="number" value="90" disabled>
+            <div class="dr-lock"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>Set in .env (<code>POLARIS_DEVICE_TOKEN_LIFETIME_DAYS</code>)</div></div>
+          <div class="form-group"><label>Codes last (minutes)</label><input type="number" value="15"><div class="hint">Enrollment codes and emailed codes.</div></div>
+          <div class="form-group"><label>Registered browsers per person</label><input type="number" value="5"><div class="hint">At the limit, an approver approves a new one by de-registering another.</div></div>
+          <div class="form-group"><label>Waiting requests per person</label><input type="number" value="3"><div class="hint">More are refused until one is answered.</div></div>
+          <div class="form-group"><label>Old cookie still accepted for (seconds)</label><input type="number" value="600"><div class="hint">After a browser's cookie is renewed.</div></div>
+        </div>
+        <div class="dr-sw" style="margin-top:.9rem">
+          <label class="toggle-switch"><input type="checkbox" checked aria-label="Self-Registration"><span class="toggle-slider"></span></label>
+          <div><div class="dr-swt">Self-Registration</div></div>
+        </div>
+        <div class="dr-sw">
+          <label class="toggle-switch"><input type="checkbox" checked aria-label="Auto-Registration"><span class="toggle-slider"></span></label>
+          <div><div class="dr-swt">Auto-Registration</div></div>
+        </div>
+        <div class="dr-auto">
+          <fieldset><legend>Which addresses count as internal</legend>
+            <label class="dr-row"><input type="radio" name="demo-scope"> Private ranges (RFC 1918) <span class="dr-meta">10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16</span></label>
+            <label class="dr-row"><input type="radio" name="demo-scope" checked> Custom <span class="dr-meta">choose networks from IP management, or type ranges</span></label>
+          </fieldset>
+          <div class="ic-net"><span class="mono">10.20.0.0/16</span><span class="ic-name">HQ</span><span class="ic-src">IP management</span><button class="ic-x" type="button" aria-label="Remove 10.20.0.0/16">&times;</button></div>
+          <div class="ic-net"><span class="mono">192.168.50.0/24</span><span class="ic-name"></span><span class="ic-src">typed</span><button class="ic-x" type="button" aria-label="Remove 192.168.50.0/24">&times;</button></div>
+          <div class="ic-combo">
+            <input type="text" value="plant" aria-label="Add a network">
+            <div class="aw-suggest open" role="listbox"><div class="aw-suggest-item" role="option"><span class="mono">10.70.0.0/16</span> · Plant 7</div></div>
+          </div>
+          <p class="hint" style="margin:.3rem 0 0">Polaris sees your address as 10.20.0.15 (inside these ranges).</p>
+        </div>
+        <p class="dr-sec">Notify</p>
+        <p class="hint" style="margin:0 0 .4rem">Emailed every time someone registers a browser, so one nobody expected can be removed. Default: Administrators.</p>
         <label class="dr-row"><input type="checkbox" checked> Administrators <span class="dr-meta">2 people</span></label>
-        <p class="dr-sec">Roles</p>
         <div class="dr-grid">
           <label class="dr-row"><input type="checkbox" checked> helpdesk <span class="dr-meta">5 people</span></label>
-          <label class="dr-row"><input type="checkbox"> netops <span class="dr-meta">3 people</span></label>
-          <label class="dr-row"><input type="checkbox"> user <span class="dr-meta">41 people</span></label>
           <label class="dr-row"><input type="checkbox"> readonly <span class="dr-meta">12 people</span></label>
         </div>
-        <p class="dr-sec">Tags</p>
-        <div class="dr-chips"><span class="badge dr-chip">Service Desk <button type="button" aria-label="Remove Service Desk">&times;</button></span></div>
-        <button class="btn btn-sm btn-secondary" type="button">Choose tags</button>
-        <p class="hint" style="margin:.4rem 0 0">Anyone whose account carries one of these tags.</p>
-        <p class="dr-sec">Specific people</p>
-        <div class="dr-chips">
+        <div class="dr-chips" style="margin-top:.4rem">
+          <span class="badge dr-chip">Tag: Service Desk <button type="button" aria-label="Remove Tag: Service Desk">&times;</button></span>
           <span class="badge dr-chip">rkhan (Rahul Khan) <button type="button" aria-label="Remove rkhan">&times;</button></span>
-          <span class="badge dr-chip">tward <button type="button" aria-label="Remove tward">&times;</button></span>
         </div>
-        <button class="btn btn-sm btn-secondary" type="button">Choose people</button>
-        <p class="dr-sum">10 approvers. 1 has no email address, so they can approve but won't be emailed.</p>
-        <p class="dr-sum dr-err" role="alert">Nobody would be emailed when a device is waiting. Choose at least one approver with an email address before you save.</p>
+        <div style="display:flex;gap:.5rem">
+          <button class="btn btn-sm btn-secondary" type="button">Choose tags</button>
+          <button class="btn btn-sm btn-secondary" type="button">Choose people</button>
+          <button class="btn btn-sm btn-secondary" type="button" style="margin-left:auto">Reset to default</button>
+        </div>
+        <p class="dr-sum">9 people. 1 has no email address, so they won't be emailed.</p>
       </div>
     </div>
     <div class="modal-footer">
       <div style="margin-right:auto"></div>
       <button class="btn btn-secondary">Cancel</button>
       <button class="btn btn-primary">Save</button>
+    </div>
+  </div>
+
+  <div class="demo-stack">
+    <div class="modal">
+      <div class="modal-header"><h3>Weaken browser registration?</h3></div>
+      <div class="modal-body">
+        <p style="margin:0;font-size:.9rem;color:var(--color-text-secondary)">These changes make it easier to use Polaris from a browser nobody approved:</p>
+        <ul class="cw-list"><li>Self-Registration: Off → On</li><li>Registered browsers per person: 5 → 8</li></ul>
+        <p class="hint" style="margin:0">All 9 approvers are emailed that you made them, and a warning is written to Events.</p>
+      </div>
+      <div class="modal-footer"><button class="btn btn-secondary">Cancel</button><button class="btn btn-danger">Save changes</button></div>
+    </div>
+    <div class="modal">
+      <div class="modal-header"><h3>Can't turn the gate on yet</h3></div>
+      <div class="modal-body">
+        <p style="margin:0;font-size:.9rem;color:var(--color-text-secondary)">Turning it on now could lock everyone out. Both of these must be true first:</p>
+        <ul class="tr-list">
+          <li><svg class="tr-ok" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" role="img" aria-label="Met"><path d="M5 12l5 5 9-10"></path></svg><span>This browser is registered to you.</span></li>
+          <li><svg class="tr-no" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" role="img" aria-label="Not met"><path d="M6 6l12 12M18 6L6 18"></path></svg><span>At least one approver has a registered browser. <span class="hint">0 of 9 do.</span></span></li>
+        </ul>
+      </div>
+      <div class="modal-footer"><button class="btn btn-primary">OK</button></div>
     </div>
   </div>
 </body>

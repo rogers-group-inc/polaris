@@ -4,6 +4,69 @@
 
 ## Rule 212 — Device registration
 
+> **212(d), 2026-12-09 — Users › Settings › Browser Registration.** The owner asked for the
+> gate's settings in the app ("i want the device registration stuff to be admin role only"),
+> for self-registration by an emailed code, for internal networks to register browsers
+> instead of skipping the gate, for idle expiry ("i want an already registered browser to
+> expire after 30 days of not being seen again. the number of days can be adjusted"), and for
+> "a maximum number of registered browsers per user. default should be 5". Decided on the
+> canvas (approved 2026-12-09):
+>
+> - **Who.** The tab, the approver list included, is for admin-equivalent accounts only: Full
+>   Read-Write on `users` AND `roles` (`requireAdminSession` in routes/devices.ts, which also
+>   refuses bearer tokens). Everyone else gets no tab and a 403. This narrows 212(c), where
+>   `authentication` Read-Write edited the list.
+> - **.env wins.** Each env var, when set, overrides its stored setting and is drawn locked
+>   (lock + the variable's name) with a banner; delete the line and restart once to manage it
+>   in the tab. A save keeps a locked field's STORED value, never the env one. Lockable: gate,
+>   lifetime, grace, pending max, code minutes, Auto-Registration (`_AUTO_REGISTER` +
+>   `_AUTO_REGISTER_CIDRS`, locked together). Browser limit and Self-Registration are tab-only.
+>   `POLARIS_DEVICE_GATE_INTERNAL_EXEMPT` / `_CIDRS` are retired and ignored with a boot
+>   warning: their meaning changed from "skip the gate" to "register the browser", so silently
+>   honouring them would turn an exemption into registrations.
+> - **No in-app switch is now an in-app switch.** 212(b)'s "no in-app off switch" is replaced:
+>   the owner wanted it managed in the tab. The defences that replace it: admin-only access,
+>   every WEAKENING change (gate off, Self-Registration on, Auto-Registration on or wider,
+>   lifetime up, limit up) needs `confirmed: true` (409 `confirm_weaken` with the changes
+>   otherwise), emails every approver naming the actor, and writes a warning Event; and an
+>   operator who wants it fixed sets the env var, which the tab cannot override. Turning the
+>   gate ON is refused (409 `gate_enable_refused`) unless the actor's own browser is
+>   registered and at least one approver has a registered browser.
+> - **Idle expiry, not a fixed lifetime.** "Expire a browser not seen for (days)", default 30
+>   (was 90). `expiresAt` slides on each touch (every 5 min); `resolveDevice` also refuses a
+>   row whose `lastSeenAt + lifetime` has passed, so a lowered lifetime bites at once. The
+>   hourly `expireIdleBrowsers` job marks them `revoked` / `revokeKind "expired"` and ends their
+>   sessions in one batched DELETE. An expired browser stays in its owner's Browsers list,
+>   greyed, until someone removes it (Remove flips the kind to `removed`). The cookie's maxAge
+>   is a fixed 400 days: re-setting it on each touch could overwrite a token a racing request
+>   had just rotated, and the server is what enforces expiry.
+> - **Browser limit** (default 5) counts active, unexpired, not-idle rows. At the limit an
+>   enrollment code (except the host CLI's), an emailed code and auto-registration are refused;
+>   the screen says "Too many registered browsers" and offers only a request; approving needs
+>   `replaceDeviceId`, the browser to de-register (least recently used preselected), which is
+>   revoked as kind `replaced` and its owner emailed. Lowering the limit removes nothing.
+> - **Self-Registration** adds "Email me a code": a one-time code to the account's OWN address
+>   (never a typed one), rate-limited per account and address, a new code retiring earlier
+>   ones; redeemed through `/auth/device/enroll` like any code. While it is on the approver list
+>   is headed **Notify** (same list, same powers).
+> - **Auto-Registration** registers a browser signing in from an internal address. Ranges:
+>   RFC 1918 (default) or Custom, pre-filled from IP management's private networks with nested
+>   ones dropped; `0.0.0.0/0` / `::/0` refused. The original spec still binds: "Never trust a
+>   client-supplied header such as X-Forwarded-For for this. If you cannot prove a request is
+>   internal, treat it as public." So it requires `req.secure`, never an Entra App Proxy session
+>   or a request from App Proxy's trusted sources, and matches `req.ip` as Express derived it.
+> - **The person always hears.** Waiting, registered (approved / code / self / auto), not
+>   approved, their code, and "One of your browsers was de-registered" go to the account's own
+>   address whatever the list says. The list gets waiting, registered, self-registered,
+>   auto-registered (with an "Open jsmith's browsers" button) and weakened (Setting / Was / Now).
+> - **Wording.** Every user-facing "device" in this feature reads "browser". Internal names stay:
+>   the `UserDevice` table, `/devices` and `/auth/device*` paths, `npm run device:enroll-code`,
+>   the `POLARIS_DEVICE_*` variables, the `auth.device.new` action.
+>
+> Settings are stored in the `deviceGate` Setting (`deviceGateSettingsService`), cached 10 s
+> per process (a change reaches the other roles within that); a failed read falls back to the
+> last good value, else gate ON (fail closed); env still wins.
+
 > **212(c), 2026-12-08 — device approvers and their emails.** The owner's request: "when there
 > is a waiting approval thing, send an email to the admins … when a device registration is
 > successful then send an email saying who approved it. in the email saying that an approval

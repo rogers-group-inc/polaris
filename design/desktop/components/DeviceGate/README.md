@@ -20,6 +20,15 @@ sessionStorage, and every localStorage key except the appearance ones.
   time and **thumbprint** in a small facts box. The person reads the thumbprint to their
   administrator, who matches it in the Devices slide-over. **Check again** is a button,
   and the page also re-checks every 15 s while visible. The code field stays.
+- **Self-Registration** (rule 212(d)). When it is on and the account has an address,
+  **Email me a code** (`.btn-primary`) comes first, with a one-line hint, then an "or"
+  rule and **Ask an administrator to approve it** (`.btn-secondary`). The code is sent to
+  the account's own address; **Check your email** names the masked address and the
+  minutes left, takes the code, offers "send a new code" (a `.dg-link` text button) and
+  **Back**. An account with no address keeps **Request registration** with a hint saying
+  why there is no code.
+- **Too many registered browsers.** At the person's browser limit the title says so, the
+  message names the limit, and the only button is **Ask an approver**; no code entry.
 - **Server notice.** When the server does not see HTTPS (`TRUST_PROXY`), no `__Host-`
   cookie can exist. The page shows a left-accent warning note for the administrator in
   place of the forms.
