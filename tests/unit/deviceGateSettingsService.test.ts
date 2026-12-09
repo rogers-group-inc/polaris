@@ -103,6 +103,12 @@ describe("validateDeviceGateInput", () => {
     expect(() => validateDeviceGateInput(bad([]))).toThrow(/no range/);
     expect(validateDeviceGateInput(bad(["10.1.0.0/16", " 10.1.0.0/16 ", "10.2.0.0/16"])).autoRegister.cidrs).toEqual(["10.1.0.0/16", "10.2.0.0/16"]);
   });
+
+  it("Private ranges keeps no Custom list, so a leftover one never trips the cap or a range check", () => {
+    const leftover = Array.from({ length: 300 }, (_, i) => "10." + (i % 256) + "." + Math.floor(i / 256) + ".0/24").concat(["0.0.0.0/0"]);
+    const out = validateDeviceGateInput({ ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: leftover } });
+    expect(out.autoRegister).toEqual({ enabled: true, scope: "rfc1918", cidrs: [] });
+  });
 });
 
 describe("saveDeviceGateSettings", () => {
