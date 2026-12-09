@@ -1777,6 +1777,18 @@ primary MAC stays, and a MAC the device reports as its own (an interface port,
 or a network card the Polaris Agent, Intune or vCenter reports) is never another
 device, so it cannot be split. A quarantined asset must be released first.
 
+**91(k) A merge moves an asset's sources; it never deletes them.** When the
+background clean-up finds two assets with the same name and merges them, every
+source on the asset it removes (Azure Arc, vCenter, Proxmox and the other
+integrations) moves to the asset it keeps, with its *First seen* date. Before
+this, an Azure Arc machine on the removed asset was lost with it, and the Arc
+hostname conflict came back after every **Accept**. Arc, vCenter and the
+Unraid, TrueNAS, Proxmox, Cohesity and Pure Storage records now count as strongly
+as a directory record when the clean-up picks which asset to keep. Azure Arc
+also recognises a VMware virtual machine by its serial number (VMware builds it
+from the machine's BIOS UUID), so it links to an asset carrying that serial
+without raising a conflict.
+
 ### Rule 92
 **Quiet time withholds the send, never the alert — and what it withheld is
 reported when it ends.** A quiet time belongs to an automation (its Quiet time
