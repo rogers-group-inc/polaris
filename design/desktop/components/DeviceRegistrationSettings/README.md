@@ -5,9 +5,11 @@ The **Browser Registration** tab of the Users page's **Settings** modal (busines
 (`PolarisDeviceRegistrationSettings`). Only admin-equivalent accounts (Full Read-Write on
 Users and Roles) see the tab; the server refuses everyone else.
 
-- **.env wins.** A setting fixed in the server's `.env` is drawn disabled with a `.dr-lock`
-  line (a lock and the variable's name), under one `.dr-info` banner saying how to hand it
-  back to the tab.
+- **.env wins.** A setting fixed in the server's `.env` shows the value `.env` sets, disabled,
+  with one `.dr-lock` line under it in a single wording for toggles and numbers alike: a lock,
+  "Set in the server's .env file (", the variable, ")". A block, not a flex row, so a narrow
+  column wraps it as text. One `.dr-info` banner above says what removing a line does: that
+  setting goes back to its default (the tab never stores a value `.env` sets).
 - **Require Browser Registration.** A `.dr-sw` toggle row with its `.dr-swt` label. No pill,
   no description, no section title.
 - **Lifetimes and limits.** A `.dr-num` two-column grid of number fields: Expire a browser
