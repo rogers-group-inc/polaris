@@ -9,7 +9,8 @@
  *   - the resolver factory's mode dispatch (doh needs a URL, dot needs
  *     servers, else standard);
  *   - standard: { timeout: 5000, tries: 1 }, hostname servers resolved to IPs
- *     (port kept, failures dropped), ttl null, A then AAAA fallback;
+ *     (port kept, failures dropped), ttl null, AAAA only after an ENODATA on A;
+ *   - isDnsUnreachableError and the createDnsBreaker run counter;
  *   - DoH: the PTR / A / AAAA query URLs (in-addr.arpa and nibble ip6.arpa),
  *     the type filter, numeric TTL, verifyTls → rejectUnauthorized, HTTP /
  *     connect / non-JSON / timeout errors, a failed record type skipped;
@@ -54,6 +55,8 @@ import {
   updateDnsSettings,
   createResolver,
   getConfiguredResolver,
+  isDnsUnreachableError,
+  createDnsBreaker,
   type DnsSettings,
 } from "../../src/services/dnsService.js";
 
@@ -241,19 +244,30 @@ describe("createResolver — standard", () => {
     await expect(r.reverse("10.0.0.5")).rejects.toThrow("ENOTFOUND");
   });
 
-  it("lookup answers A first, falling back to AAAA only when A fails", async () => {
+  const dnsErr = (code: string) => Object.assign(new Error(`queryA ${code}`), { code });
+
+  it("lookup answers A first, falling back to AAAA only when the name has no A record (ENODATA)", async () => {
     h.resolve4.mockResolvedValue(["10.0.0.5", "10.0.0.6"]);
     const r = await createResolver(settings());
     expect(await r.lookup("nas.lan")).toEqual([{ address: "10.0.0.5", family: 4 }, { address: "10.0.0.6", family: 4 }]);
     expect(h.resolve6).not.toHaveBeenCalled();
 
-    h.resolve4.mockRejectedValue(new Error("ENODATA"));
+    h.resolve4.mockRejectedValue(dnsErr("ENODATA"));
     h.resolve6.mockResolvedValue(["2001:db8::5"]);
     expect(await r.lookup("nas.lan")).toEqual([{ address: "2001:db8::5", family: 6 }]);
   });
 
+  it("lookup does not ask AAAA after a timeout, a refused server or a non-existent name", async () => {
+    const r = await createResolver(settings());
+    for (const code of ["ETIMEOUT", "ECONNREFUSED", "ENOTFOUND"]) {
+      h.resolve4.mockRejectedValue(dnsErr(code));
+      await expect(r.lookup("nas.lan")).rejects.toMatchObject({ code });
+    }
+    expect(h.resolve6).not.toHaveBeenCalled();
+  });
+
   it("lookup throws when both families fail", async () => {
-    h.resolve4.mockRejectedValue(new Error("ENODATA"));
+    h.resolve4.mockRejectedValue(dnsErr("ENODATA"));
     h.resolve6.mockRejectedValue(new Error("ENOTFOUND"));
     const r = await createResolver(settings());
     await expect(r.lookup("nas.lan")).rejects.toThrow("ENOTFOUND");
@@ -366,6 +380,23 @@ describe("createResolver — DoH", () => {
     httpsQueue.push({ status: 500 }, { body: JSON.stringify({ Answer: [{ type: 28, data: "2001:db8::5" }] }) });
     const r = await doh();
     expect(await r.lookup("nas.lan")).toEqual([{ address: "2001:db8::5", family: 6 }]);
+  });
+
+  it("lookup does not ask AAAA when A said NXDOMAIN", async () => {
+    httpsQueue.push({ body: JSON.stringify({ Status: 3 }) });
+    const r = await doh();
+    expect(await r.lookup("gone.lan")).toEqual([]);
+    expect(httpsReqs).toHaveLength(1);
+  });
+
+  it("lookup throws a timeout on A instead of waiting out AAAA too", async () => {
+    vi.useFakeTimers();
+    httpsQueue.push({ hang: true });
+    const r = await doh();
+    const p = r.lookup("nas.lan").catch((e) => e);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await p).toMatchObject({ code: "DOH_TIMEOUT" });
+    expect(httpsReqs).toHaveLength(1);
   });
 });
 
@@ -487,12 +518,31 @@ describe("createResolver — DoT", () => {
     expect(decodeQuery(tlsWrites[1]).qtype).toBe(28);
   });
 
-  it("lookup throws the last error when every server fails for both types", async () => {
-    tlsQueue.push({ error: new Error("a") }, { error: new Error("b") }, { error: new Error("c") }, { error: new Error("d") });
+  it("lookup throws the last error when no server answers A, without asking AAAA", async () => {
+    tlsQueue.push({ error: new Error("a") }, { error: new Error("b") });
     const r = await dot(["10.9.9.1", "10.9.9.2"]);
     // Was a bug until 2026-11-16: every server error was swallowed and [] returned.
-    await expect(r.lookup("nas.lan")).rejects.toThrow("d");
-    expect(h.tlsConnect).toHaveBeenCalledTimes(4);
+    await expect(r.lookup("nas.lan")).rejects.toThrow("b");
+    expect(h.tlsConnect).toHaveBeenCalledTimes(2);
+  });
+
+  it("lookup does not ask AAAA when A said NXDOMAIN", async () => {
+    const nx = dnsResponse("gone.lan", 1, []);
+    nx.writeUInt16BE(0x8183, 2); // RCODE 3
+    tlsQueue.push({ chunks: [lenPrefixed(nx)] });
+    const r = await dot(["1.1.1.1"]);
+    expect(await r.lookup("gone.lan")).toEqual([]);
+    expect(h.tlsConnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("a DoT timeout carries code DOT_TIMEOUT", async () => {
+    vi.useFakeTimers();
+    tlsQueue.push({ silent: true });
+    const r = await dot(["1.1.1.1"]);
+    const p = r.lookup("nas.lan").catch((e) => e);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await p).toMatchObject({ code: "DOT_TIMEOUT" });
+    expect(isDnsUnreachableError(await p)).toBe(true);
   });
 
   it("lookup returns [] when a server answered with no records, even if another failed", async () => {
@@ -504,5 +554,30 @@ describe("createResolver — DoT", () => {
     );
     const r = await dot(["10.9.9.1", "10.9.9.2"]);
     expect(await r.lookup("nas.lan")).toEqual([]);
+  });
+});
+
+describe("isDnsUnreachableError / createDnsBreaker", () => {
+  const e = (code: string) => Object.assign(new Error(code), { code });
+
+  it("calls timeouts and refusals unreachable, and name answers not", () => {
+    for (const c of ["ETIMEOUT", "ECONNREFUSED", "DOH_TIMEOUT", "DOT_TIMEOUT"]) expect(isDnsUnreachableError(e(c))).toBe(true);
+    for (const c of ["ENOTFOUND", "ENODATA", "ESERVFAIL"]) expect(isDnsUnreachableError(e(c))).toBe(false);
+    expect(isDnsUnreachableError(null)).toBe(false);
+    expect(isDnsUnreachableError(new Error("x"))).toBe(false);
+  });
+
+  it("trips on N unreachable errors in a row; any answer resets the run", () => {
+    const b = createDnsBreaker(3);
+    b.record(e("ETIMEOUT")); b.record(e("ETIMEOUT"));
+    b.record(e("ENOTFOUND")); // an answer
+    b.record(e("ETIMEOUT")); b.record(e("ETIMEOUT"));
+    expect(b.tripped).toBe(false);
+    b.record(); // success
+    b.record(e("ETIMEOUT")); b.record(e("ETIMEOUT")); b.record(e("ETIMEOUT"));
+    expect(b.tripped).toBe(true);
+    expect(b.trippedAfter).toBe(3);
+    b.record(); // stays tripped
+    expect(b.tripped).toBe(true);
   });
 });

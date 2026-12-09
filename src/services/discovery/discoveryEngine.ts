@@ -1176,7 +1176,7 @@ export async function runDiscovery(integrationId: string, actor: string, scope?:
       assetOnlyPostSyncPassesEnabled({ assetsOnly, scoped: scope !== undefined, aborted: ac.signal.aborted })
     ) {
       const dnsStart = Date.now();
-      await runIntegrationDnsPass(integrationId, makeSyncLog(integrationId, integrationName, actor), actor);
+      await runIntegrationDnsPass(integrationId, makeSyncLog(integrationId, integrationName, actor), actor, { pollIntervalHours: integration.pollInterval });
       observeDiscoveryPhase(integrationType, "dns", (Date.now() - dnsStart) / 1000);
     }
 
