@@ -672,14 +672,14 @@ address on their account:
 The approvers (or notify list) get an email when a browser is waiting, with a
 **Review request** button; when one is registered, self-registered or
 auto-registered, or approved by its own owner (with an **Open jsmith's
-browsers** button); and when someone **weakens** browser registration.
-Weakening means turning the gate off, turning Self-Registration on, turning
+browsers** button); and when someone changes browser registration to let more
+in: turning the gate off, turning Self-Registration on, turning
 Auto-Registration on or widening it (switching to Discovered networks counts,
 since it follows IP management), raising the days before a browser expires or
 the browsers allowed per person, or letting more people approve their own
-browsers. Polaris asks first and lists each change (*Setting: was → now*);
-on **Save changes** it emails every approver, naming who made the change, and
-writes a warning to Events. The buttons need `POLARIS_PUBLIC_URL` to be
+browsers. Saving does not ask; Polaris emails every approver a
+**Browser registration settings changed** message listing each change
+(*Setting: was → now*) and naming who made it, and writes a warning to Events. The buttons need `POLARIS_PUBLIC_URL` to be
 set; without it the emails go out with no button. An email that could not be
 sent is recorded on the Events page as a warning.
 
