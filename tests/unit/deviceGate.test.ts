@@ -47,6 +47,13 @@ vi.mock("../../src/utils/logger.js", () => {
 });
 vi.mock("../../src/services/subnetService.js", () => ({ networksForAddresses: async () => new Map() }));
 const proxySources = vi.hoisted(() => new Set<string>());
+// Rule 212(e): the accounts the Self-approval setting covers (the real check
+// reads the approver list and roles; deviceApproverService has its own tests).
+const selfOk = vi.hoisted(() => new Set<string>());
+vi.mock("../../src/services/deviceApproverService.js", () => ({
+  resolveDeviceApprovers: async () => [],
+  mayApproveOwnBrowser: async (userId: string, mode: string) => mode !== "off" && selfOk.has(userId),
+}));
 vi.mock("../../src/services/entraProxyAuthService.js", () => ({ isTrustedEntraProxySource: async (ip: string) => proxySources.has(ip) }));
 // Rule 212(c)'s emails are their own test (deviceRegistrationNotify.test.ts).
 const notified = vi.hoisted(() => ({
@@ -78,7 +85,10 @@ const gateEnv = vi.hoisted(() => ({
   maxActive: 5,
   selfRegistration: false,
   autoRegister: false,
+  autoRegisterScope: "custom" as "rfc1918" | "discovered" | "custom",
   autoRegisterCidrs: [] as string[],
+  autoRegisterNetworkFilter: null,
+  selfApproval: "off" as "off" | "admins" | "approvers",
 }));
 vi.mock("../../src/services/deviceGateSettingsService.js", () => ({
   deviceGateConfig: async () => ({ ...gateEnv, autoRegisterCidrs: [...gateEnv.autoRegisterCidrs] }),
@@ -102,8 +112,11 @@ import {
   resolveDevice,
   revokeDevice,
   rotateTokenState,
+  registrationOffer,
+  selfApproveBrowser,
 } from "../../src/services/deviceGateService.js";
 import { hashDeviceToken, newDeviceToken } from "../../src/services/userDeviceService.js";
+import { resetDiscoveredNetworksForTests } from "../../src/services/deviceGateNetworkService.js";
 import { registerSessionDevice } from "../../src/api/middleware/deviceRegistration.js";
 import { DEVICE_NOT_REGISTERED, requireRegisteredDevice } from "../../src/api/middleware/deviceGate.js";
 
@@ -111,7 +124,8 @@ const DAY = 86_400_000;
 const LIFETIME = 90 * DAY;
 const CFG = {
   enabled: true, lifetimeMs: LIFETIME, graceMs: 600_000, pendingMax: 3, enrollCodeMs: 15 * 60_000,
-  maxActive: 5, selfRegistration: false, autoRegister: false, autoRegisterCidrs: [] as string[],
+  maxActive: 5, selfRegistration: false, autoRegister: false, autoRegisterScope: "custom" as const, autoRegisterCidrs: [] as string[],
+  autoRegisterNetworkFilter: null, selfApproval: "off" as const,
 };
 
 function matches(row: Row, where: Row | undefined): boolean {
@@ -285,6 +299,8 @@ beforeEach(() => {
   txChain = Promise.resolve();
   Object.assign(gateEnv, { ...CFG, autoRegisterCidrs: [] });
   proxySources.clear();
+  selfOk.clear();
+  resetDiscoveredNetworksForTests();
   for (const k of ["requested", "approved", "rejected", "replaced", "selfCodes"] as const) (notified[k] as unknown[]).length = 0;
   notified.selfCodeError = null;
   clearDeviceCacheForTests();
@@ -698,6 +714,54 @@ describe("the per-person limit", () => {
   });
 });
 
+// ─── 212(e): approving one's own browser ─────────────────────────────────────
+
+describe("Self-approval", () => {
+  const ADMINS = { ...CFG, selfApproval: "admins" as const };
+
+  it("at Nobody (the default) the screen offers nothing and the service refuses", async () => {
+    selfOk.add("u1");
+    expect((await registrationOffer("u1", CFG)).selfApprove).toBe(false);
+    await expect(selfApproveBrowser({ ...who, label: "Laptop", cookieToken: null }, CFG)).rejects.toMatchObject({ httpStatus: 403 });
+    expect(db.devices).toHaveLength(0);
+  });
+
+  it("a covered approver approves the browser they are on: active at once, a warning Event, every approver emailed — no 'waiting' email first", async () => {
+    selfOk.add("u1");
+    expect((await registrationOffer("u1", ADMINS)).selfApprove).toBe(true);
+    const r = await selfApproveBrowser({ ...who, label: "Laptop", cookieToken: null }, ADMINS);
+    expect(r.state).toBe("active");
+    expect(r.newToken).toBeTruthy();
+    expect((await resolveDevice("u1", r.newToken, ADMINS)).state).toBe("active");
+    expect(db.devices[0]).toMatchObject({ status: "active", approvedBy: "alice", name: "Laptop" });
+    expect(events.map((e) => e.action)).toEqual(["user.device.requested", "user.device.self_approved"]);
+    expect(events.at(-1)).toMatchObject({ level: "warning", actor: "alice" });
+    expect(notified.requested).toEqual([]);
+    expect(notified.approved).toEqual([[r.deviceId, "selfApproved", "alice"]]);
+  });
+
+  it("a pending request of their own can be approved the same way", async () => {
+    const p = await requestRegistration({ ...who, label: "Desk", cookieToken: null }, ADMINS);
+    selfOk.add("u1");
+    const r = await selfApproveBrowser({ ...who, label: "", cookieToken: p.newToken }, ADMINS);
+    expect(r).toMatchObject({ state: "active", deviceId: p.deviceId });
+    expect(db.devices).toHaveLength(1);
+    expect(db.devices[0]).toMatchObject({ status: "active", name: "Desk" });
+  });
+
+  it("someone the setting does not cover is refused", async () => {
+    await expect(selfApproveBrowser({ ...who, label: "Laptop", cookieToken: null }, ADMINS)).rejects.toMatchObject({ httpStatus: 403 });
+  });
+
+  it("at the limit it is refused until one is de-registered (nothing is created)", async () => {
+    selfOk.add("u1");
+    const ONE = { ...ADMINS, maxActive: 1 };
+    addDevice();
+    await expect(selfApproveBrowser({ ...who, label: "Laptop", cookieToken: null }, ONE)).rejects.toMatchObject({ httpStatus: 409, message: expect.stringMatching(/De-register one/) });
+    expect(db.devices).toHaveLength(1);
+  });
+});
+
 // ─── 212(d): Self-Registration ───────────────────────────────────────────────
 
 describe("Self-Registration", () => {
@@ -750,9 +814,35 @@ describe("Self-Registration", () => {
 
 describe("Auto-Registration", () => {
   function enable(cidrs = ["10.0.0.0/8"]) {
-    Object.assign(gateEnv, { autoRegister: true, autoRegisterCidrs: cidrs });
+    Object.assign(gateEnv, { autoRegister: true, autoRegisterScope: "custom", autoRegisterCidrs: cidrs, autoRegisterNetworkFilter: null });
   }
   const from = (ip: string) => ({ ...HTTPS, "x-forwarded-for": ip });
+
+  it("Custom matches a typed range and a single address", async () => {
+    enable(["10.41.0.10-10.41.0.60", "10.60.4.25"]);
+    const app = makeApp();
+    expect((await request(app).get("/api/v1/assets").set(from("10.41.0.61")).set("x-sid", signIn("u1"))).status).toBe(403);
+    expect((await request(app).get("/api/v1/assets").set(from("10.41.0.30")).set("x-sid", signIn("u1"))).status).toBe(200);
+    expect((await request(app).get("/api/v1/assets").set(from("10.60.4.25")).set("x-sid", signIn("u2"))).status).toBe(200);
+  });
+
+  it("Discovered networks: the networks in IP management, minus those the filter leaves out", async () => {
+    stubbed(prisma.subnet.findMany).mockResolvedValue([
+      { cidr: "10.20.0.0/16", name: "Plant 12 office" },
+      { cidr: "192.168.50.0/24", name: "Plant 12 guest Wi-Fi" },
+    ] as never);
+    Object.assign(gateEnv, {
+      autoRegister: true, autoRegisterScope: "discovered", autoRegisterCidrs: [],
+      autoRegisterNetworkFilter: { op: "and", children: [{ field: "network", operator: "notInSubnetNamed", value: "*guest*" }] },
+    });
+    const app = makeApp();
+    expect((await request(app).get("/api/v1/assets").set(from("192.168.50.7")).set("x-sid", signIn("u1"))).status).toBe(403);
+    expect((await request(app).get("/api/v1/assets").set(from("10.99.0.1")).set("x-sid", signIn("u1"))).status).toBe(403);
+    expect((await request(app).get("/api/v1/assets").set(from("10.20.4.17")).set("x-sid", signIn("u1"))).status).toBe(200);
+    expect(db.devices).toHaveLength(1);
+    // Deprecated networks are left out by the query itself.
+    expect(stubbed(prisma.subnet.findMany).mock.calls[0]![0]).toMatchObject({ where: { status: { not: "deprecated" } } });
+  });
 
   it("a browser signing in from an internal range is registered on the spot, then works from anywhere", async () => {
     enable();

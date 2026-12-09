@@ -48,7 +48,8 @@ export interface DeviceRequestedInput extends DeviceEmailFacts {
  *   self      Self-Registration: a code emailed to the account
  *   auto      Auto-Registration: signed in from an internal address
  */
-export type RegisteredHow = "approved" | "code" | "self" | "auto";
+/** "selfApproved": an approver approved their own browser (rule 212(e)). */
+export type RegisteredHow = "approved" | "code" | "self" | "auto" | "selfApproved";
 
 export interface DeviceApprovedInput extends DeviceEmailFacts {
   how: RegisteredHow;
@@ -247,6 +248,7 @@ function howText(input: DeviceApprovedInput, forOwner: boolean): string {
       ? "With the code emailed to you"
       : `Self-registered with a code emailed to ${input.maskedEmail ?? "their address"}`;
     case "auto": return `Automatically, signed in from the internal network${input.ip ? ` (${input.ip})` : ""}`;
+    case "selfApproved": return forOwner ? "You approved it yourself" : "Approved by themselves (no other approver was asked)";
   }
 }
 
@@ -263,7 +265,7 @@ export function renderDeviceApprovedEmail(input: DeviceApprovedInput, zone: stri
   facts.push(["Registered", formatLocalTime(input.approvedAt, zone)]);
   facts.push(["Stays registered", `Until it goes ${input.lifetimeDays} days unused`]);
 
-  const unattended = input.how === "self" || input.how === "auto";
+  const unattended = input.how === "self" || input.how === "auto" || input.how === "selfApproved";
   let headline: string;
   let summary: string;
   if (forOwner) {
@@ -274,6 +276,9 @@ export function renderDeviceApprovedEmail(input: DeviceApprovedInput, zone: stri
   } else if (input.how === "self") {
     headline = "Browser self-registered";
     summary = `${input.username} registered ${input.deviceName} with a code emailed to their own address. No approver was asked.`;
+  } else if (input.how === "selfApproved") {
+    headline = "Approver approved their own browser";
+    summary = `${input.username} approved their own browser ${input.deviceName}. No other approver was asked.`;
   } else if (input.how === "auto") {
     headline = "Browser registered automatically";
     summary = `${input.username} signed in from the internal network, so ${input.deviceName} was registered without an approver.`;

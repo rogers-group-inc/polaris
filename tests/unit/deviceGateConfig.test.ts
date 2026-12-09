@@ -45,10 +45,10 @@ describe("parseDeviceGateEnv", () => {
   });
 
   it("Auto-Registration: rfc1918 or a list; a range covering everything stops the boot", () => {
-    expect(parseDeviceGateEnv({ POLARIS_DEVICE_GATE_AUTO_REGISTER: "on" }).overrides.autoRegister).toEqual({ enabled: true, scope: "rfc1918", cidrs: [] });
+    expect(parseDeviceGateEnv({ POLARIS_DEVICE_GATE_AUTO_REGISTER: "on" }).overrides.autoRegister).toEqual({ enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null });
     expect(parseDeviceGateEnv({ POLARIS_DEVICE_GATE_AUTO_REGISTER: "on", POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS: "rfc1918" }).overrides.autoRegister?.scope).toBe("rfc1918");
     const custom = parseDeviceGateEnv({ POLARIS_DEVICE_GATE_AUTO_REGISTER: "on", POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS: "10.20.0.0/16, 192.168.5.0/24" });
-    expect(custom.overrides.autoRegister).toEqual({ enabled: true, scope: "custom", cidrs: ["10.20.0.0/16", "192.168.5.0/24"] });
+    expect(custom.overrides.autoRegister).toEqual({ enabled: true, scope: "custom", cidrs: ["10.20.0.0/16", "192.168.5.0/24"], networkFilter: null });
     expect(custom.locked).toEqual(["autoRegister"]);
     expect(() => parseDeviceGateEnv({ POLARIS_DEVICE_GATE_AUTO_REGISTER: "on", POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS: "0.0.0.0/0" })).toThrow(/every address/);
     expect(() => parseDeviceGateEnv({ POLARIS_DEVICE_GATE_AUTO_REGISTER: "on", POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS: "not-a-range" })).toThrow();
@@ -76,7 +76,7 @@ describe("parseStoredDeviceGateSettings", () => {
       autoRegister: { enabled: true, scope: "custom", cidrs: ["10.1.0.0/16", "::/0", 5, "junk"] },
     });
     expect(s).toMatchObject({ enabled: true, lifetimeDays: 30, maxActive: 5, selfRegistration: false });
-    expect(s.autoRegister).toEqual({ enabled: true, scope: "custom", cidrs: ["10.1.0.0/16"] });
+    expect(s.autoRegister).toEqual({ enabled: true, scope: "custom", cidrs: ["10.1.0.0/16"], networkFilter: null });
     expect(() => parseStoredDeviceGateSettings("garbage")).not.toThrow();
   });
 });
@@ -89,7 +89,7 @@ describe("merge and effective config", () => {
   });
 
   it("converts to milliseconds and expands the ranges", () => {
-    const cfg = toDeviceGateConfig({ ...DEVICE_GATE_DEFAULTS, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [] } });
+    const cfg = toDeviceGateConfig({ ...DEVICE_GATE_DEFAULTS, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } });
     expect(cfg.lifetimeMs).toBe(30 * DAY);
     expect(cfg.enrollCodeMs).toBe(15 * 60_000);
     expect(cfg.autoRegister).toBe(true);
@@ -97,9 +97,9 @@ describe("merge and effective config", () => {
   });
 
   it("Custom with no ranges registers nobody", () => {
-    const cfg = toDeviceGateConfig({ ...DEVICE_GATE_DEFAULTS, autoRegister: { enabled: true, scope: "custom", cidrs: [] } });
+    const cfg = toDeviceGateConfig({ ...DEVICE_GATE_DEFAULTS, autoRegister: { enabled: true, scope: "custom", cidrs: [], networkFilter: null } });
     expect(cfg.autoRegister).toBe(false);
-    expect(autoRegisterRanges({ enabled: true, scope: "custom", cidrs: ["10.5.0.0/16"] })).toEqual(["10.5.0.0/16"]);
+    expect(autoRegisterRanges({ enabled: true, scope: "custom", cidrs: ["10.5.0.0/16"], networkFilter: null })).toEqual(["10.5.0.0/16"]);
   });
 
   it("range checks", () => {
@@ -109,5 +109,40 @@ describe("merge and effective config", () => {
     expect(autoRegisterCidrProblem("10.0.0.0/8")).toBeNull();
     expect(autoRegisterCidrProblem("10.1.2.3")).toBeNull();
     expect(autoRegisterCidrProblem("")).toMatch(/empty/);
+    expect(autoRegisterCidrProblem("10.1.2.10-10.1.2.50")).toBeNull();
+    expect(autoRegisterCidrProblem("10.1.2.10-50")).toBeNull();
+    expect(coversEverything("0.0.0.0-255.255.255.255")).toBe(true);
+    expect(autoRegisterCidrProblem("10.1.2.50-10.1.2.10")).toMatch(/not a CIDR/);
+  });
+
+  it("Discovered: on with no ranges, the filter carried through", () => {
+    const filter = { op: "and" as const, children: [{ field: "network", operator: "inCidr", value: "10.0.0.0/8" }] };
+    const cfg = toDeviceGateConfig({ ...DEVICE_GATE_DEFAULTS, autoRegister: { enabled: true, scope: "discovered", cidrs: [], networkFilter: filter } });
+    expect(cfg).toMatchObject({ autoRegister: true, autoRegisterScope: "discovered", autoRegisterCidrs: [], autoRegisterNetworkFilter: filter });
+  });
+});
+
+describe("stored: Discovered networks and Self-approval (rules 212(d), 212(e))", () => {
+  it("keeps a valid filter and the self-approval choice", () => {
+    const filter = { op: "or", children: [{ field: "network", operator: "inSubnetNamed", value: "Plant-*" }] };
+    const s = parseStoredDeviceGateSettings({ autoRegister: { enabled: true, scope: "discovered", networkFilter: filter }, selfApproval: "admins" });
+    expect(s.autoRegister).toEqual({ enabled: true, scope: "discovered", cidrs: [], networkFilter: filter });
+    expect(s.selfApproval).toBe("admins");
+  });
+
+  it("a corrupt filter selects nothing (never every network); an unknown self-approval value is Nobody", () => {
+    const s = parseStoredDeviceGateSettings({ autoRegister: { enabled: true, scope: "discovered", networkFilter: { op: "and", children: [{ field: "x" }] } }, selfApproval: "everyone" });
+    expect(s.autoRegister.networkFilter).toEqual({ op: "or", children: [] });
+    expect(s.selfApproval).toBe("off");
+  });
+
+  it("defaults: Nobody, no filter", () => {
+    expect(DEVICE_GATE_DEFAULTS.selfApproval).toBe("off");
+    expect(parseStoredDeviceGateSettings({}).autoRegister.networkFilter).toBeNull();
+  });
+
+  it("the environment can choose Discovered (all networks)", () => {
+    const env = parseDeviceGateEnv({ POLARIS_DEVICE_GATE_AUTO_REGISTER: "on", POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS: "discovered" });
+    expect(env.overrides.autoRegister).toEqual({ enabled: true, scope: "discovered", cidrs: [], networkFilter: null });
   });
 });

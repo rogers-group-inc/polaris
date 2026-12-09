@@ -27,7 +27,9 @@
  * database is not asked on every request.
  *
  * AUTO-REGISTRATION (212(d), off by default). A browser signing in from a
- * configured internal range is registered on the spot. `req.ip` behind a proxy
+ * configured internal range is registered on the spot: the private ranges, the
+ * networks in IP management ("Discovered", all or those "Which networks?"
+ * selects), or typed CIDRs / addresses / ranges ("Custom"). `req.ip` behind a proxy
  * comes from X-Forwarded-For as the operator's TRUST_PROXY allows, and Entra
  * App Proxy delivers PUBLIC users from an internal connector address, so an
  * App Proxy session, or a request from the App Proxy's trusted source
@@ -50,26 +52,40 @@ import {
 import { deviceGateConfig } from "../../services/deviceGateSettingsService.js";
 import { isTrustedEntraProxySource } from "../../services/entraProxyAuthService.js";
 import { readDeviceToken, setDeviceCookie } from "../../utils/deviceCookie.js";
-import { ipMatchesAllowlist } from "../../utils/ipAllowlist.js";
-import { DEVICE_GATE_LIMITS } from "../../utils/deviceGateConfig.js";
+import { DEVICE_GATE_LIMITS, type DeviceGateConfig } from "../../utils/deviceGateConfig.js";
+import { buildAddressMatcher } from "../../utils/networkFilter.js";
+import { ipInDiscoveredNetworks } from "../../services/deviceGateNetworkService.js";
 
 /** The longest idle setting allowed, in ms: the cookie's own max age. */
 export const DEVICE_COOKIE_MAX_AGE_MS = DEVICE_GATE_LIMITS.lifetimeDays[1] * 86_400_000;
 import { logger } from "../../utils/logger.js";
 
+/** One matcher per typed list, rebuilt only when the list changes. */
+let typedMatcher: { key: string; match: (ip: string | undefined) => boolean } | null = null;
+
+function inTypedRanges(ip: string | undefined, entries: string[]): boolean {
+  const key = entries.join(",");
+  if (!typedMatcher || typedMatcher.key !== key) typedMatcher = { key, match: buildAddressMatcher(entries) };
+  return typedMatcher.match(ip);
+}
+
 /**
  * May this request's browser be auto-registered? Never an App Proxy session
  * or source, never over plain HTTP, and only from a configured range.
  */
-async function autoRegisterEligible(req: Request, cidrs: string[]): Promise<boolean> {
-  if (!req.secure || !cidrs.length) return false;
+async function autoRegisterEligible(req: Request, cfg: DeviceGateConfig): Promise<boolean> {
+  if (!req.secure) return false;
+  const discovered = cfg.autoRegisterScope === "discovered";
+  if (!discovered && !cfg.autoRegisterCidrs.length) return false;
   if (req.session?.authProvider === "entra-proxy") return false;
   try {
     if (await isTrustedEntraProxySource(req.ip)) return false;
   } catch {
     return false;
   }
-  return ipMatchesAllowlist(req.ip, cidrs);
+  return discovered
+    ? ipInDiscoveredNetworks(req.ip, cfg.autoRegisterNetworkFilter)
+    : inTypedRanges(req.ip, cfg.autoRegisterCidrs);
 }
 
 /**
@@ -124,7 +140,7 @@ export async function resolveSessionDevice(req: Request, res: Response): Promise
         deviceId = attached.deviceId;
         state = attached.status === "pending" ? "pending" : "active";
         if (attached.mintedToken) setCookie(attached.mintedToken, legacy);
-      } else if (state !== "active" && cfg.enabled && cfg.autoRegister && (await autoRegisterEligible(req, cfg.autoRegisterCidrs))) {
+      } else if (state !== "active" && cfg.enabled && cfg.autoRegister && (await autoRegisterEligible(req, cfg))) {
         const auto = await autoRegisterDevice(input, cfg);
         if (auto) {
           state = "active";

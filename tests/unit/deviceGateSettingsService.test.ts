@@ -4,8 +4,9 @@
  * confirming, email every approver and write a warning Event); that turning
  * the gate on is refused unless this browser and an approver are registered;
  * that a field the environment sets keeps its value; Custom ranges
- * validation; the RFC 1918 prefill from IP management; and that an unreadable
- * settings row fails closed.
+ * validation; Discovered networks and its "Which networks?" filter; the
+ * Self-approval setting (rule 212(e)); and that an unreadable settings row
+ * fails closed.
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
@@ -47,14 +48,16 @@ vi.mock("../../src/services/deviceRegistrationNotifyService.js", () => ({
 }));
 
 import { DEVICE_GATE_DEFAULTS, resetDeviceGateEnvForTests, type DeviceGateSettings } from "../../src/utils/deviceGateConfig.js";
+import { resetDiscoveredNetworksForTests } from "../../src/services/deviceGateNetworkService.js";
+import type { ScopeConditionGroup } from "../../src/services/notificationTypes/scopeConditions.js";
 import {
   GateEnableRefused,
   WeakenNeedsConfirm,
   deviceGateConfig,
   getDeviceGateSettingsView,
   resetDeviceGateSettingsForTests,
+  rangesWithin,
   resetEnvLockedStoredFields,
-  rfc1918Prefill,
   saveDeviceGateSettings,
   validateDeviceGateInput,
   weakeningChanges,
@@ -69,6 +72,7 @@ beforeEach(() => {
   for (const k of Object.keys(process.env)) if (k.startsWith("POLARIS_DEVICE_")) delete process.env[k];
   resetDeviceGateEnvForTests();
   resetDeviceGateSettingsForTests();
+  resetDiscoveredNetworksForTests();
   Object.assign(h, { stored: undefined, readFails: false, saved: [], events: [], weakened: [], myBrowser: 1, approvers: [{ id: "a1" }], approversWithBrowser: 1, subnets: [] });
 });
 
@@ -87,19 +91,19 @@ describe("weakeningChanges", () => {
   });
 
   it("Auto-Registration: on, Custom → RFC 1918, or an added range weakens; a removed or narrower range does not", () => {
-    const custom = (cidrs: string[]) => ({ ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs } });
-    expect(weakeningChanges(ON, { ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [] } })).toHaveLength(1);
-    expect(weakeningChanges(custom(["10.1.0.0/16"]), { ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [] } })).toHaveLength(1);
+    const custom = (cidrs: string[]) => ({ ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs, networkFilter: null } });
+    expect(weakeningChanges(ON, { ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } })).toHaveLength(1);
+    expect(weakeningChanges(custom(["10.1.0.0/16"]), { ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } })).toHaveLength(1);
     expect(weakeningChanges(custom(["10.1.0.0/16"]), custom(["10.1.0.0/16", "10.2.0.0/16"]))).toHaveLength(1);
     expect(weakeningChanges(custom(["10.1.0.0/16", "10.2.0.0/16"]), custom(["10.1.0.0/16"]))).toEqual([]);
     expect(weakeningChanges(custom(["10.0.0.0/8"]), custom(["10.1.0.0/16"]))).toEqual([]);
-    expect(weakeningChanges({ ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [] } }, custom(["10.1.0.0/16"]))).toEqual([]);
+    expect(weakeningChanges({ ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } }, custom(["10.1.0.0/16"]))).toEqual([]);
   });
 });
 
 describe("validateDeviceGateInput", () => {
   it("refuses a range covering everything, or Custom with nothing listed; drops duplicates", () => {
-    const bad = (cidrs: string[]) => ({ ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs } });
+    const bad = (cidrs: string[]) => ({ ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs, networkFilter: null } });
     expect(() => validateDeviceGateInput(bad(["0.0.0.0/0"]))).toThrow(/every address/);
     expect(() => validateDeviceGateInput(bad(["::/0"]))).toThrow(/every address/);
     expect(() => validateDeviceGateInput(bad([]))).toThrow(/no range/);
@@ -108,8 +112,78 @@ describe("validateDeviceGateInput", () => {
 
   it("Private ranges keeps no Custom list, so a leftover one never trips the cap or a range check", () => {
     const leftover = Array.from({ length: 300 }, (_, i) => "10." + (i % 256) + "." + Math.floor(i / 256) + ".0/24").concat(["0.0.0.0/0"]);
-    const out = validateDeviceGateInput({ ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: leftover } });
-    expect(out.autoRegister).toEqual({ enabled: true, scope: "rfc1918", cidrs: [] });
+    const out = validateDeviceGateInput({ ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: leftover, networkFilter: null } });
+    expect(out.autoRegister).toEqual({ enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null });
+  });
+
+  it("Custom takes single addresses and IPv4 ranges; a range covering everything is refused", () => {
+    const custom = (cidrs: string[]) => ({ ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs, networkFilter: null } });
+    expect(validateDeviceGateInput(custom(["10.60.4.25", "10.41.0.10-10.41.0.60", "10.42.0.10-60"])).autoRegister.cidrs)
+      .toEqual(["10.60.4.25", "10.41.0.10-10.41.0.60", "10.42.0.10-60"]);
+    expect(() => validateDeviceGateInput(custom(["0.0.0.0-255.255.255.255"]))).toThrow(/every address/);
+    expect(() => validateDeviceGateInput(custom(["10.0.0.9-10.0.0.1"]))).toThrow(/not a CIDR/);
+    expect(() => validateDeviceGateInput(custom(["plant"]))).toThrow(/not a CIDR/);
+  });
+
+  it("Discovered keeps a valid filter, refuses a bad one, and drops what other choices left behind", () => {
+    const filter = { op: "and" as const, children: [{ field: "network", operator: "notInSubnetNamed", value: "*guest*" }] };
+    const disc = (networkFilter: unknown, cidrs: string[] = []) =>
+      ({ ...ON, autoRegister: { enabled: true, scope: "discovered" as const, cidrs, networkFilter } }) as DeviceGateSettings;
+    expect(validateDeviceGateInput(disc(filter, ["10.0.0.0/8"])).autoRegister).toEqual({ enabled: true, scope: "discovered", cidrs: [], networkFilter: filter });
+    expect(validateDeviceGateInput(disc(null)).autoRegister.networkFilter).toBeNull();
+    expect(() => validateDeviceGateInput(disc({ op: "and", children: [] }))).toThrow(/no conditions/);
+    expect(() => validateDeviceGateInput(disc({ op: "and", children: [{ field: "network", operator: "inRange", value: "nope" }] }))).toThrow(/Which networks/);
+    // A filter sent with another choice is not stored.
+    const rfc = { ...ON, autoRegister: { enabled: true, scope: "rfc1918" as const, cidrs: [], networkFilter: filter } };
+    expect(validateDeviceGateInput(rfc).autoRegister.networkFilter).toBeNull();
+  });
+});
+
+describe("rangesWithin", () => {
+  it("compares CIDRs, addresses and ranges by the addresses they cover", () => {
+    expect(rangesWithin(["10.1.0.10-10.1.0.20"], ["10.1.0.0/24"])).toBe(true);
+    expect(rangesWithin(["10.1.0.0/24"], ["10.1.0.0-10.1.0.127", "10.1.0.128-10.1.0.255"])).toBe(true);
+    expect(rangesWithin(["10.1.0.0/23"], ["10.1.0.0/24"])).toBe(false);
+    expect(rangesWithin(["10.9.9.9"], ["10.0.0.0/8"])).toBe(true);
+  });
+});
+
+describe("weakening: Discovered networks and Self-approval", () => {
+  const filter = { op: "and" as const, children: [{ field: "network", operator: "notInSubnetNamed", value: "*guest*" }] };
+  const disc = (networkFilter: ScopeConditionGroup | null) => ({ ...ON, autoRegister: { enabled: true, scope: "discovered" as const, cidrs: [], networkFilter } });
+  const custom = { ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs: ["10.0.0.0/8"], networkFilter: null } };
+
+  it("moving to Discovered from a fixed list always weakens (it follows IP management)", () => {
+    expect(weakeningChanges(custom, disc(filter), { after: ["10.1.0.0/24"] }).map((c) => c.label)).toEqual(["Auto-Registration"]);
+  });
+
+  it("dropping the filter weakens; an unchanged filter does not; a narrower one does not", () => {
+    expect(weakeningChanges(disc(filter), disc(null), { before: ["10.1.0.0/24"], after: ["10.1.0.0/24", "192.168.50.0/24"] })).toHaveLength(1);
+    expect(weakeningChanges(disc(filter), disc(filter), { before: ["10.1.0.0/24"], after: ["10.1.0.0/24"] })).toEqual([]);
+    const narrower = { op: "and" as const, children: [...filter.children, { field: "network", operator: "notInCidr", value: "10.2.0.0/16" }] };
+    expect(weakeningChanges(disc(filter), disc(narrower), { before: ["10.1.0.0/24", "10.2.0.0/24"], after: ["10.1.0.0/24"] })).toEqual([]);
+    const wider = { op: "or" as const, children: filter.children };
+    expect(weakeningChanges(disc(filter), disc(wider), { before: ["10.1.0.0/24"], after: ["10.1.0.0/24", "10.2.0.0/24"] })).toHaveLength(1);
+  });
+
+  it("leaving Discovered for a list inside what it selected is not weakening", () => {
+    const into = { ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs: ["10.1.0.5"], networkFilter: null } };
+    expect(weakeningChanges(disc(filter), into, { before: ["10.1.0.0/24"] })).toEqual([]);
+  });
+
+  it("allowing more people to approve their own browsers weakens; fewer does not", () => {
+    expect(weakeningChanges(ON, { ...ON, selfApproval: "admins" })).toEqual([{ label: "Approving their own browsers", from: "Nobody", to: "Administrators" }]);
+    expect(weakeningChanges({ ...ON, selfApproval: "admins" }, { ...ON, selfApproval: "approvers" })).toHaveLength(1);
+    expect(weakeningChanges({ ...ON, selfApproval: "approvers" }, ON)).toEqual([]);
+  });
+
+  it("saving reads the networks IP management holds for the check", async () => {
+    h.stored = disc(filter);
+    h.subnets = [{ cidr: "10.1.0.0/24", name: "Plant 12" }, { cidr: "192.168.50.0/24", name: "Plant 12 guest" }];
+    await expect(saveDeviceGateSettings(disc(null), ctx)).rejects.toBeInstanceOf(WeakenNeedsConfirm);
+    const narrower = { op: "and" as const, children: [...filter.children, { field: "network", operator: "notInCidr", value: "10.1.0.0/24" }] };
+    const r = await saveDeviceGateSettings(disc(narrower), ctx);
+    expect(r.weakened).toEqual([]);
   });
 });
 
@@ -194,9 +268,9 @@ describe("saveDeviceGateSettings", () => {
   });
 
   it("withEnvFieldsDefaulted resets only the locked fields, Auto-Registration included", () => {
-    const s: DeviceGateSettings = { ...DEVICE_GATE_DEFAULTS, enabled: true, maxActive: 9, autoRegister: { enabled: true, scope: "custom", cidrs: ["10.1.0.0/16"] } };
+    const s: DeviceGateSettings = { ...DEVICE_GATE_DEFAULTS, enabled: true, maxActive: 9, autoRegister: { enabled: true, scope: "custom", cidrs: ["10.1.0.0/16"], networkFilter: null } };
     const out = withEnvFieldsDefaulted(s, ["enabled", "autoRegister"]);
-    expect(out).toMatchObject({ enabled: false, maxActive: 9, autoRegister: { enabled: false, scope: "rfc1918", cidrs: [] } });
+    expect(out).toMatchObject({ enabled: false, maxActive: 9, autoRegister: { enabled: false, scope: "rfc1918", cidrs: [], networkFilter: null } });
     expect(s.autoRegister.cidrs).toEqual(["10.1.0.0/16"]); // the input is untouched
   });
 });
@@ -225,34 +299,5 @@ describe("reading", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-});
-
-describe("rfc1918Prefill", () => {
-  it("keeps the private networks from IP management, leaving out one inside another", () => {
-    const nets = [
-      { cidr: "10.0.0.0/16", name: "HQ" },
-      { cidr: "10.0.5.0/24", name: "HQ voice" },
-      { cidr: "192.168.10.0/24", name: "Lab" },
-      { cidr: "203.0.113.0/24", name: "DMZ" },
-      { cidr: "172.20.0.0/16", name: "Plant" },
-      { cidr: "172.20.0.0/16", name: "Plant (dup)" },
-    ];
-    expect(rfc1918Prefill(nets)).toEqual([
-      { cidr: "10.0.0.0/16", name: "HQ" },
-      { cidr: "192.168.10.0/24", name: "Lab" },
-      { cidr: "172.20.0.0/16", name: "Plant" },
-    ]);
-  });
-
-  it("an inner network listed BEFORE its outer one is still left out", () => {
-    expect(rfc1918Prefill([{ cidr: "10.0.5.0/24", name: "inner" }, { cidr: "10.0.0.0/8", name: "outer" }])).toEqual([{ cidr: "10.0.0.0/8", name: "outer" }]);
-  });
-
-  it("stays fast at a large registry (it used to compare every network with every other)", () => {
-    const nets = Array.from({ length: 20_000 }, (_, i) => ({ cidr: `10.${(i >> 8) & 255}.${i & 255}.0/24`, name: `n${i}` }));
-    const t0 = performance.now();
-    expect(rfc1918Prefill(nets)).toHaveLength(20_000);
-    expect(performance.now() - t0).toBeLessThan(1500);
   });
 });

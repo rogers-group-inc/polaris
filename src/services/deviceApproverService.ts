@@ -29,6 +29,7 @@ import {
   type RecipientUser,
 } from "./notificationRecipientService.js";
 import { isAdminEquivalentPermissions, normalizePermissions } from "../api/middleware/permissions.js";
+import type { SelfApproval } from "../utils/deviceGateConfig.js";
 
 export const DEVICE_APPROVERS_SETTING_KEY = "deviceApprovers";
 
@@ -107,6 +108,21 @@ export async function isDeviceApprover(userId: string | null | undefined): Promi
   if (!userId) return false;
   const approvers = await resolveDeviceApprovers();
   return approvers.some((u) => u.id === userId);
+}
+
+/**
+ * May this account approve its OWN browser (business rule 212(e))? Never with
+ * the setting at "off" (the default: another approver must); with "admins"
+ * only an approver whose role is admin-equivalent; with "approvers" anyone on
+ * the approver list. The same answer covers an enrollment code for oneself,
+ * which would otherwise be a way round it.
+ */
+export async function mayApproveOwnBrowser(userId: string | null | undefined, selfApproval: SelfApproval): Promise<boolean> {
+  if (!userId || selfApproval === "off") return false;
+  if (!(await isDeviceApprover(userId))) return false;
+  if (selfApproval === "approvers") return true;
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: { select: { permissions: true } } } });
+  return !!user && isAdminEquivalentPermissions(normalizePermissions(user.role.permissions));
 }
 
 export interface ApproverSummary {

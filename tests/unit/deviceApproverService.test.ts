@@ -3,6 +3,7 @@
  * (business rule 212(c)): the list's parse, its resolution (administrators,
  * roles, tags, named accounts, de-duplicated), and the save rule — at least
  * one approver must have an email address, or a waiting device tells nobody.
+ * Also rule 212(e): who may approve their own browser.
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
@@ -17,6 +18,7 @@ const h = vi.hoisted(() => ({
   byTag: {} as Record<string, Recip[]>,
   byId: {} as Record<string, Recip>,
   events: [] as Array<Record<string, unknown>>,
+  roleOf: {} as Record<string, Record<string, string>>,
 }));
 
 vi.mock("../../src/db.js", () => ({
@@ -32,6 +34,8 @@ vi.mock("../../src/db.js", () => ({
     user: {
       findMany: async (args: { where?: { id?: { in: string[] } } }) =>
         h.users.filter((u) => !args?.where?.id || args.where.id.in.includes(u.id)),
+      findUnique: async (args: { where: { id: string } }) =>
+        h.roleOf[args.where.id] ? { role: { permissions: h.roleOf[args.where.id] } } : null,
     },
   },
 }));
@@ -49,6 +53,7 @@ import {
   summarizeDeviceApprovers,
   saveDeviceApproverConfig,
   invalidateDeviceApproverCache,
+  mayApproveOwnBrowser,
 } from "../../src/services/deviceApproverService.js";
 
 const ADMIN = { users: "fullwrite", roles: "fullwrite" };
@@ -62,6 +67,7 @@ beforeEach(() => {
   h.byRole = { "r-admin": [{ id: "u-admin", email: "admin@example.com" }], "r-help": [{ id: "u-help", email: null }] };
   h.byTag = { "Service Desk": [{ id: "u-tag", email: "desk@example.com" }, { id: "u-admin", email: "admin@example.com" }] };
   h.byId = { "u-named": { id: "u-named", email: null } };
+  h.roleOf = { "u-admin": ADMIN, "u-tag": { users: "read" }, "u-other": ADMIN };
   invalidateDeviceApproverCache();
 });
 
@@ -106,6 +112,28 @@ describe("resolution", () => {
   it("summarizes approvers and those without an email address", async () => {
     expect(await summarizeDeviceApprovers({ admins: true, roleIds: ["r-help"], tags: [], userIds: ["u-named"] }))
       .toEqual({ approvers: 3, withoutEmail: 2 });
+  });
+});
+
+describe("mayApproveOwnBrowser (rule 212(e))", () => {
+  beforeEach(() => {
+    h.setting = { admins: true, roleIds: [], tags: ["Service Desk"], userIds: [] };
+  });
+
+  it("Nobody: never, not even an administrator", async () => {
+    expect(await mayApproveOwnBrowser("u-admin", "off")).toBe(false);
+  });
+
+  it("Administrators: an approver whose role is admin-equivalent", async () => {
+    expect(await mayApproveOwnBrowser("u-admin", "admins")).toBe(true);
+    expect(await mayApproveOwnBrowser("u-tag", "admins")).toBe(false);
+  });
+
+  it("Any approver: anyone on the list, and nobody off it (an admin-equivalent role alone is not enough)", async () => {
+    expect(await mayApproveOwnBrowser("u-tag", "approvers")).toBe(true);
+    expect(await mayApproveOwnBrowser("u-other", "approvers")).toBe(false);
+    expect(await mayApproveOwnBrowser("u-other", "admins")).toBe(false);
+    expect(await mayApproveOwnBrowser(undefined, "approvers")).toBe(false);
   });
 });
 
