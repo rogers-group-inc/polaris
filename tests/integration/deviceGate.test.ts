@@ -11,6 +11,8 @@
  *   - approval is the approver LIST's (rule 212(c)): an account off it gets
  *     403 from the approver routes; on it, it sees the pending counts and the
  *     approval page's GET /devices/:id;
+ *   - the list and the settings are ADMIN-EQUIVALENT only (rule 212(d)): an
+ *     account reading every key is refused both;
  *   - revoking the device deletes its session rows, so the next request is
  *     signed out.
  *
@@ -120,7 +122,7 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
   it("signed in with no device: data is refused, the status route answers", async () => {
     const r = await get("/api/v1/assets");
     expect(r.status).toBe(403);
-    expect(r.body).toEqual({ error: "This device is not registered.", code: "device_not_registered" });
+    expect(r.body).toEqual({ error: "This browser is not registered.", code: "device_not_registered" });
     const me = await get("/api/v1/auth/me");
     expect(me.status).toBe(403);
     const status = await get("/api/v1/auth/device");
@@ -187,11 +189,14 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
     expect((await get("/api/v1/devices/pending-count")).status).toBe(403);
     expect((await get(`/api/v1/devices/${pendingId}`)).status).toBe(403);
     expect((await get("/api/v1/auth/me")).body.deviceApprover).toBe(false);
-    // The list itself is the Settings modal's, at authentication:read / write.
-    const list = await get("/api/v1/devices/approvers");
-    expect(list.status).toBe(200);
-    expect(list.body).toMatchObject({ gate: true, config: { admins: true } });
-    expect(list.body.accounts.some((a: { id: string }) => a.id === userId)).toBe(true);
+    // Rule 212(d): the list and the settings are Users › Settings › Browser
+    // Registration, for admin-equivalent accounts only — reading every key is
+    // not enough.
+    expect((await get("/api/v1/devices/approvers")).status).toBe(403);
+    expect((await get("/api/v1/devices/settings")).status).toBe(403);
+    expect((await request(app).put("/api/v1/devices/settings")
+      .set("X-Forwarded-Proto", "https").set("Cookie", cookieHeader()).set("X-CSRF-Token", jar.get("polaris_csrf") ?? "")
+      .send({ settings: {} })).status).toBe(403);
     expect((await request(app).put("/api/v1/devices/approvers")
       .set("X-Forwarded-Proto", "https").set("Cookie", cookieHeader()).set("X-CSRF-Token", jar.get("polaris_csrf") ?? "")
       .send({ admins: true, roleIds: [], tags: [], userIds: [userId] })).status).toBe(403);

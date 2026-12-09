@@ -65,11 +65,15 @@
   }
 
   function statusBadge(d) {
+    // Rule 212(d): de-registered after going unused longer than the lifetime.
+    if (d.lapsedAt) {
+      return '<span class="badge badge-expired" title="' + esc("Not used for too long; de-registered " + (typeof formatDateTime === "function" ? formatDateTime(d.lapsedAt) : d.lapsedAt) + ". It has to register again.") + '">Expired</span>';
+    }
     // Rule 212(b): a device waiting for approval, or a request that waited
     // too long (it can no longer be approved; the person asks again).
     if (d.status === "pending") {
       return d.expired
-        ? '<span class="badge badge-expired" title="Not approved in time; the device has to request again">Request expired</span>'
+        ? '<span class="badge badge-expired" title="Not approved in time; the browser has to request again">Request expired</span>'
         : '<span class="badge badge-reserved" title="Waiting for an administrator to approve it">Pending</span>';
     }
     return d.signedIn
@@ -109,7 +113,7 @@
   var TIP_SHOW_DELAY = 300;
 
   function tipHTML(d) {
-    return '<div class="mac-tooltip-header">Device</div>' +
+    return '<div class="mac-tooltip-header">Browser</div>' +
       '<div class="mac-tooltip-row"><span>Thumbprint</span>' + copyCellHTML(d.thumbprint || "") + "</div>" +
       (d.name ? '<div class="mac-tooltip-row"><span>Detected as</span><span>' + esc(d.label) + "</span></div>" : "");
   }
@@ -164,14 +168,14 @@
   function tableHTML(devices, opts) {
     if (!devices.length) {
       return '<div class="table-wrapper"><table><tbody><tr><td class="empty-state">' +
-        esc(opts.emptyText || "No devices yet. A device is recorded the first time it signs in.") +
+        esc(opts.emptyText || "No browsers yet. A browser is recorded the first time it signs in.") +
         "</td></tr></tbody></table></div>";
     }
     var rows = devices.map(function (d) {
-      var current = d.isCurrent ? ' <span class="badge badge-readonly">This device</span>' : "";
+      var current = d.isCurrent ? ' <span class="badge badge-readonly">This browser</span>' : "";
       // No title on the name: the hover card carries the thumbprint and, for
       // a renamed device, the label it was detected as.
-      return '<tr data-row-menu-row data-device-id="' + esc(d.id) + '">' +
+      return '<tr data-row-menu-row data-device-id="' + esc(d.id) + '"' + (d.lapsedAt ? ' class="pd-lapsed"' : "") + ">" +
         '<td><button type="button" class="row-menu-trigger device-menu" data-device-id="' + esc(d.id) + '"' +
           ' aria-haspopup="menu" aria-expanded="false">' + esc(d.displayName) + "</button>" + current + "</td>" +
         "<td>" + statusBadge(d) + "</td>" +
@@ -183,7 +187,7 @@
         "</tr>";
     }).join("");
     return '<div class="table-wrapper"><table>' +
-      "<thead><tr><th>Device</th>" +
+      "<thead><tr><th>Browser</th>" +
       '<th style="width:130px">Status</th>' +
       (opts.showThumbprint ? '<th style="width:110px">Thumbprint</th>' : "") +
       '<th style="width:120px">Last seen</th>' +
@@ -195,7 +199,7 @@
 
   /** Rename in a stacked dialog (z 1300) so the surface underneath keeps its DOM. */
   function promptRename(device, source, onDone) {
-    var dlg = buildOverlay(1300, "Rename device",
+    var dlg = buildOverlay(1300, "Rename browser",
       '<div class="form-group"><label for="pd-rename-input">Name</label>' +
         '<input type="text" id="pd-rename-input" maxlength="80" value="' + esc(device.name || "") + '" placeholder="' + esc(device.label) + '">' +
         '<div class="hint">Leave it blank to go back to "' + esc(device.label) + '".</div></div>',
@@ -205,7 +209,7 @@
     function save() {
       var name = (input.value || "").trim();
       source.rename(device, name || null)
-        .then(function () { dlg.close(); toast("Device renamed", "success"); onDone(); })
+        .then(function () { dlg.close(); toast("Browser renamed", "success"); onDone(); })
         .catch(function (err) { toast("Could not rename: " + (err && err.message || err), "error"); });
     }
     dlg.dialog.querySelector('[data-pd="save"]').addEventListener("click", save);
@@ -214,14 +218,14 @@
 
   /** The Remove confirmation (design canvas board 3). */
   function confirmRemove(device, whoseText, source, onDone) {
-    var dlg = buildOverlay(1300, "Remove device",
-      "<p style=\"margin:0 0 0.75rem\">Remove <strong>" + esc(device.displayName) + "</strong> from " + esc(whoseText) + " devices?</p>" +
+    var dlg = buildOverlay(1300, "Remove browser",
+      "<p style=\"margin:0 0 0.75rem\">Remove <strong>" + esc(device.displayName) + "</strong> from " + esc(whoseText) + " browsers?</p>" +
       '<ul style="margin:0 0 0.75rem;padding-left:1.1rem;line-height:1.6">' +
         "<li>Its sessions end now, so it has to sign in again.</li>" +
-        "<li>Polaris forgets it, so its next sign-in counts as a new device and runs any new-device automation.</li>" +
+        "<li>Polaris forgets it, so its next sign-in counts as a new browser and runs any new-device automation.</li>" +
       "</ul>" +
-      '<p class="hint" style="margin:0">To end its sessions but keep it as a known device, use Sign out instead.</p>',
-      '<button class="btn btn-secondary" data-pd="cancel">Cancel</button><button class="btn btn-danger" data-pd="ok">Remove device</button>');
+      '<p class="hint" style="margin:0">To end its sessions but keep it as a known browser, use Sign out instead.</p>',
+      '<button class="btn btn-secondary" data-pd="cancel">Cancel</button><button class="btn btn-danger" data-pd="ok">Remove browser</button>');
     dlg.dialog.querySelector('[data-pd="cancel"]').addEventListener("click", dlg.close);
     dlg.dialog.querySelector('[data-pd="ok"]').addEventListener("click", function () {
       source.remove(device)
@@ -245,19 +249,51 @@
    * this is where the two are matched — a stray click must not admit a device.
    */
   function confirmApprove(device, ctx) {
-    var dlg = buildOverlay(1300, "Approve device",
+    // Rule 212(d): at the owner's limit, approving de-registers one of their
+    // browsers. GET /devices/:id says so and lists them, least recently used
+    // first; that one is preselected.
+    api.devices.get(device.id).then(function (res) { return (res && res.device) || {}; }, function () { return {}; })
+      .then(function (detail) { openApprove(device, ctx, detail.atLimit ? (detail.ownerBrowsers || []) : []); });
+  }
+
+  function openApprove(device, ctx, others) {
+    var pick = others.length
+      ? '<p style="margin:0 0 0.4rem">' + esc(ctx.whoText) + " already has " + others.length + " registered browsers, the most allowed. Choose one to de-register:</p>" +
+        others.map(function (b, i) {
+          return '<label class="al-pick"><input type="radio" name="pd-replace" value="' + esc(b.id) + '"' + (i === 0 ? " checked" : "") + ">" +
+            "<span><strong>" + esc(b.displayName) + "</strong></span>" +
+            '<span class="al-when">Last used ' + esc(typeof timeAgo === "function" ? timeAgo(b.lastSeenAt) : b.lastSeenAt) + "</span></label>";
+        }).join("") + '<div style="height:.75rem"></div>'
+      : "";
+    function chosen() {
+      var r = dlg.dialog.querySelector('input[name="pd-replace"]:checked');
+      return r ? others.find(function (b) { return b.id === r.value; }) || null : null;
+    }
+    function okLabel() { var b = chosen(); return b ? "De-register " + b.displayName + " and approve" : "Approve"; }
+    var dlg = buildOverlay(1300, "Approve " + device.displayName + "?",
       "<p style=\"margin:0 0 0.75rem\">Approve <strong>" + esc(device.displayName) + "</strong> for " + esc(ctx.whoText) + "?</p>" +
       '<p style="margin:0 0 0.75rem">Thumbprint ' + copyCellHTML(device.thumbprint || "") + "</p>" +
-      '<p class="hint" style="margin:0">Check it matches the thumbprint on their screen. Once approved, the device can see everything this account can.</p>',
+      pick +
+      '<p class="hint" style="margin:0">Check it matches the thumbprint on their screen. Once approved, the browser can see everything this account can.</p>',
       '<button class="btn btn-secondary" data-pd="cancel">Cancel</button><button class="btn btn-primary" data-pd="ok">Approve</button>');
+    var okBtn = dlg.dialog.querySelector('[data-pd="ok"]');
+    okBtn.textContent = okLabel();
     dlg.dialog.querySelector('[data-pd="cancel"]').addEventListener("click", dlg.close);
     dlg.dialog.addEventListener("click", function (e) {
       var cell = e.target.closest(".copy-cell");
       if (cell) copyCell(cell);
     });
-    dlg.dialog.querySelector('[data-pd="ok"]').addEventListener("click", function () {
-      api.devices.approve(device.id)
-        .then(function () { dlg.close(); toast("Approved " + device.displayName, "success"); ctx.reload(); })
+    dlg.dialog.addEventListener("change", function (e) {
+      if (e.target && e.target.name === "pd-replace") okBtn.textContent = okLabel();
+    });
+    okBtn.addEventListener("click", function () {
+      var b = chosen();
+      api.devices.approve(device.id, b ? b.id : null)
+        .then(function () {
+          dlg.close();
+          toast("Approved " + device.displayName + (b ? "; de-registered " + b.displayName : ""), "success");
+          ctx.reload();
+        })
         .catch(function (err) { toast("Could not approve: " + (err && err.message || err), "error"); });
     });
   }
@@ -293,7 +329,22 @@
     // The admin slide-over approves; My devices treats its own pending
     // browsers like any other (Rename / Remove withdraws the request).
     if (device.status === "pending" && ctx.admin) return pendingMenuItems(device, ctx);
-    var currentTitle = "This is the device you are using. Sign out from the account menu instead.";
+    // An expired browser (rule 212(d)) has no sessions and can't be renamed
+    // back to life: it can only be taken off the list.
+    if (device.lapsedAt) {
+      var lapsed = [];
+      if (device.thumbprint) lapsed.push(copyThumbprintItem(device));
+      lapsed.push({ separator: true });
+      lapsed.push(ctx.canWrite
+        ? { label: "Remove browser", danger: true, onSelect: function () {
+            ctx.source.remove(device)
+              .then(function () { toast("Removed " + device.displayName, "success"); ctx.reload(); })
+              .catch(function (err) { toast("Could not remove: " + (err && err.message || err), "error"); });
+          } }
+        : { label: "Remove browser", danger: true, disabled: true, title: "Needs Users Read-Write" });
+      return lapsed;
+    }
+    var currentTitle = "This is the browser you are using. Sign out from the account menu instead.";
     if (!ctx.canWrite) {
       var ro = [{ label: "Rename", disabled: true, title: "Needs Users Read-Write" }];
       if (device.thumbprint) ro.unshift(copyThumbprintItem(device));
@@ -309,7 +360,7 @@
       items.push({
         label: "Sign out",
         disabled: !device.signedIn,
-        title: device.signedIn ? "End this device's sessions; it stays a known device" : "Not signed in",
+        title: device.signedIn ? "End this browser's sessions; it stays a known browser" : "Not signed in",
         onSelect: function () {
           ctx.source.signOut(device)
             .then(function (r) { toast("Signed out " + device.displayName + (ctx.whoText ? " (" + ctx.whoText + ")" : "") + (r && r.sessionsEnded ? "" : ": it had no live session"), "success"); ctx.reload(); })
@@ -319,8 +370,8 @@
     }
     items.push({ separator: true });
     items.push(device.isCurrent
-      ? { label: "Remove device", danger: true, disabled: true, title: currentTitle }
-      : { label: "Remove device", danger: true, onSelect: function () { confirmRemove(device, ctx.whoseText, ctx.source, ctx.reload); } });
+      ? { label: "Remove browser", danger: true, disabled: true, title: currentTitle }
+      : { label: "Remove browser", danger: true, onSelect: function () { confirmRemove(device, ctx.whoseText, ctx.source, ctx.reload); } });
     return items;
   }
 
@@ -369,7 +420,7 @@
 
   /** Waiting requests first (rule 212(b)); otherwise the server's order (last seen). */
   function sortPendingFirst(devices) {
-    function rank(d) { return d.status === "pending" ? (d.expired ? 1 : 0) : 2; }
+    function rank(d) { return d.lapsedAt ? 3 : d.status === "pending" ? (d.expired ? 1 : 0) : 2; }
     return devices
       .map(function (d, i) { return { d: d, i: i }; })
       .sort(function (a, b) { return rank(a.d) - rank(b.d) || a.i - b.i; })
@@ -383,7 +434,7 @@
    */
   function openIssueCode(user, ctx) {
     var dlg = buildOverlay(1300, "Issue enrollment code for " + user.username,
-      "<p style=\"margin:0 0 0.5rem\">The code registers one browser signed in as <strong>" + esc(user.username) + "</strong> as an approved device, without a request. It works once.</p>" +
+      "<p style=\"margin:0 0 0.5rem\">The code registers one browser signed in as <strong>" + esc(user.username) + "</strong> as a registered browser, without a request. It works once.</p>" +
       '<p class="hint" style="margin:0">Use it when someone cannot wait for approval, or to let yourself back in.</p>',
       '<button class="btn btn-secondary" data-pd="cancel">Cancel</button><button class="btn btn-primary" data-pd="ok">Issue code</button>');
     dlg.dialog.querySelector('[data-pd="cancel"]').addEventListener("click", dlg.close);
@@ -408,7 +459,7 @@
     var dlg = buildOverlay(1300, "Enrollment code for " + user.username,
       '<div class="device-enroll-code mono" id="pd-issued-code">' + esc(res && res.code) + "</div>" +
       '<p class="hint" style="margin:0 0 0.5rem">Works once' + (until ? ", until <strong>" + esc(until) + "</strong>" : "") +
-        ". Give it to " + esc(user.username) + " over a channel you trust; they type it on the device screen.</p>" +
+        ". Give it to " + esc(user.username) + " over a channel you trust; they type it on the browser's registration screen.</p>" +
       '<p class="hint" style="margin:0">Polaris keeps only a hash of it. Lost it? Issue another.</p>',
       '<button class="btn btn-secondary" data-pd="copy">Copy code</button><button class="btn btn-primary" data-pd="done">Done</button>');
     dlg.dialog.querySelector('[data-pd="done"]').addEventListener("click", dlg.close);
@@ -428,7 +479,7 @@
     _panel = buildSlideover({
       id: "user-devices-panel",
       prefix: "user-devices",
-      title: "Devices",
+      title: "Browsers",
       headerActions:
         '<button type="button" class="btn btn-sm btn-secondary" id="user-devices-issue-code" style="display:none">Issue enrollment code</button>' +
         '<button type="button" class="btn btn-sm btn-secondary" id="user-devices-signout-all">Sign out everywhere</button>',
@@ -451,7 +502,7 @@
     var meta = document.getElementById("user-devices-meta");
     var allBtn = document.getElementById("user-devices-signout-all");
     var codeBtn = document.getElementById("user-devices-issue-code");
-    title.textContent = "Devices · " + user.username;
+    title.textContent = "Browsers · " + user.username;
     allBtn.style.display = canWrite ? "" : "none";
     codeBtn.style.display = "none";
     content.innerHTML = '<p class="empty-state">Loading…</p>';
@@ -476,7 +527,7 @@
         var pending = devices.filter(function (d) { return d.status === "pending" && !d.expired; }).length;
         meta.innerHTML =
           (user.authProviderLabel ? "<span>" + esc(user.authProviderLabel) + "</span>" : "") +
-          "<span>" + devices.length + " device" + (devices.length === 1 ? "" : "s") + "</span>" +
+          "<span>" + devices.length + " browser" + (devices.length === 1 ? "" : "s") + "</span>" +
           (pending ? '<span class="badge badge-reserved">' + pending + " pending</span>" : "") +
           (signedIn ? '<span class="badge badge-active">' + signedIn + " signed in</span>" : "");
         // Rule 212(b): codes only while registered devices are required.
@@ -485,7 +536,7 @@
         content.innerHTML = tableHTML(devices, { showFirstSeen: !gate, showThumbprint: gate, showAsset: !!(res && res.assets) });
         wireMenus(content, ctx);
       }).catch(function (err) {
-        content.innerHTML = '<p class="empty-state">Could not load devices: ' + esc(err && err.message || err) + "</p>";
+        content.innerHTML = '<p class="empty-state">Could not load browsers: ' + esc(err && err.message || err) + "</p>";
       });
     }
 
@@ -493,8 +544,8 @@
 
     allBtn.onclick = function () {
       var msg = isSelf
-        ? "Sign out every other device on your account? This window stays signed in."
-        : "Sign " + user.username + " out everywhere? Every session on every device ends; the devices stay known.";
+        ? "Sign out every other browser on your account? This window stays signed in."
+        : "Sign " + user.username + " out everywhere? Every session on every browser ends; the browsers stay known.";
       showConfirm(msg).then(function (ok) {
         if (!ok) return;
         source.signOutAll()
@@ -511,29 +562,29 @@
 
   function openMine() {
     var source = selfSource();
-    var dlg = buildOverlay(1000, "My devices",
-      '<p class="hint" style="margin:0 0 0.75rem">Browsers and apps you have signed in from. Sign out one you no longer use or have lost. Click a device\'s name, or right-click its row, for more.</p>' +
+    var dlg = buildOverlay(1000, "My browsers",
+      '<p class="hint" style="margin:0 0 0.75rem">Browsers and apps you have signed in from. Sign out one you no longer use or have lost. Click a browser\'s name, or right-click its row, for more.</p>' +
       '<div id="my-devices-content"><p class="empty-state">Loading…</p></div>',
-      '<button class="btn btn-secondary" data-pd="others" style="margin-right:auto">Sign out all other devices</button>' +
+      '<button class="btn btn-secondary" data-pd="others" style="margin-right:auto">Sign out all other browsers</button>' +
       '<button class="btn btn-secondary" data-pd="close">Close</button>');
     var content = dlg.dialog.querySelector("#my-devices-content");
     dlg.dialog.querySelector('[data-pd="close"]').addEventListener("click", dlg.close);
     var ctx = { source: source, canWrite: true, whoText: "", whoseText: "your", devices: [], reload: load };
     function load() {
       source.list().then(function (res) {
-        ctx.devices = (res && res.devices) || [];
+        ctx.devices = sortPendingFirst((res && res.devices) || []);
         hideTip();
         content.innerHTML = tableHTML(ctx.devices, { showFirstSeen: false, showAsset: !!(res && res.assets) });
         wireMenus(content, ctx);
       }).catch(function (err) {
-        content.innerHTML = '<p class="empty-state">Could not load your devices: ' + esc(err && err.message || err) + "</p>";
+        content.innerHTML = '<p class="empty-state">Could not load your browsers: ' + esc(err && err.message || err) + "</p>";
       });
     }
     dlg.dialog.querySelector('[data-pd="others"]').addEventListener("click", function () {
-      showConfirm("Sign out every other device on your account? This one stays signed in.").then(function (ok) {
+      showConfirm("Sign out every other browser on your account? This one stays signed in.").then(function (ok) {
         if (!ok) return;
         source.signOutAll()
-          .then(function (r) { toast("Signed out " + ((r && r.sessionsEnded) || 0) + " session(s) on other devices", "success"); load(); })
+          .then(function (r) { toast("Signed out " + ((r && r.sessionsEnded) || 0) + " session(s) on other browsers", "success"); load(); })
           .catch(function (err) { toast("Could not sign out: " + (err && err.message || err), "error"); });
       });
     });

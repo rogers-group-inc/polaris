@@ -175,10 +175,22 @@ export async function attachSessionDevice(input: AttachInput, lifetimeMs: number
   return { deviceId: result.deviceId, status: result.status, mintedToken: result.mintedToken, created: result.created, firstDeviceForAccount: result.firstDeviceForAccount };
 }
 
-/** Refresh last-seen and address. Best effort: a failure never fails a request. */
-export async function touchDevice(deviceId: string, ip: string | undefined): Promise<void> {
+/**
+ * Refresh last-seen and address. With `slideMs` (an active browser, rule
+ * 212(d) idle expiry), also move its expiry to now + slideMs. Best effort: a
+ * failure never fails a request.
+ */
+export async function touchDevice(deviceId: string, ip: string | undefined, slideMs?: number): Promise<void> {
   try {
-    await prisma.userDevice.updateMany({ where: { id: deviceId }, data: { lastSeenAt: new Date(), lastIp: ip ?? null } });
+    const now = new Date();
+    if (slideMs) {
+      await prisma.userDevice.updateMany({
+        where: { id: deviceId, status: "active" },
+        data: { lastSeenAt: now, lastIp: ip ?? null, expiresAt: new Date(now.getTime() + slideMs) },
+      });
+      return;
+    }
+    await prisma.userDevice.updateMany({ where: { id: deviceId }, data: { lastSeenAt: now, lastIp: ip ?? null } });
   } catch (err) {
     logger.debug({ err: (err as Error)?.message }, "Could not refresh device last-seen");
   }
@@ -210,6 +222,12 @@ export interface DeviceView {
   status: string;
   /** Past `expiresAt` (rule 212(b)): an expired pending request can no longer be approved. */
   expired: boolean;
+  /**
+   * Rule 212(d): when the browser was de-registered for going unused longer
+   * than the lifetime (status "revoked", kind "expired"); null otherwise. Such
+   * a row is listed greyed and its only verbs are Copy thumbprint and Remove.
+   */
+  lapsedAt: Date | null;
   authProvider: string | null;
   firstSeenAt: Date;
   lastSeenAt: Date;
@@ -313,8 +331,13 @@ export async function listUserDevices(
   opts: { withAssets?: boolean } = {},
 ): Promise<DeviceView[]> {
   const [rows, live] = await Promise.all([
-    // A revoked device is history (GET /devices lists it), not a device.
-    prisma.userDevice.findMany({ where: { userId, status: { not: "revoked" } }, orderBy: { lastSeenAt: "desc" } }),
+    // A revoked device is history (GET /devices lists it), not a device —
+    // except one de-registered for idleness (rule 212(d)): it stays listed,
+    // greyed, so its owner can see what lapsed, until someone removes it.
+    prisma.userDevice.findMany({
+      where: { userId, OR: [{ status: { not: "revoked" } }, { status: "revoked", revokeKind: "expired" }] },
+      orderBy: { lastSeenAt: "desc" },
+    }),
     liveSessionsByDevice(userId),
   ]);
   const addressOf = (raw: string | null) => (raw ? unwrapMappedIpv4(raw) : null);
@@ -333,6 +356,7 @@ export async function listUserDevices(
       userAgent: d.userAgent,
       status: d.status,
       expired: d.expiresAt.getTime() <= now,
+      lapsedAt: d.status === "revoked" && d.revokeKind === "expired" ? d.revokedAt : null,
       authProvider: d.authProvider,
       firstSeenAt: d.firstSeenAt,
       lastSeenAt: d.lastSeenAt,
@@ -422,6 +446,25 @@ export async function signOutDevice(userId: string, deviceId: string, who: Devic
  * `user.device.removed`.
  */
 export async function removeDevice(userId: string, deviceId: string, who: DeviceActor): Promise<{ sessionsEnded: number }> {
+  // A browser that lapsed (rule 212(d)) is already revoked and has no
+  // session: removing it only takes it off its owner's list.
+  const lapsed = await prisma.userDevice.findFirst({
+    where: { id: deviceId, userId, status: "revoked", revokeKind: "expired" },
+    select: { name: true, label: true, user: { select: { username: true } } },
+  });
+  if (lapsed) {
+    await prisma.userDevice.update({ where: { id: deviceId }, data: { revokeKind: "removed" } });
+    void logEvent({
+      action: "user.device.removed",
+      resourceType: "user",
+      resourceId: userId,
+      resourceName: lapsed.user.username,
+      actor: who.actor,
+      message: `Removed expired browser ${lapsed.name || lapsed.label} (${lapsed.user.username}) from the list`,
+      details: { deviceId, lapsed: true },
+    });
+    return { sessionsEnded: 0 };
+  }
   await requireDevice(userId, deviceId);
   // Lazy: deviceGateService imports this module.
   const { revokeDevice } = await import("./deviceGateService.js");

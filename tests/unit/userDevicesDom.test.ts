@@ -53,7 +53,7 @@ describe("tableHTML", () => {
     const html = PD._tableHTML([dev({ displayName: "<img src=x>", isCurrent: true })], { showFirstSeen: true });
     expect(html).not.toContain("<img src=x>");
     expect(html).toContain("&lt;img src=x&gt;");
-    expect(html).toContain("This device");
+    expect(html).toContain("This browser");
     expect(html).toContain("data-row-menu-row");
     expect(html).toContain("row-menu-trigger device-menu");
     expect(html).toContain("First seen");
@@ -99,7 +99,7 @@ describe("menuItems", () => {
 
   it("offers Rename, Sign out and Remove device", () => {
     const labels = PD._menuItems(dev(), ctx).filter((i) => !i.separator).map((i) => i.label);
-    expect(labels).toEqual(["Rename", "Sign out", "Remove device"]);
+    expect(labels).toEqual(["Rename", "Sign out", "Remove browser"]);
   });
 
   it("offers Copy thumbprint first when the device has one, read-only viewers too", () => {
@@ -113,13 +113,13 @@ describe("menuItems", () => {
     const items = PD._menuItems(dev({ isCurrent: true }), ctx).filter((i) => !i.separator);
     expect(items.find((i) => i.label === "Rename")!.disabled).toBeFalsy();
     expect(items.find((i) => i.label === "Sign out")!.disabled).toBe(true);
-    expect(items.find((i) => i.label === "Remove device")!.disabled).toBe(true);
+    expect(items.find((i) => i.label === "Remove browser")!.disabled).toBe(true);
   });
 
   it("a signed-out device's Sign out is greyed; Remove stays", () => {
     const items = PD._menuItems(dev({ signedIn: false, sessionCount: 0 }), ctx).filter((i) => !i.separator);
     expect(items.find((i) => i.label === "Sign out")!.disabled).toBe(true);
-    expect(items.find((i) => i.label === "Remove device")!.disabled).toBeFalsy();
+    expect(items.find((i) => i.label === "Remove browser")!.disabled).toBeFalsy();
   });
 
   it("a read-only viewer gets no live verbs", () => {
@@ -171,11 +171,29 @@ describe("pending devices (rule 212(b))", () => {
   it("My devices (not the admin slide-over) treats its own pending browser like any device", () => {
     const labels = PD._menuItems(pending(), { ...admin, admin: false }).filter((i) => !i.separator).map((i) => i.label);
     expect(labels).not.toContain("Approve");
-    expect(labels).toContain("Remove device");
+    expect(labels).toContain("Remove browser");
   });
 
   it("puts waiting requests first, then expired ones, then the rest in the server's order", () => {
     const rows = [dev({ id: "a" }), pending({ id: "x", expired: true }), dev({ id: "b" }), pending({ id: "p" })];
     expect(PD._sortPendingFirst(rows).map((d) => d.id)).toEqual(["p", "x", "a", "b"]);
+  });
+});
+
+// ─── Rule 212(d): a browser de-registered for going unused ────────────────────
+
+describe("expired browsers (rule 212(d))", () => {
+  const lapsed = () => ({ ...dev({ id: "z", status: "revoked", signedIn: false, thumbprint: "a3f9-1c22" }), lapsedAt: "2026-12-01T10:00:00Z" }) as unknown as Device;
+
+  it("is drawn greyed with an Expired badge, and sorts last", () => {
+    const html = PD._tableHTML([lapsed()], {});
+    expect(html).toContain('class="pd-lapsed"');
+    expect(html).toContain(">Expired</span>");
+    expect(PD._sortPendingFirst([lapsed(), dev({ id: "a" })]).map((d) => d.id)).toEqual(["a", "z"]);
+  });
+
+  it("offers only Copy thumbprint and Remove browser", () => {
+    const items = PD._menuItems(lapsed(), { canWrite: true, admin: true, source: {}, reload: () => {} });
+    expect(items.filter((i) => !i.separator).map((i) => i.label)).toEqual(["Copy thumbprint", "Remove browser"]);
   });
 });

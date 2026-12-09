@@ -278,15 +278,20 @@ telling you to install TLS you already have. The same setting is what lets
 session cookies go out `Secure` and makes the login rate limiter count the real
 client address, so it is worth getting right regardless of passkeys.
 
-**Optional: registered devices only.** Setting `POLARIS_DEVICE_GATE=on` makes
-every signed-in browser show nothing until an administrator approves it as a
-device of that account (or it redeems a one-time enrollment code). It needs
-HTTPS as Polaris sees it, so get `TRUST_PROXY` right first. If you lock
-yourself out, run `npm run device:enroll-code -- <username>` on the host (from
-the install directory; in a container, `docker exec` / `podman exec` into it)
-and type the code into the device screen. To turn the gate off, set
-`POLARIS_DEVICE_GATE=off` and restart. See the wiki's Users, Roles and
-Permissions page, "Registered devices", before turning it on.
+**Optional: registered browsers only.** Turning on **Require Browser
+Registration** (Users › Settings › Browser Registration, administrators
+only, or `POLARIS_DEVICE_GATE=on` in `.env`) makes every signed-in browser show
+nothing until it is registered to that account: approved by an approver, by a
+one-time enrollment code, or by the self-registration and auto-registration
+options on the same tab. It needs HTTPS as Polaris sees it, so get
+`TRUST_PROXY` right first. If you lock yourself out, run
+`npm run device:enroll-code -- <username>` on the host (from the install
+directory; in a container, `docker exec` / `podman exec` into it) and type the
+code into the registration screen. A value set in `.env` wins over the tab and
+is shown there locked; delete the line and restart once to manage it in the
+tab. To turn the gate off from the host, set `POLARIS_DEVICE_GATE=off` and
+restart. See the wiki's Users, Roles and Permissions page, "Registered
+browsers", before turning it on.
 
 Your proxy must also **forward the original `Host`** (nginx:
 `proxy_set_header Host $host`). Polaris reads the passkey domain off that header,

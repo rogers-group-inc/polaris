@@ -19,7 +19,7 @@
 
 import { prisma } from "../db.js";
 import { issueEnrollmentCode } from "../services/deviceGateService.js";
-import { deviceGateConfig } from "../utils/deviceGateConfig.js";
+import { deviceGateConfig } from "../services/deviceGateSettingsService.js";
 
 async function main(): Promise<number> {
   const username = (process.argv[2] ?? "").trim();
@@ -36,15 +36,15 @@ async function main(): Promise<number> {
     process.stderr.write(`The account "${username}" is disabled.\n`);
     return 1;
   }
-  const cfg = deviceGateConfig();
+  const cfg = await deviceGateConfig();
   const issued = await issueEnrollmentCode(user.id, "cli", cfg);
   const minutes = Math.round(cfg.enrollCodeMs / 60_000);
   process.stdout.write(
     [
       `Enrollment code for ${issued.username}: ${issued.code}`,
       `It works once, only for ${issued.username}, and expires in ${minutes} minutes (${issued.expiresAt.toISOString()}).`,
-      `Sign in as ${issued.username}, choose "I have an enrollment code" on the device screen, and enter it.`,
-      cfg.enabled ? "" : "Note: POLARIS_DEVICE_GATE is off on this host, so no device is required to sign in right now.",
+      `Sign in as ${issued.username}, choose "I have an enrollment code" on the registration screen, and enter it.`,
+      cfg.enabled ? "" : "Note: Require Browser Registration is off on this server, so no registered browser is needed to sign in right now.",
     ]
       .filter(Boolean)
       .join("\n") + "\n",

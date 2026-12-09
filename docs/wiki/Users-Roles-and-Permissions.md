@@ -3,7 +3,7 @@
 **Users** in the sidebar (admin only). Three sections: **Users**, **Roles**
 and **Group Mappings**, plus a gear (**Settings**) button in the page header
 that opens the sign-in configuration (tabs **SAML**, **OIDC**, **LDAP**,
-**App Proxy**, **Authentication** and **Device Registration**).
+**App Proxy**, **Authentication** and **Browser Registration**).
 
 ---
 
@@ -483,150 +483,205 @@ so nothing may hard-require a `Secure` cookie.
   sign-in response that has already been used. Sign-in started from the Azure My
   Apps portal is still accepted.
 
-### Devices
+### Browsers
 
 ([rule 212](Business-Rules#rule-212))
 
-Polaris remembers each browser an account signs in from as a **device**, named
-from the browser and system ("Chrome on Windows", "Safari on iPhone"). A browser
-is recognised by a long-lived cookie Polaris gives it on first sign-in, so
-clearing cookies or using a private window counts as a new device. Every sign-in
-path is covered: local, LDAP, SAML, OIDC and App Proxy.
+Polaris remembers each browser an account signs in from, named from the browser
+and system ("Chrome on Windows", "Safari on iPhone"). A browser is recognised by
+a long-lived cookie Polaris gives it on first sign-in, so clearing cookies or
+using a private window counts as a new browser. Every sign-in path is covered:
+local, LDAP, SAML, OIDC and App Proxy.
 
-- The Users list's **Devices** column shows how many devices an account has and
-  how many are signed in now. **Devices** in a user's row menu opens the list:
-  status, last seen, last address and first seen. If the last address is in a
-  network Polaris manages and belongs to an asset, an **Asset** column names
-  that asset; click it to open the asset's details. It shows only for people
-  who can read assets, and stays empty when the address is not in a managed
-  network or more than one asset could own it.
-- Each device has a **thumbprint**, a short code such as `a3f9-1c22` taken from
-  its cookie. Hover over a device's name to see it, and click it to copy it.
-  The same code shows in **My devices** on the user's own laptop or phone, so
+- The Users list's **Browsers** column shows how many browsers an account has
+  and how many are signed in now. **Browsers** in a user's row menu opens the
+  list: status, last seen, last address and first seen. If the last address is
+  in a network Polaris manages and belongs to an asset, an **Asset** column
+  names that asset; click it to open the asset's details. It shows only for
+  people who can read assets, and stays empty when the address is not in a
+  managed network or more than one asset could own it.
+- Each browser has a **thumbprint**, a short code such as `a3f9-1c22` taken from
+  its cookie. Hover over a browser's name to see it, and click it to copy it.
+  The same code shows in **My browsers** on the user's own laptop or phone, so
   you can tell which of two "Chrome on Windows" rows is theirs. Click a last
   address to copy it. A thumbprint belongs to one browser: clear its cookies or
   switch browsers and it gets a new one. Updating the browser does not change it.
-- **Sign out** ends that device's sessions; it has to sign in again but stays
-  known. **Remove device** also forgets it, so its next sign-in counts as a new
-  device (the record is kept, marked removed, for the audit trail). **Sign out everywhere** ends every session of the account. These need
-  `users` Read-Write; with Read you can see the list but not act on it.
-- Each user manages their own from **My devices** in the account menu (desktop
-  and phone): rename, sign out, remove, or **Sign out all other devices**.
-- The device you are using can be renamed but not signed out or removed from a
+- **Sign out** ends that browser's sessions; it has to sign in again but stays
+  known. **Remove browser** also forgets it, so its next sign-in counts as a new
+  browser (the record is kept, marked removed, for the audit trail). **Sign out
+  everywhere** ends every session of the account. These need `users`
+  Read-Write; with Read you can see the list but not act on it.
+- A browser that expired for going unused (see
+  [Registered browsers](#registered-browsers)) stays in the list, greyed and
+  marked **Expired**, until someone removes it.
+- Each user manages their own from **My browsers** in the account menu (desktop
+  and phone): rename, sign out, remove, or **Sign out all other browsers**.
+- The browser you are using can be renamed but not signed out or removed from a
   list; use **Sign out** in the account menu for that.
-- A new device writes an `auth.device.new` event. To be told about it, build an
+- A new browser writes an `auth.device.new` event. To be told about it, build an
   automation from **User signs in from a new device**
   ([Automation-Triggers](Automation-Triggers#event)).
 
-### Registered devices
+### Registered browsers
 
 ([rule 212](Business-Rules#rule-212))
 
-An install can require that people use Polaris only from **registered devices**.
-Signing in is then not enough: until the browser is a registered device of that
-account, the person sees no data and can do nothing but register it or sign out.
-It is a second layer on top of signing in, enforced by the server, and it covers
-every sign-in method.
+An install can require that people use Polaris only from **registered
+browsers**. Signing in is then not enough: until the browser is registered to
+that account, the person sees no data and can do nothing but register it or
+sign out. It is a second layer on top of signing in, enforced by the server,
+and it covers every sign-in method.
 
-**Turning it on.** It is off unless the server's environment says otherwise. Set
-`POLARIS_DEVICE_GATE=on` (in `/opt/polaris/.env`, or the container's environment)
-and restart. Polaris must be reached over HTTPS, and when it sits behind a proxy,
-`TRUST_PROXY` must be set so Polaris believes the proxy's `X-Forwarded-Proto`: the
-device cookie only exists over HTTPS. If Polaris thinks the request is plain HTTP,
-every browser is refused, the device screen says the server needs attention, and
-the server log says why.
+Everything below is set in Users › **Settings** › **Browser Registration**.
+Only administrators see that tab (Full Read-Write on both Users and Roles).
+
+**Turning it on.** Tick **Require Browser Registration** and **Save**. Polaris
+refuses unless two things are true, so that turning it on cannot lock everyone
+out: the browser you are using is registered to you, and at least one approver
+has a registered browser. While the gate is off, every browser is registered
+the moment it signs in, so these normally pass. Polaris must be reached over
+HTTPS, and behind a proxy, `TRUST_PROXY` must be set so Polaris believes the
+proxy's `X-Forwarded-Proto`: the browser's registration cookie only exists over
+HTTPS. If Polaris thinks a request is plain HTTP, every browser is refused, the
+registration screen says the server needs attention, and the server log says
+why.
 
 **Before you turn it on.** Every browser already listed under a user's
-**Devices** stays registered, and one not used for 90 days drops off by itself.
-Look through each user's **Devices** (the Users row menu) and remove anything you
-do not recognise.
+**Browsers** stays registered. Look through each user's **Browsers** (the Users
+row menu) and remove anything you do not recognise.
 
-**A person on a new browser** sees one screen, *This device is not registered*,
-and can:
+**Settings in the server's `.env` win.** A setting can also be fixed in the
+server's `.env` file (the variables are listed at the end of this section).
+One set there is shown greyed in the tab, with a lock and the variable's name,
+and cannot be changed in the app. To manage it in the tab instead, delete its
+line from `.env` and restart Polaris once.
 
-- **Request registration**, giving the device a name. The screen then shows the
-  device's **thumbprint** (like `7c0e-b14a`) to read to whoever approves it, and
-  opens Polaris by itself once approved. A person can have at most 3 requests
-  waiting.
-- **Enter an enrollment code**. A device approver issues a code
-  from the user's **Devices** (the **Issue enrollment code** button at its top).
-  It is shown once, works once, only for that user, and expires after 15
-  minutes. It registers the browser at once, with no approval step.
+**Lifetimes and limits.**
 
-**Approving a request.** While a device is waiting, a flashing yellow dot shows
-next to **Users** in the navigation bar and next to the user's name on the Users
-page. This is only for device approvers (see below). Open the user's
-**Devices** from the row menu. Waiting requests are listed first, marked
-**Pending**. Click the device's name to **Approve** it: the confirmation shows
-the thumbprint, so check it matches the one on the person's screen. Right-click
-the row for **Reject**. A request not approved within 90 days expires, and the
-person has to ask again.
+| Setting | Default | What it does |
+|---|---|---|
+| Expire a browser not seen for (days) | 30 | A registered browser not used for this long is de-registered and must register again. It stays in its owner's **Browsers** list, greyed and marked **Expired**, until someone removes it. |
+| Codes last (minutes) | 15 | Enrollment codes and emailed codes. |
+| Registered browsers per person | 5 | See "At the limit" below. Lowering it never removes a browser. |
+| Waiting requests per person | 3 | More are refused until one is answered or runs out. |
+| Old cookie still accepted for (seconds) | 600 | A browser's registration renews itself while used; the old cookie keeps working this long, so a second tab is not locked out. |
 
-A pending, rejected, revoked or expired device, or a browser registered to a
-different user, is refused the same way, without saying which. **Remove device**
-in a user's **Devices** revokes that device and signs it out at once. On that
-refusal the browser also clears what it had stored for Polaris (cached pages,
-session data and saved list settings; the theme is kept). Requests, approvals,
-rejections, revocations and enrollment codes are all recorded on the Events
-page. A record is never deleted.
+**A person on a new browser** sees one screen, *Register this browser*, and can:
 
-**Who approves.** Approvers are set in Users › **Settings** › **Device
-Registration**, not in a role. Tick **Administrators** (on by default; it can
-be turned off), tick roles, use **Choose tags** to add everyone whose account
-carries a tag, and **Choose people** to add named accounts. The summary under
-the list says how many people that is and how many have no email address.
-Approvers can approve, reject and revoke devices and issue enrollment codes.
-**Save** stays off until at least one approver has an email address. Editing
-the list needs `authentication` Read-Write; Read shows it.
+- **Request registration**, giving the browser a name. The screen then shows
+  the browser's **thumbprint** (like `7c0e-b14a`) to read to whoever approves
+  it, and opens Polaris by itself once approved.
+- **Enter an enrollment code**. An approver issues a code from the user's
+  **Browsers** (the **Issue enrollment code** button at its top). It is shown
+  once, works once, only for that user, and registers the browser at once.
+- **Email me a code**, when **Self-Registration** is on and the account has an
+  email address. The code goes to the address on the account, works once and
+  replaces any earlier one. An account with no email address is told why there
+  is no button, and can still request registration.
 
-**The emails.** When a device is waiting, every approver with an email address
-gets one, except the person asking. It shows who asked, the device name,
-browser, thumbprint, address and sign-in method, and a **Review request**
-button. The button opens an approval page that works on a phone. You sign in
-as usual, on a registered device of your own; the page shows the request and
-its thumbprint, and nothing happens until you press **Approve** or **Reject**.
-If someone else already acted, or the request ran out, the page says so (an
-expired request offers an enrollment code instead). When a device is approved,
-or registered with an enrollment code, its owner and the other approvers get
-an email naming who approved it or who issued the code. The button needs
-`POLARIS_PUBLIC_URL` to be set; without it the emails go out with no button.
-An email that could not be sent is recorded on the Events page as a warning.
+**Self-Registration** adds **Email me a code** to that screen. While it is on,
+the approver list is headed **Notify**: the same people, emailed every time
+someone registers a browser so one nobody expected can be removed. They can
+still approve requests and issue codes.
 
-**Renewal and expiry.** A device's registration renews itself while it is used.
-One left unused for 90 days expires and has to register again.
+**Auto-Registration** registers a browser by itself when it signs in from an
+internal address. Under **Which addresses count as internal**, choose
+**Private ranges (RFC 1918)** (the default) or **Custom**. Custom starts with
+the private networks already in IP management (a network inside another listed
+one is left out). Remove what should not count, and add more by typing a
+network's range or name: the list offers matching networks from IP management,
+**Enter** adds the first, and a range Polaris does not know can be added as
+typed. A range covering every address (`0.0.0.0/0`, `::/0`) is refused. The tab
+shows the address Polaris sees for you, and whether it falls inside the ranges.
+
+Leave Auto-Registration off until you have confirmed how your proxy sets the
+client address. Behind a proxy, Polaris sees the address the proxy reports.
+Polaris never trusts a header it cannot prove, so an address it cannot place is
+treated as public. Entra App Proxy delivers internet users from an internal
+address, so an App Proxy sign-in never registers itself.
+
+**Approving a request.** While a browser is waiting, a flashing yellow dot
+shows next to **Users** in the navigation bar and next to the user's name on
+the Users page. Only approvers see it. Open the user's **Browsers** from the
+row menu; waiting requests are listed first, marked **Pending**. Click the
+browser's name to **Approve** it. The confirmation shows the thumbprint, so
+check it matches the one on the person's screen. Right-click the row for
+**Reject**.
+
+**At the limit.** A person who already has the most registered browsers
+allowed cannot register another by a code, by email or automatically. Their
+registration screen says *Too many registered browsers* and offers **Ask an
+approver**. Approving that request means choosing one of their browsers to
+de-register in its place: the least recently used is chosen already, and the
+button says which (*De-register Home PC and approve*).
+
+A pending, rejected, removed or expired browser, or one registered to a
+different user, is refused the same way, without saying which. **Remove
+browser** in a user's **Browsers** de-registers it and signs it out at once.
+On that refusal the browser also clears what it had stored for Polaris
+(cached pages, session data and saved list settings; the theme is kept).
+Every request, approval, rejection, removal, code and setting change is
+recorded on the Events page. A record is never deleted.
+
+**Who approves.** Tick **Administrators** (on by default; it can be turned
+off), tick roles, use **Choose tags** to add everyone whose account carries a
+tag, and **Choose people** to add named accounts. **Reset to default** goes back
+to Administrators alone. The summary under the list says how many people that
+is and how many have no email address. **Save** stays off until at least one
+person on the list has an email address.
+
+**The emails.** The person registering a browser always hears about it, at the
+address on their account:
+
+- *Waiting for approval*, when they request it;
+- *Registered* (by approval, a code, self-registration or auto-registration);
+- *Not approved*, when a request is rejected;
+- the emailed code itself;
+- *One of your browsers was de-registered*, when approving at the limit
+  removed one.
+
+The approvers (or notify list) get an email when a browser is waiting, with a
+**Review request** button; when one is registered, self-registered or
+auto-registered (with an **Open jsmith's browsers** button); and when someone
+**weakens** browser registration. Weakening means turning the gate off,
+turning Self-Registration on, turning Auto-Registration on or widening its
+ranges, or raising the days before a browser expires or the browsers allowed
+per person. Polaris asks first and lists each change (*Setting: was → now*);
+on **Save changes** it emails every approver, naming who made the change, and
+writes a warning to Events. The buttons need `POLARIS_PUBLIC_URL` to be
+set; without it the emails go out with no button. An email that could not be
+sent is recorded on the Events page as a warning.
+
+The **Review request** button opens an approval page that works on a phone. You
+sign in as usual, on a registered browser of your own; the page shows the
+request and its thumbprint, and nothing happens until you press **Approve** or
+**Reject**. If someone else already acted, or the request ran out, the page
+says so (an expired request offers an enrollment code instead).
 
 **If nobody can get in** (for example, no administrator has a registered
-device), run this on the Polaris server to get a one-time code for an account:
+browser), run this on the Polaris server to get a one-time code for an account:
 
     cd /opt/polaris && sudo -u polaris npm run device:enroll-code -- <username>
 
 In a container, run `npm run device:enroll-code -- <username>` inside it. The
 server log warns at start-up when the gate is on and no administrator has a
-registered device.
+registered browser. To turn the gate off without signing in, set
+`POLARIS_DEVICE_GATE=off` in `.env` and restart. Browsers, approvals and codes
+are kept, so turning it on again picks up where you left off.
 
-**Turning it off.** Set `POLARIS_DEVICE_GATE=off`, or remove it, and restart.
-Devices, approvals and codes are kept, so turning it on again picks up where you
-left off. There is no switch in the app on purpose, so a stolen password can
-never be used to turn it off.
-
-**Internal networks.** Polaris cannot reliably tell a request from inside your
-network from one over the internet, because behind a proxy it sees the address
-the proxy reports, and Entra App Proxy delivers internet users from an internal
-address. So every request is checked. `POLARIS_DEVICE_GATE_INTERNAL_EXEMPT=on`
-with `POLARIS_DEVICE_GATE_INTERNAL_CIDRS` exempts listed addresses. Leave it off
-until you have confirmed how your proxy sets the client address. App Proxy
-sign-ins are never exempt.
-
-**Settings** (server environment): `POLARIS_DEVICE_GATE` (off),
-`POLARIS_DEVICE_TOKEN_LIFETIME_DAYS` (90), `POLARIS_DEVICE_TOKEN_GRACE_SECONDS`
-(600), `POLARIS_DEVICE_PENDING_MAX` (3), `POLARIS_DEVICE_ENROLL_CODE_MINUTES`
-(15), `POLARIS_DEVICE_GATE_INTERNAL_EXEMPT` (off),
-`POLARIS_DEVICE_GATE_INTERNAL_CIDRS`.
+**Server `.env` variables** (each one, when set, wins over the tab):
+`POLARIS_DEVICE_GATE`, `POLARIS_DEVICE_TOKEN_LIFETIME_DAYS`,
+`POLARIS_DEVICE_TOKEN_GRACE_SECONDS`, `POLARIS_DEVICE_PENDING_MAX`,
+`POLARIS_DEVICE_ENROLL_CODE_MINUTES`, `POLARIS_DEVICE_GATE_AUTO_REGISTER` and
+`POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS` (`rfc1918` or a comma-separated list).
+The browser limit and Self-Registration are set only in the tab.
+`POLARIS_DEVICE_GATE_INTERNAL_EXEMPT` and `POLARIS_DEVICE_GATE_INTERNAL_CIDRS`
+are retired: they are ignored, and the start-up log says so.
 
 **What it does and does not prove.** The registration is a secret kept by the
 browser. It stops a stolen password from being used on another machine. It does
-not prove the hardware, and software running on a registered device could copy
-it. Where devices are company-managed, Entra Conditional Access with a
+not prove the hardware, and software running on a registered machine could
+copy it. Where devices are company-managed, Entra Conditional Access with a
 compliant-device requirement is stronger and should be preferred.
 
 ### Entra App Proxy header SSO

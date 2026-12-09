@@ -49,7 +49,7 @@ import {
 } from "../../services/userDeviceService.js";
 import { pendingDevicesByUser } from "../../services/deviceGateService.js";
 import { isDeviceApprover } from "../../services/deviceApproverService.js";
-import { deviceGateConfig } from "../../utils/deviceGateConfig.js";
+import { deviceGateConfig } from "../../services/deviceGateSettingsService.js";
 import { findUserWithRoleById } from "../../services/loginUserService.js";
 import { requestActor } from "../middleware/auth.js";
 
@@ -173,7 +173,7 @@ router.get("/", async (req, res, next) => {
     // Rule 212(b): devices waiting for approval, for the flashing dot beside a
     // username — only to a device approver (rule 212(c)), and only while the
     // gate is on (a request left from when it was on waits for nothing).
-    const showPending = deviceGateConfig().enabled && (await isDeviceApprover(req.session?.userId));
+    const showPending = (await deviceGateConfig()).enabled && (await isDeviceApprover(req.session?.userId));
     const [passkeyCounts, deviceSummary, pendingDevices] = await Promise.all([
       countPasskeysByUser(ids),
       deviceSummaryByUser(ids),
@@ -508,7 +508,7 @@ router.get("/:id/devices", requirePermission("users", "read"), async (req, res, 
     const assets = hasPermission(req, "assets", "read");
     // `gate` (rule 212(b)): the slide-over offers Approve / Reject and the
     // enrollment code only while registered devices are required.
-    res.json({ devices: await listUserDevices(id, current, { withAssets: assets }), assets, gate: deviceGateConfig().enabled });
+    res.json({ devices: await listUserDevices(id, current, { withAssets: assets }), assets, gate: (await deviceGateConfig()).enabled });
   } catch (err) {
     next(err);
   }
