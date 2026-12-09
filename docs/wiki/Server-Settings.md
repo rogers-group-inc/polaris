@@ -351,7 +351,8 @@ The theme every account uses until it saves its own in the account menu's
 that have never chosen, not only new ones. Pick **Default** (Dark, Light, or
 **Follow the device**, which uses the computer's or phone's own dark or light
 setting), **Erdtree** with the hour to start on, or **Custom** with a Dark or
-Light base and five background colours. **Reset** clears it, and Polaris goes
+Light base, five background colours and a text colour (automatic unless you
+pick one). **Reset** clears it, and Polaris goes
 back to the Erdtree band. Saving needs **Read-Write** on `serverSettingsSystem`
 and is recorded as an Event. Other Polaris processes pick it up within 30
 seconds ([rule 216](Business-Rules#rule-216)).

@@ -12,7 +12,9 @@ picker's own `bodyHTML`, so the markup is the dialog's.
 - **Under the cards**, one `.form-group` per set: Default → Dark / Light buttons;
   Erdtree → Morning / Noon / Nightfall; Custom → a Dark / Light base, then five
   `.theme-ground-row`s (a native colour input, the ground's name and what it paints,
-  its hex in `.theme-ground-hex`) and **Reset to base**.
+  its hex in `.theme-ground-hex`), a **Text** row with an **Automatic** box
+  (`.theme-text-auto`, ticked = light text on dark panels, dark on light) and a
+  contrast warning under 4.5:1 (`.theme-text-warn`), then **Reset to base**.
 - **Live preview.** Every pick paints the page at once through `applyThemePref`
   (no persist). A colour input repaints on `input` without redrawing the dialog, so
   the picker stays open while dragging.

@@ -27,7 +27,7 @@ const PICKER_JS = readFileSync(join(process.cwd(), "public", "js", "theme-picker
 const NAMES = [
   "normalizeThemePref", "themeIdForPref", "themeSetOf", "themeBannerLabel", "themeCustomVars",
   "applyThemePref", "applyRememberedThemePref", "adoptAccountTheme", "readThemePref", "writeThemePref",
-  "isLightTheme", "_themeExists", "_applySavedTheme", "THEME_PLAIN_GROUNDS",
+  "isLightTheme", "_themeExists", "_applySavedTheme", "THEME_PLAIN_GROUNDS", "themeTextFor", "themeContrast",
 ];
 
 type Core = Record<string, any>;
@@ -102,6 +102,25 @@ describe("theme-core: the account's theme", () => {
     expect(root().getAttribute("data-theme-set")).toBe("default");
     expect(root().style.getPropertyValue("--color-bg-primary")).toBe("");
     expect(root().style.getPropertyValue("--md-surface")).toBe("");
+  });
+
+  it("picks light text on dark panels and dark text on light ones, unless a text colour is chosen", () => {
+    expect(core.themeTextFor(CUSTOM)).toBe("#e6e6e6"); // panels #330033
+    const light = { ...CUSTOM, colors: { ...CUSTOM.colors, "bg-primary": "#f5f0e0" } };
+    expect(core.themeTextFor(light)).toBe("#1f1f1f");
+    expect(core.themeTextFor({ ...CUSTOM, colors: { ...CUSTOM.colors, text: "#FFCC00" } })).toBe("#ffcc00");
+    expect(core.normalizeThemePref({ ...CUSTOM, colors: { ...CUSTOM.colors, text: "yellow" } })).toBeNull();
+    expect(core.themeContrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
+  });
+
+  it("paints the text ladder inline (desktop and phone) and takes it off with the set", () => {
+    core.applyThemePref({ ...CUSTOM, colors: { ...CUSTOM.colors, "bg-primary": "#f5f0e0" } });
+    expect(root().style.getPropertyValue("--color-text-primary")).toBe("#1f1f1f");
+    expect(root().style.getPropertyValue("--md-on-surface")).toBe("#1f1f1f");
+    expect(root().style.getPropertyValue("--color-text-secondary")).toContain("color-mix");
+    core.applyThemePref({ set: "default", variant: "dark" });
+    expect(root().style.getPropertyValue("--color-text-primary")).toBe("");
+    expect(root().style.getPropertyValue("--md-outline")).toBe("");
   });
 
   it("leaves nothing behind for a preview, and remembers on persist", () => {
@@ -195,6 +214,47 @@ describe("theme-picker: the Themes dialog", () => {
     expect(root().style.getPropertyValue("--color-surface")).toBe("#123456");
     expect(overlay.querySelector('[data-theme-ground="surface"]')).toBe(input);
     expect(overlay.querySelector('[data-theme-hex="surface"]')!.textContent).toBe("#123456");
+  });
+
+  it("Text is automatic until a colour is picked, warns when hard to read, and Automatic puts it back", () => {
+    open();
+    click('[data-theme-set-pick="custom"]');
+    const box = () => overlay.querySelector("[data-theme-text-auto]") as HTMLInputElement;
+    const warn = () => overlay.querySelector("[data-theme-text-warn]") as HTMLElement;
+    expect(box().checked).toBe(true);
+    expect(root().style.getPropertyValue("--color-text-primary")).toBe("#e6e6e6");
+
+    // A light Panels colour: automatic text turns dark, live.
+    const panels = overlay.querySelector('[data-theme-ground="bg-primary"]') as HTMLInputElement;
+    panels.value = "#fafafa";
+    panels.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(root().style.getPropertyValue("--color-text-primary")).toBe("#1f1f1f");
+    expect(overlay.querySelector('[data-theme-hex="text"]')!.textContent).toBe("#1f1f1f");
+
+    // Choosing a near-white text on near-white panels: Automatic off, warning on.
+    const text = overlay.querySelector("[data-theme-text]") as HTMLInputElement;
+    text.value = "#eeeeee";
+    text.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(box().checked).toBe(false);
+    expect(root().style.getPropertyValue("--color-text-primary")).toBe("#eeeeee");
+    expect(warn().hidden).toBe(false);
+    expect(overlay.querySelector("[data-theme-text]")).toBe(text); // not redrawn under the picker
+
+    box().checked = true;
+    box().dispatchEvent(new Event("change", { bubbles: true }));
+    expect(root().style.getPropertyValue("--color-text-primary")).toBe("#1f1f1f");
+    expect(warn().hidden).toBe(true);
+  });
+
+  it("saves a chosen text colour with the theme", async () => {
+    open();
+    click('[data-theme-set-pick="custom"]');
+    const text = overlay.querySelector("[data-theme-text]") as HTMLInputElement;
+    text.value = "#ffcc00";
+    text.dispatchEvent(new Event("input", { bubbles: true }));
+    click("[data-theme-save]");
+    await Promise.resolve(); await Promise.resolve();
+    expect(put.mock.calls[0][0].colors.text).toBe("#ffcc00");
   });
 
   it("switching base resets the five colours to that base's grounds", () => {

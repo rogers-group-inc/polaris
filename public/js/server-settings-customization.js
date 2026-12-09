@@ -240,7 +240,7 @@ function _defaultThemeCardInnerHtml() {
   } else if (set === "custom") {
     html += '<div class="form-group"><label for="f-dt-base">Base</label><select id="f-dt-base">' +
       opt("dark", "Dark", d.base === "dark") + opt("light", "Light", d.base === "light") + '</select>' +
-      '<p class="hint">Switching base resets the five colours.</p></div>';
+      '<p class="hint">Switching base resets the colours.</p></div>';
     var names = { "bg-secondary": "Page ground", "bg-tertiary": "Chrome", "bg-primary": "Panels", "surface": "Raised", "bg-elevated": "Elevated" };
     for (var i = 0; i < THEME_CUSTOM_KEYS.length; i++) {
       var k = THEME_CUSTOM_KEYS[i];
@@ -249,6 +249,15 @@ function _defaultThemeCardInnerHtml() {
         '<label for="f-dt-' + k + '" class="theme-ground-text"><span class="theme-ground-label">' + names[k] + '</span></label>' +
         '<code class="theme-ground-hex" data-dt-hex="' + k + '">' + escapeHtml(d.colors[k]) + '</code></div>';
     }
+    // Text colour (rule 216): automatic unless one is chosen — the same
+    // contract as the Themes dialog (theme-core.js → themeTextFor).
+    var autoText = !d.colors.text, text = themeTextFor(d);
+    html += '<div class="theme-ground-row">' +
+        '<input type="color" id="f-dt-text" data-dt-text value="' + escapeHtml(text) + '">' +
+        '<label for="f-dt-text" class="theme-ground-text"><span class="theme-ground-label">Text</span>' +
+        '<span class="hint" data-dt-text-hint>' + (autoText ? "Automatic: light on dark panels, dark on light ones" : "Chosen colour") + '</span></label>' +
+        '<code class="theme-ground-hex" data-dt-hex="text">' + escapeHtml(text) + '</code></div>' +
+      '<label class="theme-text-auto"><input type="checkbox" id="f-dt-text-auto"' + (autoText ? " checked" : "") + '> Automatic</label>';
   }
   html += '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:0.9rem">' +
     '<button type="button" class="btn btn-secondary" id="btn-dt-reset" title="No server default">Reset</button>' +
@@ -287,13 +296,37 @@ function _wireDefaultThemeCard() {
     d.colors = Object.assign({}, THEME_PLAIN_GROUNDS[d.base]);
     _redrawDefaultThemeCard();
   });
+  // Keeps the Text row in step without rebuilding it (an open picker stays open).
+  var syncText = function (except) {
+    var text = themeTextFor(d);
+    var inp = document.getElementById("f-dt-text");
+    if (inp && inp !== except) inp.value = text;
+    var hex = card.querySelector('[data-dt-hex="text"]');
+    if (hex) hex.textContent = text;
+    var hint = card.querySelector("[data-dt-text-hint]");
+    if (hint) hint.textContent = d.colors.text ? "Chosen colour" : "Automatic: light on dark panels, dark on light ones";
+    var box = document.getElementById("f-dt-text-auto");
+    if (box) box.checked = !d.colors.text;
+  };
   card.querySelectorAll("[data-dt-ground]").forEach(function (inp) {
     inp.addEventListener("input", function () {
       var k = inp.getAttribute("data-dt-ground");
       d.colors[k] = String(inp.value).toLowerCase();
       var hex = card.querySelector('[data-dt-hex="' + k + '"]');
       if (hex) hex.textContent = d.colors[k];
+      syncText(inp);
     });
+  });
+  var textInp = document.getElementById("f-dt-text");
+  if (textInp) textInp.addEventListener("input", function () {
+    d.colors.text = String(textInp.value).toLowerCase();
+    syncText(textInp);
+  });
+  var textAuto = document.getElementById("f-dt-text-auto");
+  if (textAuto) textAuto.addEventListener("change", function () {
+    if (textAuto.checked) delete d.colors.text;
+    else d.colors.text = themeTextFor(d);
+    syncText();
   });
   document.getElementById("btn-dt-reset").addEventListener("click", function () {
     _defaultThemeDraft = null;
