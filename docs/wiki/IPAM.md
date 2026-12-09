@@ -137,6 +137,7 @@ cannot both win.
 | **+ Add Network** | type the CIDR yourself |
 | **Auto-Allocate Next** | ask for "the next free /N in this block" and get it |
 | **Exclusions** | manage the excluded-CIDR registry |
+| **Import** | create many networks at once from a CSV or Excel file — with their IP assignments, if you list them |
 
 **+ Add Network never asks for a block.** The network is placed in the **most
 specific** block whose range contains its CIDR — with a `10.0.0.0/8` block and
@@ -162,6 +163,72 @@ Windows DHCP scopes, and the network queries of a
 same rules: a network lands only inside an existing block, never over an
 overlapping, excluded or retired one. A Generic API integration never takes over
 a network another integration discovered, and never writes addresses into one.
+
+### Importing networks from a file
+
+**Import → From CSV or Excel file** on the Networks tab reads a `.csv` or
+`.xlsx` (one sheet, up to 8 MB) and creates the networks it lists. The same
+file can also list each network's **IP assignments**: they become ordinary
+manual reservations in that network. **Import → Download template** gives an
+example file.
+
+The file is one flat table, so it stays easy to edit in a spreadsheet. Each row
+names a network in the **Network** column (a CIDR such as `10.20.30.0/24`), and
+may also name one address in it:
+
+| Column | Meaning |
+|---|---|
+| **Network** | the network's CIDR — required on every network row |
+| Name, VLAN, Description | the network's details. Name defaults to the CIDR |
+| Tags | the network's tags, separated by `;` |
+| **IP Address**, **Hostname** | one IP assignment. Hostname is required with an address |
+| MAC Address, Owner, Project, Notes | that assignment's details |
+
+Rows that share a Network are one network, so list a network once and put its
+addresses on the rows under it. A row with an address and a blank Network goes
+to the narrowest network in the file that contains the address. Columns are
+matched by their header (`CIDR` and `Subnet` work for Network, `IP` for IP
+Address, and so on); other columns are ignored and named in the preview.
+
+```
+Network,Name,VLAN,Description,Tags,IP Address,Hostname,MAC Address,Owner,Notes
+10.20.30.0/24,Plant 4 Office,30,Office LAN,site:plant4,,,,,
+10.20.30.0/24,,,,,10.20.30.10,printer-01,00:11:22:33:44:55,jdoe,Front desk
+10.20.30.0/24,,,,,10.20.30.11,badge-reader-01,,,
+```
+
+Nothing is created until you click **Import**. First you see a **preview**
+that marks each network **New**, **Exists** or **Not imported** and lists every
+problem by its row number. Rows with problems are skipped and the rest are
+imported. The preview applies the same rules as **+ Add Network** and a manual
+reservation:
+
+- a new network lands in the most specific block that contains it. A network
+  that no block contains, that overlaps a network already in its block (or an
+  earlier row of the file), or that falls in an [excluded range](#exclusions)
+  is not imported;
+- a network that **already exists** is not changed: its name, VLAN,
+  description and tags stay as they are. The file's addresses are added to it.
+  A deprecated network takes none;
+- an address that is not inside its network, is listed twice, or is already
+  reserved is skipped. A DHCP lease or other observed address at that IP is
+  taken over, the way a manual reservation takes it over;
+- in a network discovered from a FortiGate with
+  [reservation push](#pushing-reservations-to-the-gate) on, each new assignment
+  is also written to the gate as a DHCP reservation, so it needs a MAC address.
+  The preview says how many will be pushed.
+
+Importing networks needs **Networks Read-Write**. Importing addresses also
+needs **Reservations Read-Write**. Without it the preview says so and offers no
+Import button, so remove the IP Address column to import the networks alone.
+Tags on new networks need the Tags grant, like any other tag change. One file
+holds at most 1,000 networks and 10,000 IP assignments.
+
+If a row fails while importing (for example, someone else took the address
+after the preview), the dialog lists it. Everything else stays imported.
+Importing the same file again is safe: rows already imported show as existing
+or already reserved. Each network and reservation writes its usual audit
+Event, and one `subnet.imported` Event records the import as a whole.
 
 ### Moving a network to another block
 

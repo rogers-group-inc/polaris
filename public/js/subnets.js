@@ -59,6 +59,7 @@ async function _initSubnetsPage() {
   // rename / remove controls on subnets:fullwrite, matching the route).
   var exclBtn = document.getElementById("btn-exclusions");
   if (exclBtn) exclBtn.addEventListener("click", openExclusionsModal);
+  _wireNetworkImport();
   // Row verbs live behind the name. "Open" is what the name click used to do on
   // its own; Edit / Delete are per-ROW (canEditSubnet honours the ownership
   // dimension — write-level callers only manage networks they created), so the
@@ -107,6 +108,40 @@ async function _initSubnetsPage() {
   wireFavoriteClicks("subnets-tbody", function () { renderSubnetsPage(); });
   // Page-size selector now lives in the pagination row (renderPageControls
   // onSizeChange) — no standalone #filter-pagesize.
+}
+
+// The Import menu (networks + IP assignments from a file — network-import.js).
+// Its markup is cloned from the tab template on every mount, after the boot-time
+// data-create-networks pass has run, so the gate is applied here too. The
+// outside-click close is a document listener, bound once across mounts.
+var _networkImportCloseBound = false;
+function _wireNetworkImport() {
+  var btn = document.getElementById("btn-network-import");
+  var menu = document.getElementById("network-import-menu");
+  var input = document.getElementById("network-import-input");
+  if (!btn || !menu || !input || !window.PolarisNetworkImport) return;
+  if (!canCreateNetworks()) { btn.parentElement.style.display = "none"; return; }
+  btn.addEventListener("click", function (e) { e.stopPropagation(); menu.classList.toggle("open"); });
+  menu.addEventListener("click", function (e) { e.stopPropagation(); });
+  if (!_networkImportCloseBound) {
+    _networkImportCloseBound = true;
+    document.addEventListener("click", function () {
+      var m = document.getElementById("network-import-menu");
+      if (m) m.classList.remove("open");
+    });
+  }
+  document.getElementById("btn-network-import-file").addEventListener("click", function () {
+    menu.classList.remove("open");
+    input.value = "";
+    input.click();
+  });
+  document.getElementById("btn-network-import-template").addEventListener("click", function () {
+    menu.classList.remove("open");
+    PolarisNetworkImport.downloadTemplate();
+  });
+  input.addEventListener("change", function () {
+    if (this.files[0]) PolarisNetworkImport.open(this.files[0], function () { loadSubnets(); });
+  });
 }
 
 // Reads dashboard / search deep-link hash params and seeds the filter
