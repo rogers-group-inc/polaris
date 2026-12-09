@@ -95,6 +95,13 @@
             <input id="dg-name" type="text" maxlength="80" autocomplete="off" placeholder="Work laptop">
             <div class="hint">So whoever approves it can tell which browser is asking.</div>
           </div>
+          <!-- Rule 212(e): an approver the Self-approval setting covers. -->
+          <div id="dg-selfapp" hidden>
+            <button class="btn btn-primary" type="button" id="dg-selfapp-btn">Approve this browser</button>
+            <p class="hint" style="margin:0.4rem 0 0;text-align:left">You may approve your own browsers. Every approver is emailed that you did.</p>
+            <p class="dg-error" id="dg-selfapp-error" role="alert"></p>
+            <div class="dg-or">or</div>
+          </div>
           <div id="dg-self" hidden>
             <button class="btn btn-primary" type="button" id="dg-email-btn">Email me a code</button>
             <p class="hint" style="margin:0.4rem 0 0;text-align:left">Sends a one-time code to the email address on your account.</p>
@@ -135,6 +142,10 @@
         </dl>
         <p class="hint" style="margin:0 0 1rem;text-align:left">Read the thumbprint to whoever approves it, so they approve the right browser.</p>
         <button class="btn btn-secondary" type="button" id="dg-check-btn">Check again</button>
+        <div id="dg-pending-selfapp" hidden style="margin-top:0.6rem">
+          <button class="btn btn-primary" type="button" id="dg-pending-selfapp-btn">Approve it yourself</button>
+          <p class="dg-error" id="dg-pending-selfapp-error" role="alert"></p>
+        </div>
       </div>
 
       <!-- Enrollment code: offered while not registered and while pending. -->

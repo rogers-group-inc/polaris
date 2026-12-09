@@ -6,6 +6,9 @@
  * the account has an address; the sent state names the masked address and the
  * minutes left, and redeems through /auth/device/enroll; an account with no
  * address is told why; at the browser limit only "Ask an approver" is offered.
+ * Rule 212(e): an approver the Self-approval setting covers sees "Approve this
+ * browser" first (and "Approve it yourself" while pending); at the limit they
+ * are told to de-register one first.
  *
  * @vitest-environment happy-dom
  */
@@ -28,6 +31,7 @@ async function render(status: Record<string, unknown>) {
     auth: {
       deviceStatus: vi.fn(async () => ({ ...BASE, ...status })),
       requestDevice: vi.fn(async () => ({ state: "pending" })),
+      selfApproveDevice: vi.fn(async () => ({ state: "active" })),
       enrollDevice: vi.fn(async () => ({ state: "active" })),
       emailDeviceCode: vi.fn(async () => ({ sent: true, maskedEmail: "j•••@example.com", expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() })),
     },
@@ -98,5 +102,41 @@ describe("device.html — registering this browser", () => {
     expect(p.visible("dg-self")).toBe(false);
     expect(p.$("dg-request-btn").textContent).toBe("Ask an approver");
     expect(p.visible("dg-code")).toBe(false);
+  });
+
+  it("an approver allowed to approve their own: Approve this browser first; it needs a name, then registers", async () => {
+    const p = await render({ selfApprove: true, selfRegistration: true, hasEmail: true });
+    expect(p.visible("dg-selfapp")).toBe(true);
+    expect(p.visible("dg-self")).toBe(false);
+    expect(p.$("dg-request-btn").className).toContain("btn-secondary");
+    p.$("dg-selfapp-btn").click();
+    await tick();
+    expect(p.$("dg-selfapp-error").textContent).toContain("Give this browser a name");
+    expect(g.api.auth.selfApproveDevice).not.toHaveBeenCalled();
+    (p.$("dg-name") as HTMLInputElement).value = "Work laptop";
+    p.$("dg-selfapp-btn").click();
+    await tick();
+    expect(g.api.auth.selfApproveDevice).toHaveBeenCalledWith("Work laptop");
+  });
+
+  it("not allowed: no Approve this browser", async () => {
+    const p = await render({ selfApprove: false });
+    expect(p.visible("dg-selfapp")).toBe(false);
+    expect(p.$("dg-request-btn").className).toContain("btn-primary");
+  });
+
+  it("allowed but at the limit: de-register one first", async () => {
+    const p = await render({ selfApprove: true, atLimit: true });
+    expect(p.visible("dg-selfapp")).toBe(false);
+    expect(p.$("dg-unreg-msg").textContent).toContain("De-register one you no longer use first");
+  });
+
+  it("pending and allowed: Approve it yourself", async () => {
+    const p = await render({ state: "pending", selfApprove: true, request: { displayName: "Desk", thumbprint: "ab12-cd34" } });
+    expect(p.visible("dg-pending")).toBe(true);
+    expect(p.visible("dg-pending-selfapp")).toBe(true);
+    p.$("dg-pending-selfapp-btn").click();
+    await tick();
+    expect(g.api.auth.selfApproveDevice).toHaveBeenCalledWith("");
   });
 });
