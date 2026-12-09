@@ -2648,8 +2648,8 @@ the integration's own settings. See [Polling methods](Polling-Methods).
 
 ### Mass Pinning
 
-The manual way to **pin and unpin** interfaces, IPsec tunnels and storage mounts
-across many devices at once. It is the subtractive counterpart to the
+The manual way to **pin and unpin** interfaces, IPsec tunnels, storage mounts
+and services across many devices at once. It is the subtractive counterpart to the
 integrations' auto-monitor pass, which is additive only by design.
 
 It mounts the shared condition builder over the automations device vocabulary,
@@ -2663,6 +2663,24 @@ on all.
 
 A matched set over 1000 answers `overCap` instead of truncating — "pinned on all
 matched devices" is only honest over the complete set.
+
+**Services** lists the service units the [Polaris Agent](Polaris-Agent) reports
+on the matched devices; tick **Include processes** to add process programs. Each
+row has two checkboxes, the same two as an asset's Services tab, each with its
+own count:
+
+- **Monitor** — a service's log tailing, or a process's CPU and memory history
+  and logs.
+- **Map** — the item's listening ports and connections on the
+  [Application Map](Application-Map). Turning Map off removes the connections
+  already collected for it.
+
+A service is mapped only while it is monitored
+([rule 206](Business-Rules#rule-206)): a device's Map box stays greyed until its
+Monitor box is ticked, and clearing Monitor clears Map. A process's two boxes
+are independent. Every change also updates the discovery auto-rules on
+**Integrations → Polaris Agent**, as a tick on the Services tab does, so the
+next discovery run doesn't put back a pin you removed.
 
 **Why pinning matters:** an unpinned interface, tunnel or mount **never alerts**,
 however much sample data exists for it ([rule 57](Business-Rules#rule-57)). The

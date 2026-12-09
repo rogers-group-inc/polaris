@@ -17,7 +17,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Window } from "happy-dom";
 
-type Dev = { a: number; pinned: boolean };
+type Dev = { a: number; pinned: boolean; mapped?: boolean };
 type Row = { name: string; ifType: string | null; isIpsecTunnel: boolean; deviceCount: number; devices: Dev[] };
 type Inventory = { facet: string; assets: Array<{ id: string; hostname: string | null; ipAddress: string | null }>; rows: Row[] };
 
@@ -141,11 +141,11 @@ describe("buildApplyPayload / summarize", () => {
     expect(payload.unpin).toEqual([{ assetId: "A", name: "vpn-hq", field: "ipsecTunnels" }]);
 
     const s = MP.summarize(staged);
-    expect(s).toEqual({ pins: 2, unpins: 1, devices: 2 }); // A touched twice = one device
+    expect(s).toMatchObject({ pins: 2, unpins: 1, devices: 2 }); // A touched twice = one device
   });
 
   it("empty staged map summarizes to zeros", () => {
-    expect(MP.summarize(new Map())).toEqual({ pins: 0, unpins: 0, devices: 0 });
+    expect(MP.summarize(new Map())).toMatchObject({ pins: 0, unpins: 0, devices: 0 });
   });
 });
 
@@ -160,5 +160,77 @@ describe("tunnel provenance in staging", () => {
     expect(staged.size).toBe(2);
     const payload = MP.buildApplyPayload(staged);
     expect(payload.pin.map((p) => p.field).sort()).toEqual(["interfaces", "ipsecTunnels"]);
+  });
+});
+
+describe("services facet: Monitor and Map columns", () => {
+  type SDev = { a: number; pinned: boolean; mapped?: boolean };
+  type SRow = Row & { kind?: string; devices: SDev[] };
+  const svcInv = (rows: SRow[]) => ({ ...inv(rows as Row[]), facet: "services" });
+  const MPx = () => MP as unknown as {
+    fieldForRow: (f: string, r: SRow, c?: string) => string;
+    rowState: (f: string, r: SRow, i: Inventory, s: Map<string, boolean>, c?: string) => { on: number; total: number; state: string };
+    cycleRow: (f: string, r: SRow, i: Inventory, s: Map<string, boolean>, c?: string) => boolean;
+    toggleDevice: (f: string, r: SRow, i: Inventory, s: Map<string, boolean>, d: SDev, c?: string) => boolean;
+    rowChanged: (f: string, r: SRow, i: Inventory, s: Map<string, boolean>) => boolean;
+    summarize: (s: Map<string, boolean>) => { monitor: { pins: number; unpins: number }; map: { pins: number; unpins: number } };
+    summaryLabel: (f: string, s: unknown) => string;
+  };
+
+  it("routes each column to its kind's field", () => {
+    const unit = { ...row("nginx", []), kind: "service" } as SRow;
+    const proc = { ...row("java", []), kind: "process" } as SRow;
+    expect(MPx().fieldForRow("services", unit, "monitor")).toBe("serviceMonitor");
+    expect(MPx().fieldForRow("services", unit, "map")).toBe("serviceMap");
+    expect(MPx().fieldForRow("services", proc, "map")).toBe("processMap");
+  });
+
+  it("counts each column from its own server value", () => {
+    const r = { ...row("nginx", [{ a: 0, pinned: true, mapped: false }, { a: 1, pinned: true, mapped: true }]), kind: "service" } as SRow;
+    const i = svcInv([r]);
+    expect(MPx().rowState("services", r, i, new Map(), "monitor").state).toBe("checked");
+    expect(MPx().rowState("services", r, i, new Map(), "map").state).toBe("indeterminate");
+  });
+
+  it("a unit's Map box needs Monitor: not editable until monitored, never ticks Monitor by itself (rule 206)", () => {
+    const r = { ...row("nginx", [{ a: 0, pinned: false, mapped: false }, { a: 1, pinned: true, mapped: false }]), kind: "service" } as SRow;
+    const i = svcInv([r]);
+    const staged = new Map<string, boolean>();
+    // The row's Map box covers only the monitored device.
+    expect(MPx().rowState("services", r, i, staged, "map")).toMatchObject({ on: 0, total: 1 });
+    MPx().cycleRow("services", r, i, staged, "map");
+    expect(MPx().rowState("services", r, i, staged, "map")).toMatchObject({ on: 1, total: 1, state: "checked" });
+    // Device A was not monitored: no Map and no Monitor staged for it.
+    expect(MPx().rowState("services", r, i, staged, "monitor")).toMatchObject({ on: 1, total: 2 });
+    expect(MPx().toggleDevice("services", r, i, staged, r.devices[0]!, "map")).toBe(false);
+    expect(staged.size).toBe(1);
+  });
+
+  it("un-monitoring a unit un-maps it; a process's boxes stay independent", () => {
+    const unit = { ...row("nginx", [{ a: 0, pinned: true, mapped: true }]), kind: "service" } as SRow;
+    const proc = { ...row("java", [{ a: 0, pinned: true, mapped: true }]), kind: "process" } as SRow;
+    const i = svcInv([unit, proc]);
+    const staged = new Map<string, boolean>();
+    MPx().toggleDevice("services", unit, i, staged, unit.devices[0]!, "monitor");
+    expect(MPx().rowState("services", unit, i, staged, "map").on).toBe(0);
+    expect(MPx().rowChanged("services", unit, i, staged)).toBe(true);
+    MPx().toggleDevice("services", proc, i, staged, proc.devices[0]!, "monitor");
+    expect(MPx().rowState("services", proc, i, staged, "map")).toMatchObject({ on: 1, total: 1 });
+    // A process's Map is editable without Monitor.
+    MPx().toggleDevice("services", proc, i, staged, proc.devices[0]!, "map");
+    expect(MPx().rowState("services", proc, i, staged, "map").on).toBe(0);
+  });
+
+  it("summarizes by column", () => {
+    const r = { ...row("nginx", [{ a: 0, pinned: true, mapped: true }, { a: 1, pinned: false }]), kind: "service" } as SRow;
+    const i = svcInv([r]);
+    const staged = new Map<string, boolean>();
+    MPx().toggleDevice("services", r, i, staged, r.devices[1]!, "monitor"); // +Monitor on B
+    MPx().toggleDevice("services", r, i, staged, r.devices[1]!, "map");     // +Map on B, now editable
+    MPx().toggleDevice("services", r, i, staged, r.devices[0]!, "monitor"); // −Monitor −Map on A
+    const s = MPx().summarize(staged);
+    expect(s.monitor).toEqual({ pins: 1, unpins: 1 });
+    expect(s.map).toEqual({ pins: 1, unpins: 1 });
+    expect(MPx().summaryLabel("services", s)).toBe("Monitor +1 / −1 · Map +1 / −1");
   });
 });
