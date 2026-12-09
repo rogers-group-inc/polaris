@@ -124,7 +124,7 @@ POLARIS_DEVICE_TOKEN_GRACE_SECONDS=     # 600 (30-86400); a replaced token's gra
 POLARIS_DEVICE_PENDING_MAX=             # 3 (1-50) waiting requests per account
 POLARIS_DEVICE_ENROLL_CODE_MINUTES=     # 15; enrollment and emailed codes
 POLARIS_DEVICE_GATE_AUTO_REGISTER=      # off; internal addresses register themselves (never Entra App Proxy)
-POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS= # "rfc1918" (default) or a CIDR list; 0.0.0.0/0 and ::/0 refused
+POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS= # "rfc1918" (default), "discovered" (IP management's networks) or a list of CIDRs / addresses / IPv4 ranges; 0.0.0.0/0, ::/0 and the full range refused
 # Retired, ignored with a warning: POLARIS_DEVICE_GATE_INTERNAL_EXEMPT, POLARIS_DEVICE_GATE_INTERNAL_CIDRS
 
 # Active-instance heartbeat kill switch (HA). Production-only guard: the web
