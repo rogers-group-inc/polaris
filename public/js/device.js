@@ -6,6 +6,8 @@
 // 403 device_not_registered. It reads GET /auth/device (allowlisted past the
 // gate) and shows one state:
 //   unregistered — name the device and request approval, or redeem a code;
+//                  an approver the Self-approval setting covers (rule 212(e))
+//                  can approve it on the spot;
 //   pending      — the request's name, time and thumbprint, a Check again
 //                  button, and a quiet re-check every 15 s while visible;
 //   server       — the server does not see HTTPS, so no device cookie can
@@ -59,6 +61,7 @@
       $("dg-pending-name").textContent = r.displayName || "—";
       $("dg-pending-when").textContent = whenText(r.requestedAt);
       $("dg-pending-thumb").textContent = r.thumbprint || "—";
+      $("dg-pending-selfapp").hidden = status.selfApprove !== true || status.atLimit === true;
       show("dg-pending", true);
       scheduleRecheck();
       return;
@@ -74,17 +77,22 @@
    */
   function paintUnregistered(status) {
     var atLimit = status.atLimit === true;
-    var self = !atLimit && status.selfRegistration === true && status.hasEmail === true;
+    var selfApprove = !atLimit && status.selfApprove === true;
+    var self = !atLimit && !selfApprove && status.selfRegistration === true && status.hasEmail === true;
     $("dg-unreg-title").textContent = atLimit ? "Too many registered browsers" : "Register this browser";
     $("dg-unreg-msg").innerHTML = UNREG_MSG; // static markup from the page, never server text
     Array.prototype.forEach.call(document.querySelectorAll(".dg-username"), function (el) { el.textContent = status.username || ""; });
     if (atLimit) {
-      $("dg-unreg-msg").textContent = "You already have " + (status.maxActive || "the most") + " registered browsers, " +
-        (status.username || "") + ". Ask an approver to register this one in place of one you no longer use.";
+      $("dg-unreg-msg").textContent = status.selfApprove === true
+        ? "You already have " + (status.maxActive || "the most") + " registered browsers, " + (status.username || "") +
+          ". De-register one you no longer use first (from another of your browsers), then approve this one."
+        : "You already have " + (status.maxActive || "the most") + " registered browsers, " +
+          (status.username || "") + ". Ask an approver to register this one in place of one you no longer use.";
     }
+    $("dg-selfapp").hidden = !selfApprove;
     $("dg-self").hidden = !self;
     $("dg-request-btn").textContent = atLimit ? "Ask an approver" : self ? "Ask an administrator to approve it" : "Request registration";
-    $("dg-request-btn").className = "btn " + (self ? "btn-secondary" : "btn-primary");
+    $("dg-request-btn").className = "btn " + (self || selfApprove ? "btn-secondary" : "btn-primary");
     $("dg-no-email").hidden = !(status.selfRegistration === true && status.hasEmail === false && !atLimit);
     show("dg-unregistered", !atLimit);
   }
@@ -159,6 +167,21 @@
       .then(load, function (err) { setError("dg-request-error", (err && err.message) || "Could not send the request."); })
       .then(function () { btn.disabled = false; });
   });
+
+  /** Rule 212(e): approve this browser yourself; the server checks again. */
+  function selfApprove(btn, errorId, needName) {
+    var label = ($("dg-name").value || "").trim();
+    setError(errorId, "");
+    if (needName && !label) { setError(errorId, "Give this browser a name, such as Work laptop."); $("dg-name").focus(); return; }
+    btn.disabled = true;
+    api.auth.selfApproveDevice(label)
+      .then(function () { window.location.replace(HOME); }, function (err) {
+        setError(errorId, (err && err.message) || "Could not approve this browser.");
+        btn.disabled = false;
+      });
+  }
+  $("dg-selfapp-btn").addEventListener("click", function () { selfApprove(this, "dg-selfapp-error", true); });
+  $("dg-pending-selfapp-btn").addEventListener("click", function () { selfApprove(this, "dg-pending-selfapp-error", false); });
 
   $("dg-code-form").addEventListener("submit", function (e) {
     e.preventDefault();

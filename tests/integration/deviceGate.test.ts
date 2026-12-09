@@ -13,6 +13,9 @@
  *     approval page's GET /devices/:id;
  *   - the list and the settings are ADMIN-EQUIVALENT only (rule 212(d)): an
  *     account reading every key is refused both;
+ *   - rule 212(e): at Nobody (the default) an approver cannot approve their
+ *     own request or issue themselves a code; at Any approver their pending
+ *     browser approves itself (a warning Event);
  *   - revoking the device deletes its session rows, so the next request is
  *     signed out.
  *
@@ -38,6 +41,11 @@ import { hashPassword } from "../../src/utils/password.js";
 import { FUNCTION_KEYS } from "../../src/api/middleware/permissions.js";
 import { clearDeviceCacheForTests, issueEnrollmentCode, revokeDevice } from "../../src/services/deviceGateService.js";
 import { DEVICE_APPROVERS_SETTING_KEY, invalidateDeviceApproverCache } from "../../src/services/deviceApproverService.js";
+import { resetDeviceGateSettingsForTests } from "../../src/services/deviceGateSettingsService.js";
+
+const GATE_SETTING_KEY = "deviceGate";
+let savedGate: unknown = undefined;
+let secondBrowser: Map<string, string> | null = null;
 import { dbDescribe, dbReachable } from "./_helpers.js";
 
 const d = dbDescribe;
@@ -95,6 +103,7 @@ beforeAll(async () => {
   await prisma.$connect();
   await cleanup();
   savedApprovers = (await prisma.setting.findUnique({ where: { key: DEVICE_APPROVERS_SETTING_KEY } }))?.value ?? null;
+  savedGate = (await prisma.setting.findUnique({ where: { key: GATE_SETTING_KEY } }))?.value ?? null;
   const permissions: Record<string, string> = {};
   for (const { key } of FUNCTION_KEYS) permissions[key] = "read";
   const role = await prisma.role.create({ data: { name: `${PFX}-role`, permissions } });
@@ -114,6 +123,8 @@ afterAll(async () => {
   if (!dbReachable) return;
   if (savedApprovers === null) await prisma.setting.deleteMany({ where: { key: DEVICE_APPROVERS_SETTING_KEY } });
   else if (savedApprovers !== undefined) await setApprovers(savedApprovers);
+  if (savedGate === null) await prisma.setting.deleteMany({ where: { key: GATE_SETTING_KEY } });
+  else if (savedGate !== undefined) await prisma.setting.update({ where: { key: GATE_SETTING_KEY }, data: { value: savedGate as object } });
   await cleanup();
   await prisma.$disconnect();
 });
@@ -179,6 +190,7 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
     expect(status.body.request.thumbprint).toMatch(/^[0-9a-f]{4}-[0-9a-f]{4}$/);
     // Still nothing else.
     expect((await get("/api/v1/assets")).status).toBe(403);
+    secondBrowser = new Map(jar);
     jar.clear();
     for (const [k, v] of saved) jar.set(k, v);
 
@@ -194,6 +206,7 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
     // not enough.
     expect((await get("/api/v1/devices/approvers")).status).toBe(403);
     expect((await get("/api/v1/devices/settings")).status).toBe(403);
+    expect((await post("/api/v1/devices/settings/network-preview", { networkFilter: null })).status).toBe(403);
     expect((await request(app).put("/api/v1/devices/settings")
       .set("X-Forwarded-Proto", "https").set("Cookie", cookieHeader()).set("X-CSRF-Token", jar.get("polaris_csrf") ?? "")
       .send({ settings: {} })).status).toBe(403);
@@ -216,6 +229,45 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
     expect(devices.body.devices.find((d: { status: string }) => d.status === "pending")).toMatchObject({
       displayName: "Second laptop", expired: false, thumbprint: status.body.request.thumbprint,
     });
+    // Rule 212(e): it is their OWN request. At Nobody (the default) another
+    // approver must approve it, and a code for themselves is refused too.
+    const own = await post(`/api/v1/devices/${pendingId}/approve`, {});
+    expect(own.status).toBe(403);
+    expect(own.body.error).toMatch(/cannot approve your own browser/);
+    expect((await post("/api/v1/devices/enrollment-codes", { userId })).status).toBe(403);
+    expect((await prisma.userDevice.findUniqueOrThrow({ where: { id: pendingId } })).status).toBe("pending");
+  });
+
+  it("with Any approver, the pending browser approves itself; a warning Event is written", async () => {
+    await prisma.setting.upsert({
+      where: { key: GATE_SETTING_KEY },
+      create: { key: GATE_SETTING_KEY, value: { selfApproval: "approvers" } },
+      update: { value: { ...((savedGate as object | null) ?? {}), selfApproval: "approvers" } },
+    });
+    resetDeviceGateSettingsForTests();
+    const saved = new Map(jar);
+    jar.clear();
+    for (const [k, v] of secondBrowser!) jar.set(k, v);
+    try {
+      expect((await get("/api/v1/auth/device")).body).toMatchObject({ state: "pending", selfApprove: true });
+      const r = await post("/api/v1/auth/device/self-approve", {});
+      expect(r.status).toBe(200);
+      expect(r.body).toEqual({ state: "active" });
+      expect((await get("/api/v1/assets")).status).toBe(200);
+      // logEvent is fire-and-forget: give it a moment to land.
+      let ev = null;
+      for (let i = 0; i < 20 && !ev; i++) {
+        ev = await prisma.event.findFirst({ where: { action: "user.device.self_approved", resourceId: userId }, orderBy: { timestamp: "desc" } });
+        if (!ev) await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(ev).toMatchObject({ level: "warning" });
+    } finally {
+      jar.clear();
+      for (const [k, v] of saved) jar.set(k, v);
+      if (savedGate === null) await prisma.setting.deleteMany({ where: { key: GATE_SETTING_KEY } });
+      else await prisma.setting.update({ where: { key: GATE_SETTING_KEY }, data: { value: savedGate as object } });
+      resetDeviceGateSettingsForTests();
+    }
   });
 
   it("revoking the device ends its sessions at once", async () => {

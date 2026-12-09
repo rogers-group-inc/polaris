@@ -26,6 +26,9 @@ const SCOPE_FIELD_META: Record<string, { label: string; optionsFrom: string | nu
   tag: { label: "Tag", optionsFrom: "tags" },
   subnet: { label: "Subnet / IP", optionsFrom: "subnets" },
   ipBlock: { label: "IP block", optionsFrom: "ipBlocks" },
+  // Browser Registration's "Which networks?" (rule 212(d)): typed values only,
+  // so the settings never ship IP management's whole network list.
+  network: { label: "Network", optionsFrom: null },
   interfaceName: { label: "Device interface", optionsFrom: "interfaceNames" },
   ssid: { label: "Broadcast SSID", optionsFrom: "ssids" },
   // `values` rather than `optionsFrom`: every client valueOptions switch

@@ -28,6 +28,7 @@ import {
   listAllDevices,
   pendingDeviceCount,
   revokeDevice,
+  SELF_APPROVE_REFUSED,
 } from "../../services/deviceGateService.js";
 import {
   GateEnableRefused,
@@ -35,14 +36,15 @@ import {
   deviceGateConfig,
   gateEnableChecks,
   getDeviceGateSettingsView,
-  knownNetworks,
-  rfc1918Prefill,
   saveDeviceGateSettings,
 } from "../../services/deviceGateSettingsService.js";
-import { DEVICE_GATE_LIMITS } from "../../utils/deviceGateConfig.js";
+import { networkFilterMeta, previewDiscoveredNetworks } from "../../services/deviceGateNetworkService.js";
+import { AUTO_REGISTER_SCOPES, DEVICE_GATE_LIMITS, SELF_APPROVAL_VALUES } from "../../utils/deviceGateConfig.js";
+import { networkFilterConditionSchema } from "../../services/notificationTypes/scopeConditions.js";
 import {
   getDeviceApproverConfig,
   isDeviceApprover,
+  mayApproveOwnBrowser,
   listApproverChoices,
   saveDeviceApproverConfig,
   summarizeDeviceApprovers,
@@ -68,13 +70,17 @@ const SettingsSchema = z.object({
     selfRegistration: z.boolean(),
     autoRegister: z.object({
       enabled: z.boolean(),
-      scope: z.enum(["rfc1918", "custom"]),
+      scope: z.enum(AUTO_REGISTER_SCOPES),
       cidrs: z.array(z.string().max(64)).max(500),
+      // Discovered networks: "Which networks?"; null = every discovered network.
+      networkFilter: networkFilterConditionSchema.nullish().transform((v) => v ?? null),
     }),
+    selfApproval: z.enum(SELF_APPROVAL_VALUES),
   }),
   /** The person confirmed the weakening dialog. */
   confirmed: z.boolean().optional(),
 });
+const NetworkPreviewSchema = z.object({ networkFilter: networkFilterConditionSchema.nullish() });
 const ApproversSchema = z.object({
   admins: z.boolean(),
   roleIds: z.array(z.string().min(1).max(64)).max(200),
@@ -149,16 +155,28 @@ router.put("/approvers", ...requireAdminSession, async (req, res, next) => {
 
 // GET /api/v1/devices/settings — the tab: effective settings, which are locked
 // by .env (and by which variable), the address Polaris sees this request
-// from, whether turning the gate on would be allowed now, and the networks in
-// IP management for the Custom ranges picker (with the RFC 1918 prefill).
+// from, whether turning the gate on would be allowed now, and the "Which
+// networks?" builder catalog. Never the list of networks: "Discovered
+// networks" previews through the route below.
 router.get("/settings", ...requireAdminSession, async (req, res, next) => {
   try {
-    const [view, checks, nets] = await Promise.all([
+    const [view, checks] = await Promise.all([
       getDeviceGateSettingsView(),
       gateEnableChecks({ userId: req.session?.userId, sessionDeviceId: req.session?.deviceId }),
-      knownNetworks(),
     ]);
-    res.json({ ...view, yourIp: req.ip ?? null, enableChecks: checks, networks: nets, rfc1918Prefill: rfc1918Prefill(nets) });
+    res.json({ ...view, yourIp: req.ip ?? null, enableChecks: checks, networkFilterMeta: networkFilterMeta() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/devices/settings/network-preview { networkFilter } — what an
+// unsaved "Which networks?" selects: { count, total, matched (first 200),
+// ipInside (is the caller's own address in it) }.
+router.post("/settings/network-preview", ...requireAdminSession, async (req, res, next) => {
+  try {
+    const body = NetworkPreviewSchema.parse(req.body ?? {});
+    res.json(await previewDiscoveredNetworks(body.networkFilter ?? null, { ip: req.ip }));
   } catch (err) {
     next(err);
   }
@@ -196,6 +214,19 @@ async function ownerChecked(req: Request): Promise<{ userId: string; username: s
   const owner = await deviceOwnerForAct(req.params.id as string);
   assertNoPrivilegeEscalation(req, owner.rolePermissions, `the account "${owner.username}"`);
   return owner;
+}
+
+/**
+ * Rule 212(e): acting on one's OWN account (approving one's browser, issuing
+ * oneself an enrollment code) needs the Self-approval setting to cover the
+ * approver; at "Nobody" (the default) another approver must do it. Returns
+ * whether this is a self-act.
+ */
+async function assertSelfApprovalAllowed(req: Request, ownerUserId: string): Promise<boolean> {
+  if (req.session?.userId !== ownerUserId) return false;
+  const cfg = await deviceGateConfig();
+  if (!(await mayApproveOwnBrowser(ownerUserId, cfg.selfApproval))) throw new AppError(403, SELF_APPROVE_REFUSED);
+  return true;
 }
 
 // GET /api/v1/devices?status=pending|active|revoked|all
@@ -240,9 +271,10 @@ router.get("/:id", async (req, res, next) => {
 // limit, replaceDeviceId names the browser to de-register (409 without it).
 router.post("/:id/approve", async (req, res, next) => {
   try {
-    await ownerChecked(req);
+    const owner = await ownerChecked(req);
+    const self = await assertSelfApprovalAllowed(req, owner.userId);
     const body = ApproveSchema.parse(req.body ?? {});
-    const { replaced } = await approveDevice(req.params.id as string, actorOf(req), { replaceDeviceId: body?.replaceDeviceId ?? null });
+    const { replaced } = await approveDevice(req.params.id as string, actorOf(req), { replaceDeviceId: body?.replaceDeviceId ?? null, self });
     res.json({ ok: true, replaced });
   } catch (err) {
     next(err);
@@ -280,6 +312,7 @@ router.post("/enrollment-codes", async (req, res, next) => {
     const { userId } = IssueCodeSchema.parse(req.body);
     const target = await accountForEnrollmentCode(userId);
     assertNoPrivilegeEscalation(req, target.rolePermissions, `the account "${target.username}"`);
+    await assertSelfApprovalAllowed(req, userId);
     const issued = await issueEnrollmentCode(userId, actorOf(req));
     res.set("Cache-Control", "no-store");
     res.status(201).json({ code: issued.code, expiresAt: issued.expiresAt, username: issued.username });

@@ -171,6 +171,9 @@
       ipRange: "10.20.0.10-10.20.0.50",
       subnetName: "subnet name, * wildcard (e.g. Plant-*)",
     };
+    // A caller's catalog may word a value kind for its own field (Browser
+    // Registration's "Which networks?" names networks, not subnets).
+    Object.keys(meta.valuePlaceholders || {}).forEach(function (k) { PLACEHOLDERS[k] = meta.valuePlaceholders[k]; });
     function valueKind(op) { return VALUE_KINDS[op] || ""; }
     function placeholderFor(op) { return PLACEHOLDERS[valueKind(op)] || "value"; }
     function opOptions(field, sel) {
@@ -422,8 +425,8 @@
           if (kind === "subnetName") return;
           // Both CIDR-valued fields — an IP block rule stores the block's own
           // CIDR, so it is refused here on the same terms the server refuses it.
-          if ((c.field === "subnet" || c.field === "ipBlock") && !CIDR_ISH.test(c.value)) {
-            problem = (c.field === "ipBlock" ? 'IP block "' : 'Subnet "') + c.value +
+          if ((c.field === "subnet" || c.field === "ipBlock" || c.field === "network") && !CIDR_ISH.test(c.value)) {
+            problem = (c.field === "ipBlock" ? 'IP block "' : c.field === "network" ? 'Network "' : 'Subnet "') + c.value +
               '" does not look like a CIDR or IP (e.g. 10.20.0.0/16).';
           }
         });

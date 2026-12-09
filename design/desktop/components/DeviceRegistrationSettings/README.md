@@ -16,17 +16,27 @@ Users and Roles) see the tab; the server refuses everyone else.
   not seen for (days), Codes last (minutes), Registered browsers per person, Waiting
   requests per person, Old cookie still accepted for (seconds).
 - **Self-Registration** and **Auto-Registration**, two more `.dr-sw` toggles. While
-  Auto-Registration is on, a `.dr-auto` panel asks **Which addresses count as internal**:
-  Private ranges (RFC 1918) or Custom. Custom is a list of `.ic-net` rows (range, name,
-  `.ic-src` "IP management" or "typed", an `.ic-x` remove), started from IP management's
-  private networks, and an `.ic-combo` typeahead on the shared `.aw-suggest` list that
-  filters known networks by range or name; Enter adds the first, an unknown range is added
-  as typed, `0.0.0.0/0` is refused. Under it: "Polaris sees your address as X".
+  Auto-Registration is on, a `.dr-auto` panel asks **Which addresses count as internal**,
+  three radios:
+  - **Private ranges (RFC 1918).**
+  - **Discovered networks**: the networks in IP management, read at sign-in. An **All
+    discovered networks** tick, or a **Which networks?** AND/OR condition builder
+    (`PolarisConditionBuilder`) on one field, Network: is within CIDR, is within range, is in
+    network named (wildcards), each with an "is not" form. Under it a `.dr-netcount` line
+    ("N of M networks count as internal") and a `.dr-netlist` scroll list of `.ic-net` rows,
+    from the server's preview, never the whole registry shipped to the page.
+  - **Custom**: typed entries only, a list of `.ic-net` rows with an `.ic-x` remove and a
+    `.dr-typed` field + **Add** (a CIDR, one address, or a range; at most 200; `/0` refused).
+    No typeahead.
+  Under the panel: "Polaris sees your address as X (inside / outside)".
 - **Approvers / Notify.** The heading reads **Notify** while Self-Registration is on.
   **Administrators**, the other roles as `.dr-row` ticks, tag and people `.dr-chip` chips,
   **Choose tags** / **Choose people** stacked choosers (z 1300), and **Reset to default**.
   The `.dr-sum` summary turns `.dr-err` and the modal's Save is held while nobody on the list
   has an email address.
+- **Approving their own browsers.** A `.dr-selfapp` fieldset of three radios under the
+  summary: **Nobody** (default), **Administrators**, **Any approver**, with a hint per choice.
+  Moving off Nobody is a weakening change.
 - **Saving.** The tab saves first. A weakening change opens **Weaken browser
   registration?** (a `.cw-list` of "Setting: was → now", a `.btn-danger` **Save changes**);
   a refused gate-on opens **Can't turn the gate on yet** (a `.tr-list` of `.tr-ok` /

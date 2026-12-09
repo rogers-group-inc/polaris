@@ -578,6 +578,9 @@ line from `.env` and restart Polaris once.
   email address. The code goes to the address on the account, works once and
   replaces any earlier one. An account with no email address is told why there
   is no button, and can still request registration.
+- **Approve this browser**, when the person is an approver and **Approving
+  their own browsers** allows it (see below). It registers the browser at once.
+  A browser already waiting shows **Approve it yourself** instead.
 
 **Self-Registration** adds **Email me a code** to that screen. While it is on,
 the approver list is headed **Notify**: the same people, emailed every time
@@ -585,16 +588,28 @@ someone registers a browser so one nobody expected can be removed. They can
 still approve requests and issue codes.
 
 **Auto-Registration** registers a browser by itself when it signs in from an
-internal address. Under **Which addresses count as internal**, choose
-**Private ranges (RFC 1918)** (the default) or **Custom**. Custom starts with
-the private networks already in IP management (a network inside another listed
-one is left out). Remove what should not count, and add more by typing a
-network's range or name: the list offers matching networks from IP management,
-**Enter** adds the first, and a range Polaris does not know can be added as
-typed. A range covering every address (`0.0.0.0/0`, `::/0`) is refused, and the
-list holds at most 200 ranges. Only the choice you save is kept: going back to
-Private ranges drops the Custom list. The tab shows the address Polaris sees for
-you, and whether it falls inside the ranges.
+internal address. Under **Which addresses count as internal**, choose one:
+
+- **Private ranges (RFC 1918)** (the default): `10.0.0.0/8`, `172.16.0.0/12`
+  and `192.168.0.0/16`.
+- **Discovered networks**: the networks in IP management, read when the browser
+  signs in, so a network added there counts within a minute. Deprecated
+  networks never count. Tick **All discovered networks**, or untick it to build
+  **Which networks?** with the same AND / OR conditions as an automation's
+  *Which devices?*: **Network** *is within CIDR*, *is within range* or *is in
+  network named* (with `*` and `?` wildcards), each with an *is not* form to
+  leave networks out. A network counts when the whole of it is inside the
+  CIDR or range; typing a single address picks the network that holds it. The
+  tab counts the matching networks as you type and lists the first 200.
+- **Custom**: type each entry and press **Enter** or **Add**: a CIDR
+  (`10.70.0.0/16`), a single address (`10.70.4.17`) or a range
+  (`10.70.4.10-10.70.4.50`, or `10.70.4.10-50`). A range covering every
+  address (`0.0.0.0/0`, `::/0`) is refused, and the list holds at most 200
+  entries.
+
+Only the choice you save is kept: switching to another choice drops the other's
+list or conditions. The tab shows the address Polaris sees for you, and whether
+it falls inside.
 
 Leave Auto-Registration off until you have confirmed how your proxy sets the
 client address. Behind a proxy, Polaris sees the address the proxy reports.
@@ -632,11 +647,23 @@ to Administrators alone. The summary under the list says how many people that
 is and how many have no email address. **Save** stays off until at least one
 person on the list has an email address.
 
+**Approving their own browsers.** By default (**Nobody**) an approver on a new
+browser asks like anyone else, and someone else on the list approves it. That
+also stops a stolen approver password from getting itself past the gate. They
+cannot approve their own request from another browser either, or issue
+themselves an enrollment code. Choose **Administrators** (admin-equivalent
+accounts on the list) or **Any approver** to let those people approve their own
+browsers: on the registration screen, or from another of their browsers. Every
+other approver is emailed each time, and a warning is written to Events. At
+their limit they must de-register one of their browsers first. This setting
+lives only in the tab: there is no `.env` variable for it.
+
 **The emails.** The person registering a browser always hears about it, at the
 address on their account:
 
 - *Waiting for approval*, when they request it;
-- *Registered* (by approval, a code, self-registration or auto-registration);
+- *Registered* (by approval, a code, self-registration, auto-registration, or
+  approving it themselves);
 - *Not approved*, when a request is rejected;
 - the emailed code itself;
 - *One of your browsers was de-registered*, when approving at the limit
@@ -644,11 +671,13 @@ address on their account:
 
 The approvers (or notify list) get an email when a browser is waiting, with a
 **Review request** button; when one is registered, self-registered or
-auto-registered (with an **Open jsmith's browsers** button); and when someone
-**weakens** browser registration. Weakening means turning the gate off,
-turning Self-Registration on, turning Auto-Registration on or widening its
-ranges, or raising the days before a browser expires or the browsers allowed
-per person. Polaris asks first and lists each change (*Setting: was → now*);
+auto-registered, or approved by its own owner (with an **Open jsmith's
+browsers** button); and when someone **weakens** browser registration.
+Weakening means turning the gate off, turning Self-Registration on, turning
+Auto-Registration on or widening it (switching to Discovered networks counts,
+since it follows IP management), raising the days before a browser expires or
+the browsers allowed per person, or letting more people approve their own
+browsers. Polaris asks first and lists each change (*Setting: was → now*);
 on **Save changes** it emails every approver, naming who made the change, and
 writes a warning to Events. The buttons need `POLARIS_PUBLIC_URL` to be
 set; without it the emails go out with no button. An email that could not be
@@ -680,8 +709,10 @@ The variables:
 `POLARIS_DEVICE_GATE`, `POLARIS_DEVICE_TOKEN_LIFETIME_DAYS`,
 `POLARIS_DEVICE_TOKEN_GRACE_SECONDS`, `POLARIS_DEVICE_PENDING_MAX`,
 `POLARIS_DEVICE_ENROLL_CODE_MINUTES`, `POLARIS_DEVICE_GATE_AUTO_REGISTER` and
-`POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS` (`rfc1918` or a comma-separated list).
-The browser limit and Self-Registration are set only in the tab.
+`POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS` (`rfc1918`, `discovered` for every
+network in IP management, or a comma-separated list of CIDRs, addresses and
+ranges). The browser limit, Self-Registration, *Which networks?* and Approving
+their own browsers are set only in the tab.
 `POLARIS_DEVICE_GATE_INTERNAL_EXEMPT` and `POLARIS_DEVICE_GATE_INTERNAL_CIDRS`
 are retired: they are ignored, and the start-up log says so.
 

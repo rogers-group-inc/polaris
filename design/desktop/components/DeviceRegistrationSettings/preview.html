@@ -55,15 +55,44 @@
         <div class="dr-auto">
           <fieldset><legend>Which addresses count as internal</legend>
             <label class="dr-row"><input type="radio" name="demo-scope"> Private ranges (RFC 1918) <span class="dr-meta">10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16</span></label>
-            <label class="dr-row"><input type="radio" name="demo-scope" checked> Custom <span class="dr-meta">choose networks from IP management, or type ranges</span></label>
+            <label class="dr-row"><input type="radio" name="demo-scope" checked> Discovered networks <span class="dr-meta">the networks in IP management, read at sign-in</span></label>
+            <label class="dr-row"><input type="radio" name="demo-scope"> Custom <span class="dr-meta">type CIDRs, addresses or ranges</span></label>
           </fieldset>
-          <div class="ic-net"><span class="mono">10.20.0.0/16</span><span class="ic-name">HQ</span><span class="ic-src">IP management</span><button class="ic-x" type="button" aria-label="Remove 10.20.0.0/16">&times;</button></div>
-          <div class="ic-net"><span class="mono">192.168.50.0/24</span><span class="ic-name"></span><span class="ic-src">typed</span><button class="ic-x" type="button" aria-label="Remove 192.168.50.0/24">&times;</button></div>
-          <div class="ic-combo">
-            <input type="text" value="plant" aria-label="Add a network">
-            <div class="aw-suggest open" role="listbox"><div class="aw-suggest-item" role="option"><span class="mono">10.70.0.0/16</span> · Plant 7</div></div>
+          <label class="dr-row" style="margin-top:.35rem"><input type="checkbox"> All discovered networks</label>
+          <p class="dr-sec" style="margin-top:.5rem">Which networks?</p>
+          <p class="hint" style="margin:0 0 .4rem">A network counts when the conditions select it. Use "is not" conditions to leave networks out.</p>
+          <div style="border:1px solid var(--color-border);border-left:3px solid var(--color-accent);border-radius:6px;padding:0.55rem;margin:4px 0">
+            <div style="display:flex;gap:6px;align-items:center;margin-bottom:2px"><select style="flex:1;font-size:0.85rem"><option>ANY of these (OR)</option></select></div>
+            <div style="display:flex;gap:6px;align-items:center;margin:4px 0">
+              <span class="aw-grip">&#x2842;</span>
+              <select style="width:31%"><option>Network</option></select>
+              <select style="width:26%"><option>is within CIDR</option></select>
+              <input type="text" value="10.0.0.0/8" aria-label="Value" style="flex:1">
+              <button type="button" class="btn btn-sm btn-danger" title="Remove condition">&times;</button>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;margin:4px 0">
+              <span class="aw-grip">&#x2842;</span>
+              <select style="width:31%"><option>Network</option></select>
+              <select style="width:26%"><option>is in network named</option></select>
+              <input type="text" value="Plant*" aria-label="Value" style="flex:1">
+              <button type="button" class="btn btn-sm btn-danger" title="Remove condition">&times;</button>
+            </div>
+            <div style="margin-top:4px"><button type="button" class="btn btn-sm btn-secondary">+ Condition</button> <button type="button" class="btn btn-sm btn-secondary">+ Group</button></div>
           </div>
-          <p class="hint" style="margin:.3rem 0 0">Polaris sees your address as 10.20.0.15 (inside these ranges).</p>
+          <p class="dr-netcount">3 of 412 networks count as internal.</p>
+          <div class="dr-netlist">
+            <div class="ic-net"><span class="mono">10.20.0.0/16</span><span class="ic-name">HQ</span></div>
+            <div class="ic-net"><span class="mono">10.70.0.0/16</span><span class="ic-name">Plant 7</span></div>
+            <div class="ic-net"><span class="mono">10.71.0.0/16</span><span class="ic-name">Plant 8</span></div>
+          </div>
+          <p class="hint" style="margin:.3rem 0 0">Polaris sees your address as 10.20.0.15 (inside these networks).</p>
+          <p class="dr-sec" style="margin-top:.8rem">Custom, when chosen instead</p>
+          <div class="ic-net"><span class="mono">192.168.50.0/24</span><button class="ic-x" type="button" aria-label="Remove 192.168.50.0/24">&times;</button></div>
+          <div class="ic-net"><span class="mono">10.70.4.10-10.70.4.50</span><button class="ic-x" type="button" aria-label="Remove 10.70.4.10-10.70.4.50">&times;</button></div>
+          <div class="dr-typed">
+            <label class="hint" style="display:block;margin-bottom:.2rem">Add: a CIDR (10.70.0.0/16), an address (10.70.4.17) or a range (10.70.4.10-10.70.4.50)</label>
+            <div style="display:flex;gap:.5rem"><input type="text" placeholder="10.70.0.0/16" aria-label="Add a range"><button class="btn btn-sm btn-secondary" type="button">Add</button></div>
+          </div>
         </div>
         <p class="dr-sec">Notify</p>
         <p class="hint" style="margin:0 0 .4rem">Emailed every time someone registers a browser, so one nobody expected can be removed. Default: Administrators.</p>
@@ -82,6 +111,12 @@
           <button class="btn btn-sm btn-secondary" type="button" style="margin-left:auto">Reset to default</button>
         </div>
         <p class="dr-sum">9 people. 1 has no email address, so they won't be emailed.</p>
+        <fieldset class="dr-selfapp"><legend class="dr-sec">Approving their own browsers</legend>
+          <label class="dr-row"><input type="radio" name="demo-self" checked> Nobody <span class="dr-meta">another approver must approve it (default)</span></label>
+          <label class="dr-row"><input type="radio" name="demo-self"> Administrators <span class="dr-meta">admin-equivalent accounts only</span></label>
+          <label class="dr-row"><input type="radio" name="demo-self"> Any approver</label>
+          <p class="hint" style="margin:.3rem 0 0">An approver signing in on a new browser asks like anyone else, and someone else on this list approves it. This also stops a stolen approver password getting itself past the gate.</p>
+        </fieldset>
       </div>
     </div>
     <div class="modal-footer">

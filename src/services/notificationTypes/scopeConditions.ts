@@ -142,7 +142,15 @@ export const SCOPE_FIELD_OPS: Record<string, readonly string[]> = {
  * exists so a third CIDR-shaped field cannot be taught to one half and
  * forgotten in the other.
  */
-const CIDR_VALUED_FIELDS = new Set(["subnet", "ipBlock"]);
+const CIDR_VALUED_FIELDS = new Set(["subnet", "ipBlock", "network"]);
+
+/**
+ * Browser Registration's "Which networks?" (business rule 212(d)): one field,
+ * `network`, with the subnet operators, evaluated against each NETWORK in IP
+ * management by utils/networkFilter.ts — not against an asset, so it never
+ * reaches matchScopeRule.
+ */
+export const NETWORK_FILTER_FIELD_OPS: Record<string, readonly string[]> = { network: SUBNET_OPS };
 
 /**
  * Shell-style wildcard comparison ("PLV*-61F-?"), compiled by the shared
@@ -276,6 +284,10 @@ export const scopeConditionSchema: z.ZodType<ScopeConditionGroup> = makeScopeCon
 /** Contact device ownership — the same tree over DEVICE_FILTER_FIELD_OPS. */
 export const deviceFilterConditionSchema: z.ZodType<ScopeConditionGroup> =
   makeScopeConditionSchema(DEVICE_FILTER_FIELD_OPS);
+
+/** Browser Registration's "Which networks?" — the same tree over NETWORK_FILTER_FIELD_OPS. */
+export const networkFilterConditionSchema: z.ZodType<ScopeConditionGroup> =
+  makeScopeConditionSchema(NETWORK_FILTER_FIELD_OPS);
 
 /**
  * Depth + rule caps for a condition tree. Exported because the published

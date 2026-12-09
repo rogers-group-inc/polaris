@@ -56,7 +56,7 @@ import {
   isWellFormedDeviceToken,
   newDeviceToken,
 } from "./userDeviceService.js";
-import { resolveDeviceApprovers } from "./deviceApproverService.js";
+import { mayApproveOwnBrowser, resolveDeviceApprovers } from "./deviceApproverService.js";
 import {
   maskEmail,
   notifyDeviceRegistered,
@@ -319,7 +319,11 @@ export interface RequestResult {
  * device just reports it. At most `pendingMax` unexpired pending requests per
  * account, so the queue cannot be flooded.
  */
-export async function requestRegistration(input: RequestInput, cfgIn?: DeviceGateConfig): Promise<RequestResult> {
+export async function requestRegistration(
+  input: RequestInput,
+  cfgIn?: DeviceGateConfig,
+  opts: { notifyApprovers?: boolean } = {},
+): Promise<RequestResult> {
   const cfg = cfgIn ?? (await deviceGateConfig());
   const existing = await resolveDevice(input.userId, input.cookieToken, cfg);
   if (existing.state !== "none" && existing.deviceId) {
@@ -378,8 +382,9 @@ export async function requestRegistration(input: RequestInput, cfgIn?: DeviceGat
       userAgent: storableUserAgent(input.userAgent) ?? undefined,
     },
   });
-  // Rule 212(c): tell the approvers. Fire-and-forget; it never throws.
-  void notifyDeviceRequested(created.row.id);
+  // Rule 212(c): tell the approvers. Fire-and-forget; it never throws. A
+  // self-approval (212(e)) skips it: its own email follows at once.
+  if (opts.notifyApprovers !== false) void notifyDeviceRequested(created.row.id);
   return { state: "pending", deviceId: created.row.id, newToken: created.token };
 }
 
@@ -471,11 +476,14 @@ export async function registrationOffer(userId: string, cfgIn?: DeviceGateConfig
   maskedEmail: string | null;
   atLimit: boolean;
   maxActive: number;
+  /** Rule 212(e): this account may approve this browser itself. */
+  selfApprove: boolean;
 }> {
   const cfg = cfgIn ?? (await deviceGateConfig());
-  const [account, count] = await Promise.all([
+  const [account, count, selfApprove] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { email: true } }),
     activeBrowserCount(userId, cfg),
+    mayApproveOwnBrowser(userId, cfg.selfApproval),
   ]);
   const email = account?.email?.trim() || null;
   return {
@@ -484,7 +492,32 @@ export async function registrationOffer(userId: string, cfgIn?: DeviceGateConfig
     maskedEmail: cfg.selfRegistration && email ? maskEmail(email) : null,
     atLimit: count >= cfg.maxActive,
     maxActive: cfg.maxActive,
+    selfApprove,
   };
+}
+
+/** 403 text: an approver's own browser while self-approval does not cover them. */
+export const SELF_APPROVE_REFUSED = "You cannot approve your own browser. Another approver must approve it.";
+
+/**
+ * Rule 212(e): an approver whom the Self-approval setting covers approves the
+ * browser they are on, from the registration screen. Refused (403) when the
+ * setting does not cover them, and (409) at the per-person limit — they must
+ * de-register one first. Writes `user.device.requested` then
+ * `user.device.self_approved`, and emails every other approver.
+ */
+export async function selfApproveBrowser(input: RequestInput, cfgIn?: DeviceGateConfig): Promise<RequestResult> {
+  const cfg = cfgIn ?? (await deviceGateConfig());
+  if (!(await mayApproveOwnBrowser(input.userId, cfg.selfApproval))) throw new AppError(403, SELF_APPROVE_REFUSED);
+  const existing = await resolveDevice(input.userId, input.cookieToken, cfg);
+  if (existing.state === "active" && existing.deviceId) return { state: "active", deviceId: existing.deviceId, newToken: existing.newToken };
+  if ((await activeBrowserCount(input.userId, cfg)) >= cfg.maxActive) {
+    throw new AppError(409, `You already have ${cfg.maxActive} registered browsers. De-register one you no longer use first, then approve this one.`);
+  }
+  const req = await requestRegistration(input, cfg, { notifyApprovers: false });
+  if (req.state === "active") return req;
+  await approveDevice(req.deviceId, input.username, { self: true }, cfg);
+  return { state: "active", deviceId: req.deviceId, newToken: req.newToken };
 }
 
 export interface SelfCodeInput {
@@ -816,7 +849,7 @@ export async function accountForEnrollmentCode(userId: string): Promise<{ userna
 export async function approveDevice(
   deviceId: string,
   actor: string,
-  opts: { replaceDeviceId?: string | null } = {},
+  opts: { replaceDeviceId?: string | null; self?: boolean } = {},
   cfgIn?: DeviceGateConfig,
 ): Promise<{ replaced: string | null }> {
   const cfg = cfgIn ?? (await deviceGateConfig());
@@ -863,15 +896,26 @@ export async function approveDevice(
     void notifyDeviceReplaced(replaced, deviceId, actor, cfg.maxActive);
   }
   void logEvent({
-    action: "user.device.approved",
+    action: opts.self ? "user.device.self_approved" : "user.device.approved",
     resourceType: "user",
     resourceId: device.userId,
     resourceName: device.user.username,
     actor,
-    message: `${actor} approved ${device.name || device.label} for ${device.user.username}`,
-    details: { username: device.user.username, deviceId, deviceLabel: device.label, deviceName: device.name ?? undefined, replaced: replaced ?? undefined },
+    // A self-approval is a warning: no second person looked at it.
+    ...(opts.self ? { level: "warning" as const } : {}),
+    message: opts.self
+      ? `${actor} approved their own browser ${device.name || device.label}`
+      : `${actor} approved ${device.name || device.label} for ${device.user.username}`,
+    details: {
+      username: device.user.username,
+      deviceId,
+      deviceLabel: device.label,
+      deviceName: device.name ?? undefined,
+      replaced: replaced ?? undefined,
+      ...(opts.self ? { selfApproved: true } : {}),
+    },
   });
-  void notifyDeviceRegistered(deviceId, "approved", actor, { lifetimeDays: lifetimeDays(cfg) });
+  void notifyDeviceRegistered(deviceId, opts.self ? "selfApproved" : "approved", actor, { lifetimeDays: lifetimeDays(cfg) });
   return { replaced };
 }
 

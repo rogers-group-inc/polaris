@@ -11,8 +11,9 @@
  *     using is itself registered and at least one approver has a registered
  *     browser — otherwise nobody could approve anything from the web.
  *   - A WEAKENING change (gate off, Self-Registration on, Auto-Registration on
- *     or wider, a longer expiry, a higher per-person limit) writes a warning
- *     Event and emails every approver, naming who made it.
+ *     or wider, a longer expiry, a higher per-person limit, self-approval
+ *     allowed to more people) writes a warning Event and emails every
+ *     approver, naming who made it.
  *
  * READING. deviceGateConfig() is on every API request (the gate), so the
  * stored half is cached for a few seconds. If the settings row cannot be read
@@ -30,14 +31,18 @@ import {
   autoRegisterCidrProblem,
   autoRegisterRanges,
   deviceGateEnv,
+  networkFilterProblem,
   mergeDeviceGateSettings,
   parseStoredDeviceGateSettings,
   toDeviceGateConfig,
   type DeviceGateConfig,
   type DeviceGateSettings,
   type LockableField,
+  type SelfApproval,
 } from "../utils/deviceGateConfig.js";
-import { cidrContains, isRfc1918Cidr, normalizeCidr } from "../utils/cidr.js";
+import { normalizeCidr } from "../utils/cidr.js";
+import { entrySpan } from "../utils/networkFilter.js";
+import type { ScopeConditionGroup } from "./notificationTypes/scopeConditions.js";
 import type { GateChange } from "../utils/deviceRegistrationEmail.js";
 import { createSettingStore } from "./settingsStore.js";
 import { logEvent } from "./eventLogService.js";
@@ -136,21 +141,28 @@ export async function getDeviceGateSettingsView(): Promise<DeviceGateSettingsVie
 
 function rangesLabel(a: DeviceGateSettings["autoRegister"]): string {
   if (!a.enabled) return "Off";
-  return a.scope === "rfc1918" ? "Private ranges (RFC 1918)" : a.cidrs.length ? a.cidrs.join(", ") : "Custom (no ranges)";
+  if (a.scope === "rfc1918") return "Private ranges (RFC 1918)";
+  if (a.scope === "discovered") return a.networkFilter ? "Discovered networks (filtered)" : "All discovered networks";
+  return a.cidrs.length ? a.cidrs.join(", ") : "Custom (no ranges)";
 }
 
-/** Is every range in `after` inside one of `before`'s? */
-function rangesWithin(after: string[], before: string[]): boolean {
+/**
+ * Is every entry of `after` inside the union of `before`'s? Entries are CIDRs,
+ * single addresses or IPv4 ranges; IPv6 entries compare by exact network only.
+ */
+export function rangesWithin(after: readonly string[], before: readonly string[]): boolean {
+  const spans = before.map(entrySpan).filter((x): x is { lo: number; hi: number } => !!x).sort((a, b) => a.lo - b.lo);
+  const merged: { lo: number; hi: number }[] = [];
+  for (const sp of spans) {
+    const last = merged[merged.length - 1];
+    if (last && sp.lo <= last.hi + 1) last.hi = Math.max(last.hi, sp.hi);
+    else merged.push({ ...sp });
+  }
+  const v6Before = new Set(before.filter((b) => !entrySpan(b)).map(safeNormalize));
   return after.every((a) => {
-    const an = safeNormalize(a);
-    return before.some((b) => {
-      const bn = safeNormalize(b);
-      try {
-        return an === bn || cidrContains(bn, an);
-      } catch {
-        return false;
-      }
-    });
+    const sp = entrySpan(a);
+    if (!sp) return v6Before.has(safeNormalize(a));
+    return merged.some((m) => sp.lo >= m.lo && sp.hi <= m.hi);
   });
 }
 
@@ -163,19 +175,64 @@ function safeNormalize(c: string): string {
   }
 }
 
+const SELF_APPROVAL_RANK: Record<SelfApproval, number> = { off: 0, admins: 1, approvers: 2 };
+const SELF_APPROVAL_LABELS: Record<SelfApproval, string> = { off: "Nobody", admins: "Administrators", approvers: "Any approver" };
+
+/**
+ * The networks each side's "Discovered networks" scope selects today (CIDRs),
+ * looked up by the caller so weakeningChanges stays pure. Absent = unknown,
+ * read as "selects nothing" before and "wider" after.
+ */
+export interface DiscoveredSelections {
+  before?: string[];
+  after?: string[];
+}
+
+function sameFilter(a: ScopeConditionGroup | null, b: ScopeConditionGroup | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Did Auto-Registration get wider? */
+function autoRegisterWider(
+  ba: DeviceGateSettings["autoRegister"],
+  aa: DeviceGateSettings["autoRegister"],
+  sel: DiscoveredSelections,
+): boolean {
+  if (!aa.enabled) return false;
+  if (!ba.enabled) return true;
+  if (aa.scope === "discovered") {
+    // Following IP management is wider than any fixed list: networks added
+    // later count without anyone saving again.
+    if (ba.scope !== "discovered") return true;
+    if (sameFilter(ba.networkFilter, aa.networkFilter)) return false;
+    if (aa.networkFilter === null) return true;
+    if (!sel.after) return true;
+    return !rangesWithin(sel.after, sel.before ?? []);
+  }
+  const before = ba.scope === "discovered" ? (sel.before ?? []) : autoRegisterRanges(ba);
+  return !rangesWithin(autoRegisterRanges(aa), before);
+}
+
 /**
  * The changes from `before` to `after` that make the gate weaker. Pure.
  * Shortening the expiry, lowering a limit and removing ranges are not.
  */
-export function weakeningChanges(before: DeviceGateSettings, after: DeviceGateSettings): GateChange[] {
+export function weakeningChanges(before: DeviceGateSettings, after: DeviceGateSettings, discovered: DiscoveredSelections = {}): GateChange[] {
   const out: GateChange[] = [];
   if (before.enabled && !after.enabled) out.push({ label: "Require Browser Registration", from: "On", to: "Off" });
   if (!before.selfRegistration && after.selfRegistration) out.push({ label: "Self-Registration", from: "Off", to: "On" });
   const ba = before.autoRegister;
   const aa = after.autoRegister;
-  if (aa.enabled) {
-    const wider = !ba.enabled || !rangesWithin(autoRegisterRanges(aa), autoRegisterRanges(ba));
-    if (wider) out.push({ label: "Auto-Registration", from: rangesLabel(ba), to: rangesLabel(aa) });
+  if (autoRegisterWider(ba, aa, discovered)) {
+    const same = rangesLabel(ba) === rangesLabel(aa);
+    out.push({ label: "Auto-Registration", from: same ? `${rangesLabel(ba)} (before)` : rangesLabel(ba), to: rangesLabel(aa) });
+  }
+  if (SELF_APPROVAL_RANK[after.selfApproval] > SELF_APPROVAL_RANK[before.selfApproval]) {
+    out.push({
+      label: "Approving their own browsers",
+      from: SELF_APPROVAL_LABELS[before.selfApproval],
+      to: SELF_APPROVAL_LABELS[after.selfApproval],
+    });
   }
   if (after.lifetimeDays > before.lifetimeDays) {
     out.push({ label: "Expire a browser not seen for", from: `${before.lifetimeDays} days`, to: `${after.lifetimeDays} days` });
@@ -243,24 +300,30 @@ export function validateDeviceGateInput(input: DeviceGateSettings): DeviceGateSe
   const a = input.autoRegister;
   const cidrs: string[] = [];
   const seen = new Set<string>();
-  // Private ranges ignores the Custom list, so none is kept or checked: a list
-  // left over from trying Custom would otherwise be stored, unseen, and refuse
-  // the save against the cap.
+  // Only Custom keeps typed ranges and only Discovered keeps a filter: what was
+  // tried under another choice is dropped, never stored unseen (a list left
+  // over from Custom once refused a Private-ranges save against the cap).
   for (const raw of a.scope === "custom" ? a.cidrs : []) {
     const c = raw.trim();
     if (!c) continue;
     const problem = autoRegisterCidrProblem(c);
     if (problem) throw new AppError(400, `Auto-Registration: "${c}" ${problem}.`);
-    const key = safeNormalize(c);
+    const key = c.includes("-") ? c.replace(/\s+/g, "") : safeNormalize(c);
     if (seen.has(key)) continue;
     seen.add(key);
     cidrs.push(c);
   }
   if (cidrs.length > MAX_AUTO_REGISTER_CIDRS) throw new AppError(400, `Auto-Registration keeps at most ${MAX_AUTO_REGISTER_CIDRS} ranges.`);
   if (a.enabled && a.scope === "custom" && cidrs.length === 0) {
-    throw new AppError(400, "Auto-Registration is on with Custom ranges, but no range is listed. Add one, or choose Private ranges.");
+    throw new AppError(400, "Auto-Registration is on with Custom ranges, but no range is listed. Add one, or choose another option.");
   }
-  return { ...input, autoRegister: { enabled: a.enabled, scope: a.scope, cidrs } };
+  let networkFilter: ScopeConditionGroup | null = null;
+  if (a.scope === "discovered" && a.networkFilter) {
+    const problem = networkFilterProblem(a.networkFilter);
+    if (problem) throw new AppError(400, `Auto-Registration: "Which networks?" ${problem}.`);
+    networkFilter = a.networkFilter;
+  }
+  return { ...input, autoRegister: { enabled: a.enabled, scope: a.scope, cidrs, networkFilter } };
 }
 
 /**
@@ -286,7 +349,7 @@ export async function saveDeviceGateSettings(
     const checks = await gateEnableChecks(ctx);
     if (!checks.ok) throw new GateEnableRefused(checks);
   }
-  const weakened = weakeningChanges(before, after);
+  const weakened = weakeningChanges(before, after, await discoveredSelections(before, after));
   if (weakened.length && !opts.confirmed) throw new WeakenNeedsConfirm(weakened);
 
   await store.save(nextStored);
@@ -314,60 +377,22 @@ export async function saveDeviceGateSettings(
   return { view: await getDeviceGateSettingsView(), weakened };
 }
 
-// ─── Networks for the Custom ranges picker ───────────────────────────────────
+// ─── Discovered networks, for the weakening check ───────────────────────────
 
-export interface KnownNetwork {
-  cidr: string;
-  name: string;
-}
-
-/** Every network in IP management, for the typeahead. cidr + name only. */
-export async function knownNetworks(): Promise<KnownNetwork[]> {
-  const rows = await prisma.subnet.findMany({ select: { cidr: true, name: true }, orderBy: { cidr: "asc" }, take: 10_000 });
-  return rows;
-}
-
-/**
- * What Custom starts with: the RFC 1918 networks already in IP management,
- * leaving out any inside another one on the list (the outer covers it). Pure.
- *
- * Linear: each network is parsed once, the list is walked widest-first, and a
- * network is "inside" when one of its shorter prefixes was already kept: at
- * most 32 Set lookups each. The first version compared every network with
- * every other (cidrContains, which parses both strings), which at a few
- * thousand networks held the event loop for seconds and stalled every other
- * request the server was handling while the Settings modal opened.
- */
-export function rfc1918Prefill(nets: readonly KnownNetwork[]): KnownNetwork[] {
-  const parsed: { n: KnownNetwork; base: number; len: number; order: number }[] = [];
-  nets.forEach((n, order) => {
-    try {
-      if (!isRfc1918Cidr(n.cidr)) return;
-      const [addr, lenStr] = normalizeCidr(n.cidr).split("/");
-      const o = addr.split(".").map(Number);
-      parsed.push({ n, base: ((o[0] << 24) >>> 0) + (o[1] << 16) + (o[2] << 8) + o[3], len: Number(lenStr), order });
-    } catch {
-      /* not a usable CIDR: left out */
-    }
-  });
-  const keyOf = (base: number, len: number): string => {
-    const masked = len === 0 ? 0 : (base & ((0xffffffff << (32 - len)) >>> 0)) >>> 0;
-    return `${masked}/${len}`;
+/** What each side's Discovered scope selects today; only read when a side uses it. */
+async function discoveredSelections(before: DeviceGateSettings, after: DeviceGateSettings): Promise<DiscoveredSelections> {
+  const b = before.autoRegister;
+  const a = after.autoRegister;
+  const needBefore = b.enabled && b.scope === "discovered";
+  const needAfter = a.enabled && a.scope === "discovered";
+  if (!needBefore && !needAfter) return {};
+  const { previewDiscoveredNetworks } = await import("./deviceGateNetworkService.js");
+  const pick = async (f: ScopeConditionGroup | null): Promise<string[]> => {
+    const p = await previewDiscoveredNetworks(f, { all: true });
+    return p.matched.map((n) => n.cidr);
   };
-  const kept = new Set<string>();
-  const keep: typeof parsed = [];
-  // Widest first, so an outer network is kept before anything inside it.
-  for (const p of [...parsed].sort((a, b) => a.len - b.len || a.order - b.order)) {
-    const key = keyOf(p.base, p.len);
-    if (kept.has(key)) continue; // a duplicate
-    let inside = false;
-    for (let l = 0; l < p.len && !inside; l++) inside = kept.has(keyOf(p.base, l));
-    if (inside) continue;
-    kept.add(key);
-    keep.push(p);
-  }
-  // Back in IP management's order.
-  return keep.sort((a, b) => a.order - b.order).map((p) => p.n);
+  const [bs, as] = await Promise.all([needBefore ? pick(b.networkFilter) : undefined, needAfter ? pick(a.networkFilter) : undefined]);
+  return { before: bs, after: as };
 }
 
 /** Tests only. */
