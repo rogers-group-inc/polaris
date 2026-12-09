@@ -1,19 +1,28 @@
 /**
- * src/services/deviceRegistrationNotifyService.ts — sends the device
- * registration emails (business rule 212(c)).
+ * src/services/deviceRegistrationNotifyService.ts — sends the browser
+ * registration emails (business rules 212(c) and 212(d)).
  *
- *   notifyDeviceRequested  a device is waiting → every approver with an email
- *                          address, except the person who asked.
- *   notifyDeviceApproved   approved by an approver, or registered with an
- *                          enrollment code → the owner (their own wording) and
- *                          every other approver, except whoever approved it.
+ * The person whose browser it is ALWAYS gets their own email, whatever the
+ * approver list says and whether Self-Registration is on or off. If they are
+ * also on the list, they get only their own email.
  *
- * Both are fire-and-forget from the request path and never throw: a mail
- * failure must not fail the request or the approval. A failure (no email
- * channel, a transport error) is a warning Event, `user.device.email_failed`.
- * Delivery is operationNotifyService.deliverOperationEmail: one message per
- * address, each rendered in that reader's own time zone, through the first
- * enabled email channel, with the brand letterhead.
+ *   notifyDeviceRequested   waiting for approval → the approvers (not the
+ *                           person) + "Your browser is waiting" to the person.
+ *   notifyDeviceRegistered  approved / code / self / auto → the person, and the
+ *                           approver (Notify) list except whoever approved it.
+ *   notifyDeviceRejected    → the person.
+ *   notifyDeviceReplaced    de-registered to make room at the per-person limit
+ *                           → the person.
+ *   sendSelfRegisterCode    the Self-Registration code → the account's own
+ *                           address only. Returns an error string (the route
+ *                           must tell the person it was not sent).
+ *   notifyGateWeakened      a weakening settings change → the approvers.
+ *
+ * All but sendSelfRegisterCode are fire-and-forget and never throw: a mail
+ * failure must not fail the request. A failure is a warning Event,
+ * `user.device.email_failed`. Delivery is operationNotifyService
+ * .deliverOperationEmail: one message per address, in that reader's time zone,
+ * through the first enabled email channel, with the brand letterhead.
  */
 
 import { prisma } from "../db.js";
@@ -23,20 +32,46 @@ import { resolveDeviceApprovers } from "./deviceApproverService.js";
 import { publicBaseUrl } from "../utils/publicUrl.js";
 import {
   renderDeviceApprovedEmail,
+  renderDeviceRejectedEmail,
+  renderDeviceReplacedEmail,
   renderDeviceRequestedEmail,
+  renderGateWeakenedEmail,
+  renderRequestReceivedEmail,
+  renderSelfRegisterCodeEmail,
   type DeviceEmailFacts,
+  type GateChange,
+  type RegisteredHow,
 } from "../utils/deviceRegistrationEmail.js";
 
-/** The approval page for one device; null without POLARIS_PUBLIC_URL (a relative link is useless in mail). */
+/** The approval page for one browser; null without POLARIS_PUBLIC_URL (a relative link is useless in mail). */
 export function deviceApproveUrl(deviceId: string): string | null {
   const base = publicBaseUrl();
   return base ? `${base}/device-approve.html?id=${encodeURIComponent(deviceId)}` : null;
+}
+
+/** One person's browsers in Users; null without POLARIS_PUBLIC_URL. */
+export function userBrowsersUrl(userId: string): string | null {
+  const base = publicBaseUrl();
+  return base ? `${base}/users.html?devices=${encodeURIComponent(userId)}` : null;
+}
+
+/** Users › Settings › Browser Registration; null without POLARIS_PUBLIC_URL. */
+function browserRegistrationSettingsUrl(): string | null {
+  const base = publicBaseUrl();
+  return base ? `${base}/users.html?settings=browser-registration` : null;
 }
 
 function hostLabel(): string | null {
   const base = publicBaseUrl();
   if (!base) return null;
   try { return new URL(base).host; } catch { return null; }
+}
+
+/** j***@example.com — enough to recognise, not enough to harvest. */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf("@");
+  if (at < 1) return "***";
+  return `${email[0]}***${email.slice(at)}`;
 }
 
 async function loadDeviceForEmail(deviceId: string) {
@@ -50,7 +85,9 @@ async function loadDeviceForEmail(deviceId: string) {
   });
 }
 
-function facts(d: NonNullable<Awaited<ReturnType<typeof loadDeviceForEmail>>>): DeviceEmailFacts {
+type LoadedDevice = NonNullable<Awaited<ReturnType<typeof loadDeviceForEmail>>>;
+
+function facts(d: LoadedDevice): DeviceEmailFacts {
   return {
     username: d.user.username,
     userDisplayName: d.user.displayName,
@@ -72,31 +109,39 @@ function emailsOf(list: Array<{ email: string | null }>): string[] {
   return out;
 }
 
-function failed(kind: "requested" | "approved", deviceId: string, username: string, error: string): void {
+function without(list: string[], drop: string | null): string[] {
+  if (!drop) return list;
+  const d = drop.toLowerCase();
+  return list.filter((e) => e.toLowerCase() !== d);
+}
+
+type FailKind = "requested" | "approved" | "rejected" | "replaced" | "self_code" | "weakened";
+
+function failed(kind: FailKind, deviceId: string | null, username: string, error: string): void {
   void logEvent({
     action: "user.device.email_failed",
     resourceType: "user",
     resourceName: username,
     actor: "system",
     level: "warning",
-    message: `The device registration email (${kind}) for ${username} was not sent: ${error}`,
+    message: `The browser registration email (${kind}) for ${username} was not sent: ${error}`,
     details: { kind, deviceId, username, error },
   });
 }
 
-/** A device is waiting for approval. Never throws. */
+function to(list: string[]) {
+  return { to: list, cc: [], bcc: [], channelIds: [] };
+}
+
+/** A browser is waiting for approval. Never throws. */
 export async function notifyDeviceRequested(deviceId: string): Promise<void> {
   let username = "?";
   try {
     const d = await loadDeviceForEmail(deviceId);
     if (!d) return;
     username = d.user.username;
-    const approvers = (await resolveDeviceApprovers()).filter((u) => u.id !== d.userId);
-    const to = emailsOf(approvers);
-    if (to.length === 0) {
-      failed("requested", deviceId, username, "no approver has an email address");
-      return;
-    }
+    const owner = d.user.email?.trim() || null;
+    const approvers = without(emailsOf((await resolveDeviceApprovers()).filter((u) => u.id !== d.userId)), owner);
     const input = {
       ...facts(d),
       requestedAt: d.firstSeenAt,
@@ -106,46 +151,181 @@ export async function notifyDeviceRequested(deviceId: string): Promise<void> {
       approveUrl: deviceApproveUrl(d.id),
       hostLabel: hostLabel(),
     };
-    const err = await deliverOperationEmail({ to, cc: [], bcc: [], channelIds: [] }, (zone) => renderDeviceRequestedEmail(input, zone));
-    if (err) failed("requested", deviceId, username, err);
+    const errors: string[] = [];
+    if (approvers.length === 0) errors.push("no approver has an email address");
+    else {
+      const err = await deliverOperationEmail(to(approvers), (zone) => renderDeviceRequestedEmail(input, zone));
+      if (err) errors.push(err);
+    }
+    if (owner) {
+      const err = await deliverOperationEmail(to([owner]), (zone) => renderRequestReceivedEmail(input, zone));
+      if (err) errors.push(err);
+    }
+    if (errors.length) failed("requested", deviceId, username, [...new Set(errors)].join("; "));
   } catch (e) {
     failed("requested", deviceId, username, e instanceof Error ? e.message : String(e));
   }
 }
 
 /**
- * A device became active: approved by `approvedBy`, or registered with a code
- * that `approvedBy` issued (`viaCode`). Never throws.
+ * A browser became registered. `approvedBy` is the approver (approved) or the
+ * code's issuer (code); null for self and auto. Never throws.
  */
-export async function notifyDeviceApproved(deviceId: string, approvedBy: string, viaCode: boolean): Promise<void> {
+export async function notifyDeviceRegistered(
+  deviceId: string,
+  how: RegisteredHow,
+  approvedBy: string | null,
+  opts: { lifetimeDays: number },
+): Promise<void> {
   let username = "?";
   try {
     const d = await loadDeviceForEmail(deviceId);
     if (!d) return;
     username = d.user.username;
-    const approverAccount = await prisma.user.findUnique({ where: { username: approvedBy }, select: { id: true, displayName: true } });
+    const approverAccount = approvedBy
+      ? await prisma.user.findUnique({ where: { username: approvedBy }, select: { id: true, displayName: true } })
+      : null;
+    const owner = d.user.email?.trim() || null;
     const input = {
       ...facts(d),
+      how,
       approvedBy,
       approvedByName: approverAccount?.displayName ?? null,
       approvedAt: d.approvedAt ?? new Date(),
-      viaCode,
+      ip: d.lastIp,
+      maskedEmail: how === "self" && owner ? maskEmail(owner) : null,
+      lifetimeDays: opts.lifetimeDays,
+      browsersUrl: userBrowsersUrl(d.userId),
       hostLabel: hostLabel(),
     };
-    const others = (await resolveDeviceApprovers()).filter((u) => u.id !== d.userId && u.id !== approverAccount?.id);
-    const owner = d.user.email?.trim() || null;
-    const otherEmails = emailsOf(others).filter((e) => !owner || e.toLowerCase() !== owner.toLowerCase());
+    const others = without(
+      emailsOf((await resolveDeviceApprovers()).filter((u) => u.id !== d.userId && u.id !== approverAccount?.id)),
+      owner,
+    );
     const errors: string[] = [];
     if (owner) {
-      const err = await deliverOperationEmail({ to: [owner], cc: [], bcc: [], channelIds: [] }, (zone) => renderDeviceApprovedEmail(input, zone, true));
+      const err = await deliverOperationEmail(to([owner]), (zone) => renderDeviceApprovedEmail(input, zone, true));
       if (err) errors.push(err);
     }
-    if (otherEmails.length) {
-      const err = await deliverOperationEmail({ to: otherEmails, cc: [], bcc: [], channelIds: [] }, (zone) => renderDeviceApprovedEmail(input, zone, false));
+    if (others.length) {
+      const err = await deliverOperationEmail(to(others), (zone) => renderDeviceApprovedEmail(input, zone, false));
       if (err) errors.push(err);
     }
     if (errors.length) failed("approved", deviceId, username, [...new Set(errors)].join("; "));
   } catch (e) {
     failed("approved", deviceId, username, e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** A request was rejected → the person. Never throws. */
+export async function notifyDeviceRejected(deviceId: string, rejectedBy: string): Promise<void> {
+  let username = "?";
+  try {
+    const d = await loadDeviceForEmail(deviceId);
+    if (!d) return;
+    username = d.user.username;
+    const owner = d.user.email?.trim();
+    if (!owner) return;
+    const rejecter = await prisma.user.findUnique({ where: { username: rejectedBy }, select: { displayName: true } });
+    const input = {
+      ...facts(d),
+      rejectedBy,
+      rejectedByName: rejecter?.displayName ?? null,
+      requestedAt: d.firstSeenAt,
+      rejectedAt: new Date(),
+      hostLabel: hostLabel(),
+    };
+    const err = await deliverOperationEmail(to([owner]), (zone) => renderDeviceRejectedEmail(input, zone));
+    if (err) failed("rejected", deviceId, username, err);
+  } catch (e) {
+    failed("rejected", deviceId, username, e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** A browser was de-registered to make room for `newDeviceId` → the person. Never throws. */
+export async function notifyDeviceReplaced(
+  replacedDeviceId: string,
+  newDeviceId: string,
+  approvedBy: string,
+  maxActive: number,
+): Promise<void> {
+  let username = "?";
+  try {
+    const [d, n] = await Promise.all([loadDeviceForEmail(replacedDeviceId), loadDeviceForEmail(newDeviceId)]);
+    if (!d) return;
+    username = d.user.username;
+    const owner = d.user.email?.trim();
+    if (!owner) return;
+    const input = {
+      ...facts(d),
+      replacedBy: n ? n.name || n.label : "a new browser",
+      approvedBy,
+      at: new Date(),
+      maxActive,
+      hostLabel: hostLabel(),
+    };
+    const err = await deliverOperationEmail(to([owner]), (zone) => renderDeviceReplacedEmail(input, zone));
+    if (err) failed("replaced", replacedDeviceId, username, err);
+  } catch (e) {
+    failed("replaced", replacedDeviceId, username, e instanceof Error ? e.message : String(e));
+  }
+}
+
+/**
+ * Email a Self-Registration code to the account's own address. Returns null
+ * when sent, otherwise why not (the caller tells the person). Never throws;
+ * the code never reaches a log or an Event.
+ */
+export async function sendSelfRegisterCode(input: {
+  email: string;
+  username: string;
+  deviceName: string;
+  browser: string;
+  ip: string | null;
+  code: string;
+  expiresAt: Date;
+}): Promise<string | null> {
+  try {
+    const { email, ...rest } = input;
+    const err = await deliverOperationEmail(to([email]), (zone) => renderSelfRegisterCodeEmail({ ...rest, hostLabel: hostLabel() }, zone));
+    if (err) failed("self_code", null, input.username, err);
+    return err;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    failed("self_code", null, input.username, msg);
+    return msg;
+  }
+}
+
+/** A weakening settings change → every approver. Never throws. */
+export async function notifyGateWeakened(
+  changes: GateChange[],
+  ctx: { actor: string; userId: string | undefined; sessionDeviceId: string | undefined; ip: string | undefined },
+): Promise<void> {
+  try {
+    const [actorAccount, device, approvers] = await Promise.all([
+      ctx.userId ? prisma.user.findUnique({ where: { id: ctx.userId }, select: { displayName: true } }) : null,
+      ctx.sessionDeviceId ? prisma.userDevice.findUnique({ where: { id: ctx.sessionDeviceId }, select: { name: true, label: true } }) : null,
+      resolveDeviceApprovers(),
+    ]);
+    const list = emailsOf(approvers);
+    if (list.length === 0) {
+      failed("weakened", null, ctx.actor, "no approver has an email address");
+      return;
+    }
+    const input = {
+      changes,
+      actor: ctx.actor,
+      actorName: actorAccount?.displayName ?? null,
+      ip: ctx.ip ?? null,
+      deviceName: device ? device.name || device.label : null,
+      at: new Date(),
+      settingsUrl: browserRegistrationSettingsUrl(),
+      hostLabel: hostLabel(),
+    };
+    const err = await deliverOperationEmail(to(list), (zone) => renderGateWeakenedEmail(input, zone));
+    if (err) failed("weakened", null, ctx.actor, err);
+  } catch (e) {
+    failed("weakened", null, ctx.actor, e instanceof Error ? e.message : String(e));
   }
 }

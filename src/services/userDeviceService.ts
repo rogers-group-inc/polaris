@@ -175,10 +175,22 @@ export async function attachSessionDevice(input: AttachInput, lifetimeMs: number
   return { deviceId: result.deviceId, status: result.status, mintedToken: result.mintedToken, created: result.created, firstDeviceForAccount: result.firstDeviceForAccount };
 }
 
-/** Refresh last-seen and address. Best effort: a failure never fails a request. */
-export async function touchDevice(deviceId: string, ip: string | undefined): Promise<void> {
+/**
+ * Refresh last-seen and address. With `slideMs` (an active browser, rule
+ * 212(d) idle expiry), also move its expiry to now + slideMs. Best effort: a
+ * failure never fails a request.
+ */
+export async function touchDevice(deviceId: string, ip: string | undefined, slideMs?: number): Promise<void> {
   try {
-    await prisma.userDevice.updateMany({ where: { id: deviceId }, data: { lastSeenAt: new Date(), lastIp: ip ?? null } });
+    const now = new Date();
+    if (slideMs) {
+      await prisma.userDevice.updateMany({
+        where: { id: deviceId, status: "active" },
+        data: { lastSeenAt: now, lastIp: ip ?? null, expiresAt: new Date(now.getTime() + slideMs) },
+      });
+      return;
+    }
+    await prisma.userDevice.updateMany({ where: { id: deviceId }, data: { lastSeenAt: now, lastIp: ip ?? null } });
   } catch (err) {
     logger.debug({ err: (err as Error)?.message }, "Could not refresh device last-seen");
   }

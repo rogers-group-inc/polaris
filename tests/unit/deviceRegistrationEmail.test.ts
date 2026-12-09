@@ -1,11 +1,21 @@
 /**
- * tests/unit/deviceRegistrationEmail.test.ts — the two device registration
- * emails (business rule 212(c)): "a device is waiting" with its Review request
- * button, and "device approved" in the owner's and the approvers' wording.
+ * tests/unit/deviceRegistrationEmail.test.ts — the browser registration
+ * emails (business rules 212(c) and 212(d)): "a browser is waiting" with its
+ * Review request button; "registered" in the person's and the approvers'
+ * wording for each way a browser gets registered; and the person's own
+ * waiting / rejected / de-registered / code emails, and "weakened".
  */
 
 import { describe, it, expect } from "vitest";
-import { renderDeviceApprovedEmail, renderDeviceRequestedEmail } from "../../src/utils/deviceRegistrationEmail.js";
+import {
+  renderDeviceApprovedEmail,
+  renderDeviceRejectedEmail,
+  renderDeviceReplacedEmail,
+  renderDeviceRequestedEmail,
+  renderGateWeakenedEmail,
+  renderRequestReceivedEmail,
+  renderSelfRegisterCodeEmail,
+} from "../../src/utils/deviceRegistrationEmail.js";
 
 const facts = {
   username: "jsmith",
@@ -25,14 +35,18 @@ const requested = {
 };
 const approved = {
   ...facts,
-  approvedBy: "mlopez",
-  approvedByName: "Maria Lopez",
+  how: "approved" as const,
+  approvedBy: "mlopez" as string | null,
+  approvedByName: "Maria Lopez" as string | null,
   approvedAt: new Date("2026-12-08T14:16:00Z"),
-  viaCode: false,
+  ip: "203.0.113.40",
+  maskedEmail: null as string | null,
+  lifetimeDays: 30,
+  browsersUrl: "https://polaris.example.com/users.html?devices=u1" as string | null,
   hostLabel: null,
 };
 
-describe("device waiting email", () => {
+describe("browser waiting email (approvers)", () => {
   it("names the user and thumbprint in the subject, and links the approval page", () => {
     const m = renderDeviceRequestedEmail(requested, "UTC");
     expect(m.subject).toContain("jsmith");
@@ -63,27 +77,95 @@ describe("device waiting email", () => {
   });
 });
 
-describe("device approved email", () => {
-  it("tells the owner their device was approved, by whom — and has no 'Approved for' row", () => {
+describe("browser registered email", () => {
+  it("approved: the person is told by whom", () => {
     const m = renderDeviceApprovedEmail(approved, "UTC", true);
-    expect(m.html).toContain("Your device was approved");
+    expect(m.subject).toContain("Your browser was approved");
     expect(m.html).toContain("Approved by");
     expect(m.html).toContain("mlopez");
-    expect(m.html).not.toContain("Approved for");
+    expect(m.html).toContain("30 days unused");
+    expect(m.html).not.toContain("device");
   });
 
-  it("tells the other approvers in the third person", () => {
+  it("approved: the other approvers in the third person, with no button", () => {
     const m = renderDeviceApprovedEmail(approved, "UTC", false);
-    expect(m.html).toContain("Device approved");
-    expect(m.html).not.toContain("Your device");
-    expect(m.html).toContain("jsmith");
+    expect(m.subject).toContain("Browser approved for jsmith");
+    expect(m.html).not.toContain("Your browser");
+    expect(m.html).not.toContain("Open jsmith");
   });
 
-  it("a code redemption names the code's issuer", () => {
-    const owner = renderDeviceApprovedEmail({ ...approved, viaCode: true }, "UTC", true);
-    expect(owner.html).toContain("Your device is registered");
-    expect(owner.html).toContain("Code issued by");
-    const others = renderDeviceApprovedEmail({ ...approved, viaCode: true }, "UTC", false);
-    expect(others.html).toContain("Device registered");
+  it("an enrollment code names its issuer", () => {
+    const owner = renderDeviceApprovedEmail({ ...approved, how: "code" }, "UTC", true);
+    expect(owner.subject).toContain("You registered a new browser");
+    expect(owner.html).toContain("Enrollment code issued by");
+    expect(renderDeviceApprovedEmail({ ...approved, how: "code" }, "UTC", false).subject).toContain("Browser registered for jsmith");
+  });
+
+  it("self: the Notify list sees the masked address, a warning, and a button to the person's browsers", () => {
+    const self = { ...approved, how: "self" as const, approvedBy: null, approvedByName: null, maskedEmail: "j***@example.com" };
+    const m = renderDeviceApprovedEmail(self, "UTC", false);
+    expect(m.subject).toContain("Browser self-registered");
+    expect(m.html).toContain("j***@example.com");
+    expect(m.html).toContain("Not expected?");
+    expect(m.html).toContain("Open jsmith&#39;s browsers");
+    const owner = renderDeviceApprovedEmail(self, "UTC", true);
+    expect(owner.html).toContain("Someone has your password and your email");
+  });
+
+  it("auto: says it was the internal network and the address", () => {
+    const auto = { ...approved, how: "auto" as const, approvedBy: null, approvedByName: null };
+    const m = renderDeviceApprovedEmail(auto, "UTC", false);
+    expect(m.subject).toContain("Browser registered automatically");
+    expect(m.html).toContain("internal network");
+    expect(m.html).toContain("203.0.113.40");
+  });
+
+  it("no button without a public URL", () => {
+    const self = { ...approved, how: "self" as const, browsersUrl: null };
+    expect(renderDeviceApprovedEmail(self, "UTC", false).html).not.toContain("users.html");
+  });
+});
+
+describe("the person's own emails", () => {
+  it("waiting for approval: thumbprint and a warning if it wasn't them", () => {
+    const m = renderRequestReceivedEmail(requested, "UTC");
+    expect(m.subject).toContain("your browser is waiting for approval");
+    expect(m.html).toContain("7c0e-b14a");
+    expect(m.html).toContain("Wasn&#39;t you?");
+  });
+
+  it("not approved: names who rejected it", () => {
+    const m = renderDeviceRejectedEmail({ ...facts, rejectedBy: "mlopez", rejectedByName: "Maria Lopez", requestedAt: new Date(), rejectedAt: new Date(), hostLabel: null }, "UTC");
+    expect(m.subject).toContain("your browser was not approved");
+    expect(m.html).toContain("mlopez");
+  });
+
+  it("de-registered to make room: names the new browser and the limit", () => {
+    const m = renderDeviceReplacedEmail({ ...facts, replacedBy: "New laptop", approvedBy: "mlopez", at: new Date(), maxActive: 5, hostLabel: null }, "UTC");
+    expect(m.subject).toContain("Work laptop was de-registered");
+    expect(m.html).toContain("New laptop");
+    expect(m.html).toContain("5 registered browsers");
+  });
+
+  it("the code email carries the code, and says it is single-use and only for this account", () => {
+    const m = renderSelfRegisterCodeEmail({ username: "jsmith", deviceName: "Firefox on Linux", browser: "Firefox on Linux", ip: "203.0.113.40", code: "ABCDE-FGH23", expiresAt: new Date("2026-12-08T14:30:00Z"), hostLabel: null }, "UTC");
+    expect(m.subject).toBe("Polaris: your registration code");
+    expect(m.html).toContain("ABCDE-FGH23");
+    expect(m.text).toContain("ABCDE-FGH23");
+    expect(m.text).toContain("Works once, only for jsmith");
+  });
+});
+
+describe("browser registration was weakened (approvers)", () => {
+  it("lists each change as Setting / Was / Now, with who, from where and when", () => {
+    const m = renderGateWeakenedEmail({
+      changes: [{ label: "Self-Registration", from: "Off", to: "On" }, { label: "Registered browsers per person", from: "5", to: "10" }],
+      actor: "mlopez", actorName: "Maria Lopez", ip: "10.1.2.3", deviceName: "Work laptop", at: new Date(),
+      settingsUrl: "https://polaris.example.com/users.html?settings=browser-registration", hostLabel: null,
+    }, "UTC");
+    expect(m.subject).toBe("Polaris: browser registration was weakened by mlopez");
+    for (const t of ["Setting", "Was", "Now", "Self-Registration", "Registered browsers per person", "Changed by", "10.1.2.3"]) expect(m.html).toContain(t);
+    expect(m.text).toContain("Self-Registration: Off -> On");
+    expect(m.html).toContain("settings=browser-registration");
   });
 });
