@@ -69,6 +69,45 @@ async function deviceGateSettings(): Promise<DeviceGateSettings> {
   return mergeDeviceGateSettings(await storedSettings(), deviceGateEnv());
 }
 
+/**
+ * `s` with every field the .env sets put back to its default. The tab never
+ * stores a value for such a field, so deleting its .env line returns that
+ * setting to its default (the gate: off) rather than reviving a value saved
+ * here before the .env took it over. Pure.
+ */
+export function withEnvFieldsDefaulted(s: DeviceGateSettings, locked: readonly LockableField[]): DeviceGateSettings {
+  const out: DeviceGateSettings = { ...s, autoRegister: { ...s.autoRegister, cidrs: [...s.autoRegister.cidrs] } };
+  for (const field of locked) {
+    (out as unknown as Record<string, unknown>)[field] = field === "autoRegister"
+      ? { ...DEVICE_GATE_DEFAULTS.autoRegister, cidrs: [] }
+      : DEVICE_GATE_DEFAULTS[field];
+  }
+  return out;
+}
+
+/**
+ * Boot (web role): clear any value stored for a field the .env now sets, so
+ * a row saved before the .env line was added cannot come back when the line
+ * is removed. Writes only when something changes; an unreadable row is left
+ * alone (never replaced by the fail-closed fallback). Returns the fields reset.
+ */
+export async function resetEnvLockedStoredFields(): Promise<LockableField[]> {
+  const env = deviceGateEnv();
+  if (!env.locked.length) return [];
+  let stored: DeviceGateSettings;
+  try {
+    stored = await store.get();
+  } catch {
+    return [];
+  }
+  const next = withEnvFieldsDefaulted(stored, env.locked);
+  const changed = env.locked.filter((f) => JSON.stringify(next[f]) !== JSON.stringify(stored[f]));
+  if (!changed.length) return [];
+  await store.save(next);
+  lastGood = next;
+  return changed;
+}
+
 /** The effective config, in the units the gate code uses. */
 export async function deviceGateConfig(): Promise<DeviceGateConfig> {
   return toDeviceGateConfig(await deviceGateSettings());
@@ -236,11 +275,11 @@ export async function saveDeviceGateSettings(
   const env = deviceGateEnv();
   const before = await deviceGateSettings();
   const valid = validateDeviceGateInput(input);
-  // The stored row keeps what the tab sent for unlocked fields, and its old
-  // value for locked ones (so removing the .env line later restores it).
-  const prevStored = await storedSettings();
-  const nextStored: DeviceGateSettings = { ...valid };
-  for (const field of env.locked) (nextStored as unknown as Record<string, unknown>)[field] = prevStored[field];
+  // The stored row keeps what the tab sent for unlocked fields, and the
+  // DEFAULT for every field the .env sets: deleting the .env line then puts
+  // that setting back to its default (the gate: off), never to a value
+  // somebody stored here earlier.
+  const nextStored = withEnvFieldsDefaulted(valid, env.locked);
   const after = mergeDeviceGateSettings(nextStored, env);
 
   if (!before.enabled && after.enabled) {

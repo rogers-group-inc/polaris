@@ -17,8 +17,11 @@
 >   refuses bearer tokens). Everyone else gets no tab and a 403. This narrows 212(c), where
 >   `authentication` Read-Write edited the list.
 > - **.env wins.** Each env var, when set, overrides its stored setting and is drawn locked
->   (lock + the variable's name) with a banner; delete the line and restart once to manage it
->   in the tab. A save keeps a locked field's STORED value, never the env one. Lockable: gate,
+>   (its value, a lock and "Set in the server's .env file (VAR)", one wording for toggles and
+>   numbers) under a banner. The tab never stores a value the .env sets: a save writes the
+>   DEFAULT for every locked field, and boot (web role, `resetEnvLockedStoredFields`) clears
+>   any value stored for one before its .env line was added. So deleting the line and
+>   restarting returns that setting to its default (the gate: off), never to an older value. Lockable: gate,
 >   lifetime, grace, pending max, code minutes, Auto-Registration (`_AUTO_REGISTER` +
 >   `_AUTO_REGISTER_CIDRS`, locked together). Browser limit and Self-Registration are tab-only.
 >   `POLARIS_DEVICE_GATE_INTERNAL_EXEMPT` / `_CIDRS` are retired and ignored with a boot

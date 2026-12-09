@@ -52,11 +52,13 @@ import {
   WeakenNeedsConfirm,
   deviceGateConfig,
   getDeviceGateSettingsView,
-  rfc1918Prefill,
   resetDeviceGateSettingsForTests,
+  resetEnvLockedStoredFields,
+  rfc1918Prefill,
   saveDeviceGateSettings,
   validateDeviceGateInput,
   weakeningChanges,
+  withEnvFieldsDefaulted,
 } from "../../src/services/deviceGateSettingsService.js";
 
 const ON: DeviceGateSettings = { ...DEVICE_GATE_DEFAULTS, enabled: true };
@@ -151,12 +153,51 @@ describe("saveDeviceGateSettings", () => {
     resetDeviceGateEnvForTests();
     h.stored = { ...DEVICE_GATE_DEFAULTS, lifetimeDays: 20 };
     await saveDeviceGateSettings({ ...DEVICE_GATE_DEFAULTS, lifetimeDays: 10 }, ctx);
-    // The stored row keeps its own value for the locked field…
-    expect((h.saved[0] as DeviceGateSettings).lifetimeDays).toBe(20);
+    // The stored row holds the DEFAULT for the locked field (not 20, not 10)…
+    expect((h.saved[0] as DeviceGateSettings).lifetimeDays).toBe(DEVICE_GATE_DEFAULTS.lifetimeDays);
     // …and the effective value is the environment's.
     const view = await getDeviceGateSettingsView();
     expect(view.settings.lifetimeDays).toBe(90);
     expect(view.locked).toEqual([{ field: "lifetimeDays", envVar: "POLARIS_DEVICE_TOKEN_LIFETIME_DAYS" }]);
+  });
+
+  it("removing every .env line puts each setting back to its default: the gate off, never a value stored earlier", async () => {
+    process.env.POLARIS_DEVICE_GATE = "on";
+    process.env.POLARIS_DEVICE_TOKEN_LIFETIME_DAYS = "90";
+    resetDeviceGateEnvForTests();
+    // A row saved before the .env took these over: gate on, 45 days.
+    h.stored = { ...DEVICE_GATE_DEFAULTS, enabled: true, lifetimeDays: 45, maxActive: 8 };
+    // Boot clears the stored values the .env now sets; others stay.
+    expect((await resetEnvLockedStoredFields()).sort()).toEqual(["enabled", "lifetimeDays"]);
+    expect(h.stored).toMatchObject({ enabled: false, lifetimeDays: DEVICE_GATE_DEFAULTS.lifetimeDays, maxActive: 8 });
+    // A second boot writes nothing.
+    h.saved = [];
+    expect(await resetEnvLockedStoredFields()).toEqual([]);
+    expect(h.saved).toEqual([]);
+    // Lines removed, restart: defaults, gate off.
+    for (const k of Object.keys(process.env)) if (k.startsWith("POLARIS_DEVICE_")) delete process.env[k];
+    resetDeviceGateEnvForTests();
+    resetDeviceGateSettingsForTests();
+    const view = await getDeviceGateSettingsView();
+    expect(view.locked).toEqual([]);
+    expect(view.settings.enabled).toBe(false);
+    expect(view.settings.lifetimeDays).toBe(DEVICE_GATE_DEFAULTS.lifetimeDays);
+    expect(view.settings.maxActive).toBe(8);
+  });
+
+  it("boot never replaces an unreadable row (the fail-closed fallback is not saved)", async () => {
+    process.env.POLARIS_DEVICE_GATE = "on";
+    resetDeviceGateEnvForTests();
+    h.readFails = true;
+    expect(await resetEnvLockedStoredFields()).toEqual([]);
+    expect(h.saved).toEqual([]);
+  });
+
+  it("withEnvFieldsDefaulted resets only the locked fields, Auto-Registration included", () => {
+    const s: DeviceGateSettings = { ...DEVICE_GATE_DEFAULTS, enabled: true, maxActive: 9, autoRegister: { enabled: true, scope: "custom", cidrs: ["10.1.0.0/16"] } };
+    const out = withEnvFieldsDefaulted(s, ["enabled", "autoRegister"]);
+    expect(out).toMatchObject({ enabled: false, maxActive: 9, autoRegister: { enabled: false, scope: "rfc1918", cidrs: [] } });
+    expect(s.autoRegister.cidrs).toEqual(["10.1.0.0/16"]); // the input is untouched
   });
 });
 
