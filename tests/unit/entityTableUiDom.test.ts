@@ -261,6 +261,17 @@ describe("the list", () => {
     expect(heads.some((h) => h.startsWith("Address"))).toBe(false);
   });
 
+  it("wires a row's asset links once: the repaint does it, the first paint does not again", () => {
+    // _etPaint → _etWireTable → _etRepaintTable. A second wiring in _etPaint gave
+    // each Published by / asset link two listeners, so one click opened the asset
+    // twice and the overlapping opens stacked two tab bars in the panel header.
+    const count = (src: string) => (src.match(/_wireDependencyTreeLinks\(/g) || []).length;
+    expect(count(assetFn("_etRepaintTable"))).toBe(1);
+    expect(count(assetFn("_etPaint"))).toBe(0);
+    expect(count(assetFn("_etWireTable"))).toBe(0);
+    expect(assetFn("_etWireTable")).toMatch(/_etRepaintTable\(section, widgetId\);\s*\n[\s\S]*\}$/);
+  });
+
   it("says why an empty list is empty", () => {
     g._et.tables.w3 = { data: { widget: { id: "w3", name: "x", config: cfg }, rows: [] }, filter: "" };
     expect(g._etTableHTML("w3")).toContain("arrive with the next poll");
