@@ -42,7 +42,30 @@
   function copyColors(c) {
     var out = {};
     for (var i = 0; i < GROUNDS.length; i++) out[GROUNDS[i].key] = c[GROUNDS[i].key];
+    if (c.text) out.text = c.text;
     return out;
+  }
+
+  // Below this contrast against the Panels colour, a chosen text colour gets a
+  // warning (WCAG AA for body text).
+  var MIN_TEXT_CONTRAST = 4.5;
+
+  function textWarning(d) {
+    var ratio = themeContrast(themeTextFor(d), d.colors["bg-primary"]);
+    return ratio < MIN_TEXT_CONTRAST
+      ? "Hard to read on the Panels colour (contrast " + ratio.toFixed(1) + ":1). Pick a lighter or darker text, or tick Automatic."
+      : "";
+  }
+
+  function textRowHTML(d) {
+    var auto = !d.colors.text, text = themeTextFor(d), warn = auto ? "" : textWarning(d);
+    return '<div class="theme-ground-row">' +
+        '<input type="color" id="theme-text" data-theme-text value="' + esc(text) + '">' +
+        '<label for="theme-text" class="theme-ground-text"><span class="theme-ground-label">Text</span>' +
+        '<span class="hint" data-theme-text-hint>' + (auto ? "Automatic: light on dark panels, dark on light ones" : "Your own colour") + '</span></label>' +
+        '<code class="theme-ground-hex" data-theme-hex="text">' + esc(text) + '</code></div>' +
+      '<label class="theme-text-auto"><input type="checkbox" data-theme-text-auto' + (auto ? " checked" : "") + '> Automatic</label>' +
+      '<div class="hint theme-text-warn" data-theme-text-warn' + (warn ? "" : " hidden") + '>' + esc(warn) + '</div>';
   }
 
   /** A complete draft for `set`, carrying over what the current one says. */
@@ -93,7 +116,7 @@
     } else {
       html += '<div class="form-group"><label>Base</label><div class="theme-pick-row">' +
         pickButtons([{ id: "dark", label: "Dark" }, { id: "light", label: "Light" }], d.base, "data-theme-base") +
-        '</div><div class="hint">Text, borders, accent and status colours come from the base. Switching base resets the five colours below.</div></div>';
+        '</div><div class="hint">Borders, accent and status colours come from the base. Switching base resets the colours below.</div></div>';
       for (var g = 0; g < GROUNDS.length; g++) {
         var gr = GROUNDS[g], id = "theme-ground-" + gr.key;
         html += '<div class="theme-ground-row">' +
@@ -102,6 +125,7 @@
           '</span><span class="hint">' + esc(gr.use) + '</span></label>' +
           '<code class="theme-ground-hex" data-theme-hex="' + gr.key + '">' + esc(d.colors[gr.key]) + '</code></div>';
       }
+      html += '<div data-theme-text-row>' + textRowHTML(d) + '</div>';
       html += '<button type="button" class="btn btn-secondary btn-sm" data-theme-reset>Reset to base</button>';
     }
     return html;
@@ -151,12 +175,47 @@
     });
     // `input` fires as the picker is dragged: repaint the page live, but not
     // the dialog's own markup (that would close the native colour picker).
+    // Brings the Text row up to date in place — never rebuilt, so a colour
+    // picker open on it (or on a ground) stays open.
+    function syncText(except) {
+      if (draft.set !== "custom") return;
+      var auto = !draft.colors.text, text = themeTextFor(draft), warn = auto ? "" : textWarning(draft);
+      var input = body.querySelector("[data-theme-text]");
+      if (input && input !== except) input.value = text;
+      var hex = body.querySelector('[data-theme-hex="text"]');
+      if (hex) hex.textContent = text;
+      var hint = body.querySelector("[data-theme-text-hint]");
+      if (hint) hint.textContent = auto ? "Automatic: light on dark panels, dark on light ones" : "Your own colour";
+      var box = body.querySelector("[data-theme-text-auto]");
+      if (box) box.checked = auto;
+      var w = body.querySelector("[data-theme-text-warn]");
+      if (w) { w.textContent = warn; w.hidden = !warn; }
+    }
+
     body.addEventListener("input", function (ev) {
-      var key = ev.target && ev.target.getAttribute && ev.target.getAttribute("data-theme-ground");
-      if (!key || draft.set !== "custom") return;
-      draft.colors[key] = String(ev.target.value).toLowerCase();
+      var t = ev.target;
+      if (!t || !t.getAttribute || draft.set !== "custom") return;
+      if (t.hasAttribute("data-theme-text")) {
+        // Picking a text colour is choosing one: Automatic turns off.
+        draft.colors.text = String(t.value).toLowerCase();
+        syncText(t);
+        paint();
+        return;
+      }
+      var key = t.getAttribute("data-theme-ground");
+      if (!key) return;
+      draft.colors[key] = String(t.value).toLowerCase();
       var hex = body.querySelector('[data-theme-hex="' + key + '"]');
       if (hex) hex.textContent = draft.colors[key];
+      syncText(t); // an automatic text follows the Panels colour; a chosen one re-checks its contrast
+      paint();
+    });
+    body.addEventListener("change", function (ev) {
+      var t = ev.target;
+      if (!t || !t.hasAttribute || !t.hasAttribute("data-theme-text-auto") || draft.set !== "custom") return;
+      if (t.checked) delete draft.colors.text;
+      else draft.colors.text = themeTextFor(draft);
+      syncText();
       paint();
     });
 

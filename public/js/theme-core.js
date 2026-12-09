@@ -522,7 +522,13 @@ var THEME_PLAIN_GROUNDS = {
 var THEME_INLINE_PROPS = THEME_CUSTOM_KEYS.map(function (k) { return "--color-" + k; }).concat([
   "--md-surface", "--md-surface-cont-lowest", "--md-surface-cont-low", "--md-surface-cont",
   "--md-surface-cont-high", "--md-surface-cont-highest", "--status-bar-color",
+  "--color-text-primary", "--color-text-secondary", "--color-text-tertiary",
+  "--md-on-surface", "--md-on-surface-variant", "--md-outline",
 ]);
+
+// The two text colours the automatic choice picks between: Default Dark's and
+// Default Light's primary text.
+var THEME_AUTO_TEXT = { light: "#e6e6e6", dark: "#1f1f1f" };
 
 // True while applyThemePref is moving the engine, so the band-step save in
 // apply() does not mistake a preview or an adopted preference for a click.
@@ -543,6 +549,12 @@ function normalizeThemePref(p) {
       var c = p.colors[THEME_CUSTOM_KEYS[i]];
       if (!_validHex(c)) return null;
       colors[THEME_CUSTOM_KEYS[i]] = c.toLowerCase();
+    }
+    // Optional text colour; absent = automatic (themeTextFor).
+    var t = p.colors.text;
+    if (t !== undefined && t !== null) {
+      if (!_validHex(t)) return null;
+      colors.text = t.toLowerCase();
     }
     return { set: "custom", base: p.base, colors: colors };
   }
@@ -584,6 +596,39 @@ function themeBannerLabel(p) {
 
 function _mix(a, b, pct) { return "color-mix(in srgb, " + a + " " + pct + "%, " + b + ")"; }
 
+/** WCAG relative luminance of a #rrggbb colour. */
+function _luminance(hex) {
+  var n = parseInt(hex.slice(1), 16), ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  for (var i = 0; i < 3; i++) {
+    var s = ch[i] / 255;
+    ch[i] = s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  }
+  return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+
+/** WCAG contrast ratio between two #rrggbb colours (1 – 21). */
+function themeContrast(a, b) {
+  var la = _luminance(a), lb = _luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/** Light or dark text, whichever reads better on `bg`. */
+function themeAutoText(bg) {
+  return themeContrast(THEME_AUTO_TEXT.light, bg) >= themeContrast(THEME_AUTO_TEXT.dark, bg)
+    ? THEME_AUTO_TEXT.light : THEME_AUTO_TEXT.dark;
+}
+
+/**
+ * A custom theme's text colour: the one the account chose, or — automatic —
+ * light text on a dark Panels colour and dark text on a light one. Panels
+ * (bg-primary) is the ground most text sits on.
+ */
+function themeTextFor(p) {
+  p = normalizeThemePref(p);
+  if (!p || p.set !== "custom") return null;
+  return p.colors.text || themeAutoText(p.colors["bg-primary"]);
+}
+
 /**
  * A custom theme's inline tokens: the five desktop grounds, and the phone's
  * container ladder derived from them by the mapping mobile.css documents —
@@ -611,6 +656,17 @@ function themeCustomVars(p) {
     out["--md-surface-cont-high"] = c["bg-secondary"];
     out["--md-surface-cont-highest"] = _mix(c["bg-secondary"], "#000000", 96);
   }
+  // Text: the primary colour, and the quieter two mixed toward the Panels
+  // colour in the proportions the plain pair uses (secondary ≈ 70 %, tertiary
+  // ≈ 58 % of the way from the panel to the text). The phone's on-surface
+  // ladder takes the same three.
+  var text = themeTextFor(p);
+  out["--color-text-primary"] = text;
+  out["--color-text-secondary"] = _mix(text, c["bg-primary"], 70);
+  out["--color-text-tertiary"] = _mix(text, c["bg-primary"], 58);
+  out["--md-on-surface"] = text;
+  out["--md-on-surface-variant"] = out["--color-text-secondary"];
+  out["--md-outline"] = out["--color-text-tertiary"];
   return out;
 }
 

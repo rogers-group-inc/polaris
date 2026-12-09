@@ -271,7 +271,7 @@ navigation bar opens it too. Three sets:
 |---|---|
 | **Default** | a plain **Dark** (dark grey and grey) or **Light** (white and light grey) theme: still backgrounds, no moving band, no page glow. The navigation bar shows the words **Dark Theme** or **Light Theme** |
 | **Erdtree** | the Morning, Noon and Nightfall themes and the [theme band](#the-theme-band). Pick the hour to start on; a click on the band still moves through the day |
-| **Custom** | a Dark or Light base with your own five background colours (side panel, inset panel, page, card and raised surface). Text, borders and status colours stay the base's. Changing the base resets the five colours to that base's, and **Reset** does the same. The navigation bar shows **Custom Theme** |
+| **Custom** | a Dark or Light base with your own five background colours (side panel, inset panel, page, card and raised surface). A **Text** colour too: **Automatic** (ticked to start) uses light text on dark panels and dark text on light ones; pick a colour to choose your own, and the dialog warns you if it is hard to read. Borders and status colours stay the base's. Changing the base resets the five colours to that base's, and **Reset** does the same. The navigation bar shows **Custom Theme** |
 
 Each pick shows straight away so you can see it before you keep it. **Cancel**,
 the **×**, **Escape** or a click outside the dialog puts back what you had;

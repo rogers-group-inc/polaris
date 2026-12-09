@@ -47,7 +47,9 @@ type ColorKey = (typeof CUSTOM_COLOR_KEYS)[number];
 export type ThemePreference =
   | { set: "default"; variant: Variant | "auto" }
   | { set: "erdtree"; hour: Hour }
-  | { set: "custom"; base: Variant; colors: Record<ColorKey, string> };
+  // `colors.text` is the text colour; absent = automatic (the browser picks
+  // light or dark text, whichever reads better on the Panels colour).
+  | { set: "custom"; base: Variant; colors: Record<ColorKey, string> & { text?: string } };
 
 /** Where the theme a client should paint came from. */
 export type ThemeSource = "user" | "server" | "none";
@@ -81,13 +83,23 @@ export function normalizeThemePreference(value: unknown, opts: { allowAuto?: boo
       if (!isOneOf(THEME_VARIANTS, v.base)) return null;
       const raw = v.colors;
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-      const colors = {} as Record<ColorKey, string>;
+      const colors = {} as Record<ColorKey, string> & { text?: string };
       for (const key of CUSTOM_COLOR_KEYS) {
         const c = (raw as Record<string, unknown>)[key];
         if (typeof c !== "string") return null;
         const hex = c.trim().toLowerCase();
         if (!HEX.test(hex)) return null;
         colors[key] = hex;
+      }
+      // The text colour is optional (absent = automatic), but a present one
+      // must be a colour: a malformed value refuses the whole theme rather
+      // than silently turning automatic.
+      const text = (raw as Record<string, unknown>).text;
+      if (text !== undefined && text !== null) {
+        if (typeof text !== "string") return null;
+        const hex = text.trim().toLowerCase();
+        if (!HEX.test(hex)) return null;
+        colors.text = hex;
       }
       return { set: "custom", base: v.base, colors };
     }
