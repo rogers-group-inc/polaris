@@ -12,7 +12,7 @@
 
 import type { SyncLog } from "../syncLog.js";
 import { prisma } from "../../../db.js";
-import { getConfiguredResolver } from "../../dnsService.js";
+import { getConfiguredResolver, type DnsBreaker } from "../../dnsService.js";
 import { lookupOui, lookupOuiOverride } from "../../ouiService.js";
 import { mapSettledWithConcurrency } from "../../../utils/concurrency.js";
 import { chunkArray } from "../../../utils/chunk.js";
@@ -21,8 +21,14 @@ import { chunkArray } from "../../../utils/chunk.js";
 const BATCH_SIZE = 50;
 const DEFAULT_PTR_TTL_S = 3600;
 
-/** Phase 8 — DNS reverse lookup for assets missing dnsName (or past its PTR TTL). Returns how many resolved. */
-export async function reverseDnsForAssets(finalizeAssets: any[], syncLog: SyncLog): Promise<number> {
+/**
+ * Phase 8 — DNS reverse lookup for assets missing dnsName (or past its PTR TTL). Returns how many resolved.
+ *
+ * `breaker` (optional — the rule 11(b) pass passes one, Phase 8 does not): once it
+ * trips, the lookups not yet started are skipped and their rows are NOT
+ * restamped, so they are asked again next run.
+ */
+export async function reverseDnsForAssets(finalizeAssets: any[], syncLog: SyncLog, breaker?: DnsBreaker): Promise<number> {
   let dnsResolved = 0;
   const nowMs = Date.now();
   const assetsNeedingDns = finalizeAssets.filter((a: any) => {
@@ -39,8 +45,16 @@ export async function reverseDnsForAssets(finalizeAssets: any[], syncLog: SyncLo
     // lookup it records, so a PTR is re-checked no later than its TTL says.
     const fetchedAt = new Date();
     const dnsResults = await mapSettledWithConcurrency(assetsNeedingDns, BATCH_SIZE, async (asset: any) => {
-      const records = await dnsResolver.reverse(asset.ipAddress);
-      return { asset, record: records.length > 0 ? records[0] : null };
+      if (breaker?.tripped) return { asset, record: null, skipped: true };
+      let records;
+      try {
+        records = await dnsResolver.reverse(asset.ipAddress);
+      } catch (err) {
+        breaker?.record(err);
+        throw err;
+      }
+      breaker?.record();
+      return { asset, record: records.length > 0 ? records[0] : null, skipped: false };
     });
     // A new or changed name is a per-row update: `dnsName` in the data is what
     // runs the dns_resolved reservation reconcile (src/db.ts asset.update).
@@ -53,9 +67,11 @@ export async function reverseDnsForAssets(finalizeAssets: any[], syncLog: SyncLo
       const ids = restampByTtl.get(ttl);
       if (ids) ids.push(id); else restampByTtl.set(ttl, [id]);
     };
+    let skippedCount = 0;
     for (const r of dnsResults) {
       if (r.status !== "fulfilled") continue;
-      const { asset, record } = r.value;
+      const { asset, record, skipped } = r.value;
+      if (skipped) { skippedCount++; continue; }
       if (!record) { restamp(null, asset.id); continue; }
       dnsResolved++;
       const ttl = record.ttl ?? null;
@@ -91,6 +107,9 @@ export async function reverseDnsForAssets(finalizeAssets: any[], syncLog: SyncLo
           syncLog("error", `DNS lookup: failed to record the fetch time on ${chunk.length} asset(s): ${err?.message || "Unknown error"}`);
         }
       }
+    }
+    if (skippedCount > 0) {
+      syncLog("warning", `DNS lookup: the resolver stopped answering (${breaker!.trippedAfter} timeouts in a row) — skipped ${skippedCount} PTR lookup(s); they will be tried next run`);
     }
     if (dnsResolved > 0) {
       syncLog("info", `DNS lookup: resolved ${dnsResolved} of ${assetsNeedingDns.length} assets`);
