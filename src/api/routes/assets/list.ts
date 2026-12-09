@@ -237,7 +237,8 @@ router.post("/bulk-tags", requirePermission("assets", "write"), scopeAssetIds("a
 // ─── Mass Pinning (Assets → Settings → Mass Pinning section) ─────────────────
 //
 // Manual bulk pin/unpin of fast-cadence targets (interfaces incl. IPsec
-// tunnels, storage mounts) across a condition-filtered device set. Three
+// tunnels, storage mounts) and of the Services-tab Monitor / Map pins (units,
+// process programs) across a condition-filtered device set. Three
 // endpoints; business logic lives in services/massPinService.ts. The UI button
 // is data-admin-only, but the endpoints are gated assets:read / assets:write
 // for API-token parity (the bulk-monitor posture).
@@ -289,8 +290,11 @@ router.get("/pin-filter-schema", requirePermission("assets", "read"), async (_re
 router.post("/pin-inventory", requirePermission("assets", "read"), async (req, res, next) => {
   try {
     const body = MassPinScopeSchema.and(z.object({
-      facet: z.enum(["interfaces", "storage"]),
+      facet: z.enum(["interfaces", "storage", "services"]),
       mode:  z.enum(["count", "full"]).default("full"),
+      // Services facet: fold process programs in beside the units (the Services
+      // tab's "Include processes"). Ignored by the other facets.
+      includeProcesses: z.boolean().optional(),
     })).parse(req.body);
 
     const ids = await loadScopeAssetIds(
@@ -304,7 +308,7 @@ router.post("/pin-inventory", requirePermission("assets", "read"), async (req, r
       res.json({ matchedCount: ids.length, overCap: true });
       return;
     }
-    const inventory = await getPinInventoryForAssets(ids, body.facet);
+    const inventory = await getPinInventoryForAssets(ids, body.facet, { includeProcesses: body.includeProcesses === true });
     res.json({ matchedCount: ids.length, overCap: false, inventory });
   } catch (err) { next(err); }
 });
@@ -313,12 +317,12 @@ router.post("/pin-inventory", requirePermission("assets", "read"), async (req, r
 // final arrays) so a concurrent hand-pin of an unrelated name on the same
 // asset is never clobbered; the 64-per-array cap is re-enforced per asset in
 // the service (overflow = per-asset skip with reason, never a batch 400).
-router.post("/mass-pins", requirePermission("assets", "write"), scopeAssetIds("assets", "pin interfaces on devices", (r) => [...((r.body && r.body.pin) || []), ...((r.body && r.body.unpin) || [])].map((d: { assetId?: unknown }) => (d && typeof d.assetId === "string" ? d.assetId : ""))), async (req, res, next) => {
+router.post("/mass-pins", requirePermission("assets", "write"), scopeAssetIds("assets", "change pins on devices", (r) => [...((r.body && r.body.pin) || []), ...((r.body && r.body.unpin) || [])].map((d: { assetId?: unknown }) => (d && typeof d.assetId === "string" ? d.assetId : ""))), async (req, res, next) => {
   try {
     const DeltaSchema = z.object({
       assetId: z.string().guid(),
       name:    z.string().min(1).max(256),
-      field:   z.enum(["interfaces", "ipsecTunnels", "storage"]),
+      field:   z.enum(["interfaces", "ipsecTunnels", "storage", "serviceMonitor", "serviceMap", "processMonitor", "processMap"]),
     });
     const body = z.object({
       pin:   z.array(DeltaSchema).max(MASS_PIN_MAX_DELTAS).default([]),
