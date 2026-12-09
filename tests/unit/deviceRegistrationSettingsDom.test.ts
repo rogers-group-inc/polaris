@@ -3,9 +3,11 @@
  * tab of Users › Settings (business rules 212(c) and 212(d)).
  *
  * The gate and its limits, Self-Registration (the list heading turns to
- * "Notify"), Auto-Registration with its RFC 1918 / Custom ranges, .env-locked
- * fields, and the approver list: Save is held while nobody on the list has an
- * email address; a weakening save asks first; a refused gate-on explains why.
+ * "Notify"), Auto-Registration with its three choices — RFC 1918, Discovered
+ * networks (the shared condition builder + a live server count) and typed
+ * Custom entries — .env-locked fields, the approver list (Save is held while
+ * nobody on it has an email address), who may approve their own browsers
+ * (rule 212(e)); a weakening save asks first; a refused gate-on explains why.
  *
  * @vitest-environment happy-dom
  */
@@ -15,24 +17,33 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const SRC = readFileSync(join(process.cwd(), "public", "js", "users-device-registration.js"), "utf-8");
+const CB_SRC = readFileSync(join(process.cwd(), "public", "js", "condition-builder.js"), "utf-8");
+const SUBNET_OPS = ["inCidr", "notInCidr", "inRange", "notInRange", "inSubnetNamed", "notInSubnetNamed"];
+// The server's networkFilterMeta(), trimmed to what the builder reads.
+const NET_META = {
+  groupOps: ["and", "or", "none", "notAll"],
+  groupOpLabels: { and: "All (AND)", or: "Any (OR)", none: "None", notAll: "Not all" },
+  operatorLabels: { inCidr: "is within CIDR", notInCidr: "is not within CIDR", inRange: "is within range", notInRange: "is not within range", inSubnetNamed: "is in network named", notInSubnetNamed: "is not in network named" },
+  operatorValueKinds: { inCidr: "cidr", notInCidr: "cidr", inRange: "ipRange", notInRange: "ipRange", inSubnetNamed: "subnetName", notInSubnetNamed: "subnetName" },
+  fields: [{ field: "network", label: "Network", ops: SUBNET_OPS, optionsFrom: null }],
+  maxDepth: 5,
+  maxRules: 100,
+  valuePlaceholders: { subnetName: "network name, * and ? wildcards (e.g. Plant-*)" },
+};
 const g = globalThis as any;
 const wait = (ms = 260) => new Promise((r) => setTimeout(r, ms));
 
 const SETTINGS = {
   settings: {
     enabled: false, lifetimeDays: 30, graceSeconds: 600, pendingMax: 3, enrollCodeMinutes: 15, maxActive: 5,
-    selfRegistration: false, autoRegister: { enabled: false, scope: "rfc1918", cidrs: [] as string[] },
+    selfRegistration: false, autoRegister: { enabled: false, scope: "rfc1918", cidrs: [] as string[], networkFilter: null as unknown },
+    selfApproval: "off",
   },
   locked: [] as { field: string; envVar: string }[],
   retired: [],
   limits: { lifetimeDays: [1, 400], graceSeconds: [30, 86400], pendingMax: [1, 50], enrollCodeMinutes: [1, 1440], maxActive: [1, 100] },
   yourIp: "10.20.0.15",
-  networks: [
-    { cidr: "10.20.0.0/16", name: "HQ" },
-    { cidr: "10.70.0.0/16", name: "Plant 7" },
-    { cidr: "172.16.4.0/24", name: "Lab" },
-  ],
-  rfc1918Prefill: [{ cidr: "10.20.0.0/16", name: "HQ" }, { cidr: "172.16.4.0/24", name: "Lab" }],
+  networkFilterMeta: NET_META,
 };
 
 const APPROVERS = {
@@ -58,6 +69,7 @@ let settingSaves: any[];
 let settingResponses: Array<(body: any) => any>;
 let nextPreview: { approvers: number; withoutEmail: number };
 let validity: boolean[];
+let netPreviews: any[];
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
@@ -87,6 +99,7 @@ beforeEach(() => {
   settingSaves = [];
   settingResponses = [];
   nextPreview = { approvers: 4, withoutEmail: 1 };
+  netPreviews = [];
   g.escapeHtml = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   g._tagChipHTML = (name: string, _c: string, checked: boolean) =>
     `<label class="tag-picker-chip${checked ? " selected" : ""}"><input type="checkbox" name="f-tags-cb" value="${name}"${checked ? " checked" : ""}>${name}</label>`;
@@ -103,6 +116,12 @@ beforeEach(() => {
     devices: {
       previewApprovers: vi.fn(async (body: unknown) => { previews.push(body); return nextPreview; }),
       saveApprovers: vi.fn(async (body: any) => { saves.push(body); return { config: body, summary: nextPreview }; }),
+      previewNetworks: vi.fn(async (body: any) => {
+        netPreviews.push(clone(body));
+        const all = [{ cidr: "10.20.0.0/16", name: "HQ" }, { cidr: "192.168.50.0/24", name: "Plant 12 guest Wi-Fi" }];
+        const matched = body.networkFilter ? all.slice(0, 1) : all;
+        return { count: matched.length, total: all.length, matched, ipInside: true };
+      }),
       saveSettings: vi.fn(async (body: any) => {
         settingSaves.push(clone(body));
         const next = settingResponses.shift();
@@ -110,6 +129,8 @@ beforeEach(() => {
       }),
     },
   };
+  delete g.PolarisConditionBuilder;
+  new Function(CB_SRC)();
   PDR = new Function(SRC + "\nreturn PolarisDeviceRegistrationSettings;")();
 });
 
@@ -149,29 +170,27 @@ describe("Browser Registration tab — the gate's settings", () => {
     expect((tab.querySelector('[data-dr-num="maxActive"]') as HTMLInputElement).disabled).toBe(false);
   });
 
-  it("Auto-Registration: private ranges by default, Custom starts from IP management's private networks", () => {
+  it("Auto-Registration offers three choices, private ranges by default; Custom starts empty (no network list is shipped)", () => {
     const tab = mount();
     const auto = tab.querySelector("#dr-auto") as HTMLInputElement;
     change(auto, () => { auto.checked = true; });
     const panel = tab.querySelector("#dr-auto-panel")!;
+    const radios = Array.from(panel.querySelectorAll('input[name="dr-scope"]')).map((r) => (r as HTMLInputElement).value);
+    expect(radios).toEqual(["rfc1918", "discovered", "custom"]);
     expect((panel.querySelector('input[value="rfc1918"]') as HTMLInputElement).checked).toBe(true);
-    expect(panel.textContent).toContain("Polaris sees your address as 10.20.0.15 (inside these ranges).");
+    expect(panel.textContent).toContain("Polaris sees your address as 10.20.0.15 (inside these networks).");
     const custom = panel.querySelector('input[value="custom"]') as HTMLInputElement;
     change(custom, () => { custom.checked = true; });
-    const rows = Array.from(tab.querySelectorAll(".ic-net")).map((r) => r.textContent);
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toContain("10.20.0.0/16");
-    expect(rows[0]).toContain("IP management");
+    expect(tab.querySelectorAll(".ic-net")).toHaveLength(0);
+    expect(tab.querySelector("#dr-ic-suggest")).toBeNull();
+    expect(panel.textContent).toContain("(outside these networks)");
   });
 
   it("back on Private ranges, a save sends no Custom list (a leftover list never counts against the cap)", async () => {
     const many = Array.from({ length: 250 }, (_, i) => "10." + i + ".0.0/16");
-    mount({ ...SETTINGS, rfc1918Prefill: many.map((cidr) => ({ cidr, name: "" })) });
-    const tab = document.querySelector("#dr-auto") as HTMLInputElement;
-    change(tab, () => { tab.checked = true; });
-    const custom = document.querySelector('input[value="custom"]') as HTMLInputElement;
-    change(custom, () => { custom.checked = true; });
+    mount({ ...SETTINGS, settings: { ...SETTINGS.settings, autoRegister: { enabled: true, scope: "custom", cidrs: many, networkFilter: null } } });
     expect(document.querySelector("#dr-auto-panel")!.textContent).toContain("at most 200 can be saved");
+    expect((document.querySelector("#dr-ic-q") as HTMLInputElement).disabled).toBe(true);
     const priv = document.querySelector('input[value="rfc1918"]') as HTMLInputElement;
     change(priv, () => { priv.checked = true; });
     settingResponses.push(() => { throw conflict({ code: "confirm_weaken", changes: [] }); });
@@ -179,34 +198,97 @@ describe("Browser Registration tab — the gate's settings", () => {
     await wait(0);
     (document.querySelector(".modal-overlay [data-dr-ok]") as HTMLElement).click();
     await saving;
-    expect(settingSaves[0]).toMatchObject({ settings: { autoRegister: { enabled: true, scope: "rfc1918", cidrs: [] } } });
+    expect(settingSaves[0]).toMatchObject({ settings: { autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } } });
   });
 
-  it("the Custom typeahead filters known networks, adds a typed range on Enter, and refuses one that covers everything", () => {
-    const tab = mount({ ...SETTINGS, settings: { ...SETTINGS.settings, autoRegister: { enabled: true, scope: "custom", cidrs: ["10.20.0.0/16"] } } });
-    let q = tab.querySelector("#dr-ic-q") as HTMLInputElement;
-    q.value = "plant";
-    q.dispatchEvent(new Event("input", { bubbles: true }));
-    const items = Array.from(tab.querySelectorAll("#dr-ic-suggest .aw-suggest-item")).map((i) => i.textContent);
-    expect(items).toEqual(["10.70.0.0/16 · Plant 7"]);
-    // Choosing a suggestion adds it, named and sourced.
-    tab.querySelector('[data-dr-ic-add="10.70.0.0/16"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    expect(tab.querySelectorAll(".ic-net")).toHaveLength(2);
-    // A range nobody knows is added as typed.
-    q = tab.querySelector("#dr-ic-q") as HTMLInputElement;
-    q.value = "192.168.50.0/24";
-    q.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    const typed = Array.from(tab.querySelectorAll(".ic-net")).find((r) => r.textContent!.includes("192.168.50.0/24"))!;
-    expect(typed.textContent).toContain("typed");
-    // 0.0.0.0/0 is never offered.
-    q = tab.querySelector("#dr-ic-q") as HTMLInputElement;
-    q.value = "0.0.0.0/0";
-    q.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(tab.querySelector("#dr-ic-suggest")!.textContent).toContain("covers every address");
-    expect(tab.querySelector('[data-dr-ic-add="0.0.0.0/0"]')).toBeNull();
-    // × removes one.
+  it("Custom takes a typed CIDR, address or range (Enter or Add), refuses bad ones with a reason, and × removes", () => {
+    const tab = mount({ ...SETTINGS, settings: { ...SETTINGS.settings, autoRegister: { enabled: true, scope: "custom", cidrs: ["10.20.0.0/16"], networkFilter: null } } });
+    const type = (v: string, how: "enter" | "add" = "enter") => {
+      const q = tab.querySelector("#dr-ic-q") as HTMLInputElement;
+      q.value = v;
+      if (how === "enter") q.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      else (tab.querySelector("#dr-ic-add") as HTMLElement).click();
+    };
+    type("192.168.50.0/24");
+    type("10.60.4.25", "add");
+    type("10.41.0.10-10.41.0.60");
+    expect(Array.from(tab.querySelectorAll(".ic-net .mono")).map((r) => r.textContent)).toEqual(["10.20.0.0/16", "192.168.50.0/24", "10.60.4.25", "10.41.0.10-10.41.0.60"]);
+    type("0.0.0.0/0");
+    expect(tab.querySelector("#dr-ic-err")!.textContent).toContain("covers every address");
+    expect((tab.querySelector("#dr-ic-q") as HTMLInputElement).value).toBe("0.0.0.0/0");
+    type("Plant 7");
+    expect(tab.querySelector("#dr-ic-err")!.textContent).toContain("Type a CIDR");
+    type("10.41.0.60-10.41.0.10");
+    expect(tab.querySelector("#dr-ic-err")!.textContent).toContain("first to last");
+    expect(tab.querySelectorAll(".ic-net")).toHaveLength(4);
     (tab.querySelector('[data-dr-ic-remove="10.20.0.0/16"]') as HTMLElement).click();
     expect(Array.from(tab.querySelectorAll(".ic-net")).map((r) => r.textContent).join()).not.toContain("10.20.0.0/16");
+    // "Inside" reads ranges too.
+    expect(PDR._inEntry("10.41.0.30", "10.41.0.10-10.41.0.60")).toBe(true);
+    expect(PDR._inEntry("10.41.0.61", "10.41.0.10-60")).toBe(false);
+  });
+
+  it("Discovered networks: all of them by default, counted by the server; unticked, a Which networks? builder that saves its tree", async () => {
+    const tab = mount({ ...SETTINGS, settings: { ...SETTINGS.settings, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } } });
+    const disc = tab.querySelector('input[value="discovered"]') as HTMLInputElement;
+    change(disc, () => { disc.checked = true; });
+    expect((tab.querySelector("#dr-net-all") as HTMLInputElement).checked).toBe(true);
+    await wait(0);
+    expect(netPreviews.at(-1)).toEqual({ networkFilter: null });
+    expect(tab.querySelector("#dr-net-preview")!.textContent).toContain("All 2 networks in IP management.");
+    expect(tab.querySelectorAll("#dr-net-preview .ic-net")).toHaveLength(2);
+    expect(tab.querySelector("#dr-auto-panel")!.textContent).toContain("(inside these networks)");
+
+    const all = tab.querySelector("#dr-net-all") as HTMLInputElement;
+    change(all, () => { all.checked = false; });
+    const row = tab.querySelector("#dr-net-root .scr-row")!;
+    expect(row).toBeTruthy();
+    expect((row.querySelector(".scr-field") as HTMLSelectElement).value).toBe("network");
+    const op = row.querySelector(".scr-op") as HTMLSelectElement;
+    change(op, () => { op.value = "notInSubnetNamed"; });
+    const val = row.querySelector(".scr-value") as HTMLInputElement;
+    expect(val.placeholder).toContain("network name");
+    val.value = "*guest*";
+    val.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(400);
+    expect(netPreviews.at(-1)).toEqual({ networkFilter: { op: "and", children: [{ field: "network", operator: "notInSubnetNamed", value: "*guest*" }] } });
+    expect(tab.querySelector("#dr-net-preview")!.textContent).toContain("1 network of 2 in IP management match.");
+
+    settingResponses.push(() => { throw conflict({ code: "confirm_weaken", changes: [] }); });
+    const saving = PDR.save();
+    await wait(0);
+    (document.querySelector(".modal-overlay [data-dr-ok]") as HTMLElement).click();
+    await saving;
+    expect(settingSaves[0].settings.autoRegister).toEqual({
+      enabled: true, scope: "discovered", cidrs: [],
+      networkFilter: { op: "and", children: [{ field: "network", operator: "notInSubnetNamed", value: "*guest*" }] },
+    });
+  });
+
+  it("an empty Which networks? condition is caught before the server is asked", async () => {
+    const tab = mount({ ...SETTINGS, settings: { ...SETTINGS.settings, autoRegister: { enabled: true, scope: "discovered", cidrs: [], networkFilter: { op: "and", children: [{ field: "network", operator: "inCidr", value: "10.0.0.0/8" }] } } } });
+    expect((tab.querySelector("#dr-net-all") as HTMLInputElement).checked).toBe(false);
+    const val = tab.querySelector("#dr-net-root .scr-value") as HTMLInputElement;
+    expect(val.value).toBe("10.0.0.0/8");
+    val.value = "";
+    val.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(400);
+    expect(tab.querySelector("#dr-net-preview")!.textContent).toContain("needs a value");
+    await expect(PDR.save()).rejects.toThrow(/Which networks/);
+    expect(settingSaves).toEqual([]);
+  });
+
+  it("Approving their own browsers: Nobody by default; a choice is saved and its hint explains it", async () => {
+    const tab = mount();
+    const off = tab.querySelector('input[name="dr-selfapp"][value="off"]') as HTMLInputElement;
+    expect(off.checked).toBe(true);
+    expect(tab.querySelector("#dr-selfapp-hint")!.textContent).toContain("someone else on this list approves it");
+    const admins = tab.querySelector('input[name="dr-selfapp"][value="admins"]') as HTMLInputElement;
+    change(admins, () => { admins.checked = true; });
+    expect(tab.querySelector("#dr-selfapp-hint")!.textContent).toContain("An administrator signing in on a new browser");
+    expect(PDR.isDirty()).toBe(true);
+    await PDR.save();
+    expect(settingSaves[0].settings.selfApproval).toBe("admins");
   });
 });
 

@@ -9,8 +9,12 @@
  *     browsers per person, waiting requests per person, old-cookie grace;
  *   - Self-Registration ("Email me a code" on the registration screen);
  *   - Auto-Registration, with which addresses count as internal: private
- *     ranges (RFC 1918) or Custom — networks from IP management, or typed;
- *   - the approver list, headed "Notify" while Self-Registration is on.
+ *     ranges (RFC 1918); Discovered networks — the networks in IP management,
+ *     all of them or those a "Which networks?" condition tree selects (the
+ *     shared condition builder, with a live count from the server, which never
+ *     ships the whole list); or Custom — typed CIDRs, addresses and ranges;
+ *   - the approver list, headed "Notify" while Self-Registration is on, and
+ *     who may approve their own browsers (rule 212(e)).
  * A value set in the server's .env wins: it is drawn disabled with a lock and
  * the variable's name.
  *
@@ -66,10 +70,40 @@ var PolarisDeviceRegistrationSettings = (function () {
     var size = Math.pow(2, 32 - bits);
     return Math.floor(ip / size) === Math.floor(base / size);
   }
-  function looksLikeRange(q) {
-    return /^[0-9a-f:.]+(\/\d{1,3})?$/i.test(q) && (q.indexOf(".") >= 0 || q.indexOf(":") >= 0);
+  /** An IPv4 range "a-b" (or "a-50") as [lo, hi], else null. */
+  function range4(q) {
+    var p = String(q).split("-");
+    if (p.length !== 2) return null;
+    var lo = ip4(p[0].trim());
+    var b = p[1].trim();
+    var hi = /^\d{1,3}$/.test(b) && lo != null ? (Number(b) <= 255 ? Math.floor(lo / 256) * 256 + Number(b) : null) : ip4(b);
+    return lo != null && hi != null && hi >= lo ? [lo, hi] : null;
   }
-  function coversEverything(q) { return /\/0+$/.test(q); }
+  function inEntry(ip, entry) {
+    if (ip == null) return false;
+    var r = String(entry).indexOf("-") >= 0 ? range4(entry) : null;
+    return r ? ip >= r[0] && ip <= r[1] : inCidr(ip, entry);
+  }
+  var CIDR4 = /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/;
+  var CIDR6 = /^[0-9a-f:]+(\/\d{1,3})?$/i;
+  /** Why a typed Custom entry can't be added, or null. The server checks again. */
+  function entryProblem(q) {
+    if (!q) return "Type a CIDR, an address or a range.";
+    if (q.indexOf("-") >= 0) {
+      var r = range4(q);
+      if (!r) return "A range runs first to last, like 10.20.4.10-10.20.4.50.";
+      if (r[0] === 0 && r[1] === 4294967295) return "That range covers every address, which would register every browser on the internet.";
+      return null;
+    }
+    if (CIDR4.test(q)) {
+      var parts = q.split("/");
+      if (ip4(parts[0]) == null || (parts.length > 1 && +parts[1] > 32)) return "That isn't a valid address or CIDR.";
+    } else if (!(q.indexOf(":") >= 0 && CIDR6.test(q))) {
+      return "Type a CIDR (10.20.0.0/16), an address (10.20.4.17) or a range (10.20.4.10-10.20.4.50).";
+    }
+    if (/\/0+$/.test(q)) return "That range covers every address, which would register every browser on the internet.";
+    return null;
+  }
 
   // ─── State ───────────────────────────────────────────────────────────────────
 
@@ -78,7 +112,12 @@ var PolarisDeviceRegistrationSettings = (function () {
     return {
       enabled: s.enabled, lifetimeDays: s.lifetimeDays, graceSeconds: s.graceSeconds, pendingMax: s.pendingMax,
       enrollCodeMinutes: s.enrollCodeMinutes, maxActive: s.maxActive, selfRegistration: s.selfRegistration,
-      autoRegister: { enabled: s.autoRegister.enabled, scope: s.autoRegister.scope, cidrs: s.autoRegister.scope === "custom" ? s.autoRegister.cidrs.slice() : [] },
+      autoRegister: {
+        enabled: s.autoRegister.enabled, scope: s.autoRegister.scope,
+        cidrs: s.autoRegister.scope === "custom" ? s.autoRegister.cidrs.slice() : [],
+        networkFilter: s.autoRegister.scope === "discovered" && !state.filterAll ? state.filterTree : null,
+      },
+      selfApproval: s.selfApproval,
     };
   }
   function approverConfig() {
@@ -108,12 +147,18 @@ var PolarisDeviceRegistrationSettings = (function () {
         enabled: s.enabled === true, lifetimeDays: s.lifetimeDays, graceSeconds: s.graceSeconds, pendingMax: s.pendingMax,
         enrollCodeMinutes: s.enrollCodeMinutes, maxActive: s.maxActive, selfRegistration: s.selfRegistration === true,
         autoRegister: { enabled: !!(s.autoRegister && s.autoRegister.enabled), scope: (s.autoRegister && s.autoRegister.scope) || "rfc1918", cidrs: ((s.autoRegister && s.autoRegister.cidrs) || []).slice() },
+        selfApproval: s.selfApproval || "off",
       },
       locked: locked,
       limits: data.limits || {},
       yourIp: data.yourIp || "",
-      networks: data.networks || [],
-      prefill: (data.rfc1918Prefill || []).map(function (n) { return n.cidr; }),
+      // "Which networks?": null stored = every discovered network.
+      filterAll: !(s.autoRegister && s.autoRegister.networkFilter),
+      filterTree: (s.autoRegister && s.autoRegister.networkFilter) || { op: "and", children: [] },
+      builder: null,
+      filterMeta: data.networkFilterMeta || null,
+      netPreview: null, netPreviewTimer: null, netPreviewSeq: 0, netProblem: null,
+      typedProblem: null,
       admins: approvers.config.admins !== false,
       roleIds: (approvers.config.roleIds || []).slice(),
       tags: (approvers.config.tags || []).slice(),
@@ -175,7 +220,29 @@ var PolarisDeviceRegistrationSettings = (function () {
         '<button class="btn btn-sm btn-secondary" type="button" id="dr-choose-people">Choose people</button>' +
         '<button class="btn btn-sm btn-secondary" type="button" id="dr-reset-approvers" style="margin-left:auto">Reset to default</button>' +
       '</div>' +
-      '<p class="dr-sum" id="dr-summary" aria-live="polite"></p>';
+      '<p class="dr-sum" id="dr-summary" aria-live="polite"></p>' +
+      '<fieldset class="dr-selfapp"><legend class="dr-sec">Approving their own browsers</legend>' +
+        selfRadio("off", "Nobody", "another approver must approve it (default)") +
+        selfRadio("admins", "Administrators", "admin-equivalent accounts only") +
+        selfRadio("approvers", "Any approver", "") +
+        '<p class="hint" id="dr-selfapp-hint" style="margin:.3rem 0 0"></p>' +
+      '</fieldset>';
+  }
+
+  function selfRadio(value, label, meta) {
+    return '<label class="dr-row"><input type="radio" name="dr-selfapp" value="' + value + '"' +
+      (state.settings.selfApproval === value ? " checked" : "") + '> ' + escapeHtml(label) +
+      (meta ? ' <span class="dr-meta">' + escapeHtml(meta) + '</span>' : "") + '</label>';
+  }
+
+  var SELF_HINTS = {
+    off: "An approver signing in on a new browser asks like anyone else, and someone else on this list approves it. This also stops a stolen approver password getting itself past the gate.",
+    admins: "An administrator signing in on a new browser can approve it on the registration screen, or from another of their browsers. Other approvers ask like anyone else. Every approver is emailed each time.",
+    approvers: "Anyone on this list signing in on a new browser can approve it on the registration screen, or from another of their browsers. Every approver is emailed each time.",
+  };
+  function drawSelfHint() {
+    var el = document.getElementById("dr-selfapp-hint");
+    if (el) el.textContent = SELF_HINTS[state.settings.selfApproval] || "";
   }
 
   // ─── Approvers / Notify ──────────────────────────────────────────────────────
@@ -243,9 +310,21 @@ var PolarisDeviceRegistrationSettings = (function () {
 
   // ─── Auto-Registration panel ─────────────────────────────────────────────────
 
-  function networkByCidr(c) {
-    for (var i = 0; i < state.networks.length; i++) if (state.networks[i].cidr === c) return state.networks[i];
-    return null;
+  function ensureBuilder() {
+    if (state.builder || !state.filterMeta || !window.PolarisConditionBuilder) return state.builder;
+    state.builder = window.PolarisConditionBuilder.create({
+      meta: state.filterMeta,
+      // Typed values only: no list of networks is offered (or shipped).
+      valueOptions: function () { return []; },
+      onChange: function () { collectFilter(); scheduleNetPreview(); },
+    });
+    return state.builder;
+  }
+
+  /** The builder's DOM → state.filterTree (the DOM order IS the tree). */
+  function collectFilter() {
+    var root = document.querySelector("#dr-net-root > .scg-group");
+    if (root && state.builder) state.filterTree = state.builder.collect(root);
   }
 
   function drawAuto() {
@@ -254,81 +333,125 @@ var PolarisDeviceRegistrationSettings = (function () {
     var a = state.settings.autoRegister;
     if (!a.enabled) { el.innerHTML = ""; return; }
     var dis = isLocked("autoRegister") ? " disabled" : "";
-    var custom = a.scope === "custom";
+    function radio(value, label, meta) {
+      return '<label class="dr-row"><input type="radio" name="dr-scope" value="' + value + '"' + (a.scope === value ? " checked" : "") + dis + '> ' +
+        escapeHtml(label) + ' <span class="dr-meta">' + escapeHtml(meta) + '</span></label>';
+    }
     var html = '<fieldset><legend>Which addresses count as internal</legend>' +
-      '<label class="dr-row"><input type="radio" name="dr-scope" value="rfc1918"' + (custom ? "" : " checked") + dis + '> Private ranges (RFC 1918) <span class="dr-meta">' + RFC1918.join(", ") + '</span></label>' +
-      '<label class="dr-row"><input type="radio" name="dr-scope" value="custom"' + (custom ? " checked" : "") + dis + '> Custom <span class="dr-meta">choose networks from IP management, or type ranges</span></label>' +
+      radio("rfc1918", "Private ranges (RFC 1918)", RFC1918.join(", ")) +
+      radio("discovered", "Discovered networks", "the networks in IP management, read at sign-in") +
+      radio("custom", "Custom", "type CIDRs, addresses or ranges") +
       '</fieldset>';
-    if (custom) {
-      html += '<p class="hint" style="margin:.35rem 0 .4rem">' + (state.prefill.length
-        ? "Started with the " + plural(state.prefill.length, "private network", "private networks") + " already in IP management (a network inside another listed one is left out). Remove what shouldn't auto-register browsers."
-        : "No private networks are in IP management yet. Type a range to add one.") + '</p>';
+    if (a.scope === "discovered") {
+      var b = ensureBuilder();
+      html += '<label class="dr-row" style="margin-top:.35rem"><input type="checkbox" id="dr-net-all"' + (state.filterAll ? " checked" : "") + dis + '> All discovered networks</label>';
+      if (!state.filterAll) {
+        html += b
+          ? '<p class="dr-sec" style="margin-top:.5rem">Which networks?</p>' +
+            '<p class="hint" style="margin:0 0 .4rem">A network counts when the conditions select it. Use "is not" conditions to leave networks out.</p>' +
+            '<div id="dr-net-root">' + b.groupHtml(state.filterTree, 0) + '</div>'
+          : '<p class="hint dr-err">The condition builder could not load. Reload the page.</p>';
+      }
+      html += '<div class="dr-netprev" id="dr-net-preview" aria-live="polite"></div>';
+    } else if (a.scope === "custom") {
       if (a.cidrs.length > MAX_RANGES) {
         html += '<p class="hint dr-err" role="alert">' + a.cidrs.length + " ranges are listed; at most " + MAX_RANGES + " can be saved. Remove some, or choose a wider range that covers them.</p>";
       }
       html += '<div id="dr-ic-list">' + a.cidrs.map(function (c) {
-        var n = networkByCidr(c);
-        return '<div class="ic-net"><span class="mono">' + escapeHtml(c) + '</span><span class="ic-name">' + escapeHtml(n ? n.name : "") + '</span>' +
-          '<span class="ic-src">' + (n ? "IP management" : "typed") + '</span>' +
+        return '<div class="ic-net"><span class="mono">' + escapeHtml(c) + '</span>' +
           (dis ? "" : '<button class="ic-x" type="button" data-dr-ic-remove="' + escapeHtml(c) + '" aria-label="Remove ' + escapeHtml(c) + '">&times;</button>') + '</div>';
       }).join("") + '</div>';
       if (!dis) {
-        html += '<div class="ic-combo">' +
-          '<label for="dr-ic-q" class="hint" style="display:block;margin-bottom:.2rem">Add a network: type a range (10.70.0.0/16) or a network\'s name</label>' +
-          '<input id="dr-ic-q" type="text" placeholder="10.70.0.0/16 or Plant" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="dr-ic-suggest">' +
-          '<div class="aw-suggest" id="dr-ic-suggest" role="listbox"></div></div>';
+        html += '<div class="dr-typed">' +
+          '<label for="dr-ic-q" class="hint" style="display:block;margin-bottom:.2rem">Add: a CIDR (10.70.0.0/16), an address (10.70.4.17) or a range (10.70.4.10-10.70.4.50)</label>' +
+          '<div style="display:flex;gap:.5rem"><input id="dr-ic-q" type="text" placeholder="10.70.0.0/16" autocomplete="off"' + (a.cidrs.length >= MAX_RANGES ? " disabled" : "") + '>' +
+          '<button class="btn btn-sm btn-secondary" type="button" id="dr-ic-add"' + (a.cidrs.length >= MAX_RANGES ? " disabled" : "") + '>Add</button></div>' +
+          '<p class="hint dr-err" id="dr-ic-err" role="alert"' + (state.typedProblem ? "" : " hidden") + '>' + escapeHtml(state.typedProblem || "") + '</p></div>';
       }
     }
-    var ranges = custom ? a.cidrs : RFC1918;
-    var me = ip4(state.yourIp);
-    var inside = me != null && ranges.some(function (r) { return inCidr(me, r); });
-    if (state.yourIp) {
-      html += '<p class="hint" style="margin:.3rem 0 0">Polaris sees your address as ' + escapeHtml(state.yourIp) +
-        (me != null ? (inside ? " (inside these ranges)." : " (outside these ranges).") : ".") + '</p>';
-    }
+    html += '<p class="hint" id="dr-yourip" style="margin:.3rem 0 0"></p>';
     el.innerHTML = html;
-  }
-
-  /** The typeahead's choices for `q`: known networks, then the typed range. */
-  function suggestions(q) {
-    var chosen = state.settings.autoRegister.cidrs;
-    var ql = q.trim().toLowerCase();
-    if (!ql) return { items: [], typed: null, empty: null };
-    var items = state.networks.filter(function (n) {
-      return chosen.indexOf(n.cidr) < 0 && (n.cidr.toLowerCase().indexOf(ql) >= 0 || (n.name || "").toLowerCase().indexOf(ql) >= 0);
-    }).slice(0, 8);
-    var typed = null, empty = null;
-    var raw = q.trim();
-    if (looksLikeRange(raw) && !networkByCidr(raw) && chosen.indexOf(raw) < 0) {
-      if (coversEverything(raw)) empty = "That range covers every address, which would register every browser on the internet.";
-      else typed = raw;
+    if (a.scope === "discovered" && !state.filterAll && state.builder) {
+      var root = document.getElementById("dr-net-root");
+      if (root) state.builder.seedIfEmpty(root);
+      if (dis) root.querySelectorAll("input,select,button").forEach(function (x) { x.disabled = true; });
     }
-    if (!items.length && !typed && !empty) empty = "No network in IP management matches. Type a range like 10.70.0.0/16.";
-    return { items: items, typed: typed, empty: empty };
+    if (a.scope === "discovered") { drawNetPreview(); scheduleNetPreview(true); }
+    drawYourIp();
   }
 
-  function drawSuggest() {
-    var input = document.getElementById("dr-ic-q");
-    var box = document.getElementById("dr-ic-suggest");
-    if (!input || !box) return;
-    var s = suggestions(input.value);
-    var open = input.value.trim().length > 0;
-    box.classList.toggle("open", open);
-    input.setAttribute("aria-expanded", open ? "true" : "false");
-    box.innerHTML = s.items.map(function (n) {
-      return '<div class="aw-suggest-item" role="option" data-dr-ic-add="' + escapeHtml(n.cidr) + '"><span class="mono">' + escapeHtml(n.cidr) + '</span> · ' + escapeHtml(n.name || "") + '</div>';
-    }).join("") +
-      (s.typed ? '<div class="aw-suggest-item" role="option" data-dr-ic-add="' + escapeHtml(s.typed) + '">Add ' + escapeHtml(s.typed) + ' as typed</div>' : "") +
-      (s.empty ? '<div class="aw-suggest-empty">' + escapeHtml(s.empty) + '</div>' : "");
-  }
-
-  function addRange(c) {
+  /** "Polaris sees your address as X (inside / outside)". */
+  function drawYourIp() {
+    var el = document.getElementById("dr-yourip");
+    if (!el || !state.yourIp) return;
     var a = state.settings.autoRegister;
-    if (!c || a.cidrs.indexOf(c) >= 0 || coversEverything(c) || a.cidrs.length >= MAX_RANGES) return;
-    a.cidrs.push(c);
-    drawAuto();
+    var inside = null;
+    if (a.scope === "discovered") inside = state.netPreview ? state.netPreview.ipInside : null;
+    else {
+      var me = ip4(state.yourIp);
+      if (me != null) inside = (a.scope === "custom" ? a.cidrs : RFC1918).some(function (r) { return inEntry(me, r); });
+    }
+    el.textContent = "Polaris sees your address as " + state.yourIp +
+      (inside === true ? " (inside these networks)." : inside === false ? " (outside these networks)." : ".");
+  }
+
+  function drawNetPreview() {
+    var el = document.getElementById("dr-net-preview");
+    if (!el) return;
+    if (state.netProblem) {
+      el.innerHTML = '<p class="hint dr-err" role="alert">' + escapeHtml(state.netProblem) + '</p>';
+      return;
+    }
+    var p = state.netPreview;
+    if (!p) { el.innerHTML = '<p class="hint">Counting networks…</p>'; return; }
+    var head = state.filterAll
+      ? "All " + plural(p.total, "network", "networks") + " in IP management."
+      : plural(p.count, "network", "networks") + " of " + p.total + " in IP management match.";
+    var more = p.count > p.matched.length ? '<p class="hint" style="margin:.2rem 0 0">Showing the first ' + p.matched.length + ".</p>" : "";
+    el.innerHTML = '<p class="dr-netcount">' + escapeHtml(head) + '</p>' +
+      (p.matched.length
+        ? '<div class="dr-netlist">' + p.matched.map(function (n) {
+            return '<div class="ic-net"><span class="mono">' + escapeHtml(n.cidr) + '</span><span class="ic-name">' + escapeHtml(n.name || "") + '</span></div>';
+          }).join("") + '</div>' + more
+        : '<p class="hint">' + (p.total ? "No network matches, so no browser would be registered automatically." : "No networks are in IP management yet.") + '</p>');
+  }
+
+  /** Ask the server what the filter selects (debounced; `now` skips the wait). */
+  function scheduleNetPreview(now) {
+    if (state.netPreviewTimer) clearTimeout(state.netPreviewTimer);
+    var run = async function () {
+      var filter = state.filterAll ? null : state.filterTree;
+      var problem = filter && state.builder ? state.builder.validate(filter) : null;
+      state.netProblem = problem;
+      if (problem) { drawNetPreview(); return; }
+      var seq = ++state.netPreviewSeq;
+      try {
+        var res = await api.devices.previewNetworks({ networkFilter: filter });
+        if (seq !== state.netPreviewSeq) return;
+        state.netPreview = res;
+      } catch (err) {
+        if (seq !== state.netPreviewSeq) return;
+        state.netProblem = (err && err.message) || "Could not count the networks.";
+      }
+      drawNetPreview();
+      drawYourIp();
+    };
+    if (now) run(); else state.netPreviewTimer = setTimeout(run, 300);
+  }
+
+  function addTyped() {
     var input = document.getElementById("dr-ic-q");
-    if (input) input.focus();
+    if (!input) return;
+    var a = state.settings.autoRegister;
+    var c = input.value.trim();
+    var problem = entryProblem(c);
+    if (!problem && a.cidrs.indexOf(c) >= 0) problem = c + " is already listed.";
+    if (!problem && a.cidrs.length >= MAX_RANGES) problem = "At most " + MAX_RANGES + " can be listed.";
+    state.typedProblem = problem;
+    if (!problem) a.cidrs.push(c);
+    drawAuto();
+    var again = document.getElementById("dr-ic-q");
+    if (again) { if (problem) again.value = c; again.focus(); }
   }
 
   // ─── Choosers ────────────────────────────────────────────────────────────────
@@ -467,8 +590,13 @@ var PolarisDeviceRegistrationSettings = (function () {
     drawAuto();
     drawChips();
     drawSummary();
+    drawSelfHint();
     var panel = document.getElementById("tab-browser-registration");
     if (!panel) return;
+    // The builder's listeners go on the stable Auto-Registration container,
+    // once: its rows are redrawn inside it from state.filterTree.
+    var autoPanel = document.getElementById("dr-auto-panel");
+    if (autoPanel && ensureBuilder()) state.builder.wire(autoPanel, "#dr-net-root");
     panel.addEventListener("change", function (e) {
       var t = e.target;
       var st = state.settings;
@@ -476,12 +604,20 @@ var PolarisDeviceRegistrationSettings = (function () {
       if (t.id === "dr-self") { st.selfRegistration = t.checked; drawApproverHead(); return; }
       if (t.id === "dr-auto") { st.autoRegister.enabled = t.checked; drawAuto(); return; }
       if (t.name === "dr-scope") {
+        collectFilter();
         st.autoRegister.scope = t.value;
-        // Custom starts from the private networks IP management already knows.
-        if (t.value === "custom" && st.autoRegister.cidrs.length === 0) st.autoRegister.cidrs = state.prefill.slice();
+        state.typedProblem = null;
         drawAuto();
         return;
       }
+      if (t.id === "dr-net-all") {
+        collectFilter();
+        state.filterAll = t.checked;
+        state.netPreview = null;
+        drawAuto();
+        return;
+      }
+      if (t.name === "dr-selfapp") { st.selfApproval = t.value; drawSelfHint(); return; }
       var num = t.getAttribute && t.getAttribute("data-dr-num");
       if (num) { var v = parseInt(t.value, 10); if (!isNaN(v)) st[num] = v; return; }
       if (t.id === "dr-admins") { state.admins = t.checked; schedulePreview(); return; }
@@ -494,31 +630,22 @@ var PolarisDeviceRegistrationSettings = (function () {
       }
     });
     panel.addEventListener("input", function (e) {
-      if (e.target.id === "dr-ic-q") drawSuggest();
+      if (e.target.id === "dr-ic-q" && state.typedProblem) {
+        state.typedProblem = null;
+        var errEl = document.getElementById("dr-ic-err");
+        if (errEl) errEl.hidden = true;
+      }
       var num = e.target.getAttribute && e.target.getAttribute("data-dr-num");
       if (num) { var v = parseInt(e.target.value, 10); if (!isNaN(v)) state.settings[num] = v; }
     });
     panel.addEventListener("keydown", function (e) {
       if (e.target.id !== "dr-ic-q") return;
-      if (e.key === "Enter") {
-        e.preventDefault();
-        var s = suggestions(e.target.value);
-        var pick = s.typed || (s.items[0] && s.items[0].cidr);
-        if (pick) addRange(pick);
-      } else if (e.key === "Escape") {
-        e.target.value = "";
-        drawSuggest();
-      }
-    });
-    // mousedown, not click: the input's blur must not close the list first.
-    panel.addEventListener("mousedown", function (e) {
-      var item = e.target.closest && e.target.closest("[data-dr-ic-add]");
-      if (!item) return;
-      e.preventDefault();
-      addRange(item.getAttribute("data-dr-ic-add"));
+      if (e.key === "Enter") { e.preventDefault(); addTyped(); }
+      else if (e.key === "Escape") { e.target.value = ""; }
     });
     panel.addEventListener("click", function (e) {
       var t = e.target;
+      if (t.id === "dr-ic-add") { addTyped(); return; }
       if (t.id === "dr-choose-tags") { openTagChooser(); return; }
       if (t.id === "dr-choose-people") { openPeopleChooser(); return; }
       if (t.id === "dr-reset-approvers") {
@@ -543,7 +670,7 @@ var PolarisDeviceRegistrationSettings = (function () {
     });
   }
 
-  function gateDirty() { return !!state && gateSnapshot(gateSettings()) !== state.gateOriginal; }
+  function gateDirty() { if (state) collectFilter(); return !!state && gateSnapshot(gateSettings()) !== state.gateOriginal; }
   function approversDirty() { return !!state && approverSnapshot(approverConfig()) !== state.apprOriginal; }
   function isDirty() { return gateDirty() || approversDirty(); }
 
@@ -604,6 +731,11 @@ var PolarisDeviceRegistrationSettings = (function () {
     var wrote = false;
     if (gateDirty()) {
       var body = { settings: gateSettings() };
+      var nf = body.settings.autoRegister.networkFilter;
+      if (body.settings.autoRegister.enabled && nf && state.builder) {
+        var problem = state.builder.validate(nf);
+        if (problem) throw new Error("Which networks? " + problem);
+      }
       try {
         await api.devices.saveSettings(body);
       } catch (err) {
@@ -634,5 +766,7 @@ var PolarisDeviceRegistrationSettings = (function () {
     canSee: canSee, tabHtml: tabHtml, wire: wire, isDirty: isDirty, blocked: blocked, save: save,
     // Pure helpers, for tests.
     _inCidr: function (ip, cidr) { return inCidr(ip4(ip), cidr); },
+    _inEntry: function (ip, entry) { return inEntry(ip4(ip), entry); },
+    _entryProblem: entryProblem,
   };
 })();
