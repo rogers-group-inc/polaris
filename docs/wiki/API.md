@@ -491,6 +491,7 @@ POST   /subnets                    blockId optional — omitted = most specific 
 GET    /subnets/resolve-block?cidr= which block that would be
 POST   /subnets/next-available     allocate the next free /N
 POST   /subnets/bulk-allocate      anchor-aligned, all-or-nothing
+POST   /subnets/import[?dryRun=]  multipart `file` (CSV / .xlsx): networks + IP assignments; dryRun = plan only
 PUT    /subnets/:id                DELETE /subnets/:id
 POST   /subnets/:id/refresh        the Discover button: DHCP + firewall VIPs
 GET    /subnets/:id/move-targets   blocks that can hold it, overlaps flagged

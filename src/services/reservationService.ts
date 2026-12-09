@@ -273,7 +273,7 @@ async function releaseSupersededDhcpLeaseAt(
  * Single source of truth for both halves of the takeover: this predicate gates
  * the 409, and releaseSupersededDhcpLeaseAt releases whatever it admits.
  */
-function isSupersedableByCreate(row: {
+export function isSupersedableByCreate(row: {
   sourceType: string;
   dhcpBinding?: string | null;
 }): boolean {

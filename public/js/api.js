@@ -649,6 +649,21 @@ const api = {
     nextAvailable: (body)   => request("POST", "/subnets/next-available", body),
     bulkAllocate:  (body)   => request("POST", "/subnets/bulk-allocate", body),
     bulkAllocatePreview: (body) => request("POST", "/subnets/bulk-allocate/preview", body),
+    // IP management's Import: a CSV / .xlsx of networks, each optionally with
+    // rows of IP assignments. dryRun = the plan only (nothing created); without
+    // it the server re-plans the same file and creates every `create` row.
+    importFile:    (file, dryRun) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      return fetch(API_BASE + "/subnets/import" + (dryRun ? "?dryRun=true" : ""), {
+        method: "POST",
+        headers: _csrfHeaders(),
+        body: formData,
+      }).then(function (res) {
+        if (res.status === 401) { window.location.href = "/login.html"; return; }
+        return _readResponseBody(res, dryRun ? "Import preview failed" : "Import failed");
+      });
+    },
     refresh:       (id)     => request("POST", `/subnets/${id}/refresh`),
     update:        (id, b)  => request("PUT", `/subnets/${id}`, b),
     // `force` overrides the active-reservation 409 — admin-equivalent only.
