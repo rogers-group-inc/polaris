@@ -15,8 +15,15 @@
  * so a typo stops the process instead of silently running ungated.
  */
 
-import { RFC1918_RANGES, isValidCidr } from "./cidr.js";
+import { RFC1918_RANGES, isValidCidr, parseIpv4Range } from "./cidr.js";
 import { isValidAllowlistEntry } from "./ipAllowlist.js";
+import {
+  SCOPE_CONDITION_MAX_DEPTH,
+  SCOPE_CONDITION_MAX_RULES,
+  networkFilterConditionSchema,
+  scopeConditionStats,
+  type ScopeConditionGroup,
+} from "../services/notificationTypes/scopeConditions.js";
 
 /** What the tab edits; stored as the `deviceGate` Setting. */
 export interface DeviceGateSettings {
@@ -37,11 +44,26 @@ export interface DeviceGateSettings {
   /** Auto-Registration: a browser that signs in from an internal address is registered on the spot. */
   autoRegister: {
     enabled: boolean;
-    /** "rfc1918" = the three private IPv4 ranges; "custom" = `cidrs`. */
-    scope: "rfc1918" | "custom";
+    /**
+     * "rfc1918" = the three private IPv4 ranges; "discovered" = the networks in
+     * IP management (all, or those `networkFilter` selects); "custom" = `cidrs`.
+     */
+    scope: AutoRegisterScope;
+    /** Custom only: CIDRs, single addresses and IPv4 ranges ("a-b"). */
     cidrs: string[];
+    /** Discovered only: "Which networks?"; null = every discovered network. */
+    networkFilter: ScopeConditionGroup | null;
   };
+  /** Who may approve their own browser: nobody, administrators, or any approver. */
+  selfApproval: SelfApproval;
 }
+
+export const AUTO_REGISTER_SCOPES = ["rfc1918", "discovered", "custom"] as const;
+type AutoRegisterScope = (typeof AUTO_REGISTER_SCOPES)[number];
+
+/** "off" (default) = an approver's own browser needs another approver. */
+export const SELF_APPROVAL_VALUES = ["off", "admins", "approvers"] as const;
+export type SelfApproval = (typeof SELF_APPROVAL_VALUES)[number];
 
 export const DEVICE_GATE_DEFAULTS: DeviceGateSettings = {
   enabled: false,
@@ -51,7 +73,8 @@ export const DEVICE_GATE_DEFAULTS: DeviceGateSettings = {
   enrollCodeMinutes: 15,
   maxActive: 5,
   selfRegistration: false,
-  autoRegister: { enabled: false, scope: "rfc1918", cidrs: [] },
+  autoRegister: { enabled: false, scope: "rfc1918", cidrs: [], networkFilter: null },
+  selfApproval: "off",
 };
 
 /** Inclusive bounds, shared by the env parser, the stored parser and the API schema. */
@@ -90,8 +113,12 @@ export interface DeviceGateConfig {
   maxActive: number;
   selfRegistration: boolean;
   autoRegister: boolean;
-  /** The ranges Auto-Registration matches (RFC 1918 expanded, or the custom list). */
+  autoRegisterScope: AutoRegisterScope;
+  /** rfc1918 / custom: the entries Auto-Registration matches (RFC 1918 expanded, or the custom list). */
   autoRegisterCidrs: string[];
+  /** discovered: which networks; null = all. */
+  autoRegisterNetworkFilter: ScopeConditionGroup | null;
+  selfApproval: SelfApproval;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -111,18 +138,38 @@ function boundedInt(name: string, raw: string, [min, max]: readonly [number, num
   return n;
 }
 
-/** A CIDR that covers every address: Auto-Registration would register the internet. */
-export function coversEverything(cidr: string): boolean {
-  const prefix = cidr.trim().split("/")[1];
+/** A CIDR (or range) that covers every address: Auto-Registration would register the internet. */
+export function coversEverything(entry: string): boolean {
+  const e = entry.trim();
+  const range = e.includes("-") ? parseIpv4Range(e) : null;
+  if (range) return range.first === "0.0.0.0" && range.last === "255.255.255.255";
+  const prefix = e.split("/")[1];
   return prefix !== undefined && Number(prefix) === 0;
 }
 
-/** Check one custom range. Returns the problem, or null when it is usable. */
+/** Check one custom entry (CIDR, address or IPv4 range). Returns the problem, or null when it is usable. */
 export function autoRegisterCidrProblem(entry: string): string | null {
   const e = entry.trim();
   if (!e) return "is empty";
-  if (!isValidAllowlistEntry(e) && !isValidCidr(e)) return "is not an address or a range like 10.20.0.0/16";
+  const isRange = e.includes("-") && parseIpv4Range(e) !== null;
+  if (!isRange && !isValidAllowlistEntry(e) && !isValidCidr(e)) {
+    return "is not a CIDR (10.20.0.0/16), an address (10.20.4.17) or a range (10.20.4.10-10.20.4.50)";
+  }
   if (coversEverything(e)) return "covers every address, which would register every browser on the internet";
+  return null;
+}
+
+/**
+ * A stored or submitted "Which networks?" tree, checked: the network-filter
+ * schema plus the depth and rule caps. Returns the problem, or null.
+ */
+export function networkFilterProblem(raw: unknown): string | null {
+  const parsed = networkFilterConditionSchema.safeParse(raw);
+  if (!parsed.success) return parsed.error.issues[0]?.message ?? "is not a valid condition";
+  const { depth, rules } = scopeConditionStats(parsed.data);
+  if (depth > SCOPE_CONDITION_MAX_DEPTH) return `nests deeper than ${SCOPE_CONDITION_MAX_DEPTH} groups`;
+  if (rules > SCOPE_CONDITION_MAX_RULES) return `has more than ${SCOPE_CONDITION_MAX_RULES} conditions`;
+  if (rules === 0) return "has no conditions";
   return null;
 }
 
@@ -162,9 +209,12 @@ export function parseDeviceGateEnv(env: NodeJS.ProcessEnv): DeviceGateEnv {
   const autoCidrs = set("POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS");
   if (auto !== null || autoCidrs !== null) {
     const enabled = auto !== null ? onOff(DEVICE_GATE_ENV_VARS.autoRegister, auto) : false;
-    let scope: "rfc1918" | "custom" = "rfc1918";
+    let scope: AutoRegisterScope = "rfc1918";
     let cidrs: string[] = [];
-    if (autoCidrs !== null && autoCidrs.trim().toLowerCase() !== "rfc1918") {
+    const word = autoCidrs?.trim().toLowerCase();
+    if (word === "discovered") {
+      scope = "discovered";
+    } else if (autoCidrs !== null && word !== "rfc1918") {
       scope = "custom";
       cidrs = autoCidrs.split(",").map((s) => s.trim()).filter(Boolean);
       for (const c of cidrs) {
@@ -173,7 +223,7 @@ export function parseDeviceGateEnv(env: NodeJS.ProcessEnv): DeviceGateEnv {
       }
       if (enabled && cidrs.length === 0) throw new Error("POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS lists no ranges");
     }
-    overrides.autoRegister = { enabled, scope, cidrs };
+    overrides.autoRegister = { enabled, scope, cidrs, networkFilter: null };
     locked.push("autoRegister");
   }
 
@@ -192,6 +242,13 @@ export function parseStoredDeviceGateSettings(raw: unknown): DeviceGateSettings 
   const cidrs = Array.isArray(a.cidrs)
     ? a.cidrs.filter((c): c is string => typeof c === "string" && autoRegisterCidrProblem(c) === null).slice(0, MAX_AUTO_REGISTER_CIDRS)
     : [];
+  const scope: AutoRegisterScope = (AUTO_REGISTER_SCOPES as readonly unknown[]).includes(a.scope) ? (a.scope as AutoRegisterScope) : "rfc1918";
+  // An unreadable filter must never widen to "every network": it selects none.
+  const networkFilter = a.networkFilter == null
+    ? null
+    : networkFilterProblem(a.networkFilter) === null
+      ? (networkFilterConditionSchema.parse(a.networkFilter) as ScopeConditionGroup)
+      : NO_NETWORKS;
   return {
     enabled: r.enabled === true,
     lifetimeDays: intOr(r.lifetimeDays, DEVICE_GATE_DEFAULTS.lifetimeDays, DEVICE_GATE_LIMITS.lifetimeDays),
@@ -200,22 +257,24 @@ export function parseStoredDeviceGateSettings(raw: unknown): DeviceGateSettings 
     enrollCodeMinutes: intOr(r.enrollCodeMinutes, DEVICE_GATE_DEFAULTS.enrollCodeMinutes, DEVICE_GATE_LIMITS.enrollCodeMinutes),
     maxActive: intOr(r.maxActive, DEVICE_GATE_DEFAULTS.maxActive, DEVICE_GATE_LIMITS.maxActive),
     selfRegistration: r.selfRegistration === true,
-    autoRegister: {
-      enabled: a.enabled === true,
-      scope: a.scope === "custom" ? "custom" : "rfc1918",
-      cidrs,
-    },
+    autoRegister: { enabled: a.enabled === true, scope, cidrs, networkFilter },
+    selfApproval: (SELF_APPROVAL_VALUES as readonly unknown[]).includes(r.selfApproval) ? (r.selfApproval as SelfApproval) : "off",
   };
 }
+
+/** A filter that selects nothing: what a corrupt stored filter reads as. */
+const NO_NETWORKS: ScopeConditionGroup = { op: "or", children: [] };
 
 /** Stored settings with the environment's values laid over them. */
 export function mergeDeviceGateSettings(stored: DeviceGateSettings, env: Pick<DeviceGateEnv, "overrides">): DeviceGateSettings {
   return { ...stored, ...env.overrides, autoRegister: env.overrides.autoRegister ?? stored.autoRegister };
 }
 
-/** The ranges Auto-Registration matches. */
+/** The typed ranges Auto-Registration matches (none for "discovered", which reads IP management). */
 export function autoRegisterRanges(a: DeviceGateSettings["autoRegister"]): string[] {
-  return a.scope === "custom" ? a.cidrs : [...RFC1918_RANGES];
+  if (a.scope === "custom") return a.cidrs;
+  if (a.scope === "discovered") return [];
+  return [...RFC1918_RANGES];
 }
 
 /** Settings → the effective config the code reads. */
@@ -230,8 +289,11 @@ export function toDeviceGateConfig(s: DeviceGateSettings): DeviceGateConfig {
     maxActive: s.maxActive,
     selfRegistration: s.selfRegistration,
     // A custom scope with no ranges registers nobody.
-    autoRegister: s.autoRegister.enabled && ranges.length > 0,
+    autoRegister: s.autoRegister.enabled && (s.autoRegister.scope === "discovered" || ranges.length > 0),
+    autoRegisterScope: s.autoRegister.scope,
     autoRegisterCidrs: ranges,
+    autoRegisterNetworkFilter: s.autoRegister.scope === "discovered" ? s.autoRegister.networkFilter : null,
+    selfApproval: s.selfApproval,
   };
 }
 

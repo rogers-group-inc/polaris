@@ -5678,10 +5678,15 @@ select option { background: var(--color-bg-secondary); color: var(--color-text-p
 .ic-net { display: flex; align-items: center; gap: .5rem; padding: .3rem .2rem; border-bottom: 1px solid var(--color-border-light); font-size: .86rem; color: var(--color-text-primary); }
 .ic-net .mono { min-width: 9.5rem; }
 .ic-net .ic-name { color: var(--color-text-secondary); flex: 1; }
-.ic-src { font-size: .74rem; color: var(--color-text-tertiary); }
-.ic-x { background: none; border: 0; color: var(--color-text-tertiary); cursor: pointer; font-size: 1.05rem; padding: 0 .3rem; }
-.ic-combo { position: relative; margin-top: .6rem; }
-.ic-combo input { width: 100%; box-sizing: border-box; }
+.ic-x { background: none; border: 0; color: var(--color-text-tertiary); cursor: pointer; font-size: 1.05rem; padding: 0 .3rem; margin-left: auto; }
+/* Custom: typed entries only, no typeahead. Discovered: the live count and list. */
+.dr-typed { margin-top: .6rem; }
+.dr-typed input { flex: 1; min-width: 0; box-sizing: border-box; }
+.dr-netcount { font-size: .84rem; color: var(--color-text-secondary); margin: .5rem 0 .3rem; }
+.dr-netlist { max-height: 14rem; overflow: auto; border: 1px solid var(--color-border-light); border-radius: var(--radius-md); padding: 0 .5rem; }
+.dr-netlist .ic-net:last-child { border-bottom: 0; }
+.dr-selfapp { border: 0; margin: .4rem 0 0; padding: 0; }
+.dr-selfapp legend { padding: 0; }
 .cw-list { margin: .4rem 0 .9rem; padding-left: 1.2rem; font-size: .88rem; color: var(--color-text-primary); line-height: 1.6; }
 .tr-list { margin: .4rem 0 .9rem; padding: 0; list-style: none; font-size: .88rem; color: var(--color-text-primary); }
 .tr-list li { display: flex; gap: .5rem; align-items: flex-start; padding: .3rem 0; }

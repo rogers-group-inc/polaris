@@ -69,6 +69,7 @@ export const DEVICE_GATE_ALLOWED: ReadonlySet<string> = new Set([
   "POST /auth/device/request",
   "POST /auth/device/enroll",
   "POST /auth/device/email-code",
+  "POST /auth/device/self-approve",
   "GET /server-settings/branding",
   "GET /server-settings/branding/logo-accent.png",
 ]);

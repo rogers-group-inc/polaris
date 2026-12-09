@@ -4302,7 +4302,8 @@ registration (an approver approves it from that user's **Browsers** on the Users
 flashing yellow dot marks the user, and Users in the navigation bar), enter a one-time
 enrollment code an approver issued them, or, when **Self-Registration** is on, have a code
 emailed to their own address. **Auto-Registration** can register a browser by itself when it
-signs in from an internal address (private ranges, or a custom list). A pending, rejected,
+signs in from an internal address: private ranges, the networks in IP management (all, or
+those a *Which networks?* condition picks), or typed CIDRs, addresses and ranges. A pending, rejected,
 removed or expired browser is refused the same way. Removing a browser signs it out at once.
 A browser's registration renews itself while it is used; one not seen for 30 days (adjustable)
 expires, stays listed greyed, and must register again. Each person may have 5 registered
@@ -4322,6 +4323,12 @@ their own emails: waiting, registered, not approved, their emailed code, and a n
 of their browsers is de-registered to make room. The **Review request** button opens an
 approval page, which works on a phone; nothing is approved until the reader presses Approve.
 The list cannot be saved unless at least one person on it has an email address.
+
+**Approving their own browsers.** By default an approver cannot approve their own browser,
+from the registration screen or from another browser, nor issue themselves an enrollment code:
+someone else on the list must. The tab can allow it for administrators or for any approver;
+then the registration screen offers **Approve this browser**, every other approver is emailed,
+and a warning is written to Events. Allowing it to more people counts as weakening.
 
 ### Rule 213
 

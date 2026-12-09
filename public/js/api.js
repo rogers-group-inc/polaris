@@ -2154,6 +2154,8 @@ const api = {
     // The device screen (business rule 212(b)) — allowlisted past the gate.
     deviceStatus: () => request("GET", "/auth/device"),
     requestDevice: (label) => request("POST", "/auth/device/request", { label: label }),
+    // Rule 212(e): an approver approves the browser they are on.
+    selfApproveDevice: (label) => request("POST", "/auth/device/self-approve", { label: label }),
     enrollDevice: (code) => request("POST", "/auth/device/enroll", { code: code }),
     // Rule 212(d) Self-Registration: a one-time code to the account's own address.
     emailDeviceCode: () => request("POST", "/auth/device/email-code", {}),
@@ -2175,6 +2177,8 @@ const api = {
     // Rule 212(d): the Browser Registration tab (administrators only).
     settings: () => request("GET", "/devices/settings"),
     saveSettings: (body) => request("PUT", "/devices/settings", body),
+    // "Which networks?": what an unsaved filter selects (count, first 200).
+    previewNetworks: (body) => request("POST", "/devices/settings/network-preview", body),
   },
 };
 
