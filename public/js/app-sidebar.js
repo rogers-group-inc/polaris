@@ -166,9 +166,9 @@ function openUserMenu(anchor) {
   // Business rule 212: every signed-in user, every auth provider.
   if (window.PolarisDevices) {
     items.push({
-      label: "My devices",
+      label: "My browsers",
       icon: ICONS.monitor,
-      title: "Browsers and apps you have signed in from; sign out one you lost",
+      title: "Browsers you have signed in from; sign out one you lost",
       onSelect: function () { PolarisDevices.openMine(); },
     });
   }

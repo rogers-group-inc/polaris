@@ -352,7 +352,7 @@ function _devicesCellHtml(u) {
 function _pendingDeviceDotHtml(u) {
   var n = u.pendingDeviceCount || 0;
   if (!n) return "";
-  var label = n === 1 ? "1 device waiting for approval" : n + " devices waiting for approval";
+  var label = n === 1 ? "1 browser waiting for approval" : n + " browsers waiting for approval";
   return '<span class="alert-strobe-dot" style="--strobe-color:var(--color-warning)" role="img"' +
     ' aria-label="' + escapeHtml(label) + '" title="' + escapeHtml(label) + '"></span>';
 }
@@ -392,8 +392,8 @@ function _userMenuItems(u) {
   // Every auth provider — devices are Polaris's own, not the IdP's.
   if (window.PolarisDevices) {
     items.push({
-      label: "Devices",
-      title: "Browsers and apps this account has signed in from; sign one out or remove it",
+      label: "Browsers",
+      title: "Browsers this account has signed in from; sign one out or remove it",
       onSelect: function () { openUserDevices(u); },
     });
   }
@@ -896,11 +896,22 @@ async function initAuthSettingsButton() {
 
   btn.style.display = "";
   btn.addEventListener("click", openAuthSettingsModal);
+
+  // `/users.html?settings=browser-registration` opens the modal on that tab —
+  // the link in the "browser registration was weakened" email (rule 212(d)).
+  var tab = null;
+  try { tab = new URL(window.location.href).searchParams.get("settings"); } catch (_) { tab = null; }
+  if (tab === "browser-registration" && PolarisDeviceRegistrationSettings.canSee()) {
+    _authActiveTab = tab;
+    openAuthSettingsModal();
+  }
 }
 
 var _authActiveTab = "saml";
 
 async function openAuthSettingsModal() {
+  var showBrowserReg = PolarisDeviceRegistrationSettings.canSee();
+  if (_authActiveTab === "browser-registration" && !showBrowserReg) _authActiveTab = "saml";
   var results = await Promise.all([
     api.auth.azureSettings().catch(function () { return { spEntityId: "", idpEntityId: "", idpLoginUrl: "", idpLogoutUrl: "", idpCertificate: "", wantResponseSigned: false, skipLoginPage: false, autoLogoutMinutes: 0 }; }),
     api.auth.oidcSettings().catch(function () { return { enabled: false, discoveryUrl: "", clientId: "", clientSecret: "", scopes: "openid profile email" }; }),
@@ -912,15 +923,17 @@ async function openAuthSettingsModal() {
     api.auth.passwordPolicy().catch(function () { return { policy: { minLength: 8, requireLowercase: true, requireUppercase: true, requireNumber: true, requireSpecial: true, forceChangeOnLogin: false } }; }),
     api.serverSettings.loginAccessGet().catch(function () { return { loginAccess: { enabled: false, ipScope: "rfc1918", allowedCidrs: [] }, callerIp: "" }; }),
     api.auth.passkeySettings().catch(function () { return { settings: { mode: "both", rpId: "", requireUserVerification: true }, availability: {} }; }),
-    // Device Registration (rule 212(c)). null = could not load; the tab says so.
-    api.devices.approvers().catch(function () { return null; }),
+    // Browser Registration (rules 212(c), 212(d)): administrators only, so
+    // nobody else asks. null = could not load; the tab says so.
+    showBrowserReg ? api.devices.approvers().catch(function () { return null; }) : null,
+    showBrowserReg ? api.devices.settings().catch(function () { return null; }) : null,
   ]);
   var saml = results[0], oidc = results[1], ldap = results[2], entraProxy = results[3];
   var policy = results[4].policy;
   var loginAccess = { settings: results[5].loginAccess, callerIp: results[5].callerIp || "" };
   var passkeys = results[6];
   var approvers = results[7];
-  var canWriteAuth = typeof permAtLeast !== "function" || permAtLeast("authentication", "write");
+  var browserReg = results[8];
 
   var body =
     '<div class="settings-tabs">' +
@@ -929,15 +942,17 @@ async function openAuthSettingsModal() {
       '<button class="settings-tab' + (_authActiveTab === "ldap" ? ' active' : '') + '" data-tab="ldap">LDAP</button>' +
       '<button class="settings-tab' + (_authActiveTab === "entra-proxy" ? ' active' : '') + '" data-tab="entra-proxy">App Proxy</button>' +
       '<button class="settings-tab' + (_authActiveTab === "settings" ? ' active' : '') + '" data-tab="settings">Authentication</button>' +
-      '<button class="settings-tab' + (_authActiveTab === "device-registration" ? ' active' : '') + '" data-tab="device-registration">Device Registration</button>' +
+      (showBrowserReg ? '<button class="settings-tab' + (_authActiveTab === "browser-registration" ? ' active' : '') + '" data-tab="browser-registration">Browser Registration</button>' : '') +
     '</div>' +
     '<div class="settings-tab-panel' + (_authActiveTab === "saml" ? ' active' : '') + '" id="tab-saml">' + buildSamlTab(saml) + '</div>' +
     '<div class="settings-tab-panel' + (_authActiveTab === "oidc" ? ' active' : '') + '" id="tab-oidc">' + buildOidcTab(oidc) + '</div>' +
     '<div class="settings-tab-panel' + (_authActiveTab === "ldap" ? ' active' : '') + '" id="tab-ldap">' + buildLdapTab(ldap) + '</div>' +
     '<div class="settings-tab-panel' + (_authActiveTab === "entra-proxy" ? ' active' : '') + '" id="tab-entra-proxy">' + buildEntraProxyTab(entraProxy) + '</div>' +
     '<div class="settings-tab-panel' + (_authActiveTab === "settings" ? ' active' : '') + '" id="tab-settings">' + buildSettingsTab(saml, policy, loginAccess, passkeys) + '</div>' +
-    '<div class="settings-tab-panel' + (_authActiveTab === "device-registration" ? ' active' : '') + '" id="tab-device-registration">' +
-      PolarisDeviceRegistrationSettings.tabHtml(approvers, canWriteAuth) + '</div>';
+    (showBrowserReg
+      ? '<div class="settings-tab-panel' + (_authActiveTab === "browser-registration" ? ' active' : '') + '" id="tab-browser-registration">' +
+        PolarisDeviceRegistrationSettings.tabHtml(browserReg, approvers) + '</div>'
+      : '');
 
   var footer =
     '<div style="margin-right:auto"><button class="btn btn-secondary" id="btn-test-auth">Test</button></div>' +
@@ -961,12 +976,14 @@ async function openAuthSettingsModal() {
   document.getElementById("btn-test-auth").style.display = _authTabHasTest(_authActiveTab) ? "" : "none";
 
   // Save is held while the approver list would email nobody (rule 212(c)).
-  PolarisDeviceRegistrationSettings.wire(function (ok) {
-    var save = document.getElementById("btn-save-auth");
-    if (!save) return;
-    save.disabled = !ok;
-    save.title = ok ? "" : "Choose at least one device approver with an email address";
-  });
+  if (showBrowserReg) {
+    PolarisDeviceRegistrationSettings.wire(function (ok) {
+      var save = document.getElementById("btn-save-auth");
+      if (!save) return;
+      save.disabled = !ok;
+      save.title = ok ? "" : "Choose at least one person with an email address on the Browser Registration tab";
+    });
+  }
 
   // The trusted-networks list only means anything under the "custom" scope.
   wireLoginAccessScope();
@@ -1083,6 +1100,10 @@ async function openAuthSettingsModal() {
 
     btn.disabled = true;
     try {
+      // Browser Registration first: it can ask (weakening) or refuse (turning
+      // the gate on), and either way the person stays in the modal with
+      // nothing else written yet.
+      if (showBrowserReg && (await PolarisDeviceRegistrationSettings.save()) === "cancelled") return;
       await Promise.all([
         api.auth.updateAzureSettings(getSamlFormData()),
         api.auth.updateOidcSettings(getOidcFormData()),
@@ -1091,7 +1112,6 @@ async function openAuthSettingsModal() {
         api.auth.updatePasswordPolicy(getPasswordPolicyFormData()),
         api.serverSettings.loginAccessPut(getLoginAccessFormData()),
         api.auth.updatePasskeySettings(getPasskeyFormData()),
-        PolarisDeviceRegistrationSettings.save(),
       ]);
       closeModal();
       showToast("Users settings saved");
@@ -1100,7 +1120,7 @@ async function openAuthSettingsModal() {
       // landed, so the toast must not claim nothing was saved.
       showToast(err.message, "error");
     } finally {
-      btn.disabled = PolarisDeviceRegistrationSettings.blocked();
+      btn.disabled = showBrowserReg && PolarisDeviceRegistrationSettings.blocked();
     }
   });
 }

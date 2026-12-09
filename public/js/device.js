@@ -26,11 +26,12 @@
   var HOME = params.get("app") === "mobile" ? "/mobile.html" : "/";
   var RECHECK_MS = 15000;
   var recheckTimer = null;
+  var UNREG_MSG = document.getElementById("dg-unreg-msg").innerHTML; // before any paint
 
   function $(id) { return document.getElementById(id); }
 
   function show(stateId, withCode) {
-    ["dg-loading", "dg-unregistered", "dg-pending", "dg-server"].forEach(function (id) {
+    ["dg-loading", "dg-unregistered", "dg-sent", "dg-pending", "dg-server"].forEach(function (id) {
       $(id).hidden = id !== stateId;
     });
     $("dg-code").hidden = !withCode;
@@ -62,8 +63,75 @@
       scheduleRecheck();
       return;
     }
-    show("dg-unregistered", true);
+    paintUnregistered(status);
   }
+
+  /**
+   * Not registered (rule 212(d)): at the person's browser limit only a
+   * request is offered (an approver de-registers one of theirs to approve
+   * it); otherwise Self-Registration's "Email me a code" when it is on and
+   * the account has an address, a request, and an enrollment code.
+   */
+  function paintUnregistered(status) {
+    var atLimit = status.atLimit === true;
+    var self = !atLimit && status.selfRegistration === true && status.hasEmail === true;
+    $("dg-unreg-title").textContent = atLimit ? "Too many registered browsers" : "Register this browser";
+    $("dg-unreg-msg").innerHTML = UNREG_MSG; // static markup from the page, never server text
+    Array.prototype.forEach.call(document.querySelectorAll(".dg-username"), function (el) { el.textContent = status.username || ""; });
+    if (atLimit) {
+      $("dg-unreg-msg").textContent = "You already have " + (status.maxActive || "the most") + " registered browsers, " +
+        (status.username || "") + ". Ask an approver to register this one in place of one you no longer use.";
+    }
+    $("dg-self").hidden = !self;
+    $("dg-request-btn").textContent = atLimit ? "Ask an approver" : self ? "Ask an administrator to approve it" : "Request registration";
+    $("dg-request-btn").className = "btn " + (self ? "btn-secondary" : "btn-primary");
+    $("dg-no-email").hidden = !(status.selfRegistration === true && status.hasEmail === false && !atLimit);
+    show("dg-unregistered", !atLimit);
+  }
+
+  function minutesUntil(iso) {
+    var ms = Date.parse(iso) - Date.now();
+    return isNaN(ms) ? null : Math.max(1, Math.round(ms / 60000));
+  }
+
+  /** Self-Registration: email a code, then show the "Check your email" state. */
+  function emailCode(errorId, btn) {
+    setError(errorId, "");
+    btn.disabled = true;
+    return api.auth.emailDeviceCode().then(function (r) {
+      var mins = minutesUntil(r.expiresAt);
+      $("dg-sent-msg").textContent = "We sent a code to " + (r.maskedEmail || "your email address") +
+        ". It works once" + (mins ? " and expires in " + mins + " minutes." : ".");
+      $("dg-sent-input").value = "";
+      setError("dg-sent-error", "");
+      show("dg-sent", false);
+      $("dg-sent-input").focus();
+    }, function (err) {
+      setError(errorId, (err && err.status === 429)
+        ? "Too many codes sent. Wait a while and try again."
+        : (err && err.message) || "Could not send the code.");
+    }).then(function () { btn.disabled = false; });
+  }
+
+  $("dg-email-btn").addEventListener("click", function () { emailCode("dg-email-error", this); });
+  $("dg-resend").addEventListener("click", function () { emailCode("dg-sent-error", this); });
+  $("dg-back").addEventListener("click", function () { load(); });
+
+  $("dg-sent-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var btn = $("dg-sent-btn");
+    var code = ($("dg-sent-input").value || "").trim();
+    setError("dg-sent-error", "");
+    if (!code) { setError("dg-sent-error", "Type the code from the email."); return; }
+    btn.disabled = true;
+    api.auth.enrollDevice(code)
+      .then(function () { window.location.replace(HOME); }, function (err) {
+        setError("dg-sent-error", (err && err.status === 429)
+          ? "Too many attempts. Wait a few minutes and try again."
+          : "That code did not work. Check it, or send a new one.");
+        btn.disabled = false;
+      });
+  });
 
   function load() {
     return api.auth.deviceStatus().then(paint, function (err) {
@@ -85,7 +153,7 @@
     var btn = $("dg-request-btn");
     var label = ($("dg-name").value || "").trim();
     setError("dg-request-error", "");
-    if (!label) { setError("dg-request-error", "Give this device a name, such as Work laptop."); $("dg-name").focus(); return; }
+    if (!label) { setError("dg-request-error", "Give this browser a name, such as Work laptop."); $("dg-name").focus(); return; }
     btn.disabled = true;
     api.auth.requestDevice(label)
       .then(load, function (err) { setError("dg-request-error", (err && err.message) || "Could not send the request."); })
@@ -135,7 +203,7 @@
     var b = await PolarisAuthFlow.fetchBranding();
     paintBrand(b);
     if (b) {
-      document.title = ((b.appName || "").trim() || "Polaris") + " — Register this device";
+      document.title = ((b.appName || "").trim() || "Polaris") + " — Register this browser";
       if (b.customLogo && b.logoUrl) PolarisBrandLogo.setFavicon(b.logoUrl);
     }
     PolarisBrandLogo.onThemeChange(function () { paintBrand(b); });

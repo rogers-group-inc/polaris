@@ -332,7 +332,7 @@
       // Business rule 212: the desktop account menu's My devices, as a sheet.
       + '<button class="list-item two-line" id="my-devices-row">'
       + '  <span class="leading"><svg viewBox="0 0 24 24"><use href="#i-shield"/></svg></span>'
-      + '  <div class="content"><div class="headline">My devices</div><div class="supporting">Where you are signed in</div></div>'
+      + '  <div class="content"><div class="headline">My browsers</div><div class="supporting">Where you are signed in</div></div>'
       + '  <div class="trailing"><svg viewBox="0 0 24 24"><use href="#i-chev-right"/></svg></div>'
       + '</button>'
       + '<div class="list-divider"></div>'
@@ -607,12 +607,12 @@
     var sheet = document.createElement("div");
     sheet.className = "sheet";
     sheet.setAttribute("role", "dialog");
-    sheet.setAttribute("aria-label", "My devices");
+    sheet.setAttribute("aria-label", "My browsers");
     sheet.innerHTML = ''
       + '<div class="sheet-handle"></div>'
-      + '<h3 class="sheet-title" style="margin:0 0 4px;">My devices</h3>'
+      + '<h3 class="sheet-title" style="margin:0 0 4px;">My browsers</h3>'
       + '<div id="my-devices-list"><div class="empty-state">Loading…</div></div>'
-      + '<div style="padding:16px 0 0;"><button class="btn btn-outlined btn-block" id="my-devices-others">Sign out all other devices</button></div>';
+      + '<div style="padding:16px 0 0;"><button class="btn btn-outlined btn-block" id="my-devices-others">Sign out all other browsers</button></div>';
     document.body.appendChild(scrim);
     document.body.appendChild(sheet);
     function close() { scrim.remove(); sheet.remove(); }
@@ -622,9 +622,11 @@
 
     function supportingLine(d) {
       var parts = [];
-      if (d.isCurrent) parts.push("This device");
+      if (d.isCurrent) parts.push("This browser");
       // Rule 212(b): another of this account's browsers waiting for approval.
-      if (d.status === "pending") parts.push(d.expired ? "Request expired" : "Waiting for approval");
+      // Rule 212(d): de-registered after going unused too long; listed, greyed.
+      if (d.lapsedAt) parts.push("Expired");
+      else if (d.status === "pending") parts.push(d.expired ? "Request expired" : "Waiting for approval");
       else parts.push(d.signedIn ? "Signed in" : "Signed out");
       // No hover on a phone: the asset the address belongs to and the
       // thumbprint (what an admin matches against the desktop Devices list)
@@ -636,7 +638,7 @@
     }
 
     function render() {
-      if (!devices.length) { list.innerHTML = '<div class="empty-state">No devices yet.</div>'; return; }
+      if (!devices.length) { list.innerHTML = '<div class="empty-state">No browsers yet.</div>'; return; }
       list.innerHTML = devices.map(function (d, i) {
         var action = d.isCurrent
           ? '<span class="status-pill up">Signed in</span>'
@@ -644,7 +646,7 @@
             ? '<button class="btn btn-tonal" data-act="signout" data-i="' + i + '">Sign out</button>'
             : '<button class="btn btn-text" data-act="remove" data-i="' + i + '">Remove</button>');
         return (i ? '<div class="list-divider"></div>' : '')
-          + '<div class="list-item two-line">'
+          + '<div class="list-item two-line"' + (d.lapsedAt ? ' style="opacity:.55"' : '') + '>'
           + '  <div class="content"><div class="headline">' + escapeHtml(d.displayName) + '</div>'
           + '  <div class="supporting">' + escapeHtml(supportingLine(d)) + '</div></div>'
           + '  <div class="trailing">' + action + '</div>'
@@ -657,7 +659,7 @@
         devices = (res && res.devices) || [];
         render();
       }).catch(function (err) {
-        list.innerHTML = '<div class="empty-state">' + escapeHtml((err && err.message) || "Could not load your devices") + '</div>';
+        list.innerHTML = '<div class="empty-state">' + escapeHtml((err && err.message) || "Could not load your browsers") + '</div>';
       });
     }
 
@@ -682,7 +684,7 @@
       var btn = this;
       btn.disabled = true;
       api.auth.signOutOtherDevices().then(function (r) {
-        PolarisTabs.showSnackbar("Signed out " + ((r && r.sessionsEnded) || 0) + " session(s) on other devices");
+        PolarisTabs.showSnackbar("Signed out " + ((r && r.sessionsEnded) || 0) + " session(s) on other browsers");
         btn.disabled = false;
         load();
       }).catch(function (err) {

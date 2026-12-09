@@ -1,128 +1,202 @@
 /**
- * public/js/users-device-registration.js — the Device Registration tab of the
- * Users page's Settings modal (business rule 212(c)).
+ * public/js/users-device-registration.js — the Browser Registration tab of the
+ * Users page's Settings modal (business rules 212(c) and 212(d)).
  *
- * Who approves registered devices: administrators (optional), roles, user tags
- * and named accounts. Everyone the list resolves to may approve, reject and
- * revoke devices and issue enrollment codes, and is emailed when a device is
- * waiting and when it is approved. The gate itself is switched in the server's
- * env (POLARIS_DEVICE_GATE), never here, so the tab only reports it.
+ * Shown to ADMIN-EQUIVALENT accounts only (Full Read-Write on Users and
+ * Roles); the server refuses everyone else (routes/devices.ts). It edits:
+ *   - Require Browser Registration (the gate);
+ *   - lifetimes and limits: idle expiry days, code minutes, registered
+ *     browsers per person, waiting requests per person, old-cookie grace;
+ *   - Self-Registration ("Email me a code" on the registration screen);
+ *   - Auto-Registration, with which addresses count as internal: private
+ *     ranges (RFC 1918) or Custom — networks from IP management, or typed;
+ *   - the approver list, headed "Notify" while Self-Registration is on.
+ * A value set in the server's .env wins: it is drawn disabled with a lock and
+ * the variable's name.
  *
- * Save is held (and the server refuses) while nobody on the list has an email
- * address: a waiting device must reach someone. The summary under the list is
- * the server's own count (POST /devices/approvers/preview), so tags resolved
- * through groups are counted the way the emails will be sent.
+ * Saving: the gate's settings go first. A change that WEAKENS the gate comes
+ * back 409 confirm_weaken with the list of changes; the tab asks, then saves
+ * again confirmed (every approver is emailed). Turning the gate on can come
+ * back 409 gate_enable_refused with why; the tab explains and saves nothing.
+ * save() resolves to "cancelled" in both cases, so the modal stays open.
  *
- * The two choosers open as stacked overlays (buildOverlay) because openModal
+ * Save is also held while nobody on the approver list has an email address.
+ * The choosers open as stacked overlays (buildOverlay) because openModal
  * would overwrite the Settings modal's body.
  */
 var PolarisDeviceRegistrationSettings = (function () {
   var state = null;
+  var LOCK_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
+    '<rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>';
+  var RFC1918 = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
+  var NUMBERS = [
+    { key: "lifetimeDays", id: "dr-life", label: "Expire a browser not seen for (days)",
+      hint: "A registered browser that hasn't been used for this many days expires and must register again. It stays in the person's Browsers list as Expired." },
+    { key: "enrollCodeMinutes", id: "dr-code", label: "Codes last (minutes)", hint: "Enrollment codes and emailed codes." },
+    { key: "maxActive", id: "dr-max", label: "Registered browsers per person",
+      hint: "At the limit, a new browser can't register itself; an approver can approve it by de-registering one of the person's others." },
+    { key: "pendingMax", id: "dr-pend", label: "Waiting requests per person", hint: "More are refused until one is approved, rejected or expires." },
+    { key: "graceSeconds", id: "dr-grace", label: "Old cookie still accepted for (seconds)",
+      hint: "After a browser's cookie is renewed, so a tab that missed the renewal isn't locked out." },
+  ];
 
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+  function accountLabel(a) { return a.displayName ? a.username + " (" + a.displayName + ")" : a.username; }
 
-  function accountLabel(a) {
-    return a.displayName ? a.username + " (" + a.displayName + ")" : a.username;
+  /** Is the signed-in account admin-equivalent? The only accounts the tab is for. */
+  function canSee() {
+    return typeof permAtLeast !== "function" || (permAtLeast("users", "fullwrite") && permAtLeast("roles", "fullwrite"));
   }
 
-  function current() {
+  // ─── IPv4 helpers for "Polaris sees your address as X (inside these ranges)" ──
+  function ip4(s) {
+    var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(s || "").replace(/^::ffff:/i, ""));
+    if (!m) return null;
+    var n = 0;
+    for (var i = 1; i <= 4; i++) { var o = +m[i]; if (o > 255) return null; n = n * 256 + o; }
+    return n;
+  }
+  function inCidr(ip, cidr) {
+    var p = String(cidr).split("/");
+    var base = ip4(p[0]);
+    var bits = p.length > 1 ? +p[1] : 32;
+    if (ip == null || base == null || !(bits >= 0 && bits <= 32)) return false;
+    var size = Math.pow(2, 32 - bits);
+    return Math.floor(ip / size) === Math.floor(base / size);
+  }
+  function looksLikeRange(q) {
+    return /^[0-9a-f:.]+(\/\d{1,3})?$/i.test(q) && (q.indexOf(".") >= 0 || q.indexOf(":") >= 0);
+  }
+  function coversEverything(q) { return /\/0+$/.test(q); }
+
+  // ─── State ───────────────────────────────────────────────────────────────────
+
+  function gateSettings() {
+    var s = state.settings;
     return {
-      admins: state.admins,
-      roleIds: state.roleIds.slice(),
-      tags: state.tags.slice(),
-      userIds: state.userIds.slice(),
+      enabled: s.enabled, lifetimeDays: s.lifetimeDays, graceSeconds: s.graceSeconds, pendingMax: s.pendingMax,
+      enrollCodeMinutes: s.enrollCodeMinutes, maxActive: s.maxActive, selfRegistration: s.selfRegistration,
+      autoRegister: { enabled: s.autoRegister.enabled, scope: s.autoRegister.scope, cidrs: s.autoRegister.cidrs.slice() },
     };
   }
-
-  function snapshot(cfg) {
-    return JSON.stringify({
-      admins: cfg.admins,
-      roleIds: cfg.roleIds.slice().sort(),
-      tags: cfg.tags.slice().sort(),
-      userIds: cfg.userIds.slice().sort(),
-    });
+  function approverConfig() {
+    return { admins: state.admins, roleIds: state.roleIds.slice(), tags: state.tags.slice(), userIds: state.userIds.slice() };
   }
+  function approverSnapshot(cfg) {
+    return JSON.stringify({ admins: cfg.admins, roleIds: cfg.roleIds.slice().sort(), tags: cfg.tags.slice().sort(), userIds: cfg.userIds.slice().sort() });
+  }
+  function gateSnapshot(s) { return JSON.stringify(s); }
+  function isLocked(field) { return !!state.locked[field]; }
 
-  /** The tab's HTML. `data` is GET /devices/approvers, or null when it failed. */
-  function tabHtml(data, canWrite) {
-    if (!data) {
+  /**
+   * The tab's HTML. `data` is GET /devices/settings and `approvers` GET
+   * /devices/approvers; either null when it failed. Empty for anyone but an
+   * administrator (the tab button is not drawn either).
+   */
+  function tabHtml(data, approvers) {
+    if (!data || !approvers) {
       state = null;
-      return '<p class="hint">Could not load the device approvers.</p>';
+      return '<p class="hint">Could not load the browser registration settings.</p>';
     }
+    var locked = {};
+    (data.locked || []).forEach(function (l) { locked[l.field] = l.envVar; });
+    var s = data.settings;
     state = {
-      gate: data.gate === true,
-      admins: data.config.admins !== false,
-      roleIds: (data.config.roleIds || []).slice(),
-      tags: (data.config.tags || []).slice(),
-      userIds: (data.config.userIds || []).slice(),
-      roles: data.roles || [],
-      accounts: data.accounts || [],
-      summary: data.summary || { approvers: 0, withoutEmail: 0 },
-      canWrite: canWrite === true,
-      original: "",
-      onValidity: null,
-      previewTimer: null,
-      previewSeq: 0,
+      settings: {
+        enabled: s.enabled === true, lifetimeDays: s.lifetimeDays, graceSeconds: s.graceSeconds, pendingMax: s.pendingMax,
+        enrollCodeMinutes: s.enrollCodeMinutes, maxActive: s.maxActive, selfRegistration: s.selfRegistration === true,
+        autoRegister: { enabled: !!(s.autoRegister && s.autoRegister.enabled), scope: (s.autoRegister && s.autoRegister.scope) || "rfc1918", cidrs: ((s.autoRegister && s.autoRegister.cidrs) || []).slice() },
+      },
+      locked: locked,
+      limits: data.limits || {},
+      yourIp: data.yourIp || "",
+      networks: data.networks || [],
+      prefill: (data.rfc1918Prefill || []).map(function (n) { return n.cidr; }),
+      admins: approvers.config.admins !== false,
+      roleIds: (approvers.config.roleIds || []).slice(),
+      tags: (approvers.config.tags || []).slice(),
+      userIds: (approvers.config.userIds || []).slice(),
+      roles: approvers.roles || [],
+      accounts: approvers.accounts || [],
+      summary: approvers.summary || { approvers: 0, withoutEmail: 0 },
+      gateOriginal: "", apprOriginal: "",
+      onValidity: null, previewTimer: null, previewSeq: 0,
     };
-    state.original = snapshot(current());
+    state.gateOriginal = gateSnapshot(gateSettings());
+    state.apprOriginal = approverSnapshot(approverConfig());
 
-    var dis = state.canWrite ? "" : " disabled";
-    var adminMembers = state.roles.filter(function (r) { return r.adminEquivalent; })
-      .reduce(function (n, r) { return n + r.members; }, 0);
+    var st = state.settings;
+    var anyLocked = Object.keys(locked).length > 0;
+    function lockLine(field, long) {
+      return '<div class="dr-lock">' + (long ? LOCK_SVG : "") + (long ? "Set in the server's .env file (" : "Set in .env (") +
+        '<code>' + escapeHtml(locked[field]) + '</code>)</div>';
+    }
+    function toggle(id, label, on, field) {
+      var dis = field && isLocked(field) ? " disabled" : "";
+      return '<div class="dr-sw">' +
+        '<label class="toggle-switch"><input type="checkbox" id="' + id + '"' + (on ? " checked" : "") + dis + ' aria-label="' + escapeHtml(label) + '"><span class="toggle-slider"></span></label>' +
+        '<div><div class="dr-swt">' + escapeHtml(label) + '</div>' + (field && isLocked(field) ? lockLine(field, true) : "") + '</div></div>';
+    }
+    var numbers = NUMBERS.map(function (n) {
+      var lim = state.limits[n.key] || [1, 100000];
+      var dis = isLocked(n.key) ? " disabled" : "";
+      return '<div class="form-group"><label for="' + n.id + '">' + escapeHtml(n.label) + '</label>' +
+        '<input id="' + n.id + '" type="number" data-dr-num="' + n.key + '" value="' + escapeHtml(String(st[n.key])) + '" min="' + lim[0] + '" max="' + lim[1] + '" step="1"' + dis + '>' +
+        (isLocked(n.key) ? lockLine(n.key, false) : '<div class="hint">' + escapeHtml(n.hint) + '</div>') + '</div>';
+    }).join("");
 
+    var adminMembers = state.roles.filter(function (r) { return r.adminEquivalent; }).reduce(function (n, r) { return n + r.members; }, 0);
     var roleRows = state.roles.filter(function (r) { return !r.adminEquivalent; }).map(function (r) {
       var on = state.roleIds.indexOf(r.id) >= 0;
-      return '<label class="dr-row"><input type="checkbox" data-dr-role="' + escapeHtml(r.id) + '"' + (on ? " checked" : "") + dis +
-        ' aria-label="' + escapeHtml(r.name) + '"> ' + escapeHtml(r.name) +
-        ' <span class="dr-meta">' + plural(r.members, "person", "people") + '</span></label>';
+      return '<label class="dr-row"><input type="checkbox" data-dr-role="' + escapeHtml(r.id) + '"' + (on ? " checked" : "") +
+        ' aria-label="' + escapeHtml(r.name) + '"> ' + escapeHtml(r.name) + ' <span class="dr-meta">' + plural(r.members, "person", "people") + '</span></label>';
     }).join("");
 
     return '' +
-      '<div class="dr-status">' +
-        '<span class="badge ' + (state.gate ? "badge-active" : "badge-deprecated") + '">' + (state.gate ? "On" : "Off") + '</span> ' +
-        (state.gate
-          ? "The registered-device gate is on."
-          : "The registered-device gate is off, so nobody is asked to register a device yet.") +
-        " It is switched on and off in the server's .env file (POLARIS_DEVICE_GATE), not here." +
-      '</div>' +
-      '<p class="dr-sec">Approvers</p>' +
-      '<p class="hint" style="margin:0 0 .4rem">These people can approve and reject device requests and issue enrollment codes. ' +
-        'Each of them is emailed when a device is waiting, and again when it is approved.</p>' +
-      '<label class="dr-row"><input type="checkbox" id="dr-admins"' + (state.admins ? " checked" : "") + dis + ' aria-label="Administrators"> Administrators' +
+      (anyLocked ? '<div class="dr-info">Some of these settings are set in the server\'s .env file, which wins over this tab. To manage one here, delete its line from .env and restart Polaris once.</div>' : "") +
+      '<div style="margin-top:.9rem">' + toggle("dr-enabled", "Require Browser Registration", st.enabled, "enabled") + '</div>' +
+      '<p class="dr-sec">Lifetimes and limits</p>' +
+      '<div class="dr-num">' + numbers + '</div>' +
+      '<div style="margin-top:.9rem">' + toggle("dr-self", "Self-Registration", st.selfRegistration, null) + '</div>' +
+      toggle("dr-auto", "Auto-Registration", st.autoRegister.enabled, "autoRegister") +
+      '<div class="dr-auto" id="dr-auto-panel"></div>' +
+      '<div id="dr-appr-head"></div>' +
+      '<label class="dr-row"><input type="checkbox" id="dr-admins"' + (state.admins ? " checked" : "") + ' aria-label="Administrators"> Administrators' +
         ' <span class="dr-meta">' + plural(adminMembers, "person", "people") + '</span></label>' +
-      (roleRows ? '<p class="dr-sec">Roles</p><div class="dr-grid">' + roleRows + '</div>' : "") +
-      '<p class="dr-sec">Tags</p>' +
-      '<div class="dr-chips" id="dr-tag-chips"></div>' +
-      (state.canWrite ? '<button class="btn btn-sm btn-secondary" type="button" id="dr-choose-tags">Choose tags</button>' : "") +
-      '<p class="hint" style="margin:.4rem 0 0">Anyone whose account carries one of these tags.</p>' +
-      '<p class="dr-sec">Specific people</p>' +
-      '<div class="dr-chips" id="dr-user-chips"></div>' +
-      (state.canWrite ? '<button class="btn btn-sm btn-secondary" type="button" id="dr-choose-people">Choose people</button>' : "") +
+      (roleRows ? '<div class="dr-grid">' + roleRows + '</div>' : "") +
+      '<div class="dr-chips" id="dr-chips" style="margin-top:.4rem"></div>' +
+      '<div style="display:flex;gap:.5rem">' +
+        '<button class="btn btn-sm btn-secondary" type="button" id="dr-choose-tags">Choose tags</button>' +
+        '<button class="btn btn-sm btn-secondary" type="button" id="dr-choose-people">Choose people</button>' +
+        '<button class="btn btn-sm btn-secondary" type="button" id="dr-reset-approvers" style="margin-left:auto">Reset to default</button>' +
+      '</div>' +
       '<p class="dr-sum" id="dr-summary" aria-live="polite"></p>';
+  }
+
+  // ─── Approvers / Notify ──────────────────────────────────────────────────────
+
+  function drawApproverHead() {
+    var el = document.getElementById("dr-appr-head");
+    if (!el) return;
+    el.innerHTML = state.settings.selfRegistration
+      ? '<p class="dr-sec">Notify</p><p class="hint" style="margin:0 0 .4rem">Emailed every time someone registers a browser, so one nobody expected can be revoked. They can still approve requests and issue enrollment codes. Default: Administrators.</p>'
+      : '<p class="dr-sec">Approvers</p><p class="hint" style="margin:0 0 .4rem">Approve and reject requests and issue enrollment codes. Emailed about every request and about changes made here. Default: Administrators.</p>';
   }
 
   function chipHtml(kind, value, label) {
     return '<span class="badge dr-chip">' + escapeHtml(label) +
-      (state.canWrite ? ' <button type="button" data-dr-remove-' + kind + '="' + escapeHtml(value) + '" aria-label="Remove ' + escapeHtml(label) + '">&times;</button>' : "") +
-      '</span>';
+      ' <button type="button" data-dr-remove-' + kind + '="' + escapeHtml(value) + '" aria-label="Remove ' + escapeHtml(label) + '">&times;</button></span>';
   }
 
   function drawChips() {
-    var tagBox = document.getElementById("dr-tag-chips");
-    var userBox = document.getElementById("dr-user-chips");
-    if (tagBox) {
-      tagBox.innerHTML = state.tags.length
-        ? state.tags.map(function (t) { return chipHtml("tag", t, t); }).join("")
-        : '<span class="hint">No tags</span>';
-    }
-    if (userBox) {
-      userBox.innerHTML = state.userIds.length
-        ? state.userIds.map(function (id) {
-            var a = state.accounts.find(function (x) { return x.id === id; });
-            return chipHtml("user", id, a ? accountLabel(a) : id);
-          }).join("")
-        : '<span class="hint">Nobody named</span>';
-    }
+    var box = document.getElementById("dr-chips");
+    if (!box) return;
+    var chips = state.tags.map(function (t) { return chipHtml("tag", t, "Tag: " + t); })
+      .concat(state.userIds.map(function (id) {
+        var a = state.accounts.find(function (x) { return x.id === id; });
+        return chipHtml("user", id, a ? accountLabel(a) : id);
+      }));
+    box.innerHTML = chips.join("");
   }
 
   function blocked() {
@@ -137,13 +211,10 @@ var PolarisDeviceRegistrationSettings = (function () {
     el.classList.toggle("dr-err", !ok);
     el.setAttribute("role", ok ? "status" : "alert");
     if (!ok) {
-      el.textContent = "Nobody would be emailed when a device is waiting. Choose at least one approver with an email address before you save.";
+      el.textContent = "Nobody on this list has an email address, so nobody would hear about a browser. Choose at least one person with an email address before you save.";
     } else {
-      el.textContent = plural(s.approvers, "approver", "approvers") + "." +
-        (s.withoutEmail
-          ? " " + s.withoutEmail + (s.withoutEmail === 1 ? " has" : " have") +
-            " no email address, so they can approve but won't be emailed."
-          : "");
+      el.textContent = plural(s.approvers, "person", "people") + "." +
+        (s.withoutEmail ? " " + s.withoutEmail + (s.withoutEmail === 1 ? " has" : " have") + " no email address, so they won't be emailed." : "");
     }
     if (state.onValidity) state.onValidity(ok);
   }
@@ -153,7 +224,7 @@ var PolarisDeviceRegistrationSettings = (function () {
     state.previewTimer = setTimeout(async function () {
       var seq = ++state.previewSeq;
       try {
-        var s = await api.devices.previewApprovers(current());
+        var s = await api.devices.previewApprovers(approverConfig());
         if (seq !== state.previewSeq) return;
         state.summary = s;
         drawSummary();
@@ -163,10 +234,96 @@ var PolarisDeviceRegistrationSettings = (function () {
     }, 200);
   }
 
-  function changed() {
-    drawChips();
-    schedulePreview();
+  function approversChanged() { drawChips(); schedulePreview(); }
+
+  // ─── Auto-Registration panel ─────────────────────────────────────────────────
+
+  function networkByCidr(c) {
+    for (var i = 0; i < state.networks.length; i++) if (state.networks[i].cidr === c) return state.networks[i];
+    return null;
   }
+
+  function drawAuto() {
+    var el = document.getElementById("dr-auto-panel");
+    if (!el) return;
+    var a = state.settings.autoRegister;
+    if (!a.enabled) { el.innerHTML = ""; return; }
+    var dis = isLocked("autoRegister") ? " disabled" : "";
+    var custom = a.scope === "custom";
+    var html = '<fieldset><legend>Which addresses count as internal</legend>' +
+      '<label class="dr-row"><input type="radio" name="dr-scope" value="rfc1918"' + (custom ? "" : " checked") + dis + '> Private ranges (RFC 1918) <span class="dr-meta">' + RFC1918.join(", ") + '</span></label>' +
+      '<label class="dr-row"><input type="radio" name="dr-scope" value="custom"' + (custom ? " checked" : "") + dis + '> Custom <span class="dr-meta">choose networks from IP management, or type ranges</span></label>' +
+      '</fieldset>';
+    if (custom) {
+      html += '<p class="hint" style="margin:.35rem 0 .4rem">' + (state.prefill.length
+        ? "Started with the " + plural(state.prefill.length, "private network", "private networks") + " already in IP management (a network inside another listed one is left out). Remove what shouldn't auto-register browsers."
+        : "No private networks are in IP management yet. Type a range to add one.") + '</p>';
+      html += '<div id="dr-ic-list">' + a.cidrs.map(function (c) {
+        var n = networkByCidr(c);
+        return '<div class="ic-net"><span class="mono">' + escapeHtml(c) + '</span><span class="ic-name">' + escapeHtml(n ? n.name : "") + '</span>' +
+          '<span class="ic-src">' + (n ? "IP management" : "typed") + '</span>' +
+          (dis ? "" : '<button class="ic-x" type="button" data-dr-ic-remove="' + escapeHtml(c) + '" aria-label="Remove ' + escapeHtml(c) + '">&times;</button>') + '</div>';
+      }).join("") + '</div>';
+      if (!dis) {
+        html += '<div class="ic-combo">' +
+          '<label for="dr-ic-q" class="hint" style="display:block;margin-bottom:.2rem">Add a network: type a range (10.70.0.0/16) or a network\'s name</label>' +
+          '<input id="dr-ic-q" type="text" placeholder="10.70.0.0/16 or Plant" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="dr-ic-suggest">' +
+          '<div class="aw-suggest" id="dr-ic-suggest" role="listbox"></div></div>';
+      }
+    }
+    var ranges = custom ? a.cidrs : RFC1918;
+    var me = ip4(state.yourIp);
+    var inside = me != null && ranges.some(function (r) { return inCidr(me, r); });
+    if (state.yourIp) {
+      html += '<p class="hint" style="margin:.3rem 0 0">Polaris sees your address as ' + escapeHtml(state.yourIp) +
+        (me != null ? (inside ? " (inside these ranges)." : " (outside these ranges).") : ".") + '</p>';
+    }
+    el.innerHTML = html;
+  }
+
+  /** The typeahead's choices for `q`: known networks, then the typed range. */
+  function suggestions(q) {
+    var chosen = state.settings.autoRegister.cidrs;
+    var ql = q.trim().toLowerCase();
+    if (!ql) return { items: [], typed: null, empty: null };
+    var items = state.networks.filter(function (n) {
+      return chosen.indexOf(n.cidr) < 0 && (n.cidr.toLowerCase().indexOf(ql) >= 0 || (n.name || "").toLowerCase().indexOf(ql) >= 0);
+    }).slice(0, 8);
+    var typed = null, empty = null;
+    var raw = q.trim();
+    if (looksLikeRange(raw) && !networkByCidr(raw) && chosen.indexOf(raw) < 0) {
+      if (coversEverything(raw)) empty = "That range covers every address, which would register every browser on the internet.";
+      else typed = raw;
+    }
+    if (!items.length && !typed && !empty) empty = "No network in IP management matches. Type a range like 10.70.0.0/16.";
+    return { items: items, typed: typed, empty: empty };
+  }
+
+  function drawSuggest() {
+    var input = document.getElementById("dr-ic-q");
+    var box = document.getElementById("dr-ic-suggest");
+    if (!input || !box) return;
+    var s = suggestions(input.value);
+    var open = input.value.trim().length > 0;
+    box.classList.toggle("open", open);
+    input.setAttribute("aria-expanded", open ? "true" : "false");
+    box.innerHTML = s.items.map(function (n) {
+      return '<div class="aw-suggest-item" role="option" data-dr-ic-add="' + escapeHtml(n.cidr) + '"><span class="mono">' + escapeHtml(n.cidr) + '</span> · ' + escapeHtml(n.name || "") + '</div>';
+    }).join("") +
+      (s.typed ? '<div class="aw-suggest-item" role="option" data-dr-ic-add="' + escapeHtml(s.typed) + '">Add ' + escapeHtml(s.typed) + ' as typed</div>' : "") +
+      (s.empty ? '<div class="aw-suggest-empty">' + escapeHtml(s.empty) + '</div>' : "");
+  }
+
+  function addRange(c) {
+    var a = state.settings.autoRegister;
+    if (!c || a.cidrs.indexOf(c) >= 0 || coversEverything(c)) return;
+    a.cidrs.push(c);
+    drawAuto();
+    var input = document.getElementById("dr-ic-q");
+    if (input) input.focus();
+  }
+
+  // ─── Choosers ────────────────────────────────────────────────────────────────
 
   async function openTagChooser() {
     var catalog = [];
@@ -199,7 +356,7 @@ var PolarisDeviceRegistrationSettings = (function () {
     if (!chips) chips = '<p class="hint" style="margin:0">' + (failed ? "Could not load the tag list." : "No tags yet.") + '</p>';
 
     var ov = buildOverlay(1300, "Choose tags",
-      '<p class="hint" style="margin:0 0 .75rem">Everyone whose account carries a chosen tag can approve devices. Click a tag to select it.</p>' +
+      '<p class="hint" style="margin:0 0 .75rem">Everyone whose account carries a chosen tag is on the list. Click a tag to select it.</p>' +
       '<div class="tag-picker" id="dr-tag-picker">' + chips + '</div>',
       '<span class="dr-count" id="dr-tag-count"></span>' +
       '<button type="button" class="btn btn-secondary" data-dr-cancel>Cancel</button>' +
@@ -231,7 +388,7 @@ var PolarisDeviceRegistrationSettings = (function () {
     root.querySelector("[data-dr-ok]").addEventListener("click", function () {
       state.tags = ticked();
       ov.close();
-      changed();
+      approversChanged();
     });
   }
 
@@ -247,7 +404,7 @@ var PolarisDeviceRegistrationSettings = (function () {
         '<td>' + (a.email ? escapeHtml(a.email) : '<span class="hint">no email address</span>') + '</td></tr>';
     }).join("");
     var ov = buildOverlay(1300, "Address book · Polaris users",
-      '<p class="hint" style="margin:0 0 .6rem">Only accounts on this Polaris install. Contacts, directory people and lists aren\'t offered: an approver must be able to sign in.</p>' +
+      '<p class="hint" style="margin:0 0 .6rem">Only accounts on this Polaris install. Contacts, directory people and lists aren\'t offered: everyone on the list must be able to sign in.</p>' +
       '<div class="form-group" style="margin-bottom:8px"><input type="text" class="input" id="dr-people-search" placeholder="Search accounts" aria-label="Search accounts"></div>' +
       '<div class="table-wrapper dr-people-table"><table><thead><tr><th class="cb"></th><th>Name</th><th>Username</th><th>Role</th><th>Email</th></tr></thead>' +
       '<tbody id="dr-people-body">' + (rows || '<tr><td colspan="5" class="hint">No accounts.</td></tr>') + '</tbody></table></div>',
@@ -288,20 +445,37 @@ var PolarisDeviceRegistrationSettings = (function () {
       state.userIds = state.userIds.filter(function (id) { return selected.indexOf(id) >= 0; })
         .concat(selected.filter(function (id) { return state.userIds.indexOf(id) < 0; }));
       ov.close();
-      changed();
+      approversChanged();
     });
   }
+
+  // ─── Wiring ──────────────────────────────────────────────────────────────────
 
   /** Wire the drawn tab. `onValidity(ok)` is told whenever Save may or may not go ahead. */
   function wire(onValidity) {
     if (!state) return;
     state.onValidity = onValidity || null;
+    drawApproverHead();
+    drawAuto();
     drawChips();
     drawSummary();
-    var panel = document.getElementById("tab-device-registration");
-    if (!panel || !state.canWrite) return;
+    var panel = document.getElementById("tab-browser-registration");
+    if (!panel) return;
     panel.addEventListener("change", function (e) {
       var t = e.target;
+      var st = state.settings;
+      if (t.id === "dr-enabled") { st.enabled = t.checked; return; }
+      if (t.id === "dr-self") { st.selfRegistration = t.checked; drawApproverHead(); return; }
+      if (t.id === "dr-auto") { st.autoRegister.enabled = t.checked; drawAuto(); return; }
+      if (t.name === "dr-scope") {
+        st.autoRegister.scope = t.value;
+        // Custom starts from the private networks IP management already knows.
+        if (t.value === "custom" && st.autoRegister.cidrs.length === 0) st.autoRegister.cidrs = state.prefill.slice();
+        drawAuto();
+        return;
+      }
+      var num = t.getAttribute && t.getAttribute("data-dr-num");
+      if (num) { var v = parseInt(t.value, 10); if (!isNaN(v)) st[num] = v; return; }
       if (t.id === "dr-admins") { state.admins = t.checked; schedulePreview(); return; }
       var roleId = t.getAttribute && t.getAttribute("data-dr-role");
       if (roleId) {
@@ -311,30 +485,146 @@ var PolarisDeviceRegistrationSettings = (function () {
         schedulePreview();
       }
     });
+    panel.addEventListener("input", function (e) {
+      if (e.target.id === "dr-ic-q") drawSuggest();
+      var num = e.target.getAttribute && e.target.getAttribute("data-dr-num");
+      if (num) { var v = parseInt(e.target.value, 10); if (!isNaN(v)) state.settings[num] = v; }
+    });
+    panel.addEventListener("keydown", function (e) {
+      if (e.target.id !== "dr-ic-q") return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        var s = suggestions(e.target.value);
+        var pick = s.typed || (s.items[0] && s.items[0].cidr);
+        if (pick) addRange(pick);
+      } else if (e.key === "Escape") {
+        e.target.value = "";
+        drawSuggest();
+      }
+    });
+    // mousedown, not click: the input's blur must not close the list first.
+    panel.addEventListener("mousedown", function (e) {
+      var item = e.target.closest && e.target.closest("[data-dr-ic-add]");
+      if (!item) return;
+      e.preventDefault();
+      addRange(item.getAttribute("data-dr-ic-add"));
+    });
     panel.addEventListener("click", function (e) {
       var t = e.target;
       if (t.id === "dr-choose-tags") { openTagChooser(); return; }
       if (t.id === "dr-choose-people") { openPeopleChooser(); return; }
+      if (t.id === "dr-reset-approvers") {
+        state.admins = true; state.roleIds = []; state.tags = []; state.userIds = [];
+        panel.querySelectorAll("[data-dr-role]").forEach(function (cb) { cb.checked = false; });
+        var adm = document.getElementById("dr-admins");
+        if (adm) adm.checked = true;
+        approversChanged();
+        return;
+      }
+      var rm = t.closest && t.closest("[data-dr-ic-remove]");
+      if (rm) {
+        var c = rm.getAttribute("data-dr-ic-remove");
+        state.settings.autoRegister.cidrs = state.settings.autoRegister.cidrs.filter(function (x) { return x !== c; });
+        drawAuto();
+        return;
+      }
       var tag = t.getAttribute && t.getAttribute("data-dr-remove-tag");
-      if (tag != null) { state.tags = state.tags.filter(function (x) { return x !== tag; }); changed(); return; }
+      if (tag != null) { state.tags = state.tags.filter(function (x) { return x !== tag; }); approversChanged(); return; }
       var user = t.getAttribute && t.getAttribute("data-dr-remove-user");
-      if (user != null) { state.userIds = state.userIds.filter(function (x) { return x !== user; }); changed(); }
+      if (user != null) { state.userIds = state.userIds.filter(function (x) { return x !== user; }); approversChanged(); }
     });
   }
 
-  function isDirty() {
-    return !!state && state.canWrite && snapshot(current()) !== state.original;
+  function gateDirty() { return !!state && gateSnapshot(gateSettings()) !== state.gateOriginal; }
+  function approversDirty() { return !!state && approverSnapshot(approverConfig()) !== state.apprOriginal; }
+  function isDirty() { return gateDirty() || approversDirty(); }
+
+  // ─── Save dialogs ────────────────────────────────────────────────────────────
+
+  /** "Weaken browser registration?" Resolves true to go ahead. */
+  function confirmWeaken(changes) {
+    return new Promise(function (resolve) {
+      var done = false;
+      function finish(v) { if (done) return; done = true; ov.close(); resolve(v); }
+      var n = state.summary.approvers;
+      var ov = buildOverlay(1300, "Weaken browser registration?",
+        '<p style="margin:0;font-size:.9rem;color:var(--color-text-secondary)">These changes make it easier to use Polaris from a browser nobody approved:</p>' +
+        '<ul class="cw-list">' + changes.map(function (c) {
+          return '<li>' + escapeHtml(c.label) + ': ' + escapeHtml(c.from) + ' → ' + escapeHtml(c.to) + '</li>';
+        }).join("") + '</ul>' +
+        '<p class="hint" style="margin:0">' + (n === 1 ? "The approver is" : "All " + n + " approvers are") +
+        ' emailed that you made them, and a warning is written to Events.</p>',
+        '<button type="button" class="btn btn-secondary" data-dr-cancel>Cancel</button>' +
+        '<button type="button" class="btn btn-danger" data-dr-ok>Save changes</button>',
+        function () { if (!done) { done = true; resolve(false); } });
+      ov.overlay.querySelector("[data-dr-cancel]").addEventListener("click", function () { finish(false); });
+      ov.overlay.querySelector("[data-dr-ok]").addEventListener("click", function () { finish(true); });
+    });
   }
 
-  /** Saves only when changed. Resolves to true when it wrote. */
+  /** "Can't turn the gate on yet", with which check failed. */
+  function explainRefused(checks) {
+    return new Promise(function (resolve) {
+      var c = checks || {};
+      function row(ok, text, detail) {
+        var icon = ok
+          ? '<svg class="tr-ok" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" role="img" aria-label="Met"><path d="M5 12l5 5 9-10"></path></svg>'
+          : '<svg class="tr-no" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" role="img" aria-label="Not met"><path d="M6 6l12 12M18 6L6 18"></path></svg>';
+        return '<li>' + icon + '<span>' + escapeHtml(text) + (detail ? ' <span class="hint">' + escapeHtml(detail) + '</span>' : "") + '</span></li>';
+      }
+      var ov = buildOverlay(1300, "Can't turn the gate on yet",
+        '<p style="margin:0;font-size:.9rem;color:var(--color-text-secondary)">Turning it on now could lock everyone out. Both of these must be true first:</p>' +
+        '<ul class="tr-list">' +
+          row(!!c.thisBrowserRegistered, "This browser is registered to you.", c.thisBrowserRegistered ? "" : "Your Browsers list doesn't show this browser as registered.") +
+          row((c.approversWithBrowser || 0) > 0, "At least one approver has a registered browser.", (c.approversWithBrowser || 0) + " of " + (c.approvers || 0) + " do.") +
+        '</ul>' +
+        '<p class="hint" style="margin:0">While the gate is off, a browser is registered when it signs in, so these checks normally pass; they catch a revoked browser or approvers who never signed in. Locked out anyway? On the server, <code>npm run device:enroll-code -- &lt;username&gt;</code> prints a code.</p>',
+        '<button type="button" class="btn btn-primary" data-dr-ok>OK</button>',
+        function () { resolve(); });
+      ov.overlay.querySelector("[data-dr-ok]").addEventListener("click", function () { ov.close(); });
+    });
+  }
+
+  /**
+   * Save what changed: the gate's settings (asking first when they weaken
+   * it), then the approver list. Resolves true when it wrote, false when
+   * nothing had changed, "cancelled" when the person backed out or turning
+   * the gate on was refused. Other errors throw.
+   */
   async function save() {
-    if (!isDirty()) return false;
-    var res = await api.devices.saveApprovers(current());
-    state.original = snapshot(res.config || current());
-    if (res.summary) state.summary = res.summary;
-    return true;
+    if (!state) return false;
+    var wrote = false;
+    if (gateDirty()) {
+      var body = { settings: gateSettings() };
+      try {
+        await api.devices.saveSettings(body);
+      } catch (err) {
+        var code = err && err.data && err.data.code;
+        if (code === "confirm_weaken") {
+          if (!(await confirmWeaken(err.data.changes || []))) return "cancelled";
+          await api.devices.saveSettings({ settings: body.settings, confirmed: true });
+        } else if (code === "gate_enable_refused") {
+          await explainRefused(err.data.checks);
+          return "cancelled";
+        } else {
+          throw err;
+        }
+      }
+      state.gateOriginal = gateSnapshot(body.settings);
+      wrote = true;
+    }
+    if (approversDirty()) {
+      var res = await api.devices.saveApprovers(approverConfig());
+      state.apprOriginal = approverSnapshot(res.config || approverConfig());
+      if (res.summary) state.summary = res.summary;
+      wrote = true;
+    }
+    return wrote;
   }
 
-  return { tabHtml: tabHtml, wire: wire, isDirty: isDirty, blocked: blocked, save: save };
+  return {
+    canSee: canSee, tabHtml: tabHtml, wire: wire, isDirty: isDirty, blocked: blocked, save: save,
+    // Pure helpers, for tests.
+    _inCidr: function (ip, cidr) { return inCidr(ip4(ip), cidr); },
+  };
 })();
-
