@@ -203,4 +203,15 @@ describe("rfc1918Prefill", () => {
       { cidr: "172.20.0.0/16", name: "Plant" },
     ]);
   });
+
+  it("an inner network listed BEFORE its outer one is still left out", () => {
+    expect(rfc1918Prefill([{ cidr: "10.0.5.0/24", name: "inner" }, { cidr: "10.0.0.0/8", name: "outer" }])).toEqual([{ cidr: "10.0.0.0/8", name: "outer" }]);
+  });
+
+  it("stays fast at a large registry (it used to compare every network with every other)", () => {
+    const nets = Array.from({ length: 20_000 }, (_, i) => ({ cidr: `10.${(i >> 8) & 255}.${i & 255}.0/24`, name: `n${i}` }));
+    const t0 = performance.now();
+    expect(rfc1918Prefill(nets)).toHaveLength(20_000);
+    expect(performance.now() - t0).toBeLessThan(1500);
+  });
 });

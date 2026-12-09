@@ -291,32 +291,44 @@ export async function knownNetworks(): Promise<KnownNetwork[]> {
 /**
  * What Custom starts with: the RFC 1918 networks already in IP management,
  * leaving out any inside another one on the list (the outer covers it). Pure.
+ *
+ * Linear: each network is parsed once, the list is walked widest-first, and a
+ * network is "inside" when one of its shorter prefixes was already kept: at
+ * most 32 Set lookups each. The first version compared every network with
+ * every other (cidrContains, which parses both strings), which at a few
+ * thousand networks held the event loop for seconds and stalled every other
+ * request the server was handling while the Settings modal opened.
  */
 export function rfc1918Prefill(nets: readonly KnownNetwork[]): KnownNetwork[] {
-  const priv = nets.filter((n) => {
+  const parsed: { n: KnownNetwork; base: number; len: number; order: number }[] = [];
+  nets.forEach((n, order) => {
     try {
-      return isRfc1918Cidr(n.cidr);
+      if (!isRfc1918Cidr(n.cidr)) return;
+      const [addr, lenStr] = normalizeCidr(n.cidr).split("/");
+      const o = addr.split(".").map(Number);
+      parsed.push({ n, base: ((o[0] << 24) >>> 0) + (o[1] << 16) + (o[2] << 8) + o[3], len: Number(lenStr), order });
     } catch {
-      return false;
+      /* not a usable CIDR: left out */
     }
   });
-  const seen = new Set<string>();
-  return priv.filter((n) => {
-    const key = safeNormalize(n.cidr);
-    if (seen.has(key)) return false;
-    const inner = priv.some((o) => {
-      const ok = safeNormalize(o.cidr);
-      if (ok === key) return false;
-      try {
-        return cidrContains(ok, key);
-      } catch {
-        return false;
-      }
-    });
-    if (inner) return false;
-    seen.add(key);
-    return true;
-  });
+  const keyOf = (base: number, len: number): string => {
+    const masked = len === 0 ? 0 : (base & ((0xffffffff << (32 - len)) >>> 0)) >>> 0;
+    return `${masked}/${len}`;
+  };
+  const kept = new Set<string>();
+  const keep: typeof parsed = [];
+  // Widest first, so an outer network is kept before anything inside it.
+  for (const p of [...parsed].sort((a, b) => a.len - b.len || a.order - b.order)) {
+    const key = keyOf(p.base, p.len);
+    if (kept.has(key)) continue; // a duplicate
+    let inside = false;
+    for (let l = 0; l < p.len && !inside; l++) inside = kept.has(keyOf(p.base, l));
+    if (inside) continue;
+    kept.add(key);
+    keep.push(p);
+  }
+  // Back in IP management's order.
+  return keep.sort((a, b) => a.order - b.order).map((p) => p.n);
 }
 
 /** Tests only. */
