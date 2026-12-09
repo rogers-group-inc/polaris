@@ -43,7 +43,7 @@ import {
   notifyDeviceRejected,
   notifyDeviceReplaced,
   notifyDeviceRequested,
-  notifyGateWeakened,
+  notifyGateSettingsChanged,
   sendSelfRegisterCode,
   userBrowsersUrl,
 } from "../../src/services/deviceRegistrationNotifyService.js";
@@ -169,11 +169,11 @@ describe("the person's other emails", () => {
   });
 });
 
-describe("notifyGateWeakened", () => {
+describe("notifyGateSettingsChanged", () => {
   it("emails every approver, the actor included", async () => {
-    await notifyGateWeakened([{ label: "Self-Registration", from: "Off", to: "On" }], { actor: "approver1", userId: "u-a1", sessionDeviceId: undefined, ip: "10.0.0.1" });
+    await notifyGateSettingsChanged([{ label: "Self-Registration", from: "Off", to: "On" }], { actor: "approver1", userId: "u-a1", sessionDeviceId: undefined, ip: "10.0.0.1" });
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].to).toEqual(["a1@example.com", "a2@example.com", "jsmith@example.com"]);
-    expect(h.sent[0].subject).toContain("weakened by approver1");
+    expect(h.sent[0].subject).toContain("settings changed by approver1");
   });
 });

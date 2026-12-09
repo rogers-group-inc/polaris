@@ -6,7 +6,7 @@
  *   renderDeviceRequestedEmail   a browser is waiting for approval
  *   renderDeviceApprovedEmail    approved / registered with a code / self- or
  *                                auto-registered (forOwner = false)
- *   renderGateWeakenedEmail      the gate's settings were made weaker
+ *   renderGateSettingsChangedEmail  the gate's settings were changed to let more in
  * To the person registering, always, whatever the lists say:
  *   renderRequestReceivedEmail   your browser is waiting for approval
  *   renderDeviceApprovedEmail    (forOwner = true) approved / you registered a new browser
@@ -100,7 +100,7 @@ export interface GateChange {
   to: string;
 }
 
-export interface GateWeakenedInput {
+export interface GateSettingsChangedInput {
   changes: GateChange[];
   actor: string;
   actorName: string | null;
@@ -313,8 +313,8 @@ export function renderDeviceApprovedEmail(input: DeviceApprovedInput, zone: stri
   return { subject, text, html };
 }
 
-/** "Browser registration was weakened" — to the approvers. */
-export function renderGateWeakenedEmail(input: GateWeakenedInput, zone: string): RenderedEmail {
+/** "Browser registration settings changed" — to the approvers. */
+export function renderGateSettingsChangedEmail(input: GateSettingsChangedInput, zone: string): RenderedEmail {
   const th = 'style="text-align:left;padding:6px 14px 6px 0;font-size:13px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb"';
   const td = 'style="padding:6px 14px 6px 0;font-size:13px;color:#1f2430"';
   const tdNow = `style="padding:6px 0;font-size:13px;color:${RED};font-weight:600"`;
@@ -330,17 +330,17 @@ export function renderGateWeakenedEmail(input: GateWeakenedInput, zone: string):
   const summary = `${input.actor} changed browser registration so it is easier to use Polaris from a browser nobody approved.`;
   const warn = `Expected it? Nothing to do. If not, an administrator can change it back, and should revoke ${input.actor}'s browsers and reset their password.`;
   const html = layout({
-    band: RED, headline: "Browser registration was weakened", headlineColor: RED, summary, lead, facts, zone,
+    band: RED, headline: "Browser registration settings changed", headlineColor: RED, summary, lead, facts, zone,
     button: input.settingsUrl ? { label: "Open browser registration settings", url: input.settingsUrl } : null,
     warn, why: APPROVER_WHY, hostLabel: input.hostLabel,
   });
   const text = textBody([
-    "Browser registration was weakened", "", summary, "",
+    "Browser registration settings changed", "", summary, "",
     ...input.changes.map((c) => `${c.label}: ${c.from} -> ${c.to}`), "",
     factsText(facts), `Times are shown in ${zone}.`, "",
     input.settingsUrl ? `Open browser registration settings: ${input.settingsUrl}` : null, warn, "", APPROVER_WHY,
   ]);
-  return { subject: `Polaris: browser registration was weakened by ${input.actor}`, text, html };
+  return { subject: `Polaris: browser registration settings changed by ${input.actor}`, text, html };
 }
 
 // ─── To the person registering ───────────────────────────────────────────────

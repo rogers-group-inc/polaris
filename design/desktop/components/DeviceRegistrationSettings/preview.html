@@ -15,8 +15,8 @@
   <div class="page-header"><h2>Browser Registration settings</h2></div>
   <p class="hint" style="max-width:640px">
     Users › Settings › Browser Registration (business rules 212(c), 212(d)), for administrators only.
-    A value set in the server's .env wins and is drawn locked. Below: the weakening confirmation and
-    the refused gate-on, both stacked over the modal.
+    A value set in the server's .env wins and is drawn locked. Below: the refused gate-on, stacked over
+    the modal. Every other save goes through without a question.
   </p>
   <div class="modal demo-modal">
     <div class="modal-header"><h3>Users settings</h3><button class="btn-icon modal-close" aria-label="Close dialog">&times;</button></div>
@@ -127,15 +127,6 @@
   </div>
 
   <div class="demo-stack">
-    <div class="modal">
-      <div class="modal-header"><h3>Weaken browser registration?</h3></div>
-      <div class="modal-body">
-        <p style="margin:0;font-size:.9rem;color:var(--color-text-secondary)">These changes make it easier to use Polaris from a browser nobody approved:</p>
-        <ul class="cw-list"><li>Self-Registration: Off → On</li><li>Registered browsers per person: 5 → 8</li></ul>
-        <p class="hint" style="margin:0">All 9 approvers are emailed that you made them, and a warning is written to Events.</p>
-      </div>
-      <div class="modal-footer"><button class="btn btn-secondary">Cancel</button><button class="btn btn-danger">Save changes</button></div>
-    </div>
     <div class="modal">
       <div class="modal-header"><h3>Can't turn the gate on yet</h3></div>
       <div class="modal-body">

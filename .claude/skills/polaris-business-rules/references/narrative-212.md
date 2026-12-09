@@ -1,5 +1,11 @@
 # Business rule 212 — full narrative
 
+> **2026-12-09, no confirmation and no "weakening".** The owner removed the confirm dialog
+> (409 `confirm_weaken`, `confirmed: true`) and the word: a save just saves. The approver
+> email and the warning Event for a change that lets more in are unchanged; the email reads
+> "Browser registration settings changed". Code calls these REPORTED changes
+> (`reportedChanges`, `notifyGateSettingsChanged`).
+
 <a id="rule-212"></a>
 
 ## Rule 212 — Device registration
@@ -25,14 +31,14 @@
 > network); a single address picks the network holding it, so typing a known host works.
 >
 > **Why Discovered is always "wider".** It follows IP management: a network added there
-> counts without anyone saving the tab again, so moving to it from a fixed list is weakening
-> however few networks it selects today. Changes inside Discovered are judged against the
+> counts without anyone saving the tab again, so moving to it from a fixed list is a reported
+> change however few networks it selects today. Changes inside Discovered are judged against the
 > networks IP management holds at save time.
 >
 > **Why an own enrollment code is refused too.** At Nobody, an approver issuing themselves a
 > code and redeeming it on the new browser would be self-approval by another door.
 > **Why no `.env` variable for self-approval.** The owner asked for it in the tab only;
-> widening it is a weakening change, so it is confirmed, emailed and logged like the rest.
+> widening it is a reported change, so it is emailed and logged like the rest.
 
 > **212(d), 2026-12-09 — Users › Settings › Browser Registration.** The owner asked for the
 > gate's settings in the app ("i want the device registration stuff to be admin role only"),
@@ -59,9 +65,9 @@
 >   honouring them would turn an exemption into registrations.
 > - **No in-app switch is now an in-app switch.** 212(b)'s "no in-app off switch" is replaced:
 >   the owner wanted it managed in the tab. The defences that replace it: admin-only access,
->   every WEAKENING change (gate off, Self-Registration on, Auto-Registration on or wider,
->   lifetime up, limit up) needs `confirmed: true` (409 `confirm_weaken` with the changes
->   otherwise), emails every approver naming the actor, and writes a warning Event; and an
+>   every REPORTED change (gate off, Self-Registration on, Auto-Registration on or wider,
+>   lifetime up, limit up) emails every approver naming the actor and writes a warning
+>   Event; and an
 >   operator who wants it fixed sets the env var, which the tab cannot override. Turning the
 >   gate ON is refused (409 `gate_enable_refused`) unless the actor's own browser is
 >   registered and at least one approver has a registered browser.
@@ -91,7 +97,7 @@
 > - **The person always hears.** Waiting, registered (approved / code / self / auto), not
 >   approved, their code, and "One of your browsers was de-registered" go to the account's own
 >   address whatever the list says. The list gets waiting, registered, self-registered,
->   auto-registered (with an "Open jsmith's browsers" button) and weakened (Setting / Was / Now).
+>   auto-registered (with an "Open jsmith's browsers" button) and settings changed (Setting / Was / Now).
 > - **Wording.** Every user-facing "device" in this feature reads "browser". Internal names stay:
 >   the `UserDevice` table, `/devices` and `/auth/device*` paths, `npm run device:enroll-code`,
 >   the `POLARIS_DEVICE_*` variables, the `auth.device.new` action.

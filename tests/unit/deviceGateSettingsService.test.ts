@@ -1,7 +1,7 @@
 /**
  * tests/unit/deviceGateSettingsService.test.ts — rule 212(d): the Browser
- * Registration tab's save. Which changes weaken the gate (and so need
- * confirming, email every approver and write a warning Event); that turning
+ * Registration tab's save. Which changes are reported (they save without
+ * asking, email every approver and write a warning Event); that turning
  * the gate on is refused unless this browser and an approver are registered;
  * that a field the environment sets keeps its value; Custom ranges
  * validation; Discovered networks and its "Which networks?" filter; the
@@ -16,7 +16,7 @@ const h = vi.hoisted(() => ({
   readFails: false,
   saved: [] as unknown[],
   events: [] as Array<Record<string, unknown>>,
-  weakened: [] as unknown[],
+  reported: [] as unknown[],
   env: {} as Record<string, string>,
   myBrowser: 1,
   approvers: [{ id: "a1" }],
@@ -44,7 +44,7 @@ vi.mock("../../src/db.js", () => ({
 vi.mock("../../src/services/eventLogService.js", () => ({ logEvent: async (e: Record<string, unknown>) => void h.events.push(e) }));
 vi.mock("../../src/services/deviceApproverService.js", () => ({ resolveDeviceApprovers: async () => h.approvers }));
 vi.mock("../../src/services/deviceRegistrationNotifyService.js", () => ({
-  notifyGateWeakened: async (changes: unknown) => void h.weakened.push(changes),
+  notifyGateSettingsChanged: async (changes: unknown) => void h.reported.push(changes),
 }));
 
 import { DEVICE_GATE_DEFAULTS, resetDeviceGateEnvForTests, type DeviceGateSettings } from "../../src/utils/deviceGateConfig.js";
@@ -52,7 +52,6 @@ import { resetDiscoveredNetworksForTests } from "../../src/services/deviceGateNe
 import type { ScopeConditionGroup } from "../../src/services/notificationTypes/scopeConditions.js";
 import {
   GateEnableRefused,
-  WeakenNeedsConfirm,
   deviceGateConfig,
   getDeviceGateSettingsView,
   resetDeviceGateSettingsForTests,
@@ -60,7 +59,7 @@ import {
   resetEnvLockedStoredFields,
   saveDeviceGateSettings,
   validateDeviceGateInput,
-  weakeningChanges,
+  reportedChanges,
   withEnvFieldsDefaulted,
 } from "../../src/services/deviceGateSettingsService.js";
 
@@ -73,31 +72,31 @@ beforeEach(() => {
   resetDeviceGateEnvForTests();
   resetDeviceGateSettingsForTests();
   resetDiscoveredNetworksForTests();
-  Object.assign(h, { stored: undefined, readFails: false, saved: [], events: [], weakened: [], myBrowser: 1, approvers: [{ id: "a1" }], approversWithBrowser: 1, subnets: [] });
+  Object.assign(h, { stored: undefined, readFails: false, saved: [], events: [], reported: [], myBrowser: 1, approvers: [{ id: "a1" }], approversWithBrowser: 1, subnets: [] });
 });
 
-describe("weakeningChanges", () => {
-  it("turning the gate off, Self-Registration on, a longer expiry and a higher limit weaken", () => {
+describe("reportedChanges", () => {
+  it("turning the gate off, Self-Registration on, a longer expiry and a higher limit are reported", () => {
     const after = { ...ON, enabled: false, selfRegistration: true, lifetimeDays: 60, maxActive: 8 };
-    expect(weakeningChanges(ON, after).map((c) => c.label)).toEqual([
+    expect(reportedChanges(ON, after).map((c) => c.label)).toEqual([
       "Require Browser Registration", "Self-Registration", "Expire a browser not seen for", "Registered browsers per person",
     ]);
-    expect(weakeningChanges(ON, after)[2]).toEqual({ label: "Expire a browser not seen for", from: "30 days", to: "60 days" });
+    expect(reportedChanges(ON, after)[2]).toEqual({ label: "Expire a browser not seen for", from: "30 days", to: "60 days" });
   });
 
-  it("tightening is not weakening", () => {
-    expect(weakeningChanges({ ...ON, selfRegistration: true, lifetimeDays: 60, maxActive: 8 }, ON)).toEqual([]);
-    expect(weakeningChanges({ ...ON, enabled: false }, ON)).toEqual([]);
+  it("letting fewer in is not reported", () => {
+    expect(reportedChanges({ ...ON, selfRegistration: true, lifetimeDays: 60, maxActive: 8 }, ON)).toEqual([]);
+    expect(reportedChanges({ ...ON, enabled: false }, ON)).toEqual([]);
   });
 
-  it("Auto-Registration: on, Custom → RFC 1918, or an added range weakens; a removed or narrower range does not", () => {
+  it("Auto-Registration: on, Custom → RFC 1918, or an added range is reported; a removed or narrower range does not", () => {
     const custom = (cidrs: string[]) => ({ ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs, networkFilter: null } });
-    expect(weakeningChanges(ON, { ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } })).toHaveLength(1);
-    expect(weakeningChanges(custom(["10.1.0.0/16"]), { ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } })).toHaveLength(1);
-    expect(weakeningChanges(custom(["10.1.0.0/16"]), custom(["10.1.0.0/16", "10.2.0.0/16"]))).toHaveLength(1);
-    expect(weakeningChanges(custom(["10.1.0.0/16", "10.2.0.0/16"]), custom(["10.1.0.0/16"]))).toEqual([]);
-    expect(weakeningChanges(custom(["10.0.0.0/8"]), custom(["10.1.0.0/16"]))).toEqual([]);
-    expect(weakeningChanges({ ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } }, custom(["10.1.0.0/16"]))).toEqual([]);
+    expect(reportedChanges(ON, { ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } })).toHaveLength(1);
+    expect(reportedChanges(custom(["10.1.0.0/16"]), { ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } })).toHaveLength(1);
+    expect(reportedChanges(custom(["10.1.0.0/16"]), custom(["10.1.0.0/16", "10.2.0.0/16"]))).toHaveLength(1);
+    expect(reportedChanges(custom(["10.1.0.0/16", "10.2.0.0/16"]), custom(["10.1.0.0/16"]))).toEqual([]);
+    expect(reportedChanges(custom(["10.0.0.0/8"]), custom(["10.1.0.0/16"]))).toEqual([]);
+    expect(reportedChanges({ ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } }, custom(["10.1.0.0/16"]))).toEqual([]);
   });
 });
 
@@ -148,65 +147,64 @@ describe("rangesWithin", () => {
   });
 });
 
-describe("weakening: Discovered networks and Self-approval", () => {
+describe("reported changes: Discovered networks and Self-approval", () => {
   const filter = { op: "and" as const, children: [{ field: "network", operator: "notInSubnetNamed", value: "*guest*" }] };
   const disc = (networkFilter: ScopeConditionGroup | null) => ({ ...ON, autoRegister: { enabled: true, scope: "discovered" as const, cidrs: [], networkFilter } });
   const custom = { ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs: ["10.0.0.0/8"], networkFilter: null } };
 
-  it("moving to Discovered from a fixed list always weakens (it follows IP management)", () => {
-    expect(weakeningChanges(custom, disc(filter), { after: ["10.1.0.0/24"] }).map((c) => c.label)).toEqual(["Auto-Registration"]);
+  it("moving to Discovered from a fixed list always is reported (it follows IP management)", () => {
+    expect(reportedChanges(custom, disc(filter), { after: ["10.1.0.0/24"] }).map((c) => c.label)).toEqual(["Auto-Registration"]);
   });
 
-  it("dropping the filter weakens; an unchanged filter does not; a narrower one does not", () => {
-    expect(weakeningChanges(disc(filter), disc(null), { before: ["10.1.0.0/24"], after: ["10.1.0.0/24", "192.168.50.0/24"] })).toHaveLength(1);
-    expect(weakeningChanges(disc(filter), disc(filter), { before: ["10.1.0.0/24"], after: ["10.1.0.0/24"] })).toEqual([]);
+  it("dropping the filter is reported; an unchanged filter does not; a narrower one does not", () => {
+    expect(reportedChanges(disc(filter), disc(null), { before: ["10.1.0.0/24"], after: ["10.1.0.0/24", "192.168.50.0/24"] })).toHaveLength(1);
+    expect(reportedChanges(disc(filter), disc(filter), { before: ["10.1.0.0/24"], after: ["10.1.0.0/24"] })).toEqual([]);
     const narrower = { op: "and" as const, children: [...filter.children, { field: "network", operator: "notInCidr", value: "10.2.0.0/16" }] };
-    expect(weakeningChanges(disc(filter), disc(narrower), { before: ["10.1.0.0/24", "10.2.0.0/24"], after: ["10.1.0.0/24"] })).toEqual([]);
+    expect(reportedChanges(disc(filter), disc(narrower), { before: ["10.1.0.0/24", "10.2.0.0/24"], after: ["10.1.0.0/24"] })).toEqual([]);
     const wider = { op: "or" as const, children: filter.children };
-    expect(weakeningChanges(disc(filter), disc(wider), { before: ["10.1.0.0/24"], after: ["10.1.0.0/24", "10.2.0.0/24"] })).toHaveLength(1);
+    expect(reportedChanges(disc(filter), disc(wider), { before: ["10.1.0.0/24"], after: ["10.1.0.0/24", "10.2.0.0/24"] })).toHaveLength(1);
   });
 
-  it("leaving Discovered for a list inside what it selected is not weakening", () => {
+  it("leaving Discovered for a list inside what it selected is not reported", () => {
     const into = { ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs: ["10.1.0.5"], networkFilter: null } };
-    expect(weakeningChanges(disc(filter), into, { before: ["10.1.0.0/24"] })).toEqual([]);
+    expect(reportedChanges(disc(filter), into, { before: ["10.1.0.0/24"] })).toEqual([]);
   });
 
-  it("allowing more people to approve their own browsers weakens; fewer does not", () => {
-    expect(weakeningChanges(ON, { ...ON, selfApproval: "admins" })).toEqual([{ label: "Approving their own browsers", from: "Nobody", to: "Administrators" }]);
-    expect(weakeningChanges({ ...ON, selfApproval: "admins" }, { ...ON, selfApproval: "approvers" })).toHaveLength(1);
-    expect(weakeningChanges({ ...ON, selfApproval: "approvers" }, ON)).toEqual([]);
+  it("allowing more people to approve their own browsers is reported; fewer does not", () => {
+    expect(reportedChanges(ON, { ...ON, selfApproval: "admins" })).toEqual([{ label: "Approving their own browsers", from: "Nobody", to: "Administrators" }]);
+    expect(reportedChanges({ ...ON, selfApproval: "admins" }, { ...ON, selfApproval: "approvers" })).toHaveLength(1);
+    expect(reportedChanges({ ...ON, selfApproval: "approvers" }, ON)).toEqual([]);
   });
 
   it("saving reads the networks IP management holds for the check", async () => {
     h.stored = disc(filter);
     h.subnets = [{ cidr: "10.1.0.0/24", name: "Plant 12" }, { cidr: "192.168.50.0/24", name: "Plant 12 guest" }];
-    await expect(saveDeviceGateSettings(disc(null), ctx)).rejects.toBeInstanceOf(WeakenNeedsConfirm);
+    expect((await saveDeviceGateSettings(disc(null), ctx)).reported.map((c) => c.label)).toEqual(["Auto-Registration"]);
+    h.stored = disc(filter);
     const narrower = { op: "and" as const, children: [...filter.children, { field: "network", operator: "notInCidr", value: "10.1.0.0/24" }] };
     const r = await saveDeviceGateSettings(disc(narrower), ctx);
-    expect(r.weakened).toEqual([]);
+    expect(r.reported).toEqual([]);
   });
 });
 
 describe("saveDeviceGateSettings", () => {
-  it("a weakening change is refused until confirmed; confirmed, it saves, warns in Events and emails the approvers", async () => {
+  it("a reported change saves without asking, warns in Events and emails the approvers", async () => {
     h.stored = ON;
     const after = { ...ON, selfRegistration: true };
-    await expect(saveDeviceGateSettings(after, ctx)).rejects.toBeInstanceOf(WeakenNeedsConfirm);
-    expect(h.saved).toEqual([]);
-    const r = await saveDeviceGateSettings(after, ctx, { confirmed: true });
+    const r = await saveDeviceGateSettings(after, ctx);
     await flush();
-    expect(r.weakened).toEqual([{ label: "Self-Registration", from: "Off", to: "On" }]);
+    expect(r.reported).toEqual([{ label: "Self-Registration", from: "Off", to: "On" }]);
     expect(h.saved).toHaveLength(1);
     expect(h.events.at(-1)).toMatchObject({ action: "settings.device_gate.updated", level: "warning", actor: "admin" });
-    expect(h.weakened).toHaveLength(1);
+    expect(h.reported).toHaveLength(1);
   });
 
-  it("a tightening change needs no confirmation, logs info and emails nobody", async () => {
+  it("a change that lets fewer in logs info and emails nobody", async () => {
     h.stored = { ...ON, lifetimeDays: 60 };
     await saveDeviceGateSettings(ON, ctx);
     await flush();
     expect(h.events.at(-1)).toMatchObject({ level: "info" });
-    expect(h.weakened).toEqual([]);
+    expect(h.reported).toEqual([]);
   });
 
   it("turning the gate on is refused unless this browser and at least one approver are registered", async () => {
