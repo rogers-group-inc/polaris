@@ -159,22 +159,24 @@ router.delete("/:id/role-review", requirePermission("users", "write"), async (re
 // GET /api/v1/users
 router.get("/", async (req, res, next) => {
   try {
-    const [users, onlineUserIds] = await Promise.all([
+    // Rule 212(b): devices waiting for approval, for the flashing dot beside a
+    // username — only to a device approver (rule 212(c)), and only while the
+    // gate is on (a request left from when it was on waits for nothing).
+    // Decided alongside the account list, not after it.
+    const [users, showPending] = await Promise.all([
       prisma.user.findMany({
         select: USER_LIST_SELECT,
         orderBy: { username: "asc" },
       }),
-      getOnlineUserIds(),
+      (async () => (await deviceGateConfig()).enabled && (await isDeviceApprover(req.session?.userId)))(),
     ]);
     // One grouped count for the whole page rather than a per-row query: at a
     // few hundred accounts the N+1 would be the most expensive thing on this
     // endpoint, and the answer is a single indexed group-by.
     const ids = users.map((u) => u.id);
-    // Rule 212(b): devices waiting for approval, for the flashing dot beside a
-    // username — only to a device approver (rule 212(c)), and only while the
-    // gate is on (a request left from when it was on waits for nothing).
-    const showPending = (await deviceGateConfig()).enabled && (await isDeviceApprover(req.session?.userId));
-    const [passkeyCounts, deviceSummary, pendingDevices] = await Promise.all([
+    // One pass over the live sessions gives both the online dots and the
+    // signed-in browser counts.
+    const [passkeyCounts, { devices: deviceSummary, online: onlineUserIds }, pendingDevices] = await Promise.all([
       countPasskeysByUser(ids),
       deviceSummaryByUser(ids),
       showPending ? pendingDevicesByUser(ids) : Promise.resolve(new Map<string, number>()),
@@ -196,25 +198,6 @@ router.get("/", async (req, res, next) => {
     next(err);
   }
 });
-
-// Query the connect-pg-simple session store for non-expired sessions and
-// extract their `userId`s. Returns an empty set if the session table does not
-// yet exist (e.g. first boot before anyone has logged in).
-async function getOnlineUserIds(): Promise<Set<string>> {
-  try {
-    const rows = await prisma.$queryRaw<{ sess: unknown }[]>`
-      SELECT sess FROM session WHERE expire > NOW()
-    `;
-    const ids = new Set<string>();
-    for (const row of rows) {
-      const sess = row.sess as { userId?: unknown } | null;
-      if (sess && typeof sess.userId === "string") ids.add(sess.userId);
-    }
-    return ids;
-  } catch {
-    return new Set();
-  }
-}
 
 /**
  * Business rule 48, applied to the TARGET of an account action.

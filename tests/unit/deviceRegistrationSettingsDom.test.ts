@@ -161,6 +161,24 @@ describe("Browser Registration tab — the gate's settings", () => {
     expect(rows[0]).toContain("IP management");
   });
 
+  it("back on Private ranges, a save sends no Custom list (a leftover list never counts against the cap)", async () => {
+    const many = Array.from({ length: 250 }, (_, i) => "10." + i + ".0.0/16");
+    mount({ ...SETTINGS, rfc1918Prefill: many.map((cidr) => ({ cidr, name: "" })) });
+    const tab = document.querySelector("#dr-auto") as HTMLInputElement;
+    change(tab, () => { tab.checked = true; });
+    const custom = document.querySelector('input[value="custom"]') as HTMLInputElement;
+    change(custom, () => { custom.checked = true; });
+    expect(document.querySelector("#dr-auto-panel")!.textContent).toContain("at most 200 can be saved");
+    const priv = document.querySelector('input[value="rfc1918"]') as HTMLInputElement;
+    change(priv, () => { priv.checked = true; });
+    settingResponses.push(() => { throw conflict({ code: "confirm_weaken", changes: [] }); });
+    const saving = PDR.save();
+    await wait(0);
+    (document.querySelector(".modal-overlay [data-dr-ok]") as HTMLElement).click();
+    await saving;
+    expect(settingSaves[0]).toMatchObject({ settings: { autoRegister: { enabled: true, scope: "rfc1918", cidrs: [] } } });
+  });
+
   it("the Custom typeahead filters known networks, adds a typed range on Enter, and refuses one that covers everything", () => {
     const tab = mount({ ...SETTINGS, settings: { ...SETTINGS.settings, autoRegister: { enabled: true, scope: "custom", cidrs: ["10.20.0.0/16"] } } });
     let q = tab.querySelector("#dr-ic-q") as HTMLInputElement;
