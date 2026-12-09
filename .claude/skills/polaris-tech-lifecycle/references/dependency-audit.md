@@ -172,24 +172,25 @@ for the reasons in the second and third tables:
 | `@xmldom/xmldom` | reached through the SAML stack — this one is in a runtime auth path |
 | `fast-uri` | path traversal / host confusion via percent-encoding, via ajv and Prisma engine tooling |
 
-Both of the following reach the tree ONLY through `prisma`, which is a **devDependency** —
+All three of the following reach the tree ONLY through `prisma`, which is a **devDependency** —
 `npm prune --omit=dev` drops the whole subtree, so neither ships in the runtime image:
 
 | Override | Why |
 |---|---|
 | `mysql2` | GHSA-3f6p-5ww8-9rcr: the client honours a server's auth-plugin switch to `mysql_clear_password`, leaking the plaintext password to a hostile or MITM server. Polaris has no MySQL datasource; the Prisma CLI just bundles every driver it can speak. Floored because `npm audit`'s suggested fix is a **prisma downgrade** — nonsense it will offer again every run |
 | `deepmerge-ts` | stack exhaustion on recursive object graphs. `@prisma/config` **exact-pins** `7.1.5`, so an override is the only lever and it forces a major on a pinned transitive of the CLI. The merged graph is our own `prisma.config.ts`, not attacker input |
+| `effect` | `Schema.TemplateLiteral` ReDoS (GHSA-7589-6fvf-x4pw, 2026-12-09; `npm audit` only, Dependabot had not raised it). `@prisma/config` **exact-pins** 3.20.0; the floor `^3.22.1` stays in the same major. `npm audit` again suggests a prisma downgrade |
 
 Lint-only, through `eslint` → `minimatch`:
 
 | Override | Why |
 |---|---|
 | `brace-expansion` | quadratic-time `{a},b}` expansion (CPU DoS). The only consumer is `minimatch` under eslint / typescript-eslint, matching our own lint globs, so nothing attacker-supplied reaches it. Floored (2026-10-05) when the lockfile still held 5.0.9 under an open Dependabot alert, so a lock regeneration cannot drop back below the fix |
-| `minimatch` | globParts amplification in `firstPhasePreProcess` (GHSA-g3hv-75wg-m249, Dependabot #94, 2026-11-12). eslint 10 and typescript-estree ask for `^10`, so the override **forces a major**: 11 is ESM-only and loads through `require(esm)` on the Node floor. The positive test is a clean `npm run lint` — an install that succeeds proves nothing, since the CJS consumers only load it when eslint runs. Same reachability as `brace-expansion`: our own lint globs, devDependency-only |
+| `minimatch` | globParts amplification in `firstPhasePreProcess` (GHSA-g3hv-75wg-m249, Dependabot #94, 2026-11-12); floor raised to `^11.0.10` for the matcher-cache `__proto__` poisoning (GHSA-3924-r96c-gp9w, Dependabot #99, 2026-12-09). eslint 10 and typescript-estree ask for `^10`, so the override **forces a major**: 11 is ESM-only and loads through `require(esm)` on the Node floor. The positive test is a clean `npm run lint` — an install that succeeds proves nothing, since the CJS consumers only load it when eslint runs. Same reachability as `brace-expansion`: our own lint globs, devDependency-only |
 
 **Forcing a major on a Prisma-CLI transitive needs a positive test, not a green install.**
 `npm install` succeeding proves nothing — `@prisma/config` is what consumes `deepmerge-ts`, and
-it only runs when the CLI loads `prisma.config.ts`. Exercise the three paths that do:
+it only runs when the CLI loads `prisma.config.ts` (so does `effect`). Exercise the three paths that do:
 `npx prisma generate`, `npx prisma validate`, `npx prisma migrate status` (the last reaches the
 loader before it needs a database, so "can't reach database server" is a pass). All three must
 still print `Loaded Prisma config from prisma.config.ts`.
