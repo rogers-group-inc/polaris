@@ -508,14 +508,14 @@ there.
 **An all-clear carries no Acknowledge action** — there is nothing to
 acknowledge.
 
-## My devices
+## My browsers
 
-**More → My devices** lists the browsers your account is signed in from
+**More → My browsers** lists the browsers your account is signed in from
 ([rule 212](Business-Rules#rule-212)). The phone you are using is marked. Each
 row shows the last address (with the asset it belongs to, if you can see assets) and the
-device's thumbprint, the code an admin sees for it under **Devices**. A
-signed-in device can be signed out and a signed-out one removed; **Sign out all
-other devices** ends every session but this one.
+browser's thumbprint, the code an admin sees for it under **Browsers**. A
+signed-in browser can be signed out and a signed-out or expired one removed;
+**Sign out all other browsers** ends every session but this one.
 
 ## Signing out
 

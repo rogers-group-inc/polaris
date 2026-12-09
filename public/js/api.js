@@ -2155,12 +2155,16 @@ const api = {
     deviceStatus: () => request("GET", "/auth/device"),
     requestDevice: (label) => request("POST", "/auth/device/request", { label: label }),
     enrollDevice: (code) => request("POST", "/auth/device/enroll", { code: code }),
+    // Rule 212(d) Self-Registration: a one-time code to the account's own address.
+    emailDeviceCode: () => request("POST", "/auth/device/email-code", {}),
   },
 
   // Registered-device approval (business rule 212(b)); the approver list (212(c)) gates it.
   devices: {
     pendingCount: () => request("GET", "/devices/pending-count"),
-    approve: (id) => request("POST", "/devices/" + encodeURIComponent(id) + "/approve", {}),
+    // Rule 212(d): at the person's browser limit, name the one to de-register.
+    approve: (id, replaceDeviceId) => request("POST", "/devices/" + encodeURIComponent(id) + "/approve",
+      replaceDeviceId ? { replaceDeviceId: replaceDeviceId } : {}),
     reject: (id) => request("POST", "/devices/" + encodeURIComponent(id) + "/reject", {}),
     issueEnrollmentCode: (userId) => request("POST", "/devices/enrollment-codes", { userId: userId }),
     // Rule 212(c): one device for /device-approve.html, and the approver list.
@@ -2168,6 +2172,9 @@ const api = {
     approvers: () => request("GET", "/devices/approvers"),
     previewApprovers: (body) => request("POST", "/devices/approvers/preview", body),
     saveApprovers: (body) => request("PUT", "/devices/approvers", body),
+    // Rule 212(d): the Browser Registration tab (administrators only).
+    settings: () => request("GET", "/devices/settings"),
+    saveSettings: (body) => request("PUT", "/devices/settings", body),
   },
 };
 

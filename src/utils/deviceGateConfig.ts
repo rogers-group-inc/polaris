@@ -1,53 +1,109 @@
 /**
- * src/utils/deviceGateConfig.ts — the registered-device gate's settings
- * (business rule 212(b)), read from the environment.
+ * src/utils/deviceGateConfig.ts — the browser-registration gate's settings
+ * (business rules 212(b) and 212(d)): their shape, defaults, validation, and
+ * the environment overrides. Pure: the stored half (a Setting row edited in
+ * Users › Settings › Browser Registration) is read by
+ * services/deviceGateSettingsService.ts, which merges the two.
  *
- * Environment, not Server Settings, on purpose: switching the gate off must
- * need the host, so a stolen web login can never turn it off. Every value has
- * a default; only `POLARIS_DEVICE_GATE=on` turns the gate on, so an install
- * that never sets it behaves exactly as before (rule 212 alone).
+ * WHICH WINS. A value set in the server's environment wins over the tab and is
+ * reported as locked there, so an install can pin the gate ON where a stolen
+ * web login can never reach it. To manage a value in the tab, delete its line
+ * from .env and restart once. Self-registration and the per-person limit are
+ * newer than the environment variables and have none: they live in the tab.
  *
- * Read once and cached; `validateRuntimeConfiguration` parses it at boot so a
- * typo stops the process instead of silently running ungated.
+ * The environment half is parsed once at boot (`validateRuntimeConfiguration`)
+ * so a typo stops the process instead of silently running ungated.
  */
 
+import { RFC1918_RANGES, isValidCidr } from "./cidr.js";
 import { isValidAllowlistEntry } from "./ipAllowlist.js";
 
-export interface DeviceGateConfig {
-  /** `POLARIS_DEVICE_GATE=on`. Off by default. */
+/** What the tab edits; stored as the `deviceGate` Setting. */
+export interface DeviceGateSettings {
+  /** Require Browser Registration. */
   enabled: boolean;
-  /** Device token lifetime. `POLARIS_DEVICE_TOKEN_LIFETIME_DAYS`, default 90. */
-  lifetimeMs: number;
-  /** How long a replaced token is still accepted. `POLARIS_DEVICE_TOKEN_GRACE_SECONDS`, default 600. */
-  graceMs: number;
-  /** Most pending requests one account may have open. `POLARIS_DEVICE_PENDING_MAX`, default 3. */
+  /** Expire a registered browser not seen for this many days. */
+  lifetimeDays: number;
+  /** How long a replaced cookie is still accepted, in seconds. */
+  graceSeconds: number;
+  /** Most waiting requests one account may have open. */
   pendingMax: number;
-  /** Enrollment code lifetime. `POLARIS_DEVICE_ENROLL_CODE_MINUTES`, default 15. */
+  /** Enrollment codes and emailed codes last this many minutes. */
+  enrollCodeMinutes: number;
+  /** Most registered (active) browsers one account may have. */
+  maxActive: number;
+  /** Self-Registration: a browser registers itself with a code emailed to the account. */
+  selfRegistration: boolean;
+  /** Auto-Registration: a browser that signs in from an internal address is registered on the spot. */
+  autoRegister: {
+    enabled: boolean;
+    /** "rfc1918" = the three private IPv4 ranges; "custom" = `cidrs`. */
+    scope: "rfc1918" | "custom";
+    cidrs: string[];
+  };
+}
+
+export const DEVICE_GATE_DEFAULTS: DeviceGateSettings = {
+  enabled: false,
+  lifetimeDays: 30,
+  graceSeconds: 600,
+  pendingMax: 3,
+  enrollCodeMinutes: 15,
+  maxActive: 5,
+  selfRegistration: false,
+  autoRegister: { enabled: false, scope: "rfc1918", cidrs: [] },
+};
+
+/** Inclusive bounds, shared by the env parser, the stored parser and the API schema. */
+export const DEVICE_GATE_LIMITS = {
+  lifetimeDays: [1, 400],
+  graceSeconds: [30, 86_400],
+  pendingMax: [1, 50],
+  enrollCodeMinutes: [1, 1440],
+  maxActive: [1, 100],
+} as const;
+
+/** The most custom ranges Auto-Registration keeps. */
+export const MAX_AUTO_REGISTER_CIDRS = 200;
+
+/** Setting fields an environment variable can pin, and the variable. */
+export const DEVICE_GATE_ENV_VARS = {
+  enabled: "POLARIS_DEVICE_GATE",
+  lifetimeDays: "POLARIS_DEVICE_TOKEN_LIFETIME_DAYS",
+  graceSeconds: "POLARIS_DEVICE_TOKEN_GRACE_SECONDS",
+  pendingMax: "POLARIS_DEVICE_PENDING_MAX",
+  enrollCodeMinutes: "POLARIS_DEVICE_ENROLL_CODE_MINUTES",
+  autoRegister: "POLARIS_DEVICE_GATE_AUTO_REGISTER",
+} as const;
+export type LockableField = keyof typeof DEVICE_GATE_ENV_VARS;
+
+/** Retired names. Their meaning changed (exempt → register), so they are ignored, with a boot warning. */
+const RETIRED_DEVICE_GATE_ENV_VARS = ["POLARIS_DEVICE_GATE_INTERNAL_EXEMPT", "POLARIS_DEVICE_GATE_INTERNAL_CIDRS"] as const;
+
+/** The effective settings, in the units the code uses. */
+export interface DeviceGateConfig {
+  enabled: boolean;
+  lifetimeMs: number;
+  graceMs: number;
+  pendingMax: number;
   enrollCodeMs: number;
-  /**
-   * `POLARIS_DEVICE_GATE_INTERNAL_EXEMPT=on` exempts requests from
-   * `internalCidrs`. Off by default: `req.ip` behind a proxy comes from
-   * X-Forwarded-For, and Entra App Proxy delivers PUBLIC users from an
-   * internal connector address, so this is only safe once IT has confirmed how
-   * the front end sets the header. Even when on, an App Proxy session is never
-   * exempt.
-   */
-  internalExempt: boolean;
-  /** `POLARIS_DEVICE_GATE_INTERNAL_CIDRS`, comma-separated. Required when exempt is on. */
-  internalCidrs: string[];
+  maxActive: number;
+  selfRegistration: boolean;
+  autoRegister: boolean;
+  /** The ranges Auto-Registration matches (RFC 1918 expanded, or the custom list). */
+  autoRegisterCidrs: string[];
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function onOff(name: string, raw: string | undefined): boolean {
-  const v = (raw ?? "").trim().toLowerCase();
-  if (v === "" || v === "off" || v === "false" || v === "0" || v === "no") return false;
+function onOff(name: string, raw: string): boolean {
+  const v = raw.trim().toLowerCase();
+  if (v === "off" || v === "false" || v === "0" || v === "no") return false;
   if (v === "on" || v === "true" || v === "1" || v === "yes") return true;
   throw new Error(`${name} must be "on" or "off", got "${raw}"`);
 }
 
-function positiveInt(name: string, raw: string | undefined, fallback: number, min: number, max: number): number {
-  if (raw === undefined || raw.trim() === "") return fallback;
+function boundedInt(name: string, raw: string, [min, max]: readonly [number, number]): number {
   const n = Number(raw.trim());
   if (!Number.isInteger(n) || n < min || n > max) {
     throw new Error(`${name} must be a whole number from ${min} to ${max}, got "${raw}"`);
@@ -55,39 +111,139 @@ function positiveInt(name: string, raw: string | undefined, fallback: number, mi
   return n;
 }
 
-/** Parse the gate settings from an environment. Throws on an invalid value. */
-export function parseDeviceGateConfig(env: NodeJS.ProcessEnv): DeviceGateConfig {
-  const enabled = onOff("POLARIS_DEVICE_GATE", env.POLARIS_DEVICE_GATE);
-  const lifetimeDays = positiveInt("POLARIS_DEVICE_TOKEN_LIFETIME_DAYS", env.POLARIS_DEVICE_TOKEN_LIFETIME_DAYS, 90, 1, 400);
-  const graceSeconds = positiveInt("POLARIS_DEVICE_TOKEN_GRACE_SECONDS", env.POLARIS_DEVICE_TOKEN_GRACE_SECONDS, 600, 30, 86_400);
-  const pendingMax = positiveInt("POLARIS_DEVICE_PENDING_MAX", env.POLARIS_DEVICE_PENDING_MAX, 3, 1, 50);
-  const codeMinutes = positiveInt("POLARIS_DEVICE_ENROLL_CODE_MINUTES", env.POLARIS_DEVICE_ENROLL_CODE_MINUTES, 15, 1, 1440);
-  const internalExempt = onOff("POLARIS_DEVICE_GATE_INTERNAL_EXEMPT", env.POLARIS_DEVICE_GATE_INTERNAL_EXEMPT);
-  const internalCidrs = (env.POLARIS_DEVICE_GATE_INTERNAL_CIDRS ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  for (const c of internalCidrs) {
-    if (!isValidAllowlistEntry(c)) throw new Error(`POLARIS_DEVICE_GATE_INTERNAL_CIDRS has an invalid entry: "${c}"`);
+/** A CIDR that covers every address: Auto-Registration would register the internet. */
+export function coversEverything(cidr: string): boolean {
+  const prefix = cidr.trim().split("/")[1];
+  return prefix !== undefined && Number(prefix) === 0;
+}
+
+/** Check one custom range. Returns the problem, or null when it is usable. */
+export function autoRegisterCidrProblem(entry: string): string | null {
+  const e = entry.trim();
+  if (!e) return "is empty";
+  if (!isValidAllowlistEntry(e) && !isValidCidr(e)) return "is not an address or a range like 10.20.0.0/16";
+  if (coversEverything(e)) return "covers every address, which would register every browser on the internet";
+  return null;
+}
+
+export interface DeviceGateEnv {
+  /** The values the environment sets. */
+  overrides: Partial<DeviceGateSettings>;
+  /** The fields those values lock in the tab. */
+  locked: LockableField[];
+  /** Retired variables that are set (ignored). */
+  retired: string[];
+}
+
+/** Parse the environment's overrides. Throws on an invalid value. */
+export function parseDeviceGateEnv(env: NodeJS.ProcessEnv): DeviceGateEnv {
+  const overrides: Partial<DeviceGateSettings> = {};
+  const locked: LockableField[] = [];
+  const set = (name: string): string | null => {
+    const v = env[name];
+    return v === undefined || v.trim() === "" ? null : v;
+  };
+
+  const gate = set(DEVICE_GATE_ENV_VARS.enabled);
+  if (gate !== null) {
+    overrides.enabled = onOff(DEVICE_GATE_ENV_VARS.enabled, gate);
+    locked.push("enabled");
   }
-  if (internalExempt && internalCidrs.length === 0) {
-    throw new Error("POLARIS_DEVICE_GATE_INTERNAL_EXEMPT=on needs POLARIS_DEVICE_GATE_INTERNAL_CIDRS (comma-separated addresses or CIDRs)");
+  for (const field of ["lifetimeDays", "graceSeconds", "pendingMax", "enrollCodeMinutes"] as const) {
+    const name = DEVICE_GATE_ENV_VARS[field];
+    const raw = set(name);
+    if (raw !== null) {
+      overrides[field] = boundedInt(name, raw, DEVICE_GATE_LIMITS[field]);
+      locked.push(field);
+    }
   }
+
+  const auto = set(DEVICE_GATE_ENV_VARS.autoRegister);
+  const autoCidrs = set("POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS");
+  if (auto !== null || autoCidrs !== null) {
+    const enabled = auto !== null ? onOff(DEVICE_GATE_ENV_VARS.autoRegister, auto) : false;
+    let scope: "rfc1918" | "custom" = "rfc1918";
+    let cidrs: string[] = [];
+    if (autoCidrs !== null && autoCidrs.trim().toLowerCase() !== "rfc1918") {
+      scope = "custom";
+      cidrs = autoCidrs.split(",").map((s) => s.trim()).filter(Boolean);
+      for (const c of cidrs) {
+        const problem = autoRegisterCidrProblem(c);
+        if (problem) throw new Error(`POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS: "${c}" ${problem}`);
+      }
+      if (enabled && cidrs.length === 0) throw new Error("POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS lists no ranges");
+    }
+    overrides.autoRegister = { enabled, scope, cidrs };
+    locked.push("autoRegister");
+  }
+
+  const retired = RETIRED_DEVICE_GATE_ENV_VARS.filter((n) => set(n) !== null);
+  return { overrides, locked, retired };
+}
+
+function intOr(raw: unknown, fallback: number, [min, max]: readonly [number, number]): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= min && raw <= max ? raw : fallback;
+}
+
+/** The stored Setting, defaults filled and anything out of range dropped. Never throws. */
+export function parseStoredDeviceGateSettings(raw: unknown): DeviceGateSettings {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const a = r.autoRegister && typeof r.autoRegister === "object" ? (r.autoRegister as Record<string, unknown>) : {};
+  const cidrs = Array.isArray(a.cidrs)
+    ? a.cidrs.filter((c): c is string => typeof c === "string" && autoRegisterCidrProblem(c) === null).slice(0, MAX_AUTO_REGISTER_CIDRS)
+    : [];
   return {
-    enabled,
-    lifetimeMs: lifetimeDays * DAY_MS,
-    graceMs: graceSeconds * 1000,
-    pendingMax,
-    enrollCodeMs: codeMinutes * 60 * 1000,
-    internalExempt,
-    internalCidrs,
+    enabled: r.enabled === true,
+    lifetimeDays: intOr(r.lifetimeDays, DEVICE_GATE_DEFAULTS.lifetimeDays, DEVICE_GATE_LIMITS.lifetimeDays),
+    graceSeconds: intOr(r.graceSeconds, DEVICE_GATE_DEFAULTS.graceSeconds, DEVICE_GATE_LIMITS.graceSeconds),
+    pendingMax: intOr(r.pendingMax, DEVICE_GATE_DEFAULTS.pendingMax, DEVICE_GATE_LIMITS.pendingMax),
+    enrollCodeMinutes: intOr(r.enrollCodeMinutes, DEVICE_GATE_DEFAULTS.enrollCodeMinutes, DEVICE_GATE_LIMITS.enrollCodeMinutes),
+    maxActive: intOr(r.maxActive, DEVICE_GATE_DEFAULTS.maxActive, DEVICE_GATE_LIMITS.maxActive),
+    selfRegistration: r.selfRegistration === true,
+    autoRegister: {
+      enabled: a.enabled === true,
+      scope: a.scope === "custom" ? "custom" : "rfc1918",
+      cidrs,
+    },
   };
 }
 
-let cached: DeviceGateConfig | null = null;
+/** Stored settings with the environment's values laid over them. */
+export function mergeDeviceGateSettings(stored: DeviceGateSettings, env: Pick<DeviceGateEnv, "overrides">): DeviceGateSettings {
+  return { ...stored, ...env.overrides, autoRegister: env.overrides.autoRegister ?? stored.autoRegister };
+}
 
-/** The process's gate settings (parsed once). */
-export function deviceGateConfig(): DeviceGateConfig {
-  if (!cached) cached = parseDeviceGateConfig(process.env);
-  return cached;
+/** The ranges Auto-Registration matches. */
+export function autoRegisterRanges(a: DeviceGateSettings["autoRegister"]): string[] {
+  return a.scope === "custom" ? a.cidrs : [...RFC1918_RANGES];
+}
+
+/** Settings → the effective config the code reads. */
+export function toDeviceGateConfig(s: DeviceGateSettings): DeviceGateConfig {
+  const ranges = autoRegisterRanges(s.autoRegister);
+  return {
+    enabled: s.enabled,
+    lifetimeMs: s.lifetimeDays * DAY_MS,
+    graceMs: s.graceSeconds * 1000,
+    pendingMax: s.pendingMax,
+    enrollCodeMs: s.enrollCodeMinutes * 60 * 1000,
+    maxActive: s.maxActive,
+    selfRegistration: s.selfRegistration,
+    // A custom scope with no ranges registers nobody.
+    autoRegister: s.autoRegister.enabled && ranges.length > 0,
+    autoRegisterCidrs: ranges,
+  };
+}
+
+let envCache: DeviceGateEnv | null = null;
+
+/** The process's environment overrides (parsed once). */
+export function deviceGateEnv(): DeviceGateEnv {
+  if (!envCache) envCache = parseDeviceGateEnv(process.env);
+  return envCache;
+}
+
+/** Tests only. */
+export function resetDeviceGateEnvForTests(): void {
+  envCache = null;
 }

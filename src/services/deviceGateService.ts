@@ -13,7 +13,19 @@
  * an HttpOnly `__Host-` cookie (utils/deviceCookie.ts). The server stores only
  * its SHA-256. A token is never logged or returned in a body.
  *
- * RENEWAL. A token used with under half its lifetime left is replaced; the old
+ * IDLE EXPIRY (212(d)). A registered browser expires after `lifetimeDays` NOT
+ * SEEN. `expiresAt` slides forward each time the browser is seen (touchDevice,
+ * every DEVICE_TOUCH_MS) and the cookie is re-set with it; resolveDevice also
+ * refuses a row whose `lastSeenAt` is older than the current setting, so a
+ * shortened setting applies at once. expireIdleDevices marks such rows
+ * revoked with revokeKind "expired" (they stay listed).
+ *
+ * PER-PERSON LIMIT (212(d)). At most `maxActive` registered browsers per
+ * account. At the limit, enrollment codes, Self-Registration and
+ * Auto-Registration are refused; an approver approving a request must choose
+ * one of the person's browsers to de-register (revokeKind "replaced").
+ *
+ * RENEWAL. A token older than half the lifetime is replaced; the old
  * hash moves to `previousTokenHashes`, accepted for the grace period. Two
  * requests that race the renewal, and a renewal response that never reaches
  * the browser, must both leave the device working:
@@ -33,7 +45,8 @@
 import { createHash, randomInt } from "node:crypto";
 import { prisma } from "../db.js";
 import { AppError } from "../utils/errors.js";
-import { deviceGateConfig, type DeviceGateConfig } from "../utils/deviceGateConfig.js";
+import type { DeviceGateConfig } from "../utils/deviceGateConfig.js";
+import { deviceGateConfig } from "./deviceGateSettingsService.js";
 import { deviceLabelFromUserAgent, storableUserAgent } from "../utils/deviceLabel.js";
 import { logEvent } from "./eventLogService.js";
 import {
@@ -44,7 +57,16 @@ import {
   newDeviceToken,
 } from "./userDeviceService.js";
 import { resolveDeviceApprovers } from "./deviceApproverService.js";
-import { notifyDeviceApproved, notifyDeviceRequested } from "./deviceRegistrationNotifyService.js";
+import {
+  maskEmail,
+  notifyDeviceRegistered,
+  notifyDeviceRejected,
+  notifyDeviceReplaced,
+  notifyDeviceRequested,
+  sendSelfRegisterCode,
+} from "./deviceRegistrationNotifyService.js";
+
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
 // ─── Tokens ──────────────────────────────────────────────────────────────────
 // Minting, shape check and hashing live in userDeviceService.ts (rule 212).
@@ -106,8 +128,10 @@ export function planRenewal(
   cfg: Pick<DeviceGateConfig, "lifetimeMs" | "graceMs">,
 ): RenewalPlan {
   if (match === "current") {
-    const remaining = state.expiresAt.getTime() - now.getTime();
-    if (remaining < cfg.lifetimeMs / 2) return "rotate";
+    // By AGE: expiresAt slides while the browser is in use (idle expiry), so
+    // time-remaining would never trigger a renewal.
+    const age = now.getTime() - state.tokenIssuedAt.getTime();
+    if (age >= cfg.lifetimeMs / 2) return "rotate";
     return state.currentTokenSeenAt ? "none" : "stamp";
   }
   // A previous token. The browser may never have received the current one.
@@ -164,6 +188,7 @@ const TOKEN_SELECT = {
   tokenIssuedAt: true,
   currentTokenSeenAt: true,
   expiresAt: true,
+  lastSeenAt: true,
 } as const;
 
 type TokenRow = {
@@ -174,7 +199,16 @@ type TokenRow = {
   tokenIssuedAt: Date;
   currentTokenSeenAt: Date | null;
   expiresAt: Date;
+  lastSeenAt: Date;
 };
+
+/**
+ * Is an active row past its life now? Past `expiresAt`, or not seen for
+ * longer than the CURRENT setting (so shortening it applies at once). Pure.
+ */
+export function isIdleExpired(row: { expiresAt: Date; lastSeenAt: Date }, now: Date, lifetimeMs: number): boolean {
+  return row.expiresAt.getTime() <= now.getTime() || row.lastSeenAt.getTime() + lifetimeMs <= now.getTime();
+}
 
 function stateOf(row: TokenRow): TokenState {
   return {
@@ -202,8 +236,9 @@ function findTokenRow<R extends TokenRow>(rows: readonly R[], hash: string, now:
  * the account's own non-revoked rows are searched, so a browser registered to
  * someone else is "none" for this user.
  */
-export async function resolveDevice(userId: string, token: string | null, cfg: DeviceGateConfig = deviceGateConfig()): Promise<ResolvedDevice> {
+export async function resolveDevice(userId: string, token: string | null, cfgIn?: DeviceGateConfig): Promise<ResolvedDevice> {
   if (!isWellFormedDeviceToken(token)) return NONE;
+  const cfg = cfgIn ?? (await deviceGateConfig());
   const hash = hashDeviceToken(token);
   const now = new Date();
   const rows = await prisma.userDevice.findMany({
@@ -213,6 +248,7 @@ export async function resolveDevice(userId: string, token: string | null, cfg: D
   const hit = findTokenRow(rows, hash, now);
   if (!hit || hit.row.expiresAt.getTime() <= now.getTime()) return NONE;
   if (hit.row.status === "pending") return { state: "pending", deviceId: hit.row.id, newToken: null };
+  if (isIdleExpired(hit.row, now, cfg.lifetimeMs)) return NONE;
 
   const plan = planRenewal(stateOf(hit.row), hit.match, now, cfg);
   if (plan === "stamp") {
@@ -231,7 +267,7 @@ export async function resolveDevice(userId: string, token: string | null, cfg: D
  * a concurrent request may already have renewed it, in which case nothing is
  * done and null comes back (the presented token stays accepted).
  */
-async function renewDeviceToken(deviceId: string, presentedHash: string, cfg: DeviceGateConfig = deviceGateConfig()): Promise<string | null> {
+async function renewDeviceToken(deviceId: string, presentedHash: string, cfg: DeviceGateConfig): Promise<string | null> {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM user_devices WHERE id = ${deviceId} FOR UPDATE`;
     const row = await tx.userDevice.findUnique({ where: { id: deviceId }, select: TOKEN_SELECT });
@@ -283,7 +319,8 @@ export interface RequestResult {
  * device just reports it. At most `pendingMax` unexpired pending requests per
  * account, so the queue cannot be flooded.
  */
-export async function requestRegistration(input: RequestInput, cfg: DeviceGateConfig = deviceGateConfig()): Promise<RequestResult> {
+export async function requestRegistration(input: RequestInput, cfgIn?: DeviceGateConfig): Promise<RequestResult> {
+  const cfg = cfgIn ?? (await deviceGateConfig());
   const existing = await resolveDevice(input.userId, input.cookieToken, cfg);
   if (existing.state !== "none" && existing.deviceId) {
     return { state: existing.state, deviceId: existing.deviceId, newToken: existing.newToken };
@@ -329,7 +366,7 @@ export async function requestRegistration(input: RequestInput, cfg: DeviceGateCo
     // Warning so an install that keeps only warnings still records it and an
     // automation can tell the approvers.
     level: "warning",
-    message: `${input.username} asked to register a device: ${label || created.row.label}`,
+    message: `${input.username} asked to register a browser: ${label || created.row.label}`,
     details: {
       username: input.username,
       deviceId: created.row.id,
@@ -375,10 +412,35 @@ export interface IssuedCode {
   username: string;
 }
 
-/** Issue a one-time code for one named account. `issuer` is a username or "cli". */
-export async function issueEnrollmentCode(userId: string, issuer: string, cfg: DeviceGateConfig = deviceGateConfig()): Promise<IssuedCode> {
+// ─── The per-person limit ────────────────────────────────────────────────────
+
+const AT_LIMIT_MESSAGE = "Too many registered browsers. Ask an approver to de-register one you no longer use.";
+
+/** Where clause: this account's registered browsers that still work now. */
+function liveActiveWhere(userId: string, now: Date, cfg: Pick<DeviceGateConfig, "lifetimeMs">) {
+  return {
+    userId,
+    status: "active",
+    expiresAt: { gt: now },
+    lastSeenAt: { gt: new Date(now.getTime() - cfg.lifetimeMs) },
+  };
+}
+
+/** How many registered browsers this account has now. */
+async function activeBrowserCount(userId: string, cfg: Pick<DeviceGateConfig, "lifetimeMs">, tx: Tx | typeof prisma = prisma): Promise<number> {
+  return tx.userDevice.count({ where: liveActiveWhere(userId, new Date(), cfg) });
+}
+
+/** Issue a one-time code for one named account. `issuer` is a username, "cli" or "self". */
+export async function issueEnrollmentCode(userId: string, issuer: string, cfgIn?: DeviceGateConfig): Promise<IssuedCode> {
+  const cfg = cfgIn ?? (await deviceGateConfig());
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, username: true } });
   if (!user) throw new AppError(404, "User not found");
+  // The host break-glass command is exempt: it is how an administrator gets
+  // back in, and redeeming still checks the limit.
+  if (issuer !== "cli" && (await activeBrowserCount(userId, cfg)) >= cfg.maxActive) {
+    throw new AppError(409, `${user.username} already has ${cfg.maxActive} registered browsers, the most allowed. De-register one first.`);
+  }
   const code = newEnrollmentCode();
   const expiresAt = new Date(Date.now() + cfg.enrollCodeMs);
   const row = await prisma.deviceEnrollmentCode.create({
@@ -392,10 +454,97 @@ export async function issueEnrollmentCode(userId: string, issuer: string, cfg: D
     resourceName: user.username,
     actor: issuer,
     level: "warning",
-    message: `${issuer} issued a device enrollment code for ${user.username} (expires ${expiresAt.toISOString()})`,
+    message: `${issuer} issued a browser enrollment code for ${user.username} (expires ${expiresAt.toISOString()})`,
     details: { username: user.username, codeId: row.id, expiresAt: expiresAt.toISOString() },
   });
   return { code, expiresAt, userId, username: user.username };
+}
+
+/**
+ * What the registration screen offers an unregistered browser (212(d)):
+ * Self-Registration and where its code would go, or that the account is at
+ * its limit. The full address is never returned.
+ */
+export async function registrationOffer(userId: string, cfgIn?: DeviceGateConfig): Promise<{
+  selfRegistration: boolean;
+  hasEmail: boolean;
+  maskedEmail: string | null;
+  atLimit: boolean;
+  maxActive: number;
+}> {
+  const cfg = cfgIn ?? (await deviceGateConfig());
+  const [account, count] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { email: true } }),
+    activeBrowserCount(userId, cfg),
+  ]);
+  const email = account?.email?.trim() || null;
+  return {
+    selfRegistration: cfg.selfRegistration,
+    hasEmail: !!email,
+    maskedEmail: cfg.selfRegistration && email ? maskEmail(email) : null,
+    atLimit: count >= cfg.maxActive,
+    maxActive: cfg.maxActive,
+  };
+}
+
+export interface SelfCodeInput {
+  userId: string;
+  username: string;
+  userAgent: string | undefined;
+  ip: string | undefined;
+}
+
+/**
+ * Self-Registration (212(d)): email a one-time code to the account's OWN
+ * address. Refused when Self-Registration is off, the account has no address,
+ * or it is at its limit. An earlier unused self code is retired, so only the
+ * latest email works. Returns the masked address it went to. The code itself
+ * never leaves this function except in the email.
+ */
+export async function emailSelfRegisterCode(input: SelfCodeInput, cfgIn?: DeviceGateConfig): Promise<{ maskedEmail: string; expiresAt: Date }> {
+  const cfg = cfgIn ?? (await deviceGateConfig());
+  if (!cfg.selfRegistration) throw new AppError(403, "Self-Registration is turned off. Ask an approver to approve this browser.");
+  const user = await prisma.user.findUnique({ where: { id: input.userId }, select: { email: true, username: true } });
+  const email = user?.email?.trim();
+  if (!user || !email) throw new AppError(409, "Your account has no email address, so a code cannot be sent. Ask an approver instead.");
+  if ((await activeBrowserCount(input.userId, cfg)) >= cfg.maxActive) throw new AppError(409, AT_LIMIT_MESSAGE);
+
+  const now = new Date();
+  await prisma.deviceEnrollmentCode.updateMany({
+    where: { userId: input.userId, createdBy: "self", usedAt: null, expiresAt: { gt: now } },
+    data: { expiresAt: now },
+  });
+  const code = newEnrollmentCode();
+  const expiresAt = new Date(now.getTime() + cfg.enrollCodeMs);
+  const row = await prisma.deviceEnrollmentCode.create({
+    data: { userId: input.userId, codeHash: hashEnrollmentCode(code), createdBy: "self", expiresAt },
+    select: { id: true },
+  });
+  const err = await sendSelfRegisterCode({
+    email,
+    username: user.username,
+    deviceName: deviceLabelFromUserAgent(input.userAgent),
+    browser: deviceLabelFromUserAgent(input.userAgent),
+    ip: input.ip ?? null,
+    code,
+    expiresAt,
+  });
+  if (err) {
+    // A code nobody received must not stay redeemable.
+    await prisma.deviceEnrollmentCode.update({ where: { id: row.id }, data: { expiresAt: now } });
+    throw new AppError(503, "The code could not be emailed. Try again later, or ask an approver.");
+  }
+  void logEvent({
+    action: "user.device.self_code_sent",
+    resourceType: "user",
+    resourceId: input.userId,
+    resourceName: user.username,
+    actor: user.username,
+    level: "warning",
+    message: `${user.username} asked for a Self-Registration code by email`,
+    details: { username: user.username, codeId: row.id, ip: input.ip, expiresAt: expiresAt.toISOString() },
+  });
+  return { maskedEmail: maskEmail(email), expiresAt };
 }
 
 const BAD_CODE = "That enrollment code is not valid. Codes work once, for one account, and expire after a few minutes.";
@@ -409,19 +558,26 @@ const BAD_CODE = "That enrollment code is not valid. Codes work once, for one ac
  */
 export async function redeemEnrollmentCode(
   input: Omit<RequestInput, "label"> & { code: string },
-  cfg: DeviceGateConfig = deviceGateConfig(),
+  cfgIn?: DeviceGateConfig,
 ): Promise<{ deviceId: string; newToken: string | null }> {
+  const cfg = cfgIn ?? (await deviceGateConfig());
   const normalized = normalizeEnrollmentCode(input.code);
   if (normalized.length !== CODE_LENGTH) throw new AppError(400, BAD_CODE);
   const codeHash = hashEnrollmentCode(normalized);
   const presented = isWellFormedDeviceToken(input.cookieToken) ? hashDeviceToken(input.cookieToken) : null;
 
   const result = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"user-device:" + input.userId}))`;
     const now = new Date();
     const code = await tx.deviceEnrollmentCode.findUnique({ where: { codeHash }, select: { id: true, userId: true, createdBy: true, usedAt: true, expiresAt: true } });
     if (!code || code.userId !== input.userId || code.usedAt || code.expiresAt.getTime() <= now.getTime()) {
       throw new AppError(400, BAD_CODE);
     }
+    // Self-Registration turned off after the email went: its codes stop working.
+    if (code.createdBy === "self" && !cfg.selfRegistration) throw new AppError(400, BAD_CODE);
+    // The limit is checked before the code is spent, so a refused code can be
+    // used once an approver makes room.
+    if ((await activeBrowserCount(input.userId, cfg, tx)) >= cfg.maxActive) throw new AppError(409, AT_LIMIT_MESSAGE);
     const spent = await tx.deviceEnrollmentCode.updateMany({ where: { id: code.id, usedAt: null }, data: { usedAt: now } });
     if (spent.count !== 1) throw new AppError(400, BAD_CODE);
 
@@ -467,14 +623,17 @@ export async function redeemEnrollmentCode(
     return { deviceId: row.id, newToken: token, codeId: code.id, issuer: code.createdBy };
   });
 
+  const self = result.issuer === "self";
   void logEvent({
-    action: "user.device.enroll_code_used",
+    action: self ? "user.device.self_registered" : "user.device.enroll_code_used",
     resourceType: "user",
     resourceId: input.userId,
     resourceName: input.username,
     actor: input.username,
     level: "warning",
-    message: `${input.username} registered a device with an enrollment code issued by ${result.issuer}`,
+    message: self
+      ? `${input.username} registered a browser with a Self-Registration code emailed to their own address`
+      : `${input.username} registered a browser with an enrollment code issued by ${result.issuer}`,
     details: {
       username: input.username,
       deviceId: result.deviceId,
@@ -484,8 +643,136 @@ export async function redeemEnrollmentCode(
       userAgent: storableUserAgent(input.userAgent) ?? undefined,
     },
   });
-  void notifyDeviceApproved(result.deviceId, result.issuer, true);
+  void notifyDeviceRegistered(result.deviceId, self ? "self" : "code", self ? null : result.issuer, { lifetimeDays: lifetimeDays(cfg) });
   return { deviceId: result.deviceId, newToken: result.newToken };
+}
+
+function lifetimeDays(cfg: Pick<DeviceGateConfig, "lifetimeMs">): number {
+  return Math.round(cfg.lifetimeMs / 86_400_000);
+}
+
+// ─── Auto-Registration ───────────────────────────────────────────────────────
+
+/**
+ * Auto-Registration (212(d)): a browser signing in from a configured internal
+ * range becomes a registered browser on the spot, with no approver. The
+ * caller (middleware/deviceRegistration.ts) has already decided the request
+ * is eligible: gate on, Auto-Registration on, not an Entra App Proxy session,
+ * not from the App Proxy's trusted source addresses, and the address inside
+ * a configured range. Refused (null) at the per-person limit. A pending
+ * request this browser already made is promoted rather than duplicated.
+ * Serialised per account, like every other device-creating path.
+ */
+export async function autoRegisterDevice(
+  input: Omit<RequestInput, "label">,
+  cfgIn?: DeviceGateConfig,
+): Promise<{ deviceId: string; newToken: string | null } | null> {
+  const cfg = cfgIn ?? (await deviceGateConfig());
+  const presented = isWellFormedDeviceToken(input.cookieToken) ? hashDeviceToken(input.cookieToken) : null;
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"user-device:" + input.userId}))`;
+    const now = new Date();
+    // A concurrent request may have registered this browser a moment ago.
+    if (presented) {
+      const live = await tx.userDevice.findFirst({
+        where: { ...liveActiveWhere(input.userId, now, cfg), tokenHash: presented },
+        select: { id: true },
+      });
+      if (live) return { deviceId: live.id, newToken: null, created: false };
+    }
+    if ((await activeBrowserCount(input.userId, cfg, tx)) >= cfg.maxActive) return null;
+    const expiresAt = new Date(now.getTime() + cfg.lifetimeMs);
+    if (presented) {
+      const pending = await tx.userDevice.findFirst({
+        where: { userId: input.userId, tokenHash: presented, status: "pending", expiresAt: { gt: now } },
+        select: { id: true },
+      });
+      if (pending) {
+        await tx.userDevice.update({
+          where: { id: pending.id },
+          data: { status: "active", approvedBy: "auto", approvedAt: now, expiresAt, lastSessionId: input.sessionId, lastSeenAt: now, lastIp: input.ip ?? null },
+        });
+        return { deviceId: pending.id, newToken: null, created: true };
+      }
+    }
+    const token = newDeviceToken();
+    const row = await tx.userDevice.create({
+      data: {
+        userId: input.userId,
+        tokenHash: hashDeviceToken(token),
+        thumbprint: deviceThumbprint(hashDeviceToken(token)),
+        label: deviceLabelFromUserAgent(input.userAgent),
+        userAgent: storableUserAgent(input.userAgent),
+        status: "active",
+        authProvider: input.authProvider ?? null,
+        lastIp: input.ip ?? null,
+        lastSessionId: input.sessionId,
+        firstSeenAt: now,
+        lastSeenAt: now,
+        tokenIssuedAt: now,
+        expiresAt,
+        approvedBy: "auto",
+        approvedAt: now,
+      },
+      select: { id: true },
+    });
+    return { deviceId: row.id, newToken: token, created: true };
+  });
+  if (!result) return null;
+  if (result.created) {
+    void logEvent({
+      action: "user.device.auto_registered",
+      resourceType: "user",
+      resourceId: input.userId,
+      resourceName: input.username,
+      actor: input.username,
+      level: "warning",
+      message: `${input.username} signed in from an internal address (${input.ip ?? "unknown"}); the browser was registered automatically`,
+      details: { username: input.username, deviceId: result.deviceId, ip: input.ip, userAgent: storableUserAgent(input.userAgent) ?? undefined },
+    });
+    void notifyDeviceRegistered(result.deviceId, "auto", null, { lifetimeDays: lifetimeDays(cfg) });
+  }
+  return { deviceId: result.deviceId, newToken: result.newToken };
+}
+
+// ─── Idle expiry ─────────────────────────────────────────────────────────────
+
+/**
+ * Mark registered browsers not seen for `lifetimeDays` as expired: status
+ * "revoked", revokeKind "expired", revokedBy "system". They stay listed.
+ * Their cookies already stopped working (resolveDevice); this makes the list
+ * say so and ends any session still bound to them. One bounded UPDATE.
+ */
+export async function expireIdleDevices(cfgIn?: DeviceGateConfig): Promise<number> {
+  const cfg = cfgIn ?? (await deviceGateConfig());
+  const now = new Date();
+  const stale = await prisma.userDevice.findMany({
+    where: {
+      status: "active",
+      OR: [{ expiresAt: { lte: now } }, { lastSeenAt: { lte: new Date(now.getTime() - cfg.lifetimeMs) } }],
+    },
+    select: { id: true, userId: true },
+    take: 5000,
+  });
+  if (!stale.length) return 0;
+  const updated = await prisma.userDevice.updateMany({
+    where: { id: { in: stale.map((s) => s.id) }, status: "active" },
+    data: { status: "revoked", revokedBy: "system", revokedAt: now, revokeKind: "expired" },
+  });
+  for (const s of stale) forgetResolvedDevice(s.id);
+  // One DELETE for every expired browser's sessions, not one per browser.
+  const ids = stale.map((s) => s.id);
+  await prisma.$executeRaw`DELETE FROM session WHERE (sess::jsonb)->>'deviceId' = ANY(${ids}::text[])`.catch(() => 0);
+  if (updated.count) {
+    void logEvent({
+      action: "user.device.expired",
+      resourceType: "user",
+      actor: "system",
+      message: `${updated.count} registered browser(s) expired after ${lifetimeDays(cfg)} days unused`,
+      details: { count: updated.count, lifetimeDays: lifetimeDays(cfg) },
+    });
+  }
+  return updated.count;
 }
 
 // ─── Approve / reject / revoke ───────────────────────────────────────────────
@@ -495,7 +782,7 @@ async function loadDevice(deviceId: string) {
     where: { id: deviceId },
     select: { id: true, userId: true, status: true, label: true, name: true, expiresAt: true, user: { select: { username: true } } },
   });
-  if (!device) throw new AppError(404, "Device not found");
+  if (!device) throw new AppError(404, "Browser not found");
   return device;
 }
 
@@ -505,7 +792,7 @@ export async function deviceOwnerForAct(deviceId: string): Promise<{ userId: str
     where: { id: deviceId },
     select: { userId: true, user: { select: { username: true, role: { select: { permissions: true } } } } },
   });
-  if (!device) throw new AppError(404, "Device not found");
+  if (!device) throw new AppError(404, "Browser not found");
   return { userId: device.userId, username: device.user.username, rolePermissions: device.user.role?.permissions ?? {} };
 }
 
@@ -520,16 +807,61 @@ export async function accountForEnrollmentCode(userId: string): Promise<{ userna
   return { username: user.username, rolePermissions: user.role?.permissions ?? {} };
 }
 
-export async function approveDevice(deviceId: string, actor: string, cfg: DeviceGateConfig = deviceGateConfig()): Promise<void> {
+/**
+ * Approve a pending request. At the per-person limit the approver must name
+ * one of the person's registered browsers in `replaceDeviceId`: it is
+ * de-registered (revokeKind "replaced", its sessions end, the person is
+ * emailed) in the same transaction that approves the new one.
+ */
+export async function approveDevice(
+  deviceId: string,
+  actor: string,
+  opts: { replaceDeviceId?: string | null } = {},
+  cfgIn?: DeviceGateConfig,
+): Promise<{ replaced: string | null }> {
+  const cfg = cfgIn ?? (await deviceGateConfig());
   const device = await loadDevice(deviceId);
-  const now = new Date();
   if (device.status !== "pending") throw new AppError(409, "Only a pending request can be approved");
-  if (device.expiresAt.getTime() <= now.getTime()) throw new AppError(409, "This request has expired; the person must ask again");
-  const updated = await prisma.userDevice.updateMany({
-    where: { id: deviceId, status: "pending" },
-    data: { status: "active", approvedBy: actor, approvedAt: now, expiresAt: new Date(now.getTime() + cfg.lifetimeMs) },
+  if (device.expiresAt.getTime() <= Date.now()) throw new AppError(409, "This request has expired; the person must ask again");
+  const replaced = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"user-device:" + device.userId}))`;
+    const now = new Date();
+    let replacing: string | null = null;
+    if ((await activeBrowserCount(device.userId, cfg, tx)) >= cfg.maxActive) {
+      const target = opts.replaceDeviceId
+        ? await tx.userDevice.findFirst({ where: { id: opts.replaceDeviceId, ...liveActiveWhere(device.userId, now, cfg) }, select: { id: true } })
+        : null;
+      if (!target) {
+        throw new AppError(409, `${device.user.username} already has ${cfg.maxActive} registered browsers. Choose one to de-register.`);
+      }
+      await tx.userDevice.update({
+        where: { id: target.id },
+        data: { status: "revoked", revokedBy: actor, revokedAt: now, revokeKind: "replaced" },
+      });
+      replacing = target.id;
+    }
+    const updated = await tx.userDevice.updateMany({
+      where: { id: deviceId, status: "pending" },
+      data: { status: "active", approvedBy: actor, approvedAt: now, expiresAt: new Date(now.getTime() + cfg.lifetimeMs), lastSeenAt: now },
+    });
+    if (updated.count !== 1) throw new AppError(409, "Only a pending request can be approved");
+    return replacing;
   });
-  if (updated.count !== 1) throw new AppError(409, "Only a pending request can be approved");
+  if (replaced) {
+    forgetResolvedDevice(replaced);
+    const ended = await endDeviceSessions(device.userId, replaced);
+    void logEvent({
+      action: "user.device.replaced",
+      resourceType: "user",
+      resourceId: device.userId,
+      resourceName: device.user.username,
+      actor,
+      level: "warning",
+      message: `${actor} de-registered one of ${device.user.username}'s browsers to make room for ${device.name || device.label}; ${ended} session(s) ended`,
+      details: { username: device.user.username, deviceId: replaced, replacedBy: deviceId, sessionsEnded: ended },
+    });
+    void notifyDeviceReplaced(replaced, deviceId, actor, cfg.maxActive);
+  }
   void logEvent({
     action: "user.device.approved",
     resourceType: "user",
@@ -537,9 +869,29 @@ export async function approveDevice(deviceId: string, actor: string, cfg: Device
     resourceName: device.user.username,
     actor,
     message: `${actor} approved ${device.name || device.label} for ${device.user.username}`,
-    details: { username: device.user.username, deviceId, deviceLabel: device.label, deviceName: device.name ?? undefined },
+    details: { username: device.user.username, deviceId, deviceLabel: device.label, deviceName: device.name ?? undefined, replaced: replaced ?? undefined },
   });
-  void notifyDeviceApproved(deviceId, actor, false);
+  void notifyDeviceRegistered(deviceId, "approved", actor, { lifetimeDays: lifetimeDays(cfg) });
+  return { replaced };
+}
+
+interface OwnerBrowser {
+  id: string;
+  displayName: string;
+  browser: string;
+  lastSeenAt: Date;
+  lastIp: string | null;
+}
+
+/** The account's registered browsers, least recently used first. */
+async function ownerActiveBrowsers(userId: string, cfgIn?: DeviceGateConfig): Promise<OwnerBrowser[]> {
+  const cfg = cfgIn ?? (await deviceGateConfig());
+  const rows = await prisma.userDevice.findMany({
+    where: liveActiveWhere(userId, new Date(), cfg),
+    orderBy: { lastSeenAt: "asc" },
+    select: { id: true, name: true, label: true, lastSeenAt: true, lastIp: true },
+  });
+  return rows.map((r) => ({ id: r.id, displayName: r.name || r.label, browser: r.label, lastSeenAt: r.lastSeenAt, lastIp: r.lastIp }));
 }
 
 export interface DeviceForApproval {
@@ -562,10 +914,15 @@ export interface DeviceForApproval {
   approvedAt: Date | null;
   revokedBy: string | null;
   revokeKind: string | null;
+  /** The per-person limit, and — when the owner is at it — their browsers to choose from. */
+  maxActive: number;
+  atLimit: boolean;
+  ownerBrowsers: OwnerBrowser[];
 }
 
-/** One device, for the /device-approve.html page (GET /devices/:id). */
+/** One browser, for the /device-approve.html page (GET /devices/:id). */
 export async function getDeviceForApproval(deviceId: string): Promise<DeviceForApproval> {
+  const cfg = await deviceGateConfig();
   const d = await prisma.userDevice.findUnique({
     where: { id: deviceId },
     select: {
@@ -575,8 +932,13 @@ export async function getDeviceForApproval(deviceId: string): Promise<DeviceForA
       user: { select: { username: true, displayName: true } },
     },
   });
-  if (!d) throw new AppError(404, "Device not found");
+  if (!d) throw new AppError(404, "Browser not found");
+  const ownerBrowsers = d.status === "pending" ? await ownerActiveBrowsers(d.userId, cfg) : [];
+  const atLimit = ownerBrowsers.length >= cfg.maxActive;
   return {
+    maxActive: cfg.maxActive,
+    atLimit,
+    ownerBrowsers: atLimit ? ownerBrowsers : [],
     id: d.id,
     userId: d.userId,
     username: d.user.username,
@@ -598,6 +960,7 @@ export async function getDeviceForApproval(deviceId: string): Promise<DeviceForA
   };
 }
 
+/** expired and replaced are written by expireIdleDevices and approveDevice, never passed here. */
 export type RevokeKind = "revoked" | "rejected" | "removed";
 
 /**
@@ -612,13 +975,13 @@ export async function revokeDevice(
 ): Promise<{ sessionsEnded: number }> {
   const device = await loadDevice(deviceId);
   if (kind === "rejected" && device.status !== "pending") throw new AppError(409, "Only a pending request can be rejected");
-  if (device.status === "revoked") throw new AppError(409, "This device is already revoked");
+  if (device.status === "revoked") throw new AppError(409, "This browser is already revoked");
   const now = new Date();
   const updated = await prisma.userDevice.updateMany({
     where: { id: deviceId, status: { not: "revoked" } },
     data: { status: "revoked", revokedBy: who.actor, revokedAt: now, revokeKind: kind },
   });
-  if (updated.count !== 1) throw new AppError(409, "This device is already revoked");
+  if (updated.count !== 1) throw new AppError(409, "This browser is already revoked");
   const sessionsEnded = await endDeviceSessions(device.userId, deviceId, who.keepSid);
   forgetResolvedDevice(deviceId);
   const name = device.name || device.label;
@@ -633,6 +996,7 @@ export async function revokeDevice(
     message: `${who.actor} ${verb} ${name} (${device.user.username}); ${sessionsEnded} session(s) ended`,
     details: { username: device.user.username, deviceId, deviceLabel: device.label, deviceName: device.name ?? undefined, sessionsEnded },
   });
+  if (kind === "rejected") void notifyDeviceRejected(deviceId, who.actor);
   return { sessionsEnded };
 }
 

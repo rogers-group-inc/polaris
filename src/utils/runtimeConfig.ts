@@ -13,23 +13,28 @@
 import { existsSync } from "node:fs";
 import { isProxyMode } from "./proxyMode.js";
 import { logger } from "./logger.js";
-import { deviceGateConfig } from "./deviceGateConfig.js";
+import { DEVICE_GATE_ENV_VARS, deviceGateEnv } from "./deviceGateConfig.js";
 
 export function validateRuntimeConfiguration(): void {
   if (isProxyMode()) {
     validateProxyMode();
   }
-  // Rule 212(b): a typo in a device-gate variable stops the process rather
-  // than running ungated (or gated with a setting nobody chose).
-  const gate = deviceGateConfig();
-  if (gate.enabled) {
+  // Rules 212(b)/(d): a typo in a browser-registration variable stops the
+  // process rather than running with a setting nobody chose. The variables
+  // are optional — Users › Settings › Browser Registration manages the rest —
+  // and one that is set wins over the tab (shown there locked).
+  const gate = deviceGateEnv();
+  if (gate.locked.length) {
     logger.info(
-      {
-        lifetimeDays: Math.round(gate.lifetimeMs / 86_400_000),
-        graceSeconds: Math.round(gate.graceMs / 1000),
-        internalExempt: gate.internalExempt,
-      },
-      "[Device gate] ON — every signed-in browser must be a registered device (POLARIS_DEVICE_GATE)",
+      { locked: gate.locked.map((f) => DEVICE_GATE_ENV_VARS[f]) },
+      "[Browser registration] these settings come from the environment and are locked in Users › Settings",
+    );
+  }
+  for (const name of gate.retired) {
+    logger.warn(
+      `[Browser registration] ${name} is retired and ignored. Internal addresses are now handled by `
+        + "Auto-Registration (Users › Settings › Browser Registration, or POLARIS_DEVICE_GATE_AUTO_REGISTER). "
+        + "Remove the line from .env.",
     );
   }
 }

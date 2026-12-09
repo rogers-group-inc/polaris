@@ -108,19 +108,23 @@ SESSION_SECRET=changeme
 # gate refuses every browser and the device screen shows a server notice.
 TRUST_PROXY=
 
-# Registered-device gate (business rule 212(b); utils/deviceGateConfig.ts,
-# validated at boot — a bad value refuses to start). "on" = a signed-in
-# browser sees nothing until it is an approved device of its account. Off by
-# default; env-only on purpose (no in-app switch, so a stolen web login can't
-# turn it off). Break-glass: `npm run device:enroll-code -- <username>`.
-# The boot log warns when it is on and no administrator has an active device.
+# Browser registration (business rules 212(b), 212(d); utils/deviceGateConfig.ts
+# parses, services/deviceGateSettingsService.ts merges). Managed in Users >
+# Settings > Browser Registration (administrators only); a variable set here
+# WINS and is shown locked in the tab (delete it + restart once to manage it
+# there). A bad value refuses to start. Break-glass:
+# `npm run device:enroll-code -- <username>`. The boot log warns when the gate
+# is on and no administrator has an active browser, and names any retired
+# variable it ignores. Per-person browser limit and Self-Registration are
+# tab-only.
 POLARIS_DEVICE_GATE=
-POLARIS_DEVICE_TOKEN_LIFETIME_DAYS=     # 90 (1-400); renew at half-life, expire when unused this long
+POLARIS_DEVICE_TOKEN_LIFETIME_DAYS=     # tab default 30 (1-400); idle expiry, renew at half-life
 POLARIS_DEVICE_TOKEN_GRACE_SECONDS=     # 600 (30-86400); a replaced token's grace
-POLARIS_DEVICE_PENDING_MAX=             # 3 (1-50) pending requests per account
-POLARIS_DEVICE_ENROLL_CODE_MINUTES=     # 15
-POLARIS_DEVICE_GATE_INTERNAL_EXEMPT=    # off until IT confirms detection; never exempts Entra App Proxy
-POLARIS_DEVICE_GATE_INTERNAL_CIDRS=     # required when the exemption is on
+POLARIS_DEVICE_PENDING_MAX=             # 3 (1-50) waiting requests per account
+POLARIS_DEVICE_ENROLL_CODE_MINUTES=     # 15; enrollment and emailed codes
+POLARIS_DEVICE_GATE_AUTO_REGISTER=      # off; internal addresses register themselves (never Entra App Proxy)
+POLARIS_DEVICE_GATE_AUTO_REGISTER_CIDRS= # "rfc1918" (default) or a CIDR list; 0.0.0.0/0 and ::/0 refused
+# Retired, ignored with a warning: POLARIS_DEVICE_GATE_INTERNAL_EXEMPT, POLARIS_DEVICE_GATE_INTERNAL_CIDRS
 
 # Active-instance heartbeat kill switch (HA). Production-only guard: the web
 # role refuses to boot when another INSTALL holds a <90s-old

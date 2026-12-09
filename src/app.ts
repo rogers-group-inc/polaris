@@ -1133,14 +1133,14 @@ export async function startApp(): Promise<void> {
   // Say so loudly, with the way back in. Never blocks the boot.
   void (async () => {
     try {
-      const { deviceGateConfig } = await import("./utils/deviceGateConfig.js");
-      if (!deviceGateConfig().enabled) return;
+      const { deviceGateConfig } = await import("./services/deviceGateSettingsService.js");
+      if (!(await deviceGateConfig()).enabled) return;
       const { approversWithActiveDevice } = await import("./services/deviceGateService.js");
       if ((await approversWithActiveDevice()) === 0) {
         logger.warn(
-          "[Device gate] POLARIS_DEVICE_GATE is on but no device approver has a registered device, so nobody can "
-            + "approve devices from the web. On this host run: npm run device:enroll-code -- <approver username> "
-            + "(or set POLARIS_DEVICE_GATE=off and restart).",
+          "[Browser registration] Require Browser Registration is on but no approver has a registered browser, so "
+            + "nobody can approve browsers from the web. On this host run: npm run device:enroll-code -- <approver username> "
+            + "(or set POLARIS_DEVICE_GATE=off in .env and restart).",
         );
       }
     } catch (err) {
@@ -1343,6 +1343,8 @@ async function startBackgroundJobs(cfg: RoleConfig): Promise<void> {
     for (const p of [
       "./jobs/monitorAssets.js",
       "./jobs/expireReservations.js",
+      // Rule 212(d): registered browsers unused past the idle limit.
+      "./jobs/expireIdleBrowsers.js",
       "./jobs/pruneEvents.js",
       "./jobs/pruneHistory.js",
       "./jobs/retryStrandedQuarantine.js",

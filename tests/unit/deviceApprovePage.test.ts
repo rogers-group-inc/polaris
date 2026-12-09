@@ -104,7 +104,7 @@ describe("device-approve.js", () => {
 
   it("a waiting request shows who, the thumbprint, and Approve / Reject — and loading approves nothing", async () => {
     const p = await renderPage();
-    expect(p.title()).toBe("Approve a device?");
+    expect(p.title()).toBe("Approve a browser?");
     expect(p.body().querySelector(".da-thumb")!.textContent).toBe("7c0e-b14a");
     expect(p.body().innerHTML).toContain("jsmith (Jane Smith)");
     expect(p.body().innerHTML).toContain("Azure SAML");
@@ -117,8 +117,29 @@ describe("device-approve.js", () => {
     const p = await renderPage();
     await p.click("#da-approve");
     expect(p.calls).toContain("approve");
-    expect(p.title()).toBe("Device approved");
+    expect(p.title()).toBe("Browser approved");
     expect(p.body().querySelector('a[href="/users.html?devices=u-1"]')).toBeTruthy();
+  });
+
+  it("at the owner's limit, approving names the browser to de-register: least recently used preselected (rule 212(d))", async () => {
+    const p = await renderPage({
+      device: {
+        atLimit: true,
+        ownerBrowsers: [
+          { id: "old-1", displayName: "Home PC", browser: "Edge on Windows", lastSeenAt: "2026-10-01T10:00:00Z" },
+          { id: "old-2", displayName: "Work phone", browser: "Safari on iPhone", lastSeenAt: "2026-12-08T10:00:00Z" },
+        ],
+      } as any,
+    });
+    const btn = p.body().querySelector("#da-approve") as HTMLButtonElement;
+    expect(btn.textContent).toBe("De-register Home PC and approve");
+    const second = p.body().querySelector('input[value="old-2"]') as HTMLInputElement;
+    second.checked = true;
+    second.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(btn.textContent).toBe("De-register Work phone and approve");
+    await p.click("#da-approve");
+    expect(g.api.devices.approve).toHaveBeenCalledWith("dev-1", "old-2");
+    expect(p.lead()).toContain("Work phone was de-registered");
   });
 
   it("Reject posts, then says so", async () => {
@@ -150,7 +171,7 @@ describe("device-approve.js", () => {
   it("a refused approval on a still-waiting request keeps the form, with the reason", async () => {
     const p = await renderPage({ approveFails: { status: 403, message: "Only an administrator can act on an administrator's devices." } });
     await p.click("#da-approve");
-    expect(p.title()).toBe("Approve a device?");
+    expect(p.title()).toBe("Approve a browser?");
     expect(p.body().querySelector(".ack-error")!.textContent).toContain("administrator");
   });
 

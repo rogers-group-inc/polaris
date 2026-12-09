@@ -13,6 +13,11 @@ an approved device of their own, and the API decides whether they are an approve
   dashed, with a line saying to match it against the person's screen. **Reject**
   (`.btn-secondary`) and **Approve** (`.btn-primary`) are POSTs. Loading the page never
   approves anything, because mail gateways prefetch links.
+- **At the owner's browser limit** (rule 212(d)). Under the thumbprint, a radio list of
+  their registered browsers (`.al-pick` rows: name, browser, last used), least recently
+  used first and preselected. The primary button names the choice: **De-register Home PC
+  and approve**. The Users page's Browsers slide-over shows the same list in its Approve
+  confirmation.
 - **Approved** (success accent). Approved just now, or already approved by someone else
   (named), or registered with an enrollment code (the issuer named). A button opens the
   owner's Devices slide-over (`/users.html?devices=<userId>`).

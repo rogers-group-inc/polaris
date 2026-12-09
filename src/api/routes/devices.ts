@@ -1,15 +1,18 @@
 /**
- * src/api/routes/devices.ts — the registered-device gate's approver surface
- * (business rules 212(b) and 212(c)): every account's devices, one device for
- * the /device-approve.html page, approve / reject / revoke, one-time
- * enrollment codes, and the approver list itself.
+ * src/api/routes/devices.ts — browser registration's administrator surface
+ * (business rules 212(b), 212(c) and 212(d)): the settings, the approver list,
+ * every account's browsers, one browser for the /device-approve.html page,
+ * approve / reject / revoke, and one-time enrollment codes.
  *
- * WHO may act is the approver list (deviceApproverService), not a function
- * key: every route here but the two /approvers ones runs requireDeviceApprover,
- * which needs a signed-in account on the list (a bearer token is never an
- * approver). The list is read and edited with the Users page's Settings modal,
- * so /approvers is gated on `authentication` like the rest of that modal.
- * Acting on an admin-equivalent account's devices still needs an
+ * Two gates:
+ *   /settings and /approvers — Users › Settings › Browser Registration, for
+ *       ADMIN-EQUIVALENT accounts only (Full Read-Write on Users AND Roles),
+ *       and only from a browser session: a bearer token can never weaken the
+ *       gate (requireAdminSession).
+ *   everything else — the approver list (deviceApproverService), not a
+ *       function key: requireDeviceApprover needs a signed-in account on the
+ *       list (a bearer token is never an approver).
+ * Acting on an admin-equivalent account's browsers still needs an
  * admin-equivalent caller (rule 48 / assertNoPrivilegeEscalation). Thin: the
  * lifecycle and its Events live in services/deviceGateService.ts.
  */
@@ -27,6 +30,17 @@ import {
   revokeDevice,
 } from "../../services/deviceGateService.js";
 import {
+  GateEnableRefused,
+  WeakenNeedsConfirm,
+  deviceGateConfig,
+  gateEnableChecks,
+  getDeviceGateSettingsView,
+  knownNetworks,
+  rfc1918Prefill,
+  saveDeviceGateSettings,
+} from "../../services/deviceGateSettingsService.js";
+import { DEVICE_GATE_LIMITS } from "../../utils/deviceGateConfig.js";
+import {
   getDeviceApproverConfig,
   isDeviceApprover,
   listApproverChoices,
@@ -35,13 +49,32 @@ import {
 } from "../../services/deviceApproverService.js";
 import { assertNoPrivilegeEscalation, requirePermission } from "../middleware/permissions.js";
 import { requestActor } from "../middleware/auth.js";
-import { deviceGateConfig } from "../../utils/deviceGateConfig.js";
 import { AppError } from "../../utils/errors.js";
 
 const ListQuerySchema = z.object({
   status: z.enum(["pending", "active", "revoked", "all"]).optional(),
 });
 const IssueCodeSchema = z.object({ userId: z.string().min(1).max(64) });
+const ApproveSchema = z.object({ replaceDeviceId: z.string().min(1).max(64).nullish() }).optional();
+const L = DEVICE_GATE_LIMITS;
+const SettingsSchema = z.object({
+  settings: z.object({
+    enabled: z.boolean(),
+    lifetimeDays: z.number().int().min(L.lifetimeDays[0]).max(L.lifetimeDays[1]),
+    graceSeconds: z.number().int().min(L.graceSeconds[0]).max(L.graceSeconds[1]),
+    pendingMax: z.number().int().min(L.pendingMax[0]).max(L.pendingMax[1]),
+    enrollCodeMinutes: z.number().int().min(L.enrollCodeMinutes[0]).max(L.enrollCodeMinutes[1]),
+    maxActive: z.number().int().min(L.maxActive[0]).max(L.maxActive[1]),
+    selfRegistration: z.boolean(),
+    autoRegister: z.object({
+      enabled: z.boolean(),
+      scope: z.enum(["rfc1918", "custom"]),
+      cidrs: z.array(z.string().max(64)).max(500),
+    }),
+  }),
+  /** The person confirmed the weakening dialog. */
+  confirmed: z.boolean().optional(),
+});
 const ApproversSchema = z.object({
   admins: z.boolean(),
   roleIds: z.array(z.string().min(1).max(64)).max(200),
@@ -55,10 +88,23 @@ function actorOf(req: Request): string {
   return requestActor(req) ?? "unknown";
 }
 
+/**
+ * Users › Settings › Browser Registration: an admin-equivalent account on a
+ * browser session. A bearer token is refused even when its role would pass.
+ */
+const requireAdminSession = [
+  (req: Request, _res: Response, next: NextFunction) => {
+    if (req.apiToken) return next(new AppError(403, "Browser registration settings can only be changed from a signed-in browser."));
+    next();
+  },
+  requirePermission("users", "fullwrite"),
+  requirePermission("roles", "fullwrite"),
+];
+
 async function requireDeviceApprover(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
     if (!(await isDeviceApprover(req.session?.userId))) {
-      throw new AppError(403, "Only device approvers can do this. Approvers are set in Users › Settings › Device Registration.");
+      throw new AppError(403, "Only browser approvers can do this. Approvers are set in Users › Settings › Browser Registration.");
     }
     next();
   } catch (err) {
@@ -67,13 +113,12 @@ async function requireDeviceApprover(req: Request, _res: Response, next: NextFun
 }
 
 // GET /api/v1/devices/approvers — the list, a summary, and what the tab offers
-// to pick from (roles with member counts, every account). Its own gate: the
-// Users page's Settings modal is `authentication`.
-router.get("/approvers", requirePermission("authentication", "read"), async (_req, res, next) => {
+// to pick from (roles with member counts, every account).
+router.get("/approvers", ...requireAdminSession, async (_req, res, next) => {
   try {
     const config = await getDeviceApproverConfig();
     const [summary, choices] = await Promise.all([summarizeDeviceApprovers(config), listApproverChoices()]);
-    res.json({ gate: deviceGateConfig().enabled, config, summary, ...choices });
+    res.json({ gate: (await deviceGateConfig()).enabled, config, summary, ...choices });
   } catch (err) {
     next(err);
   }
@@ -81,7 +126,7 @@ router.get("/approvers", requirePermission("authentication", "read"), async (_re
 
 // POST /api/v1/devices/approvers/preview — the summary for an unsaved list,
 // so the tab can say "N approvers, M without email" and disable Save live.
-router.post("/approvers/preview", requirePermission("authentication", "read"), async (req, res, next) => {
+router.post("/approvers/preview", ...requireAdminSession, async (req, res, next) => {
   try {
     const body = ApproversSchema.parse(req.body);
     res.json(await summarizeDeviceApprovers(body));
@@ -92,12 +137,55 @@ router.post("/approvers/preview", requirePermission("authentication", "read"), a
 
 // PUT /api/v1/devices/approvers — replace the list. 400 when nobody on it has
 // an email address.
-router.put("/approvers", requirePermission("authentication", "write"), async (req, res, next) => {
+router.put("/approvers", ...requireAdminSession, async (req, res, next) => {
   try {
     const body = ApproversSchema.parse(req.body);
     const config = await saveDeviceApproverConfig(body, actorOf(req));
     res.json({ config, summary: await summarizeDeviceApprovers(config) });
   } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/v1/devices/settings — the tab: effective settings, which are locked
+// by .env (and by which variable), the address Polaris sees this request
+// from, whether turning the gate on would be allowed now, and the networks in
+// IP management for the Custom ranges picker (with the RFC 1918 prefill).
+router.get("/settings", ...requireAdminSession, async (req, res, next) => {
+  try {
+    const [view, checks, nets] = await Promise.all([
+      getDeviceGateSettingsView(),
+      gateEnableChecks({ userId: req.session?.userId, sessionDeviceId: req.session?.deviceId }),
+      knownNetworks(),
+    ]);
+    res.json({ ...view, yourIp: req.ip ?? null, enableChecks: checks, networks: nets, rfc1918Prefill: rfc1918Prefill(nets) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/v1/devices/settings { settings, confirmed? } — 409 with
+// code "confirm_weaken" + changes when the save weakens the gate unconfirmed,
+// 409 with code "gate_enable_refused" + checks when turning it on would lock
+// everyone out. Locked (.env) fields keep the environment's value.
+router.put("/settings", ...requireAdminSession, async (req, res, next) => {
+  try {
+    const body = SettingsSchema.parse(req.body);
+    const result = await saveDeviceGateSettings(
+      body.settings,
+      { actor: actorOf(req), userId: req.session?.userId, sessionDeviceId: req.session?.deviceId, ip: req.ip },
+      { confirmed: body.confirmed === true },
+    );
+    res.json(result);
+  } catch (err) {
+    if (err instanceof WeakenNeedsConfirm) {
+      res.status(409).json({ error: err.message, code: err.code, changes: err.changes });
+      return;
+    }
+    if (err instanceof GateEnableRefused) {
+      res.status(409).json({ error: err.message, code: err.code, checks: err.checks });
+      return;
+    }
     next(err);
   }
 });
@@ -114,7 +202,7 @@ async function ownerChecked(req: Request): Promise<{ userId: string; username: s
 router.get("/", async (req, res, next) => {
   try {
     const { status } = ListQuerySchema.parse(req.query);
-    const cfg = deviceGateConfig();
+    const cfg = await deviceGateConfig();
     res.json({
       gate: cfg.enabled,
       lifetimeDays: Math.round(cfg.lifetimeMs / 86_400_000),
@@ -131,14 +219,15 @@ router.get("/", async (req, res, next) => {
 // nothing until it is switched back on.
 router.get("/pending-count", async (_req, res, next) => {
   try {
-    const gate = deviceGateConfig().enabled;
+    const gate = (await deviceGateConfig()).enabled;
     res.json({ gate, count: gate ? await pendingDeviceCount() : 0 });
   } catch (err) {
     next(err);
   }
 });
 
-// GET /api/v1/devices/:id — one device, for /device-approve.html.
+// GET /api/v1/devices/:id — one browser, for /device-approve.html. Carries
+// atLimit + the owner's browsers when approving would need one de-registered.
 router.get("/:id", async (req, res, next) => {
   try {
     res.json({ device: await getDeviceForApproval(req.params.id as string) });
@@ -147,12 +236,14 @@ router.get("/:id", async (req, res, next) => {
   }
 });
 
-// POST /api/v1/devices/:id/approve
+// POST /api/v1/devices/:id/approve { replaceDeviceId? } — at the owner's
+// limit, replaceDeviceId names the browser to de-register (409 without it).
 router.post("/:id/approve", async (req, res, next) => {
   try {
     await ownerChecked(req);
-    await approveDevice(req.params.id as string, actorOf(req));
-    res.json({ ok: true });
+    const body = ApproveSchema.parse(req.body ?? {});
+    const { replaced } = await approveDevice(req.params.id as string, actorOf(req), { replaceDeviceId: body?.replaceDeviceId ?? null });
+    res.json({ ok: true, replaced });
   } catch (err) {
     next(err);
   }
@@ -168,12 +259,12 @@ router.post("/:id/reject", async (req, res, next) => {
   }
 });
 
-// POST /api/v1/devices/:id/revoke — ends every session on the device at once.
+// POST /api/v1/devices/:id/revoke — ends every session on the browser at once.
 router.post("/:id/revoke", async (req, res, next) => {
   try {
     const owner = await ownerChecked(req);
     if (req.session?.userId === owner.userId && req.session.deviceId === req.params.id) {
-      throw new AppError(400, "This is the device you are using. Sign out from the account menu instead.");
+      throw new AppError(400, "This is the browser you are using. Sign out from the account menu instead.");
     }
     const keepSid = req.session?.userId === owner.userId ? req.sessionID : undefined;
     res.json(await revokeDevice(req.params.id as string, "revoked", { actor: actorOf(req), keepSid }));

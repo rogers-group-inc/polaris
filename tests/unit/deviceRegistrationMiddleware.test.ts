@@ -27,12 +27,17 @@ vi.mock("../../src/services/deviceGateService.js", async () => {
     resolveDevice,
     cachedActiveDevice: (k: string) => cache.get(k) ?? null,
     rememberActiveDevice: (k: string, id: string) => void cache.set(k, id),
+    autoRegisterDevice: vi.fn(),
     __clear: () => cache.clear(),
   };
 });
-vi.mock("../../src/utils/deviceGateConfig.js", () => ({
-  deviceGateConfig: () => ({ enabled: gate.enabled, lifetimeMs: 90 * 86_400_000, graceMs: 600_000, pendingMax: 3, enrollCodeMs: 900_000, internalExempt: false, internalCidrs: [] }),
+vi.mock("../../src/services/deviceGateSettingsService.js", () => ({
+  deviceGateConfig: async () => ({
+    enabled: gate.enabled, lifetimeMs: 90 * 86_400_000, graceMs: 600_000, pendingMax: 3, enrollCodeMs: 900_000,
+    maxActive: 5, selfRegistration: false, autoRegister: false, autoRegisterCidrs: [],
+  }),
 }));
+vi.mock("../../src/services/entraProxyAuthService.js", () => ({ isTrustedEntraProxySource: async () => false }));
 vi.mock("../../src/utils/logger.js", () => ({ logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() } }));
 
 import { registerSessionDevice, resolveSessionDevice } from "../../src/api/middleware/deviceRegistration.js";
@@ -107,7 +112,7 @@ describe("registerSessionDevice", () => {
     expect(res.cookie).toHaveBeenCalledWith(
       "__Host-polaris_device",
       NEW_TOKEN,
-      expect.objectContaining({ httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 90 * 86_400_000 }),
+      expect.objectContaining({ httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 400 * 86_400_000 }),
     );
     expect(res.cookie.mock.calls[0][2]).not.toHaveProperty("domain");
   });
@@ -173,6 +178,6 @@ describe("registerSessionDevice", () => {
     expect(touchDevice).not.toHaveBeenCalled();
     (gateService as any).__clear();
     await registerSessionDevice(makeReq({ userId: "u1", deviceId: "d1", deviceSeenAt: now - 6 * 60 * 1000 }), makeRes(), vi.fn());
-    expect(touchDevice).toHaveBeenCalledWith("d1", "10.0.0.9");
+    expect(touchDevice).toHaveBeenCalledWith("d1", "10.0.0.9", 90 * 86_400_000);
   });
 });

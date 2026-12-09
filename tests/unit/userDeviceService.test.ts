@@ -169,6 +169,22 @@ describe("listUserDevices", () => {
     expect(networksForAddresses).not.toHaveBeenCalled();
   });
 
+  it("keeps an expired (lapsed) browser on the list with when it lapsed; other revoked rows stay off (rule 212(d))", async () => {
+    const t = new Date("2026-12-07T10:00:00Z");
+    stubbed(prisma.userDevice.findMany).mockResolvedValue([
+      { id: "d7", label: "Firefox on Linux", name: null, userAgent: null, status: "revoked", revokeKind: "expired", revokedAt: t, authProvider: "local", firstSeenAt: t, lastSeenAt: t, expiresAt: t, lastIp: null },
+      { id: "d8", label: "Edge on Windows", name: null, userAgent: null, status: "active", revokeKind: null, revokedAt: null, authProvider: "local", firstSeenAt: t, lastSeenAt: t, expiresAt: new Date(Date.now() + 1e9), lastIp: null },
+    ]);
+    stubbed(prisma.$queryRaw).mockResolvedValue([]);
+    const out = await listUserDevices("u1");
+    expect(stubbed(prisma.userDevice.findMany).mock.calls[0][0].where).toEqual({
+      userId: "u1",
+      OR: [{ status: { not: "revoked" } }, { status: "revoked", revokeKind: "expired" }],
+    });
+    expect(out[0]).toMatchObject({ id: "d7", lapsedAt: t });
+    expect(out[1]).toMatchObject({ id: "d8", lapsedAt: null });
+  });
+
   it("gives a thumbprint and, with withAssets, the asset holding a managed last address", async () => {
     const t = new Date("2026-12-07T10:00:00Z");
     stubbed(prisma.userDevice.findMany).mockResolvedValue([
@@ -279,10 +295,23 @@ describe("Sign out and Remove", () => {
       id: "d1", userId: "u1", status: "active", label: "Safari on iPhone", name: null, expiresAt: new Date(Date.now() + 1e9), user: { username: "jsmith" },
     });
     stubbed(prisma.userDevice.updateMany).mockResolvedValue({ count: 1 });
+    // The first lookup asks whether it is a lapsed browser (rule 212(d)): no.
+    stubbed(prisma.userDevice.findFirst).mockResolvedValueOnce(null);
     await removeDevice("u1", "d1", { actor: "admin" });
     expect(prisma.userDevice.delete).not.toHaveBeenCalled();
     expect(stubbed(prisma.userDevice.updateMany).mock.calls[0][0].data).toMatchObject({ status: "revoked", revokeKind: "removed", revokedBy: "admin" });
     expect(logEvent.mock.calls[0][0].action).toBe("user.device.removed");
+  });
+
+  it("Remove on an expired browser only takes it off the list (rule 212(d))", async () => {
+    stubbed(prisma.userDevice.findFirst).mockResolvedValueOnce({ name: null, label: "Edge on Windows", user: { username: "jsmith" } });
+    stubbed(prisma.userDevice.update).mockResolvedValue({});
+    const out = await removeDevice("u1", "d9", { actor: "jsmith" });
+    expect(out).toEqual({ sessionsEnded: 0 });
+    expect(stubbed(prisma.userDevice.findFirst).mock.calls[0][0].where).toMatchObject({ id: "d9", userId: "u1", status: "revoked", revokeKind: "expired" });
+    expect(stubbed(prisma.userDevice.update).mock.calls[0][0]).toMatchObject({ where: { id: "d9" }, data: { revokeKind: "removed" } });
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    expect(logEvent.mock.calls[0][0]).toMatchObject({ action: "user.device.removed", details: { deviceId: "d9", lapsed: true } });
   });
 
   it("a device of another account is a 404, and nothing is ended", async () => {

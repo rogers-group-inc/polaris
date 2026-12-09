@@ -5,19 +5,19 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <title>Polaris — Register this device</title>
+  <title>Polaris — Register this browser</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="icon" type="image/png" href="/img/brand/polaris-symbol-light.png">
   <link rel="icon" type="image/png" href="/img/brand/polaris-symbol-dark.png" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="/css/styles.css">
   <style>
-    /* The registered-device screen (business rule 212(b)). A signed-in browser
-       that is not an approved device of its account is sent here: by the
-       protected-page gate (src/app.ts), or by api.js on the API's
-       403 device_not_registered. It shows one of three states and never says
-       WHY a device was refused (unknown, pending, revoked, expired and another
-       account's device read the same). Desktop and phone share it.
+    /* The browser-registration screen (business rules 212(b), 212(d)). A
+       signed-in browser that is not a registered browser of its account is
+       sent here: by the protected-page gate (src/app.ts), or by api.js on the
+       API's 403 device_not_registered. It never says WHY a browser was refused
+       (unknown, pending, revoked, expired and another account's browser read
+       the same). Desktop and phone share it.
        Shell copied from signed-out.html (UI-CANON → Standalone task page). */
     .login-wrapper {
       min-height: 100vh;
@@ -71,7 +71,8 @@
     .dg-error { color: var(--color-danger); font-size: 0.82rem; margin: 0.5rem 0 0; text-align: left; min-height: 1em; }
     .dg-note { text-align: left; border-left: 3px solid var(--color-warning); background: color-mix(in srgb, var(--color-warning) 9%, transparent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; padding: 0.6rem 0.8rem; margin: 0 0 1.25rem; }
     .dg-note-title { margin: 0 0 0.4rem; font-weight: 600; color: var(--color-warning); }
-    .dg-state[hidden] { display: none; }
+    .dg-state[hidden], #dg-self[hidden], #dg-no-email[hidden] { display: none; }
+    .dg-link { background: none; border: none; padding: 0; color: var(--color-accent); cursor: pointer; font: inherit; text-decoration: underline; }
   </style>
 </head>
 <body>
@@ -81,34 +82,58 @@
       <h2 style="visibility:hidden;display:none">Polaris</h2>
       <p class="subtitle" style="visibility:hidden">Network Management Tool</p>
 
-      <div class="dg-state" id="dg-loading"><p class="dg-msg">Checking this device…</p></div>
+      <div class="dg-state" id="dg-loading"><p class="dg-msg">Checking this browser…</p></div>
 
-      <!-- Not registered: request approval, or redeem an enrollment code. -->
+      <!-- Not registered: email a code (Self-Registration, rule 212(d)),
+           request approval, or redeem an enrollment code. -->
       <div class="dg-state" id="dg-unregistered" hidden>
-        <p class="dg-title">Register this device</p>
-        <p class="dg-msg">You are signed in as <strong class="dg-username"></strong>, but this browser is not a registered device. Polaris shows nothing here until an administrator approves it.</p>
+        <p class="dg-title" id="dg-unreg-title">Register this browser</p>
+        <p class="dg-msg" id="dg-unreg-msg">You are signed in as <strong class="dg-username"></strong>, but this browser is not registered. Polaris shows nothing here until it is.</p>
         <form id="dg-request-form" novalidate>
           <div class="form-group">
-            <label for="dg-name">Device name</label>
+            <label for="dg-name">Browser name</label>
             <input id="dg-name" type="text" maxlength="80" autocomplete="off" placeholder="Work laptop">
-            <div class="hint">So your administrator can tell which device is asking.</div>
+            <div class="hint">So whoever approves it can tell which browser is asking.</div>
+          </div>
+          <div id="dg-self" hidden>
+            <button class="btn btn-primary" type="button" id="dg-email-btn">Email me a code</button>
+            <p class="hint" style="margin:0.4rem 0 0;text-align:left">Sends a one-time code to the email address on your account.</p>
+            <p class="dg-error" id="dg-email-error" role="alert"></p>
+            <div class="dg-or">or</div>
           </div>
           <button class="btn btn-primary" type="submit" id="dg-request-btn">Request registration</button>
+          <p class="hint" id="dg-no-email" style="margin:0.4rem 0 0;text-align:left" hidden>Your account has no email address, so a code can't be emailed to you. An approver can approve this request, or give you an enrollment code.</p>
           <p class="dg-error" id="dg-request-error" role="alert"></p>
         </form>
+      </div>
+
+      <!-- Self-Registration: the code is on its way to the account's address. -->
+      <div class="dg-state" id="dg-sent" hidden>
+        <p class="dg-title">Check your email</p>
+        <p class="dg-msg" id="dg-sent-msg">We sent a code to your email address.</p>
+        <form id="dg-sent-form" novalidate>
+          <div class="form-group">
+            <label for="dg-sent-input">Code</label>
+            <input id="dg-sent-input" class="mono" type="text" maxlength="20" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX">
+          </div>
+          <button class="btn btn-primary" type="submit" id="dg-sent-btn">Register this browser</button>
+          <p class="dg-error" id="dg-sent-error" role="alert"></p>
+        </form>
+        <p class="hint" style="margin:0.75rem 0 1rem;text-align:left">No email? Check junk, or <button type="button" class="dg-link" id="dg-resend">send a new code</button>. A new code replaces this one.</p>
+        <button class="btn btn-secondary" type="button" id="dg-back">Back</button>
       </div>
 
       <!-- Pending: the thumbprint is read to whoever approves it. -->
       <div class="dg-state" id="dg-pending" hidden>
         <p style="margin:0 0 0.75rem"><span class="badge badge-reserved">Pending approval</span></p>
-        <p class="dg-title">Waiting for an administrator</p>
-        <p class="dg-msg">Your request has been sent. This page opens Polaris as soon as it is approved.</p>
+        <p class="dg-title">Waiting for approval</p>
+        <p class="dg-msg">Your request has been sent, and you'll get an email when it is answered. This page opens Polaris as soon as it is approved.</p>
         <dl class="dg-facts">
-          <dt>Device</dt><dd id="dg-pending-name">—</dd>
+          <dt>Browser</dt><dd id="dg-pending-name">—</dd>
           <dt>Requested</dt><dd id="dg-pending-when">—</dd>
           <dt>Thumbprint</dt><dd><span class="mono" id="dg-pending-thumb">—</span></dd>
         </dl>
-        <p class="hint" style="margin:0 0 1rem;text-align:left">Read the thumbprint to your administrator so they approve the right device.</p>
+        <p class="hint" style="margin:0 0 1rem;text-align:left">Read the thumbprint to whoever approves it, so they approve the right browser.</p>
         <button class="btn btn-secondary" type="button" id="dg-check-btn">Check again</button>
       </div>
 
@@ -128,8 +153,8 @@
 
       <!-- The server does not see HTTPS: a __Host- cookie cannot exist. -->
       <div class="dg-state" id="dg-server" hidden>
-        <p class="dg-title">Devices can't be registered here yet</p>
-        <p class="dg-msg">This server only lets registered devices in, but it does not see this connection as HTTPS, so it cannot register this browser.</p>
+        <p class="dg-title">Browsers can't be registered here yet</p>
+        <p class="dg-msg">This server only lets registered browsers in, but it does not see this connection as HTTPS, so it cannot register this browser.</p>
         <div class="dg-note">
           <p class="dg-note-title">For your administrator</p>
           <p class="hint" style="margin:0">Behind a TLS proxy, set <code>TRUST_PROXY</code> to the number of proxy hops and make sure the proxy sends <code>X-Forwarded-Proto: https</code>. The server log names this too.</p>
