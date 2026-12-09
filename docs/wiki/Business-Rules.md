@@ -4350,6 +4350,32 @@ An account that has never chosen uses the default an administrator sets in
 [Server Settings → Customization](Server-Settings#customization). See
 [Navigation and Account](Navigation-and-Account).
 
+### Rule 218
+
+**A table with history can reserve its rows' addresses, and who already holds an
+address decides what happens.** A manufacturer profile's table widget with an
+address column can tick **Reserve each row's address** (off until ticked). Each
+address a row reports is then reserved in the most specific network that holds it,
+named after the row's DNS name, else the row's name. Several rows on one address,
+such as an HA pair, share one reservation. If the address is already held:
+
+- a DNS-resolved or observed record is replaced;
+- a firewall VIP, or a manual reservation that already names the virtual server,
+  keeps its own fields and is marked as the virtual server's;
+- a manual reservation or a DHCP reservation or lease raises an **Address in use**
+  card. Accept releases that reservation the normal way, removing it from the
+  FortiGate when it was pushed there, and reserves the address for the virtual
+  server. Reject keeps it, and the card is not raised again;
+- another device's own address (an interface, a managed switch or AP, a FortiGate,
+  another IPAM) raises a card that only explains, with **Dismiss**: fix the address
+  on the device.
+
+The reservation is released when no row reports the address any more, or when the
+box is unticked. While the load balancer itself is not answering, nothing is
+released. A virtual server's reservation is never pushed to a FortiGate and cannot
+be edited or released by hand. See [IPAM](IPAM#virtual-server-reservations) and
+[Conflict resolution](Conflict-Resolution#address-in-use).
+
 ### Rule 217
 
 **An install may require every reboot and firmware upgrade to email someone, and name

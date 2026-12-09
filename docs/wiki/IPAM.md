@@ -320,6 +320,19 @@ These rows are deliberately meek: IPv4 only, **never pushed to a FortiGate**,
 and they **never raise a conflict** — they defer silently to anything
 authoritative.
 
+### Virtual server reservations
+
+A load balancer's virtual servers have their own addresses. When the table widget
+that lists them has **Reserve each row's address** ticked
+([Manufacturer profiles](Manufacturer-Profiles), [rule 218](Business-Rules#rule-218)),
+Polaris reserves each one in the network that holds it, shown as **Virtual server**.
+Its hostname is the address's DNS name, or the virtual server's name; its owner is
+the load balancer (both of an HA pair). The row is the load balancer's, like an
+interface address: it has no Edit or Release and is never pushed to a FortiGate. It
+is released when the virtual server goes, or when the box is unticked, but not while
+the load balancer is unreachable. An address someone else already holds raises an
+[Address in use](Conflict-Resolution#address-in-use) card instead.
+
 ### Stale reservations
 
 A DHCP reservation whose client has not held the address recently is a cleanup

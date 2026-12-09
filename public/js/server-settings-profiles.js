@@ -822,6 +822,7 @@ function _widgetEntityTableForm(et) {
     '</div>' +
     '<div class="hint" style="margin:2px 0 8px;font-size:0.74rem">Rows to include splits one table between two widgets by the address column: a row whose address is empty or 0.0.0.0 has none (a load balancer\'s GSLB virtual servers, for one).</div>' +
     _mfgEtLookupsHTML(o.lookups, !!o.addressSymbol) +
+    _mfgEtReserveHTML(o.reserveAddresses === true, !!o.addressSymbol) +
     '<div style="font-size:0.78rem;font-weight:600;margin:8px 0 6px">State column</div>' +
     '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px">' +
       _widgetFormField("Column (optional)", txt("mfg-et-state", o.stateSymbol, "", true)) +
@@ -886,6 +887,22 @@ function _mfgEtLookupsHTML(lookups, hasAddress) {
   '</div>';
 }
 
+/**
+ * Business rule 218: put each row's address into IP management as a
+ * virtual_server reservation. Off by default; needs an address column.
+ */
+function _mfgEtReserveHTML(on, hasAddress) {
+  var id = "mfg-et-reserve-" + Math.random().toString(36).slice(2, 8);
+  return '<div class="mfg-et-reserve-group" style="margin:8px 0">' +
+    '<div style="font-size:0.78rem;font-weight:600;margin-bottom:4px">IP management</div>' +
+    '<div style="display:flex;gap:10px;align-items:flex-start;padding:5px 0;border-top:1px solid var(--color-border)">' +
+      '<input type="checkbox" id="' + id + '" class="mfg-et-reserve"' + (on ? ' checked' : '') + (hasAddress ? '' : ' disabled') + '>' +
+      '<div><label for="' + id + '" style="font-size:0.82rem;font-weight:600">Reserve each row\'s address</label>' +
+      '<div class="hint" style="font-size:0.74rem;margin-top:2px">Each address goes into the network that holds it, named after its DNS name, else the row. Released when the row goes. An address someone else already holds raises a conflict card instead.</div></div>' +
+    '</div>' +
+  '</div>';
+}
+
 /** The ticked lookups; all false without an address column. */
 function _readMfgEtLookups(scope, hasAddress) {
   var out = { dns: false, firewallVip: false, ipam: false, owningAsset: false };
@@ -905,7 +922,7 @@ document.addEventListener("input", function (e) {
   var on = String(t.value || "").trim() !== "";
   while (scope && !scope.querySelector(".mfg-et-lookups") && scope.parentNode) scope = scope.parentNode;
   if (!scope || !scope.querySelector) return;
-  scope.querySelectorAll(".mfg-et-lookup").forEach(function (b) { b.disabled = !on; });
+  scope.querySelectorAll(".mfg-et-lookup, .mfg-et-reserve").forEach(function (b) { b.disabled = !on; });
   var off = scope.querySelector(".mfg-et-lookups-off");
   if (off) off.style.display = on ? "none" : "";
 });
@@ -979,6 +996,7 @@ function _readWidgetEntityTable(scope) {
     addressRows: val("mfg-et-address") ? (val("mfg-et-addressrows") || "all") : "all",
     columns: columns,
     lookups: _readMfgEtLookups(scope, !!val("mfg-et-address")),
+    reserveAddresses: !!val("mfg-et-address") && !!(scope.querySelector(".mfg-et-reserve") || {}).checked,
   };
   if (maxRows !== null) out.maxRows = maxRows;
   return out;
@@ -998,6 +1016,7 @@ function _entityTableSummary(et) {
   var lk = o.lookups && typeof o.lookups === "object" ? o.lookups : {};
   var looked = _mfgEtLookupDefs().filter(function (d) { return lk[d[0]] === true; }).map(function (d) { return d[1]; });
   if (looked.length) parts.push("looks up " + looked.join(", "));
+  if (o.reserveAddresses === true && o.addressSymbol) parts.push("reserves its addresses");
   parts.push((o.maxRows || 200) + " rows kept");
   return parts.join(" · ");
 }
