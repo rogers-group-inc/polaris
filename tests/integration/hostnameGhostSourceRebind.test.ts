@@ -67,6 +67,10 @@ d("duplicate-hostname merge — sources are re-bound, not cascaded (rule 91(k))"
         { assetId: ghost.id, sourceKind: "vcenter-vm", externalId: VM_ID, observed: {}, firstSeen: FIRST_SEEN },
         { assetId: ghost.id, sourceKind: "manual", externalId: ghost.id, observed: {} },
       ],
+      // asset.create's shadow-write (src/db.ts) upserts the ghost's manual
+      // placeholder fire-and-forget; when it lands first, a plain createMany
+      // collides on (sourceKind, externalId). Either order leaves one row.
+      skipDuplicates: true,
     });
 
     const [c, g] = await Promise.all([
