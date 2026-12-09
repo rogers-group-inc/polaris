@@ -4318,7 +4318,7 @@ administrators (which can be turned off), chosen roles, users carrying chosen ta
 people; it is not part of a role's permissions. While Self-Registration is on the list is
 headed **Notify**. Everyone on it can approve, reject and remove browsers and issue enrollment
 codes, sees the yellow dots, and is emailed when a browser is waiting, registered (by any
-route), or when someone weakens browser registration. The person registering always gets
+route), or when someone changes browser registration to let more in. The person registering always gets
 their own emails: waiting, registered, not approved, their emailed code, and a notice when one
 of their browsers is de-registered to make room. The **Review request** button opens an
 approval page, which works on a phone; nothing is approved until the reader presses Approve.
@@ -4328,7 +4328,7 @@ The list cannot be saved unless at least one person on it has an email address.
 from the registration screen or from another browser, nor issue themselves an enrollment code:
 someone else on the list must. The tab can allow it for administrators or for any approver;
 then the registration screen offers **Approve this browser**, every other approver is emailed,
-and a warning is written to Events. Allowing it to more people counts as weakening.
+and a warning is written to Events. Allowing it to more people is emailed to every approver.
 
 ### Rule 213
 

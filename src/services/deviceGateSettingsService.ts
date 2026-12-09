@@ -10,10 +10,10 @@
  *   - Turning the gate ON is refused unless the browser the administrator is
  *     using is itself registered and at least one approver has a registered
  *     browser — otherwise nobody could approve anything from the web.
- *   - A WEAKENING change (gate off, Self-Registration on, Auto-Registration on
+ *   - A REPORTED change (gate off, Self-Registration on, Auto-Registration on
  *     or wider, a longer expiry, a higher per-person limit, self-approval
- *     allowed to more people) writes a warning Event and emails every
- *     approver, naming who made it.
+ *     allowed to more people) saves without asking, writes a warning Event
+ *     and emails every approver, naming who made it.
  *
  * READING. deviceGateConfig() is on every API request (the gate), so the
  * stored half is cached for a few seconds. If the settings row cannot be read
@@ -137,7 +137,7 @@ export async function getDeviceGateSettingsView(): Promise<DeviceGateSettingsVie
   };
 }
 
-// ─── Weakening ───────────────────────────────────────────────────────────────
+// ─── Reported changes ───────────────────────────────────────────────────────────────
 
 function rangesLabel(a: DeviceGateSettings["autoRegister"]): string {
   if (!a.enabled) return "Off";
@@ -180,7 +180,7 @@ const SELF_APPROVAL_LABELS: Record<SelfApproval, string> = { off: "Nobody", admi
 
 /**
  * The networks each side's "Discovered networks" scope selects today (CIDRs),
- * looked up by the caller so weakeningChanges stays pure. Absent = unknown,
+ * looked up by the caller so reportedChanges stays pure. Absent = unknown,
  * read as "selects nothing" before and "wider" after.
  */
 export interface DiscoveredSelections {
@@ -214,10 +214,11 @@ function autoRegisterWider(
 }
 
 /**
- * The changes from `before` to `after` that make the gate weaker. Pure.
+ * The changes from `before` to `after` that every approver is told about:
+ * the ones that let more browsers or people in without an approver. Pure.
  * Shortening the expiry, lowering a limit and removing ranges are not.
  */
-export function weakeningChanges(before: DeviceGateSettings, after: DeviceGateSettings, discovered: DiscoveredSelections = {}): GateChange[] {
+export function reportedChanges(before: DeviceGateSettings, after: DeviceGateSettings, discovered: DiscoveredSelections = {}): GateChange[] {
   const out: GateChange[] = [];
   if (before.enabled && !after.enabled) out.push({ label: "Require Browser Registration", from: "On", to: "Off" });
   if (!before.selfRegistration && after.selfRegistration) out.push({ label: "Self-Registration", from: "Off", to: "On" });
@@ -265,14 +266,6 @@ export class GateEnableRefused extends AppError {
   readonly code = "gate_enable_refused";
   constructor(readonly checks: GateEnableChecks) {
     super(409, "Require Browser Registration was not turned on: the browser you are using must be registered, and at least one approver must have a registered browser.");
-  }
-}
-
-/** 409: the save weakens the gate and was not confirmed. Carries the changes. */
-export class WeakenNeedsConfirm extends AppError {
-  readonly code = "confirm_weaken";
-  constructor(readonly changes: GateChange[]) {
-    super(409, "This change makes browser registration weaker. Confirm it to save; every approver will be emailed.");
   }
 }
 
@@ -328,13 +321,12 @@ export function validateDeviceGateInput(input: DeviceGateSettings): DeviceGateSe
 
 /**
  * Save the tab. Locked fields keep the environment's value whatever is sent.
- * Returns the view and any weakening changes (already emailed and logged).
+ * Returns the view and any reported changes (already emailed and logged).
  */
 export async function saveDeviceGateSettings(
   input: DeviceGateSettings,
   ctx: GateSaveContext,
-  opts: { confirmed?: boolean } = {},
-): Promise<{ view: DeviceGateSettingsView; weakened: GateChange[] }> {
+): Promise<{ view: DeviceGateSettingsView; reported: GateChange[] }> {
   const env = deviceGateEnv();
   const before = await deviceGateSettings();
   const valid = validateDeviceGateInput(input);
@@ -349,8 +341,7 @@ export async function saveDeviceGateSettings(
     const checks = await gateEnableChecks(ctx);
     if (!checks.ok) throw new GateEnableRefused(checks);
   }
-  const weakened = weakeningChanges(before, after, await discoveredSelections(before, after));
-  if (weakened.length && !opts.confirmed) throw new WeakenNeedsConfirm(weakened);
+  const reported = reportedChanges(before, after, await discoveredSelections(before, after));
 
   await store.save(nextStored);
   lastGood = nextStored;
@@ -363,21 +354,21 @@ export async function saveDeviceGateSettings(
       resourceType: "setting",
       resourceName: "Browser registration",
       actor: ctx.actor,
-      level: weakened.length ? "warning" : "info",
-      message: weakened.length
-        ? `${ctx.actor} weakened browser registration: ${weakened.map((c) => `${c.label} ${c.from} → ${c.to}`).join("; ")}`
+      level: reported.length ? "warning" : "info",
+      message: reported.length
+        ? `${ctx.actor} changed browser registration: ${reported.map((c) => `${c.label} ${c.from} → ${c.to}`).join("; ")}`
         : `${ctx.actor} changed browser registration settings (${changedFields.join(", ")})`,
-      details: { changed: changedFields, weakened, before, after, ip: ctx.ip },
+      details: { changed: changedFields, reported, before, after, ip: ctx.ip },
     });
   }
-  if (weakened.length) {
-    const { notifyGateWeakened } = await import("./deviceRegistrationNotifyService.js");
-    void notifyGateWeakened(weakened, ctx);
+  if (reported.length) {
+    const { notifyGateSettingsChanged } = await import("./deviceRegistrationNotifyService.js");
+    void notifyGateSettingsChanged(reported, ctx);
   }
-  return { view: await getDeviceGateSettingsView(), weakened };
+  return { view: await getDeviceGateSettingsView(), reported };
 }
 
-// ─── Discovered networks, for the weakening check ───────────────────────────
+// ─── Discovered networks, for the reported-changes check ───────────────────────────
 
 /** What each side's Discovered scope selects today; only read when a side uses it. */
 async function discoveredSelections(before: DeviceGateSettings, after: DeviceGateSettings): Promise<DiscoveredSelections> {

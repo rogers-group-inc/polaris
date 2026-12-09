@@ -16,7 +16,7 @@
  *   sendSelfRegisterCode    the Self-Registration code → the account's own
  *                           address only. Returns an error string (the route
  *                           must tell the person it was not sent).
- *   notifyGateWeakened      a weakening settings change → the approvers.
+ *   notifyGateSettingsChanged  a reported settings change → the approvers.
  *
  * All but sendSelfRegisterCode are fire-and-forget and never throw: a mail
  * failure must not fail the request. A failure is a warning Event,
@@ -35,7 +35,7 @@ import {
   renderDeviceRejectedEmail,
   renderDeviceReplacedEmail,
   renderDeviceRequestedEmail,
-  renderGateWeakenedEmail,
+  renderGateSettingsChangedEmail,
   renderRequestReceivedEmail,
   renderSelfRegisterCodeEmail,
   type DeviceEmailFacts,
@@ -115,7 +115,7 @@ function without(list: string[], drop: string | null): string[] {
   return list.filter((e) => e.toLowerCase() !== d);
 }
 
-type FailKind = "requested" | "approved" | "rejected" | "replaced" | "self_code" | "weakened";
+type FailKind = "requested" | "approved" | "rejected" | "replaced" | "self_code" | "settings_changed";
 
 function failed(kind: FailKind, deviceId: string | null, username: string, error: string): void {
   void logEvent({
@@ -297,8 +297,8 @@ export async function sendSelfRegisterCode(input: {
   }
 }
 
-/** A weakening settings change → every approver. Never throws. */
-export async function notifyGateWeakened(
+/** A reported settings change → every approver. Never throws. */
+export async function notifyGateSettingsChanged(
   changes: GateChange[],
   ctx: { actor: string; userId: string | undefined; sessionDeviceId: string | undefined; ip: string | undefined },
 ): Promise<void> {
@@ -310,7 +310,7 @@ export async function notifyGateWeakened(
     ]);
     const list = emailsOf(approvers);
     if (list.length === 0) {
-      failed("weakened", null, ctx.actor, "no approver has an email address");
+      failed("settings_changed", null, ctx.actor, "no approver has an email address");
       return;
     }
     const input = {
@@ -323,9 +323,9 @@ export async function notifyGateWeakened(
       settingsUrl: browserRegistrationSettingsUrl(),
       hostLabel: hostLabel(),
     };
-    const err = await deliverOperationEmail(to(list), (zone) => renderGateWeakenedEmail(input, zone));
-    if (err) failed("weakened", null, ctx.actor, err);
+    const err = await deliverOperationEmail(to(list), (zone) => renderGateSettingsChangedEmail(input, zone));
+    if (err) failed("settings_changed", null, ctx.actor, err);
   } catch (e) {
-    failed("weakened", null, ctx.actor, e instanceof Error ? e.message : String(e));
+    failed("settings_changed", null, ctx.actor, e instanceof Error ? e.message : String(e));
   }
 }

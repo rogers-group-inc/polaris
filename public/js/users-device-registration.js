@@ -18,11 +18,10 @@
  * A value set in the server's .env wins: it is drawn disabled with a lock and
  * the variable's name.
  *
- * Saving: the gate's settings go first. A change that WEAKENS the gate comes
- * back 409 confirm_weaken with the list of changes; the tab asks, then saves
- * again confirmed (every approver is emailed). Turning the gate on can come
- * back 409 gate_enable_refused with why; the tab explains and saves nothing.
- * save() resolves to "cancelled" in both cases, so the modal stays open.
+ * Saving: the gate's settings go first, without asking; a change that lets
+ * more in is emailed to every approver by the server. Turning the gate on can
+ * come back 409 gate_enable_refused with why; the tab explains, saves nothing,
+ * and save() resolves to "cancelled", so the modal stays open.
  *
  * Save is also held while nobody on the approver list has an email address.
  * The choosers open as stacked overlays (buildOverlay) because openModal
@@ -676,27 +675,6 @@ var PolarisDeviceRegistrationSettings = (function () {
 
   // ─── Save dialogs ────────────────────────────────────────────────────────────
 
-  /** "Weaken browser registration?" Resolves true to go ahead. */
-  function confirmWeaken(changes) {
-    return new Promise(function (resolve) {
-      var done = false;
-      function finish(v) { if (done) return; done = true; ov.close(); resolve(v); }
-      var n = state.summary.approvers;
-      var ov = buildOverlay(1300, "Weaken browser registration?",
-        '<p style="margin:0;font-size:.9rem;color:var(--color-text-secondary)">These changes make it easier to use Polaris from a browser nobody approved:</p>' +
-        '<ul class="cw-list">' + changes.map(function (c) {
-          return '<li>' + escapeHtml(c.label) + ': ' + escapeHtml(c.from) + ' → ' + escapeHtml(c.to) + '</li>';
-        }).join("") + '</ul>' +
-        '<p class="hint" style="margin:0">' + (n === 1 ? "The approver is" : "All " + n + " approvers are") +
-        ' emailed that you made them, and a warning is written to Events.</p>',
-        '<button type="button" class="btn btn-secondary" data-dr-cancel>Cancel</button>' +
-        '<button type="button" class="btn btn-danger" data-dr-ok>Save changes</button>',
-        function () { if (!done) { done = true; resolve(false); } });
-      ov.overlay.querySelector("[data-dr-cancel]").addEventListener("click", function () { finish(false); });
-      ov.overlay.querySelector("[data-dr-ok]").addEventListener("click", function () { finish(true); });
-    });
-  }
-
   /** "Can't turn the gate on yet", with which check failed. */
   function explainRefused(checks) {
     return new Promise(function (resolve) {
@@ -721,10 +699,9 @@ var PolarisDeviceRegistrationSettings = (function () {
   }
 
   /**
-   * Save what changed: the gate's settings (asking first when they weaken
-   * it), then the approver list. Resolves true when it wrote, false when
-   * nothing had changed, "cancelled" when the person backed out or turning
-   * the gate on was refused. Other errors throw.
+   * Save what changed: the gate's settings, then the approver list.
+   * Resolves true when it wrote, false when nothing had changed, "cancelled"
+   * when turning the gate on was refused. Other errors throw.
    */
   async function save() {
     if (!state) return false;
@@ -740,10 +717,7 @@ var PolarisDeviceRegistrationSettings = (function () {
         await api.devices.saveSettings(body);
       } catch (err) {
         var code = err && err.data && err.data.code;
-        if (code === "confirm_weaken") {
-          if (!(await confirmWeaken(err.data.changes || []))) return "cancelled";
-          await api.devices.saveSettings({ settings: body.settings, confirmed: true });
-        } else if (code === "gate_enable_refused") {
+        if (code === "gate_enable_refused") {
           await explainRefused(err.data.checks);
           return "cancelled";
         } else {
