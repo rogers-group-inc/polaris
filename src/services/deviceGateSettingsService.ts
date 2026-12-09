@@ -204,7 +204,10 @@ export function validateDeviceGateInput(input: DeviceGateSettings): DeviceGateSe
   const a = input.autoRegister;
   const cidrs: string[] = [];
   const seen = new Set<string>();
-  for (const raw of a.cidrs) {
+  // Private ranges ignores the Custom list, so none is kept or checked: a list
+  // left over from trying Custom would otherwise be stored, unseen, and refuse
+  // the save against the cap.
+  for (const raw of a.scope === "custom" ? a.cidrs : []) {
     const c = raw.trim();
     if (!c) continue;
     const problem = autoRegisterCidrProblem(c);

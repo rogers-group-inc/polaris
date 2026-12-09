@@ -29,6 +29,8 @@ var PolarisDeviceRegistrationSettings = (function () {
   var LOCK_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
     '<rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>';
   var RFC1918 = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
+  // The server's cap (MAX_AUTO_REGISTER_CIDRS in src/utils/deviceGateConfig.ts).
+  var MAX_RANGES = 200;
   var NUMBERS = [
     { key: "lifetimeDays", id: "dr-life", label: "Expire a browser not seen for (days)",
       hint: "A registered browser that hasn't been used for this many days expires and must register again. It stays in the person's Browsers list as Expired." },
@@ -76,7 +78,7 @@ var PolarisDeviceRegistrationSettings = (function () {
     return {
       enabled: s.enabled, lifetimeDays: s.lifetimeDays, graceSeconds: s.graceSeconds, pendingMax: s.pendingMax,
       enrollCodeMinutes: s.enrollCodeMinutes, maxActive: s.maxActive, selfRegistration: s.selfRegistration,
-      autoRegister: { enabled: s.autoRegister.enabled, scope: s.autoRegister.scope, cidrs: s.autoRegister.cidrs.slice() },
+      autoRegister: { enabled: s.autoRegister.enabled, scope: s.autoRegister.scope, cidrs: s.autoRegister.scope === "custom" ? s.autoRegister.cidrs.slice() : [] },
     };
   }
   function approverConfig() {
@@ -258,6 +260,9 @@ var PolarisDeviceRegistrationSettings = (function () {
       html += '<p class="hint" style="margin:.35rem 0 .4rem">' + (state.prefill.length
         ? "Started with the " + plural(state.prefill.length, "private network", "private networks") + " already in IP management (a network inside another listed one is left out). Remove what shouldn't auto-register browsers."
         : "No private networks are in IP management yet. Type a range to add one.") + '</p>';
+      if (a.cidrs.length > MAX_RANGES) {
+        html += '<p class="hint dr-err" role="alert">' + a.cidrs.length + " ranges are listed; at most " + MAX_RANGES + " can be saved. Remove some, or choose a wider range that covers them.</p>";
+      }
       html += '<div id="dr-ic-list">' + a.cidrs.map(function (c) {
         var n = networkByCidr(c);
         return '<div class="ic-net"><span class="mono">' + escapeHtml(c) + '</span><span class="ic-name">' + escapeHtml(n ? n.name : "") + '</span>' +
@@ -316,7 +321,7 @@ var PolarisDeviceRegistrationSettings = (function () {
 
   function addRange(c) {
     var a = state.settings.autoRegister;
-    if (!c || a.cidrs.indexOf(c) >= 0 || coversEverything(c)) return;
+    if (!c || a.cidrs.indexOf(c) >= 0 || coversEverything(c) || a.cidrs.length >= MAX_RANGES) return;
     a.cidrs.push(c);
     drawAuto();
     var input = document.getElementById("dr-ic-q");
