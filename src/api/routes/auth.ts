@@ -14,7 +14,14 @@ import {
 import { claimTotpStep } from "../../services/totpStepService.js";
 import { revokeUserSessions } from "../../services/sessionRevocationService.js";
 import { listUserDevices, removeDevice, renameDevice, signOutDevice, signOutOtherDevices } from "../../services/userDeviceService.js";
-import { emailSelfRegisterCode, pendingRequestFor, registrationOffer, redeemEnrollmentCode, requestRegistration } from "../../services/deviceGateService.js";
+import {
+  emailSelfRegisterCode,
+  pendingRequestFor,
+  registrationOffer,
+  redeemEnrollmentCode,
+  requestRegistration,
+  selfApproveBrowser,
+} from "../../services/deviceGateService.js";
 import { isDeviceApprover } from "../../services/deviceApproverService.js";
 import { readDeviceToken, setDeviceCookie } from "../../utils/deviceCookie.js";
 import { deviceGateConfig } from "../../services/deviceGateSettingsService.js";
@@ -1655,6 +1662,8 @@ router.delete("/passkeys/:id", requireSessionUser, async (req, res, next) => {
 
 const DeviceRequestSchema = z.object({ label: z.string().trim().min(1).max(80) });
 const DeviceEnrollSchema = z.object({ code: z.string().trim().min(1).max(40) });
+// A pending browser approving itself already has its name.
+const DeviceSelfApproveSchema = z.object({ label: z.string().trim().max(80).optional().default("") });
 
 function deviceRequestInput(req: Request) {
   return {
@@ -1714,6 +1723,24 @@ router.post("/device/request", requireSessionUser, deviceRequestLimiter, async (
     if (result.newToken) setDeviceCookie(req, res, result.newToken, DEVICE_COOKIE_MAX_AGE_MS, presented.legacy);
     req.session.deviceId = result.deviceId;
     res.status(result.newToken ? 201 : 200).json({ state: result.state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/auth/device/self-approve { label } — rule 212(e): an approver
+// the Self-approval setting covers approves the browser they are on. 403 when
+// it does not cover them, 409 at their limit. Emails every other approver.
+router.post("/device/self-approve", requireSessionUser, deviceRequestLimiter, async (req, res, next) => {
+  try {
+    if (!(await deviceGateConfig()).enabled) throw new AppError(409, "Browser registration is not required on this server");
+    if (!req.secure) throw new AppError(409, "Browser registration needs HTTPS. Ask your administrator to check how Polaris is served.");
+    const { label } = DeviceSelfApproveSchema.parse(req.body ?? {});
+    const presented = readDeviceToken(req.get("cookie") ?? undefined);
+    const result = await selfApproveBrowser({ ...deviceRequestInput(req), label });
+    if (result.newToken) setDeviceCookie(req, res, result.newToken, DEVICE_COOKIE_MAX_AGE_MS, presented.legacy);
+    req.session.deviceId = result.deviceId;
+    res.json({ state: result.state });
   } catch (err) {
     next(err);
   }
