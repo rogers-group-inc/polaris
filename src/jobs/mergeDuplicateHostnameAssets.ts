@@ -115,17 +115,23 @@
  *   - AssetIpHistory       — unique on (assetId, ip)
  *   - AssetFortigateSighting — unique on (assetId, fortigateDevice)
  *
+ * Re-bound onto the canonical (business rule 91(k), `absorbAssetRelations`):
+ *   - AssetSource — every row but the ghost's own `manual` placeholder. Until
+ *     2026-12-09 these cascaded on the theory that "next discovery re-observes
+ *     anything still live", which holds only for a source that can re-find the
+ *     device by MAC: an Arc machine (no MAC) on the losing row came back as a
+ *     hostname Conflict after every Accept, and vCenter / FortiManager rows
+ *     re-attached with a reset First seen.
+ *   - AssetSourceRetired, AssetDependencyParent edges, and the ManagedAgent
+ *     enrolment when the canonical has none.
+ *
  * Cascade-deletes when the ghost is removed (no transfer needed):
- *   - AssetSource (the canonical's sources are authoritative; next discovery
- *     re-observes anything still live)
  *   - AssetLldpNeighbor + AssetWirelessStation
  *   - AssetInterfaceOverride (operator-set comments — rare on a ghost; this
  *     job documents the loss in the log line; preserving them would require
  *     transferring with conflict-handling on (assetId, ifName))
  *   - Conflict (pending conflicts pointing at the ghost cascade-clear, so
  *     the queue empties naturally on next discovery)
- *   - AssetDependencyParent (both sides; the 60s dependencyReconciler tick
- *     recomputes from authoritative topology data)
  *
  * NOT cascade-deleted (no FK anymore — migration 20260615000000): every
  * AssetXxxSample / *Hourly / *Daily time-series + AssetCustomWidgetSample +

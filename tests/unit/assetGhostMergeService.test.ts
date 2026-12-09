@@ -36,6 +36,13 @@ vi.mock("../../src/db.js", () => {
   };
 });
 
+// absorbAssetRelations (rule 91(k)) is the operator merge's re-bind, covered
+// in its own tests; here only that the hostname pass calls it matters.
+vi.mock("../../src/services/assetMergeService.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/services/assetMergeService.js")>();
+  return { ...actual, absorbAssetRelations: vi.fn(async () => ({ movedSources: 0 })) };
+});
+
 import {
   isMergeableGhostSourceKinds,
   isMergeableEndpointGhost,
@@ -44,6 +51,7 @@ import {
   type DuplicateHostnameAssetRow,
 } from "../../src/services/assetGhostMergeService.js";
 import { prisma } from "../../src/db.js";
+import { absorbAssetRelations } from "../../src/services/assetMergeService.js";
 
 type Mock = ReturnType<typeof vi.fn>;
 const tx = (prisma as unknown as { _tx: Record<string, Record<string, Mock>> })._tx;
@@ -236,16 +244,34 @@ function dupRow(id: string, over: Partial<DuplicateHostnameAssetRow> = {}): Dupl
   };
 }
 
-/** Side tables are read twice each (canonical rows, then ghost rows) — all empty here. */
-function seedEmptySideTables() {
-  for (const t of [tx.assetMacAddress, tx.assetAssociatedIp, tx.assetIpHistory, tx.assetFortigateSighting]) {
-    t.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-  }
-}
+describe("mergeDuplicateHostnameGhost — sources are re-bound, not cascaded (rule 91(k))", () => {
+  it("re-binds the ghost's relations onto the canonical before deleting the ghost", async () => {
+    await mergeDuplicateHostnameGhost(
+      dupRow(CANON, { sources: [{ sourceKind: "ad" }] }),
+      dupRow(GHOST, { sources: [{ sourceKind: "arc" }, { sourceKind: "vcenter-vm" }, { sourceKind: "manual" }] }),
+    );
+    expect(absorbAssetRelations).toHaveBeenCalledWith(tx, GHOST, CANON);
+    // Only the ghost's own manual placeholder is dropped from the survivor.
+    expect(tx.assetSource.deleteMany).toHaveBeenCalledWith({
+      where: { assetId: CANON, sourceKind: "manual", externalId: GHOST },
+    });
+    const absorbOrder = (absorbAssetRelations as unknown as Mock).mock.invocationCallOrder[0];
+    const deleteOrder = tx.asset.delete.mock.invocationCallOrder[0];
+    expect(absorbOrder).toBeLessThan(deleteOrder);
+  });
+});
+
+describe("isMergeableGhostSourceKinds — inventory kinds are authoritative (rule 91(k))", () => {
+  it.each(["arc", "arc-k8s", "vcenter-vm", "vcenter-host", "generic-api", "proxmox-qemu", "unraid-container", "pure-array"])(
+    "an endpoint row beside %s is not a placeholder",
+    (kind) => {
+      expect(isMergeableGhostSourceKinds(["fortigate-endpoint", kind])).toBe(false);
+    },
+  );
+});
 
 describe("mergeDuplicateHostnameGhost — assetType", () => {
   it("adopts the ghost's specific type when the canonical is still 'other'", async () => {
-    seedEmptySideTables();
     await mergeDuplicateHostnameGhost(dupRow(CANON, { assetType: "other" }), dupRow(GHOST, { assetType: "server" }));
     expect(tx.asset.update).toHaveBeenCalledWith({
       where: { id: CANON },
@@ -255,13 +281,11 @@ describe("mergeDuplicateHostnameGhost — assetType", () => {
   });
 
   it("keeps the canonical's specific type over a ghost filed as 'other'", async () => {
-    seedEmptySideTables();
     await mergeDuplicateHostnameGhost(dupRow(CANON, { assetType: "switch" }), dupRow(GHOST, { assetType: "other" }));
     expect(tx.asset.update).not.toHaveBeenCalled();
   });
 
   it("does not replace one specific type with another — the canonical was chosen by source tier", async () => {
-    seedEmptySideTables();
     await mergeDuplicateHostnameGhost(dupRow(CANON, { assetType: "server" }), dupRow(GHOST, { assetType: "hypervisor" }));
     expect(tx.asset.update).not.toHaveBeenCalled();
   });

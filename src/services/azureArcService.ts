@@ -602,6 +602,28 @@ export function swapVmUuidEndianness(uuid: string | null): string | null {
   return [flip(a), flip(b), flip(c), d, e].join("-");
 }
 
+/**
+ * The SMBIOS UUID a VMware guest's serial spells out, or null.
+ *
+ * VMware builds a VM's SMBIOS serial from its BIOS UUID, byte for byte:
+ * `VMware-42 0a a4 13 c5 43 29 1c-52 64 60 f3 9d 15 fb bb` is BIOS UUID
+ * `420aa413-c543-291c-5264-60f39d15fbbb`. So an asset that carries such a
+ * serial (stamped by Arc on an earlier pass, or by the agent) names its VM as
+ * exactly as a vcenter-vm row's `biosUuid` does — the Arc sync indexes it the
+ * same way, under both endian variants. Anything that is not the 16-byte
+ * `VMware-` shape, or decodes to the all-zero / all-F placeholder, is null.
+ */
+export function vmUuidFromVmwareSerial(serial: unknown): string | null {
+  if (typeof serial !== "string") return null;
+  const m = /^\s*vmware-([0-9a-f \-]+)\s*$/i.exec(serial);
+  if (!m) return null;
+  const hex = m[1].replace(/[\s-]/g, "");
+  if (!/^[0-9a-f]{32}$/i.test(hex)) return null;
+  return normalizeVmUuid(
+    `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`,
+  );
+}
+
 export interface ParsedArmResourceId {
   subscriptionId: string;
   resourceGroup: string;
