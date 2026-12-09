@@ -244,6 +244,26 @@ export const deviceEnrollAddressLimiter = makeRateLimiter({
 });
 
 /**
+ * Rule 212(d) Self-Registration: "Email me a code". Each one sends an email,
+ * so it is tighter than redemption: 3 an hour per account, 10 an hour per
+ * address. Both must pass.
+ */
+export const selfCodeAccountLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 3,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `user:${req.session?.userId ?? "anonymous"}`,
+  message: { error: "Too many codes asked for. Please try again in an hour, or ask an approver." },
+});
+
+export const selfCodeAddressLimiter = makeRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  message: "Too many codes asked for. Please try again in an hour, or ask an approver.",
+});
+
+/**
  * Rule 212(b) registration requests. The pending cap already bounds the queue;
  * this bounds the requests themselves (each one writes a row and an Event).
  */

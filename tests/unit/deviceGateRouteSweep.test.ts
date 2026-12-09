@@ -32,13 +32,17 @@ import express from "express";
 import request from "supertest";
 
 vi.mock("../../src/utils/logger.js", () => ({ logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() } }));
-vi.mock("../../src/utils/deviceGateConfig.js", () => ({
-  deviceGateConfig: () => ({ enabled: true, lifetimeMs: 90 * 86_400_000, graceMs: 600_000, pendingMax: 3, enrollCodeMs: 900_000, internalExempt: false, internalCidrs: [] }),
+vi.mock("../../src/services/deviceGateSettingsService.js", () => ({
+  deviceGateConfig: async () => ({
+    enabled: true, lifetimeMs: 90 * 86_400_000, graceMs: 600_000, pendingMax: 3, enrollCodeMs: 900_000,
+    maxActive: 5, selfRegistration: false, autoRegister: false, autoRegisterCidrs: [],
+  }),
 }));
 vi.mock("../../src/services/deviceGateService.js", () => ({
   resolveDevice: async () => ({ state: "none", deviceId: null, newToken: null }),
   cachedActiveDevice: () => null,
   rememberActiveDevice: () => undefined,
+  autoRegisterDevice: async () => { throw new Error("never with Auto-Registration off"); },
 }));
 vi.mock("../../src/services/userDeviceService.js", () => ({
   DEVICE_TOUCH_MS: 300_000,

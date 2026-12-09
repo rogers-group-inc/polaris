@@ -1,0 +1,200 @@
+/**
+ * tests/unit/deviceGateSettingsService.test.ts — rule 212(d): the Browser
+ * Registration tab's save. Which changes weaken the gate (and so need
+ * confirming, email every approver and write a warning Event); that turning
+ * the gate on is refused unless this browser and an approver are registered;
+ * that a field the environment sets keeps its value; Custom ranges
+ * validation; the RFC 1918 prefill from IP management; and that an unreadable
+ * settings row fails closed.
+ */
+
+import { describe, it, expect, beforeEach, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  stored: undefined as unknown,
+  readFails: false,
+  saved: [] as unknown[],
+  events: [] as Array<Record<string, unknown>>,
+  weakened: [] as unknown[],
+  env: {} as Record<string, string>,
+  myBrowser: 1,
+  approvers: [{ id: "a1" }],
+  approversWithBrowser: 1,
+  subnets: [] as Array<{ cidr: string; name: string }>,
+}));
+
+vi.mock("../../src/db.js", () => ({
+  prisma: {
+    setting: {
+      findUnique: async () => {
+        if (h.readFails) throw new Error("db down");
+        return h.stored === undefined ? null : { value: h.stored };
+      },
+      upsert: async ({ create }: { create: { value: unknown } }) => {
+        h.saved.push(create.value);
+        h.stored = create.value;
+      },
+    },
+    userDevice: { count: async () => h.myBrowser },
+    user: { count: async () => h.approversWithBrowser },
+    subnet: { findMany: async () => h.subnets },
+  },
+}));
+vi.mock("../../src/services/eventLogService.js", () => ({ logEvent: async (e: Record<string, unknown>) => void h.events.push(e) }));
+vi.mock("../../src/services/deviceApproverService.js", () => ({ resolveDeviceApprovers: async () => h.approvers }));
+vi.mock("../../src/services/deviceRegistrationNotifyService.js", () => ({
+  notifyGateWeakened: async (changes: unknown) => void h.weakened.push(changes),
+}));
+
+import { DEVICE_GATE_DEFAULTS, resetDeviceGateEnvForTests, type DeviceGateSettings } from "../../src/utils/deviceGateConfig.js";
+import {
+  GateEnableRefused,
+  WeakenNeedsConfirm,
+  deviceGateConfig,
+  getDeviceGateSettingsView,
+  rfc1918Prefill,
+  resetDeviceGateSettingsForTests,
+  saveDeviceGateSettings,
+  validateDeviceGateInput,
+  weakeningChanges,
+} from "../../src/services/deviceGateSettingsService.js";
+
+const ON: DeviceGateSettings = { ...DEVICE_GATE_DEFAULTS, enabled: true };
+const ctx = { actor: "admin", userId: "u1", sessionDeviceId: "d1", ip: "10.0.0.5" };
+const flush = () => new Promise((r) => setImmediate(r));
+
+beforeEach(() => {
+  for (const k of Object.keys(process.env)) if (k.startsWith("POLARIS_DEVICE_")) delete process.env[k];
+  resetDeviceGateEnvForTests();
+  resetDeviceGateSettingsForTests();
+  Object.assign(h, { stored: undefined, readFails: false, saved: [], events: [], weakened: [], myBrowser: 1, approvers: [{ id: "a1" }], approversWithBrowser: 1, subnets: [] });
+});
+
+describe("weakeningChanges", () => {
+  it("turning the gate off, Self-Registration on, a longer expiry and a higher limit weaken", () => {
+    const after = { ...ON, enabled: false, selfRegistration: true, lifetimeDays: 60, maxActive: 8 };
+    expect(weakeningChanges(ON, after).map((c) => c.label)).toEqual([
+      "Require Browser Registration", "Self-Registration", "Expire a browser not seen for", "Registered browsers per person",
+    ]);
+    expect(weakeningChanges(ON, after)[2]).toEqual({ label: "Expire a browser not seen for", from: "30 days", to: "60 days" });
+  });
+
+  it("tightening is not weakening", () => {
+    expect(weakeningChanges({ ...ON, selfRegistration: true, lifetimeDays: 60, maxActive: 8 }, ON)).toEqual([]);
+    expect(weakeningChanges({ ...ON, enabled: false }, ON)).toEqual([]);
+  });
+
+  it("Auto-Registration: on, Custom → RFC 1918, or an added range weakens; a removed or narrower range does not", () => {
+    const custom = (cidrs: string[]) => ({ ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs } });
+    expect(weakeningChanges(ON, { ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [] } })).toHaveLength(1);
+    expect(weakeningChanges(custom(["10.1.0.0/16"]), { ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [] } })).toHaveLength(1);
+    expect(weakeningChanges(custom(["10.1.0.0/16"]), custom(["10.1.0.0/16", "10.2.0.0/16"]))).toHaveLength(1);
+    expect(weakeningChanges(custom(["10.1.0.0/16", "10.2.0.0/16"]), custom(["10.1.0.0/16"]))).toEqual([]);
+    expect(weakeningChanges(custom(["10.0.0.0/8"]), custom(["10.1.0.0/16"]))).toEqual([]);
+    expect(weakeningChanges({ ...ON, autoRegister: { enabled: true, scope: "rfc1918", cidrs: [] } }, custom(["10.1.0.0/16"]))).toEqual([]);
+  });
+});
+
+describe("validateDeviceGateInput", () => {
+  it("refuses a range covering everything, or Custom with nothing listed; drops duplicates", () => {
+    const bad = (cidrs: string[]) => ({ ...ON, autoRegister: { enabled: true, scope: "custom" as const, cidrs } });
+    expect(() => validateDeviceGateInput(bad(["0.0.0.0/0"]))).toThrow(/every address/);
+    expect(() => validateDeviceGateInput(bad(["::/0"]))).toThrow(/every address/);
+    expect(() => validateDeviceGateInput(bad([]))).toThrow(/no range/);
+    expect(validateDeviceGateInput(bad(["10.1.0.0/16", " 10.1.0.0/16 ", "10.2.0.0/16"])).autoRegister.cidrs).toEqual(["10.1.0.0/16", "10.2.0.0/16"]);
+  });
+});
+
+describe("saveDeviceGateSettings", () => {
+  it("a weakening change is refused until confirmed; confirmed, it saves, warns in Events and emails the approvers", async () => {
+    h.stored = ON;
+    const after = { ...ON, selfRegistration: true };
+    await expect(saveDeviceGateSettings(after, ctx)).rejects.toBeInstanceOf(WeakenNeedsConfirm);
+    expect(h.saved).toEqual([]);
+    const r = await saveDeviceGateSettings(after, ctx, { confirmed: true });
+    await flush();
+    expect(r.weakened).toEqual([{ label: "Self-Registration", from: "Off", to: "On" }]);
+    expect(h.saved).toHaveLength(1);
+    expect(h.events.at(-1)).toMatchObject({ action: "settings.device_gate.updated", level: "warning", actor: "admin" });
+    expect(h.weakened).toHaveLength(1);
+  });
+
+  it("a tightening change needs no confirmation, logs info and emails nobody", async () => {
+    h.stored = { ...ON, lifetimeDays: 60 };
+    await saveDeviceGateSettings(ON, ctx);
+    await flush();
+    expect(h.events.at(-1)).toMatchObject({ level: "info" });
+    expect(h.weakened).toEqual([]);
+  });
+
+  it("turning the gate on is refused unless this browser and at least one approver are registered", async () => {
+    h.myBrowser = 0;
+    const e = await saveDeviceGateSettings(ON, ctx).catch((x) => x);
+    expect(e).toBeInstanceOf(GateEnableRefused);
+    expect(e.checks).toMatchObject({ ok: false, thisBrowserRegistered: false, approversWithBrowser: 1 });
+    h.myBrowser = 1;
+    h.approversWithBrowser = 0;
+    await expect(saveDeviceGateSettings(ON, ctx)).rejects.toBeInstanceOf(GateEnableRefused);
+    h.approversWithBrowser = 1;
+    await expect(saveDeviceGateSettings(ON, ctx)).resolves.toBeTruthy();
+    expect((await deviceGateConfig()).enabled).toBe(true);
+  });
+
+  it("a field the environment sets keeps the environment's value and is reported locked", async () => {
+    process.env.POLARIS_DEVICE_TOKEN_LIFETIME_DAYS = "90";
+    resetDeviceGateEnvForTests();
+    h.stored = { ...DEVICE_GATE_DEFAULTS, lifetimeDays: 20 };
+    await saveDeviceGateSettings({ ...DEVICE_GATE_DEFAULTS, lifetimeDays: 10 }, ctx);
+    // The stored row keeps its own value for the locked field…
+    expect((h.saved[0] as DeviceGateSettings).lifetimeDays).toBe(20);
+    // …and the effective value is the environment's.
+    const view = await getDeviceGateSettingsView();
+    expect(view.settings.lifetimeDays).toBe(90);
+    expect(view.locked).toEqual([{ field: "lifetimeDays", envVar: "POLARIS_DEVICE_TOKEN_LIFETIME_DAYS" }]);
+  });
+});
+
+describe("reading", () => {
+  it("an unreadable settings row fails closed (gate on), unless the environment says otherwise", async () => {
+    h.readFails = true;
+    expect((await deviceGateConfig()).enabled).toBe(true);
+    process.env.POLARIS_DEVICE_GATE = "off";
+    resetDeviceGateEnvForTests();
+    resetDeviceGateSettingsForTests();
+    expect((await deviceGateConfig()).enabled).toBe(false);
+  });
+
+  it("an unreadable row after a good read keeps the last good value", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      h.stored = { ...DEVICE_GATE_DEFAULTS, enabled: false, lifetimeDays: 12 };
+      expect((await deviceGateConfig()).lifetimeMs).toBe(12 * 86_400_000);
+      // Past the cache, the row cannot be read: the last good value stands.
+      vi.setSystemTime(Date.now() + 11_000);
+      h.readFails = true;
+      const cfg = await deviceGateConfig();
+      expect(cfg.enabled).toBe(false);
+      expect(cfg.lifetimeMs).toBe(12 * 86_400_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("rfc1918Prefill", () => {
+  it("keeps the private networks from IP management, leaving out one inside another", () => {
+    const nets = [
+      { cidr: "10.0.0.0/16", name: "HQ" },
+      { cidr: "10.0.5.0/24", name: "HQ voice" },
+      { cidr: "192.168.10.0/24", name: "Lab" },
+      { cidr: "203.0.113.0/24", name: "DMZ" },
+      { cidr: "172.20.0.0/16", name: "Plant" },
+      { cidr: "172.20.0.0/16", name: "Plant (dup)" },
+    ];
+    expect(rfc1918Prefill(nets)).toEqual([
+      { cidr: "10.0.0.0/16", name: "HQ" },
+      { cidr: "192.168.10.0/24", name: "Lab" },
+      { cidr: "172.20.0.0/16", name: "Plant" },
+    ]);
+  });
+});

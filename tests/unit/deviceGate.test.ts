@@ -1,5 +1,5 @@
 /**
- * tests/unit/deviceGate.test.ts — business rule 212(b), end to end in one
+ * tests/unit/deviceGate.test.ts — business rules 212(b) and 212(d), end to end in one
  * process: the REAL deviceGateService, the REAL registerSessionDevice and
  * requireRegisteredDevice middleware, and the REAL /auth/device* handlers'
  * service calls, over an in-memory stand-in for the two tables involved
@@ -15,6 +15,10 @@
  *   - revoking ends the device's live sessions at once;
  *   - enrollment codes work once, for one account, for 15 minutes;
  *   - the pending cap;
+ *   - 212(d): idle expiry (and a shortened setting applying at once), the
+ *     per-person limit on codes, Self-Registration and approval (with the
+ *     replace-one choice), Self-Registration codes, Auto-Registration from an
+ *     internal address (never for App Proxy), and the expiry sweep;
  *   - no token or code ever appears in a log line, an Event or a response body.
  */
 
@@ -42,31 +46,53 @@ vi.mock("../../src/utils/logger.js", () => {
   return { logger: { warn: rec, info: rec, debug: rec, error: rec, fatal: rec } };
 });
 vi.mock("../../src/services/subnetService.js", () => ({ networksForAddresses: async () => new Map() }));
-vi.mock("../../src/services/entraProxyAuthService.js", () => ({ isTrustedEntraProxySource: async () => false }));
+const proxySources = vi.hoisted(() => new Set<string>());
+vi.mock("../../src/services/entraProxyAuthService.js", () => ({ isTrustedEntraProxySource: async (ip: string) => proxySources.has(ip) }));
 // Rule 212(c)'s emails are their own test (deviceRegistrationNotify.test.ts).
-const notified = vi.hoisted(() => ({ requested: [] as string[], approved: [] as Array<[string, string, boolean]> }));
+const notified = vi.hoisted(() => ({
+  requested: [] as string[],
+  approved: [] as Array<[string, string, string | null]>,
+  rejected: [] as string[],
+  replaced: [] as Array<[string, string]>,
+  selfCodes: [] as Array<{ email: string; code: string }>,
+  selfCodeError: null as string | null,
+}));
 vi.mock("../../src/services/deviceRegistrationNotifyService.js", () => ({
   notifyDeviceRequested: async (id: string) => void notified.requested.push(id),
-  notifyDeviceApproved: async (id: string, by: string, viaCode: boolean) => void notified.approved.push([id, by, viaCode]),
+  notifyDeviceRegistered: async (id: string, how: string, by: string | null) => void notified.approved.push([id, how, by]),
+  notifyDeviceRejected: async (id: string) => void notified.rejected.push(id),
+  notifyDeviceReplaced: async (old: string, neu: string) => void notified.replaced.push([old, neu]),
+  sendSelfRegisterCode: async (i: { email: string; code: string }) => {
+    if (notified.selfCodeError) return notified.selfCodeError;
+    notified.selfCodes.push({ email: i.email, code: i.code });
+    return null;
+  },
+  maskEmail: (e: string) => `${e[0]}***${e.slice(e.indexOf("@"))}`,
 }));
-const gateEnv = vi.hoisted(() => ({ enabled: true }));
-vi.mock("../../src/utils/deviceGateConfig.js", () => ({
-  deviceGateConfig: () => ({
-    enabled: gateEnv.enabled,
-    lifetimeMs: 90 * 86_400_000,
-    graceMs: 600_000,
-    pendingMax: 3,
-    enrollCodeMs: 15 * 60_000,
-    internalExempt: false,
-    internalCidrs: [],
-  }),
+const gateEnv = vi.hoisted(() => ({
+  enabled: true,
+  lifetimeMs: 90 * 86_400_000,
+  graceMs: 600_000,
+  pendingMax: 3,
+  enrollCodeMs: 15 * 60_000,
+  maxActive: 5,
+  selfRegistration: false,
+  autoRegister: false,
+  autoRegisterCidrs: [] as string[],
+}));
+vi.mock("../../src/services/deviceGateSettingsService.js", () => ({
+  deviceGateConfig: async () => ({ ...gateEnv, autoRegisterCidrs: [...gateEnv.autoRegisterCidrs] }),
 }));
 
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
 import {
   approveDevice,
+  autoRegisterDevice,
   clearDeviceCacheForTests,
+  emailSelfRegisterCode,
+  expireIdleDevices,
+  isIdleExpired,
   hashEnrollmentCode,
   issueEnrollmentCode,
   matchToken,
@@ -83,16 +109,24 @@ import { DEVICE_NOT_REGISTERED, requireRegisteredDevice } from "../../src/api/mi
 
 const DAY = 86_400_000;
 const LIFETIME = 90 * DAY;
-const CFG = { enabled: true, lifetimeMs: LIFETIME, graceMs: 600_000, pendingMax: 3, enrollCodeMs: 15 * 60_000, internalExempt: false, internalCidrs: [] };
+const CFG = {
+  enabled: true, lifetimeMs: LIFETIME, graceMs: 600_000, pendingMax: 3, enrollCodeMs: 15 * 60_000,
+  maxActive: 5, selfRegistration: false, autoRegister: false, autoRegisterCidrs: [] as string[],
+};
 
 function matches(row: Row, where: Row | undefined): boolean {
   if (!where) return true;
   for (const [k, cond] of Object.entries(where)) {
+    if (k === "OR") {
+      if (!(cond as Row[]).some((w) => matches(row, w))) return false;
+      continue;
+    }
     const v = row[k];
     if (cond && typeof cond === "object" && !(cond instanceof Date)) {
       if ("in" in cond && !(cond.in as unknown[]).includes(v)) return false;
       if ("not" in cond && v === cond.not) return false;
       if ("gt" in cond && !(v instanceof Date && v.getTime() > (cond.gt as Date).getTime())) return false;
+      if ("lte" in cond && !(v instanceof Date && v.getTime() <= (cond.lte as Date).getTime())) return false;
     } else if (cond === null) {
       if (v !== null && v !== undefined) return false;
     } else if (v !== cond) return false;
@@ -152,7 +186,8 @@ function installStore(): void {
     return { count };
   });
   stubbed(C.update).mockImplementation(async ({ where, data }: Row) => Object.assign(db.codes.find((x) => x.id === where.id)!, data));
-  stubbed(prisma.user.findUnique).mockImplementation(async ({ where }: Row) => db.users.get(where.id) ?? null);
+  stubbed(prisma.user.findUnique).mockImplementation(async ({ where }: Row) =>
+    where.id ? db.users.get(where.id) ?? null : [...db.users.values()].find((u) => u.username === where.username) ?? null);
   // A transaction holds a lock for its whole run, like the row lock it takes.
   stubbed(prisma.$transaction).mockImplementation(async (fn: (tx: unknown) => unknown) => {
     const run = txChain.then(() => fn(prisma));
@@ -163,7 +198,15 @@ function installStore(): void {
   // The only $executeRaw calls: the advisory lock, and endDeviceSessions'
   // DELETE FROM session ... userId = ? AND deviceId = ? AND sid <> ?.
   stubbed(prisma.$executeRaw).mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
-    if (!strings.join("?").includes("DELETE FROM session")) return 0;
+    const sql = strings.join("?");
+    if (!sql.includes("DELETE FROM session")) return 0;
+    if (sql.includes("ANY(")) {
+      // expireIdleDevices: every session on any of these browsers.
+      const ids = values[0] as string[];
+      let n = 0;
+      for (const [sid, s] of db.sessions) if (ids.includes(s.deviceId)) { db.sessions.delete(sid); n++; }
+      return n;
+    }
     const [userId, deviceId, keepSid] = values as string[];
     let n = 0;
     for (const [sid, s] of db.sessions) {
@@ -188,6 +231,7 @@ function addDevice(overrides: Row = {}): { row: Row; token: string } {
     tokenIssuedAt: now,
     currentTokenSeenAt: now,
     expiresAt: new Date(now.getTime() + LIFETIME),
+    lastSeenAt: now,
     ...overrides,
   };
   db.devices.push(row);
@@ -234,12 +278,15 @@ beforeEach(() => {
   db.codes = [];
   db.sessions.clear();
   db.users.clear();
-  db.users.set("u1", { id: "u1", username: "alice", disabledAt: null });
-  db.users.set("u2", { id: "u2", username: "bob", disabledAt: null });
+  db.users.set("u1", { id: "u1", username: "alice", disabledAt: null, email: "alice@example.com" });
+  db.users.set("u2", { id: "u2", username: "bob", disabledAt: null, email: null });
   logLines.length = 0;
   events.length = 0;
   txChain = Promise.resolve();
-  gateEnv.enabled = true;
+  Object.assign(gateEnv, { ...CFG, autoRegisterCidrs: [] });
+  proxySources.clear();
+  for (const k of ["requested", "approved", "rejected", "replaced", "selfCodes"] as const) (notified[k] as unknown[]).length = 0;
+  notified.selfCodeError = null;
   clearDeviceCacheForTests();
 });
 
@@ -283,7 +330,7 @@ describe("the gate refuses every kind of unregistered device the same way", () =
     };
     const all = new Set<string>();
     for (const cookie of Object.values(cases)) for (const b of await refusedBody(cookie, sid)) all.add(b);
-    expect([...all]).toEqual([JSON.stringify({ error: "This device is not registered.", code: DEVICE_NOT_REGISTERED })]);
+    expect([...all]).toEqual([JSON.stringify({ error: "This browser is not registered.", code: DEVICE_NOT_REGISTERED })]);
   });
 
   it("an active device of the signed-in account passes", async () => {
@@ -352,17 +399,17 @@ describe("revoking a device ends its live sessions at once", () => {
 
 describe("renewal", () => {
   function dueForRenewal(): { row: Row; token: string } {
-    // 40 days left of 90: under half, so the next use renews.
+    // Issued 50 days ago of a 90-day life: older than half, so the next use renews.
     return addDevice({ expiresAt: new Date(Date.now() + 40 * DAY), tokenIssuedAt: new Date(Date.now() - 50 * DAY) });
   }
 
-  it("a use with more than half the lifetime left does not renew", async () => {
+  it("a token younger than half the lifetime does not renew", async () => {
     const { token } = addDevice();
     const r = await resolveDevice("u1", token, CFG);
     expect(r).toMatchObject({ state: "active", newToken: null });
   });
 
-  it("a use with under half left renews: new token, old one accepted for the grace period, expiry slides", async () => {
+  it("a token older than half the lifetime renews: new token, old one accepted for the grace period, expiry slides", async () => {
     const { row, token } = dueForRenewal();
     const r = await resolveDevice("u1", token, CFG);
     expect(r.state).toBe("active");
@@ -398,7 +445,7 @@ describe("renewal", () => {
     expect(rs.map((r) => r.status)).toEqual([200, 200, 200, 200]);
     const setCookies = rs.flatMap((r) => (r.headers["set-cookie"] as unknown as string[] | undefined) ?? []);
     expect(setCookies).toHaveLength(1);
-    expect(setCookies[0]).toMatch(/^__Host-polaris_device=[A-Za-z0-9_-]{43}; Max-Age=7776000; Path=\/; Expires=.*; HttpOnly; Secure; SameSite=Lax$/);
+    expect(setCookies[0]).toMatch(/^__Host-polaris_device=[A-Za-z0-9_-]{43}; Max-Age=34560000; Path=\/; Expires=.*; HttpOnly; Secure; SameSite=Lax$/);
   });
 
   it("LOST RESPONSE: the browser never receives the new token; the old one keeps working and is re-renewed", async () => {
@@ -480,19 +527,21 @@ describe("requesting registration", () => {
     expect(events.at(-1)).toMatchObject({ action: "user.device.requested", actor: "alice" });
     // Rule 212(c): the approvers are emailed that a device is waiting…
     expect(notified.requested.at(-1)).toBe(r.deviceId);
-    await approveDevice(r.deviceId, "admin", CFG);
+    await approveDevice(r.deviceId, "admin", {}, CFG);
     expect((await resolveDevice("u1", r.newToken, CFG)).state).toBe("active");
     expect(events.at(-1)).toMatchObject({ action: "user.device.approved", actor: "admin" });
     // …and the owner and the other approvers that it was approved, and by whom.
-    expect(notified.approved.at(-1)).toEqual([r.deviceId, "admin", false]);
+    expect(notified.approved.at(-1)).toEqual([r.deviceId, "approved", "admin"]);
   });
 
   it("a rejected request is revoked, never deleted, and its token is dead", async () => {
     const r = await requestRegistration({ ...who, label: "x", cookieToken: null }, CFG);
     await revokeDevice(r.deviceId, "rejected", { actor: "admin" });
     expect(db.devices.find((d) => d.id === r.deviceId)).toMatchObject({ status: "revoked", revokeKind: "rejected", revokedBy: "admin" });
+    // Rule 212(d): the person hears their request was turned down.
+    expect(notified.rejected).toEqual([r.deviceId]);
     expect((await resolveDevice("u1", r.newToken, CFG)).state).toBe("none");
-    await expect(approveDevice(r.deviceId, "admin", CFG)).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(approveDevice(r.deviceId, "admin", {}, CFG)).rejects.toMatchObject({ httpStatus: 409 });
   });
 
   it("asking again from the same browser reports the existing request instead of queueing another", async () => {
@@ -518,7 +567,7 @@ describe("enrollment codes", () => {
     expect((await resolveDevice("u1", r.newToken, CFG)).state).toBe("active");
     expect(db.devices[0]).toMatchObject({ status: "active", approvedBy: "code:admin" });
     // A redemption is an approval too: the email names the code's issuer.
-    expect(notified.approved.at(-1)).toEqual([r.deviceId, "admin", true]);
+    expect(notified.approved.at(-1)).toEqual([r.deviceId, "code", "admin"]);
     await expect(redeemEnrollmentCode({ ...who, cookieToken: null, code: issued.code }, CFG)).rejects.toMatchObject({ httpStatus: 400 });
     expect(events.map((e) => e.action)).toEqual(["user.device.enroll_code_issued", "user.device.enroll_code_used"]);
   });
@@ -542,6 +591,221 @@ describe("enrollment codes", () => {
     expect(r).toEqual({ deviceId: p.deviceId, newToken: null });
     expect(db.devices).toHaveLength(1);
     expect(db.devices[0].status).toBe("active");
+  });
+});
+
+// ─── 212(d): idle expiry ─────────────────────────────────────────────────────
+
+describe("idle expiry", () => {
+  it("a browser not seen for the setting's days is refused, even with its expiry still ahead", async () => {
+    const { token } = addDevice({ lastSeenAt: new Date(Date.now() - LIFETIME - 1000) });
+    expect((await resolveDevice("u1", token, CFG)).state).toBe("none");
+  });
+
+  it("shortening the setting applies at once to browsers already registered", async () => {
+    const { token } = addDevice({ lastSeenAt: new Date(Date.now() - 10 * DAY) });
+    expect((await resolveDevice("u1", token, CFG)).state).toBe("active");
+    expect((await resolveDevice("u1", token, { ...CFG, lifetimeMs: 7 * DAY })).state).toBe("none");
+  });
+
+  it("isIdleExpired: past expiresAt, or last seen longer ago than the setting", () => {
+    const now = new Date("2026-12-09T12:00:00Z");
+    const row = (seenDaysAgo: number, expiresInDays: number) => ({
+      lastSeenAt: new Date(now.getTime() - seenDaysAgo * DAY),
+      expiresAt: new Date(now.getTime() + expiresInDays * DAY),
+    });
+    expect(isIdleExpired(row(29, 1), now, 30 * DAY)).toBe(false);
+    expect(isIdleExpired(row(31, 5), now, 30 * DAY)).toBe(true);
+    expect(isIdleExpired(row(1, -1), now, 30 * DAY)).toBe(true);
+  });
+
+  it("using a browser slides its expiry forward (the touch), so a browser in use never expires", async () => {
+    const { row, token } = addDevice({ expiresAt: new Date(Date.now() + 2 * DAY), lastSeenAt: new Date(Date.now() - 20 * DAY) });
+    const sid = signIn("u1");
+    await request(makeApp()).get("/api/v1/assets").set(HTTPS).set("x-sid", sid).set("cookie", `__Host-polaris_device=${token}`).expect(200);
+    await tick();
+    expect(row.expiresAt.getTime()).toBeGreaterThan(Date.now() + LIFETIME - 60_000);
+    expect(row.lastSeenAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  it("the sweep marks idle browsers expired (kept, listed), ends their sessions, and leaves live ones alone", async () => {
+    const idle = addDevice({ lastSeenAt: new Date(Date.now() - LIFETIME - DAY) });
+    const live = addDevice();
+    const pending = addDevice({ status: "pending", lastSeenAt: new Date(Date.now() - LIFETIME - DAY) });
+    const sid = signIn("u1");
+    db.sessions.get(sid)!.deviceId = idle.row.id;
+    expect(await expireIdleDevices(CFG)).toBe(1);
+    expect(idle.row).toMatchObject({ status: "revoked", revokeKind: "expired", revokedBy: "system" });
+    expect(live.row.status).toBe("active");
+    expect(pending.row.status).toBe("pending");
+    expect(db.sessions.has(sid)).toBe(false);
+    expect(db.devices).toContain(idle.row);
+    expect(events.at(-1)).toMatchObject({ action: "user.device.expired" });
+  });
+});
+
+// ─── 212(d): the per-person limit ────────────────────────────────────────────
+
+describe("the per-person limit", () => {
+  const LIMITED = { ...CFG, maxActive: 2 };
+
+  it("refuses issuing and redeeming an enrollment code at the limit (the host CLI may still issue)", async () => {
+    addDevice();
+    addDevice();
+    await expect(issueEnrollmentCode("u1", "admin", LIMITED)).rejects.toMatchObject({ httpStatus: 409 });
+    const cli = await issueEnrollmentCode("u1", "cli", LIMITED);
+    await expect(redeemEnrollmentCode({ ...who, cookieToken: null, code: cli.code }, LIMITED)).rejects.toMatchObject({ httpStatus: 409 });
+    // The refused code was not spent: once there is room it still works.
+    db.devices[0].status = "revoked";
+    const r = await redeemEnrollmentCode({ ...who, cookieToken: null, code: cli.code }, LIMITED);
+    expect((await resolveDevice("u1", r.newToken, LIMITED)).state).toBe("active");
+  });
+
+  it("an expired or idle browser does not count", async () => {
+    addDevice({ lastSeenAt: new Date(Date.now() - LIFETIME - DAY) });
+    addDevice({ expiresAt: new Date(Date.now() - 1000) });
+    addDevice();
+    await expect(issueEnrollmentCode("u1", "admin", LIMITED)).resolves.toBeTruthy();
+  });
+
+  it("approving at the limit needs a browser to de-register; the chosen one is signed out and the person told", async () => {
+    const old = addDevice({ lastSeenAt: new Date(Date.now() - 5 * DAY) });
+    addDevice();
+    const sid = signIn("u1");
+    db.sessions.get(sid)!.deviceId = old.row.id;
+    const r = await requestRegistration({ ...who, label: "New laptop", cookieToken: null }, LIMITED);
+    await expect(approveDevice(r.deviceId, "admin", {}, LIMITED)).rejects.toMatchObject({ httpStatus: 409 });
+    expect(db.devices.find((d) => d.id === r.deviceId)!.status).toBe("pending");
+    // Another account's browser is not a valid choice.
+    const bobs = addDevice({ userId: "u2" });
+    await expect(approveDevice(r.deviceId, "admin", { replaceDeviceId: bobs.row.id }, LIMITED)).rejects.toMatchObject({ httpStatus: 409 });
+
+    const done = await approveDevice(r.deviceId, "admin", { replaceDeviceId: old.row.id }, LIMITED);
+    expect(done.replaced).toBe(old.row.id);
+    expect(old.row).toMatchObject({ status: "revoked", revokeKind: "replaced", revokedBy: "admin" });
+    expect(db.sessions.has(sid)).toBe(false);
+    expect(notified.replaced).toEqual([[old.row.id, r.deviceId]]);
+    expect((await resolveDevice("u1", r.newToken, LIMITED)).state).toBe("active");
+    expect(events.map((e) => e.action)).toContain("user.device.replaced");
+  });
+
+  it("lowering the limit never removes browsers already registered", async () => {
+    const a = addDevice();
+    const b = addDevice();
+    const c = addDevice();
+    const ONE = { ...CFG, maxActive: 1 };
+    for (const d of [a, b, c]) expect((await resolveDevice("u1", d.token, ONE)).state).toBe("active");
+  });
+});
+
+// ─── 212(d): Self-Registration ───────────────────────────────────────────────
+
+describe("Self-Registration", () => {
+  const SELF = { ...CFG, selfRegistration: true };
+  const asks = { userId: "u1", username: "alice", userAgent: who.userAgent, ip: who.ip };
+
+  it("emails a code to the account's own address only, and redeeming it registers the browser as 'self'", async () => {
+    const sent = await emailSelfRegisterCode(asks, SELF);
+    expect(sent.maskedEmail).toBe("a***@example.com");
+    expect(notified.selfCodes).toHaveLength(1);
+    expect(notified.selfCodes[0].email).toBe("alice@example.com");
+    const code = notified.selfCodes[0].code;
+    expect(db.codes[0]).toMatchObject({ createdBy: "self" });
+    const r = await redeemEnrollmentCode({ ...who, cookieToken: null, code }, SELF);
+    expect(db.devices.find((d) => d.id === r.deviceId)).toMatchObject({ status: "active", approvedBy: "code:self" });
+    expect(notified.approved.at(-1)).toEqual([r.deviceId, "self", null]);
+    expect(events.map((e) => e.action)).toContain("user.device.self_registered");
+    // The code reaches the email and nowhere else.
+    const haystack = JSON.stringify([events, logLines, db.codes, sent]);
+    expect(haystack).not.toContain(code);
+    expect(haystack).not.toContain(code.replace("-", ""));
+  });
+
+  it("a second request replaces the first code", async () => {
+    await emailSelfRegisterCode(asks, SELF);
+    await emailSelfRegisterCode(asks, SELF);
+    const [first, second] = notified.selfCodes.map((c) => c.code);
+    await expect(redeemEnrollmentCode({ ...who, cookieToken: null, code: first }, SELF)).rejects.toMatchObject({ httpStatus: 400 });
+    await expect(redeemEnrollmentCode({ ...who, cookieToken: null, code: second }, SELF)).resolves.toBeTruthy();
+  });
+
+  it("refused when off, without an email address, or at the limit; a code from before it was turned off stops working", async () => {
+    await expect(emailSelfRegisterCode(asks, CFG)).rejects.toMatchObject({ httpStatus: 403 });
+    await expect(emailSelfRegisterCode({ ...asks, userId: "u2", username: "bob" }, SELF)).rejects.toMatchObject({ httpStatus: 409 });
+    addDevice();
+    await expect(emailSelfRegisterCode(asks, { ...SELF, maxActive: 1 })).rejects.toMatchObject({ httpStatus: 409 });
+    db.devices.length = 0;
+    await emailSelfRegisterCode(asks, SELF);
+    await expect(redeemEnrollmentCode({ ...who, cookieToken: null, code: notified.selfCodes[0].code }, CFG)).rejects.toMatchObject({ httpStatus: 400 });
+  });
+
+  it("a code that could not be emailed is not left redeemable", async () => {
+    notified.selfCodeError = "no enabled email channel";
+    await expect(emailSelfRegisterCode(asks, SELF)).rejects.toMatchObject({ httpStatus: 503 });
+    expect(db.codes[0].expiresAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+});
+
+// ─── 212(d): Auto-Registration ───────────────────────────────────────────────
+
+describe("Auto-Registration", () => {
+  function enable(cidrs = ["10.0.0.0/8"]) {
+    Object.assign(gateEnv, { autoRegister: true, autoRegisterCidrs: cidrs });
+  }
+  const from = (ip: string) => ({ ...HTTPS, "x-forwarded-for": ip });
+
+  it("a browser signing in from an internal range is registered on the spot, then works from anywhere", async () => {
+    enable();
+    const sid = signIn("u1");
+    const app = makeApp();
+    const r = await request(app).get("/api/v1/assets").set(from("10.1.2.3")).set("x-sid", sid);
+    expect(r.status).toBe(200);
+    const cookie = ((r.headers["set-cookie"] as unknown as string[]) ?? []).find((c) => c.startsWith("__Host-polaris_device="))!;
+    expect(cookie).toBeTruthy();
+    expect(db.devices).toHaveLength(1);
+    expect(db.devices[0]).toMatchObject({ status: "active", approvedBy: "auto" });
+    expect(notified.approved.at(-1)).toEqual([db.devices[0].id, "auto", null]);
+    expect(events.at(-1)).toMatchObject({ action: "user.device.auto_registered", level: "warning" });
+    const token = cookie.split(";")[0].split("=")[1];
+    const s2 = signIn("u1");
+    await request(app).get("/api/v1/assets").set(from("198.51.100.7")).set("x-sid", s2).set("cookie", `__Host-polaris_device=${token}`).expect(200);
+  });
+
+  it("never from outside the ranges, never over plain HTTP, and not while it is off", async () => {
+    enable();
+    const app = makeApp();
+    await request(app).get("/api/v1/assets").set(from("198.51.100.7")).set("x-sid", signIn("u1")).expect(403);
+    await request(app).get("/api/v1/assets").set("x-forwarded-for", "10.1.2.3").set("x-sid", signIn("u1")).expect(403);
+    gateEnv.autoRegister = false;
+    await request(app).get("/api/v1/assets").set(from("10.1.2.3")).set("x-sid", signIn("u1")).expect(403);
+    expect(db.devices).toHaveLength(0);
+  });
+
+  it("never for an Entra App Proxy session or from the App Proxy's trusted source addresses", async () => {
+    enable();
+    const app = makeApp();
+    const sid = signIn("u1");
+    db.sessions.get(sid)!.authProvider = "entra-proxy";
+    await request(app).get("/api/v1/assets").set(from("10.1.2.3")).set("x-sid", sid).expect(403);
+    proxySources.add("10.9.9.9");
+    await request(app).get("/api/v1/assets").set(from("10.9.9.9")).set("x-sid", signIn("u1")).expect(403);
+    expect(db.devices).toHaveLength(0);
+  });
+
+  it("refused at the per-person limit", async () => {
+    enable();
+    gateEnv.maxActive = 1;
+    addDevice();
+    await request(makeApp()).get("/api/v1/assets").set(from("10.1.2.3")).set("x-sid", signIn("u1")).expect(403);
+    expect(db.devices).toHaveLength(1);
+  });
+
+  it("promotes this browser's own pending request instead of making a second row", async () => {
+    const p = await requestRegistration({ ...who, label: "x", cookieToken: null }, CFG);
+    const r = await autoRegisterDevice({ ...who, cookieToken: p.newToken }, { ...CFG, autoRegister: true, autoRegisterCidrs: ["10.0.0.0/8"] });
+    expect(r).toEqual({ deviceId: p.deviceId, newToken: null });
+    expect(db.devices).toHaveLength(1);
+    expect(db.devices[0]).toMatchObject({ status: "active", approvedBy: "auto" });
   });
 });
 

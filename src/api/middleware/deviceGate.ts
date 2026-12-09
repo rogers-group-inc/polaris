@@ -21,17 +21,15 @@
  * — the usual cause is a proxy whose protocol header Polaris does not trust,
  * which would otherwise look like every browser losing its registration.
  *
- * INTERNAL EXEMPTION (off by default). `req.ip` behind a proxy comes from
- * X-Forwarded-For, and Entra App Proxy delivers PUBLIC users from an internal
- * connector address, so "internal" cannot be proven from the address alone.
- * When an operator turns it on, an App Proxy session, or a request from the
- * App Proxy's trusted source addresses, is still never exempt.
+ * AUTO-REGISTRATION (212(d)) replaced the old internal exemption: a browser
+ * signing in from a configured internal range is REGISTERED (and so passes
+ * here) rather than waved through. See middleware/deviceRegistration.ts.
+ * The retired POLARIS_DEVICE_GATE_INTERNAL_* variables are ignored with a boot
+ * warning.
  */
 
 import type { NextFunction, Request, Response } from "express";
-import { deviceGateConfig } from "../../utils/deviceGateConfig.js";
-import { ipMatchesAllowlist } from "../../utils/ipAllowlist.js";
-import { isTrustedEntraProxySource } from "../../services/entraProxyAuthService.js";
+import { deviceGateConfig } from "../../services/deviceGateSettingsService.js";
 import { logger } from "../../utils/logger.js";
 import { resolveSessionDevice } from "./deviceRegistration.js";
 
@@ -70,6 +68,7 @@ export const DEVICE_GATE_ALLOWED: ReadonlySet<string> = new Set([
   "GET /auth/device",
   "POST /auth/device/request",
   "POST /auth/device/enroll",
+  "POST /auth/device/email-code",
   "GET /server-settings/branding",
   "GET /server-settings/branding/logo-accent.png",
 ]);
@@ -86,7 +85,7 @@ let warnedInsecure = false;
  * and the protected-page gate in app.ts.
  */
 export async function deviceGatePasses(req: Request, res: Response): Promise<boolean> {
-  const cfg = deviceGateConfig();
+  const cfg = await deviceGateConfig();
   if (!cfg.enabled) return true;
   if (!req.session?.userId || req.apiToken) return true; // not a browser session; requireAuth decides
   if (!req.secure) {
@@ -100,19 +99,8 @@ export async function deviceGatePasses(req: Request, res: Response): Promise<boo
     }
     return false;
   }
-  if (cfg.internalExempt && (await isExemptInternal(req, cfg.internalCidrs))) return true;
   const state = await resolveSessionDevice(req, res);
   return state === "active";
-}
-
-async function isExemptInternal(req: Request, cidrs: string[]): Promise<boolean> {
-  if (req.session?.authProvider === "entra-proxy") return false;
-  try {
-    if (await isTrustedEntraProxySource(req.ip)) return false;
-  } catch {
-    return false;
-  }
-  return ipMatchesAllowlist(req.ip, cidrs);
 }
 
 export async function requireRegisteredDevice(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -122,5 +110,5 @@ export async function requireRegisteredDevice(req: Request, res: Response, next:
   } catch (err) {
     logger.warn({ err: (err as Error)?.message }, "Device gate check failed; refusing");
   }
-  res.status(403).json({ error: "This device is not registered.", code: DEVICE_NOT_REGISTERED });
+  res.status(403).json({ error: "This browser is not registered.", code: DEVICE_NOT_REGISTERED });
 }
