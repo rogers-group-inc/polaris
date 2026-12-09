@@ -2327,13 +2327,19 @@ function openEventAssetTrigger(trigger) {
   var statusSel = document.getElementById("alerts-conflict-status");
   var scopeSel = document.getElementById("alerts-conflict-scope");
   if (!btn || !overlay) return;
-  // My conflicts / All conflicts — the operator's last choice is kept.
-  var SCOPE_KEY = "polaris.conflicts.scope";
-  if (scopeSel) {
-    try { if (localStorage.getItem(SCOPE_KEY) === "mine") scopeSel.value = "mine"; } catch (_) { /* storage blocked */ }
-    scopeSel.addEventListener("change", function () {
-      try { localStorage.setItem(SCOPE_KEY, scopeSel.value); } catch (_) { /* storage blocked */ }
-    });
+  // My conflicts / All conflicts (business rule 141 (g)) is kept on the
+  // ACCOUNT: GET /conflicts/count returns it (refreshBadge sets the selector
+  // from it) and counts by it, so the badge, the Conflicts view's count and
+  // the sidebar dot follow the choice. A change is saved, then everything
+  // that counts is refreshed.
+  async function onScopeChange() {
+    try {
+      await api.conflicts.setScope(scopeSel.value);
+    } catch (err) {
+      if (typeof showToast === "function") showToast(err.message, "error");
+    }
+    await loadAlerts();
+    refreshBadge();
   }
 
   // The Conflicts view needs the conflicts gate; without it the Alerts panel is
@@ -2373,6 +2379,7 @@ function openEventAssetTrigger(trigger) {
         api.reservations.listAlerts("ignored").catch(function () { return { alerts: [] }; }),
       ]);
       counts.conflicts = (r[0] && r[0].count) || 0;
+      if (scopeSel && r[0] && (r[0].scope === "mine" || r[0].scope === "all")) scopeSel.value = r[0].scope;
       counts.queued = (r[1] && r[1].count) || 0;
       counts.failed = (r[1] && r[1].failed) || 0;
       counts.stale = (r[2] && r[2].count) || 0;
@@ -2430,7 +2437,7 @@ function openEventAssetTrigger(trigger) {
   if (typeof wireSlideoverEscape === "function") wireSlideoverEscape(overlay, closePanel);
   if (filterSel) filterSel.addEventListener("change", loadAlerts);
   if (statusSel) statusSel.addEventListener("change", loadAlerts);
-  if (scopeSel) scopeSel.addEventListener("change", loadAlerts);
+  if (scopeSel) scopeSel.addEventListener("change", onScopeChange);
 
   // The push-queue and stale-reservation card verbs, delegated from the body
   // and bound once (CQ-F042): the list repaints after every verb, and the
