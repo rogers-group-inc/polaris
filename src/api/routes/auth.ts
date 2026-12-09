@@ -1419,8 +1419,8 @@ async function rotateSessionKeepingIdentity(req: Request): Promise<void> {
  * suspected compromise: the new password is worthless while whoever learned
  * the old one still holds a valid cookie.
  *
- * Best-effort by design — the same reasoning as `getOnlineUserIds` in
- * users.ts: the session table is owned by connect-pg-simple, not by Prisma's
+ * Best-effort by design — the same reasoning as the Users list's session read
+ * (`deviceSummaryByUser` in userDeviceService.ts): the session table is owned by connect-pg-simple, not by Prisma's
  * schema, so a read or write against it must never be the thing that fails a
  * password change that has already been committed.
  */

@@ -166,8 +166,8 @@ blob carries this `userId`, keeping only the caller's own `sid`.
 That query is deliberately **best-effort raw SQL**, wrapped so that any failure returns zero
 rather than propagating. The `session` table belongs to connect-pg-simple, not to Prisma's
 schema — it is created by the session middleware at boot, it is absent on a first run before
-anyone has logged in, and nothing in a migration guarantees its shape. `getOnlineUserIds` in
-`users.ts` already reads it under the same posture and for the same reason. The ordering
+anyone has logged in, and nothing in a migration guarantees its shape. The Users list's session read
+(`deviceSummaryByUser` in `userDeviceService.ts`) already reads it under the same posture and for the same reason. The ordering
 matters too: the revocation runs AFTER the password write has committed, so a failure to
 sign other sessions out can never roll back or fail a change the user has already been told
 succeeded. The count comes back in the response so the UI can say how many were ended,

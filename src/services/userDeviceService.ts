@@ -370,31 +370,48 @@ export async function listUserDevices(
   });
 }
 
+export interface UserListSessionSummary {
+  /** Per account on the page: browsers it has, and how many hold a live session. */
+  devices: Map<string, { total: number; signedIn: number }>;
+  /** Every account with a live session (the Users list's online dot). */
+  online: Set<string>;
+}
+
 /**
- * Device totals for the Users list: how many devices each account has and how
- * many hold a live session. Two grouped queries for the whole page, never one
- * per row.
+ * Device totals and the online set for the Users list, from ONE pass over the
+ * live sessions plus one grouped count, never a query per row. The session
+ * table was read twice before (once for online, once for signed-in browsers),
+ * each pass casting every live session's JSON, and the list waited on both.
  */
-export async function deviceSummaryByUser(userIds: string[]): Promise<Map<string, { total: number; signedIn: number }>> {
-  const out = new Map<string, { total: number; signedIn: number }>();
-  if (!userIds.length) return out;
-  const totals = await prisma.userDevice.groupBy({ by: ["userId"], where: { userId: { in: userIds }, status: { not: "revoked" } }, _count: { _all: true } });
-  for (const t of totals) out.set(t.userId, { total: t._count._all, signedIn: 0 });
-  try {
-    const live = await prisma.$queryRaw<{ user_id: string; n: bigint }[]>`
-      SELECT (sess::jsonb)->>'userId' AS user_id, count(DISTINCT (sess::jsonb)->>'deviceId') AS n
-      FROM session
-      WHERE expire > NOW() AND (sess::jsonb)->>'deviceId' IS NOT NULL
-      GROUP BY 1
-    `;
-    for (const r of live) {
-      const entry = out.get(r.user_id);
-      if (entry) entry.signedIn = Number(r.n);
-    }
-  } catch {
-    /* session table missing on first boot: totals alone */
+export async function deviceSummaryByUser(userIds: string[]): Promise<UserListSessionSummary> {
+  const devices = new Map<string, { total: number; signedIn: number }>();
+  const online = new Set<string>();
+  const [totals, live] = await Promise.all([
+    userIds.length
+      ? prisma.userDevice.groupBy({ by: ["userId"], where: { userId: { in: userIds }, status: { not: "revoked" } }, _count: { _all: true } })
+      : Promise.resolve([]),
+    // count(DISTINCT …) skips a session with no deviceId, so an account signed
+    // in only through such a session is online with 0 signed-in browsers.
+    (async () => {
+      try {
+        return await prisma.$queryRaw<{ user_id: string | null; n: bigint }[]>`
+          SELECT s->>'userId' AS user_id, count(DISTINCT s->>'deviceId') AS n
+          FROM (SELECT sess::jsonb AS s FROM session WHERE expire > NOW()) live
+          GROUP BY 1
+        `;
+      } catch {
+        return []; // session table missing on first boot: totals alone
+      }
+    })(),
+  ]);
+  for (const t of totals) devices.set(t.userId, { total: t._count._all, signedIn: 0 });
+  for (const r of live ?? []) {
+    if (typeof r.user_id !== "string") continue;
+    online.add(r.user_id);
+    const entry = devices.get(r.user_id);
+    if (entry) entry.signedIn = Number(r.n);
   }
-  return out;
+  return { devices, online };
 }
 
 async function requireDevice(userId: string, deviceId: string) {
