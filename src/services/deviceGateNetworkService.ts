@@ -63,7 +63,7 @@ export interface DiscoveredPreview {
 
 /**
  * What the filter selects right now: the tab's live count and list (first
- * PREVIEW_LIST_MAX), or with `all` every selected network (the weakening check).
+ * PREVIEW_LIST_MAX), or with `all` every selected network (the reported-changes check).
  */
 export async function previewDiscoveredNetworks(
   filter: ScopeConditionGroup | null,

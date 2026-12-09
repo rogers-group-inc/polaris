@@ -898,7 +898,7 @@ async function initAuthSettingsButton() {
   btn.addEventListener("click", openAuthSettingsModal);
 
   // `/users.html?settings=browser-registration` opens the modal on that tab —
-  // the link in the "browser registration was weakened" email (rule 212(d)).
+  // the link in the "browser registration settings changed" email (rule 212(d)).
   var tab = null;
   try { tab = new URL(window.location.href).searchParams.get("settings"); } catch (_) { tab = null; }
   if (tab === "browser-registration" && PolarisDeviceRegistrationSettings.canSee()) {
@@ -1100,9 +1100,8 @@ async function openAuthSettingsModal() {
 
     btn.disabled = true;
     try {
-      // Browser Registration first: it can ask (weakening) or refuse (turning
-      // the gate on), and either way the person stays in the modal with
-      // nothing else written yet.
+      // Browser Registration first: it can refuse (turning the gate on), and
+      // then the person stays in the modal with nothing else written yet.
       if (showBrowserReg && (await PolarisDeviceRegistrationSettings.save()) === "cancelled") return;
       await Promise.all([
         api.auth.updateAzureSettings(getSamlFormData()),

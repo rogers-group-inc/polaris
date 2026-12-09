@@ -3,7 +3,7 @@
  * emails (business rules 212(c) and 212(d)): "a browser is waiting" with its
  * Review request button; "registered" in the person's and the approvers'
  * wording for each way a browser gets registered; and the person's own
- * waiting / rejected / de-registered / code emails, and "weakened".
+ * waiting / rejected / de-registered / code emails, and "settings changed".
  */
 
 import { describe, it, expect } from "vitest";
@@ -12,7 +12,7 @@ import {
   renderDeviceRejectedEmail,
   renderDeviceReplacedEmail,
   renderDeviceRequestedEmail,
-  renderGateWeakenedEmail,
+  renderGateSettingsChangedEmail,
   renderRequestReceivedEmail,
   renderSelfRegisterCodeEmail,
 } from "../../src/utils/deviceRegistrationEmail.js";
@@ -156,14 +156,14 @@ describe("the person's own emails", () => {
   });
 });
 
-describe("browser registration was weakened (approvers)", () => {
+describe("browser registration settings changed (approvers)", () => {
   it("lists each change as Setting / Was / Now, with who, from where and when", () => {
-    const m = renderGateWeakenedEmail({
+    const m = renderGateSettingsChangedEmail({
       changes: [{ label: "Self-Registration", from: "Off", to: "On" }, { label: "Registered browsers per person", from: "5", to: "10" }],
       actor: "mlopez", actorName: "Maria Lopez", ip: "10.1.2.3", deviceName: "Work laptop", at: new Date(),
       settingsUrl: "https://polaris.example.com/users.html?settings=browser-registration", hostLabel: null,
     }, "UTC");
-    expect(m.subject).toBe("Polaris: browser registration was weakened by mlopez");
+    expect(m.subject).toBe("Polaris: browser registration settings changed by mlopez");
     for (const t of ["Setting", "Was", "Now", "Self-Registration", "Registered browsers per person", "Changed by", "10.1.2.3"]) expect(m.html).toContain(t);
     expect(m.text).toContain("Self-Registration: Off -> On");
     expect(m.html).toContain("settings=browser-registration");

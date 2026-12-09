@@ -36,11 +36,12 @@ Users and Roles) see the tab; the server refuses everyone else.
   has an email address.
 - **Approving their own browsers.** A `.dr-selfapp` fieldset of three radios under the
   summary: **Nobody** (default), **Administrators**, **Any approver**, with a hint per choice.
-  Moving off Nobody is a weakening change.
-- **Saving.** The tab saves first. A weakening change opens **Weaken browser
-  registration?** (a `.cw-list` of "Setting: was → now", a `.btn-danger` **Save changes**);
-  a refused gate-on opens **Can't turn the gate on yet** (a `.tr-list` of `.tr-ok` /
-  `.tr-no` checks). Either way nothing else in the modal is written.
+  Moving off Nobody emails every approver.
+- **Saving.** The tab saves first, without asking. A change that lets more in (gate off,
+  Self-Registration on, wider Auto-Registration, a longer expiry, a higher limit,
+  Self-approval widened) is emailed to every approver by the server. A refused gate-on
+  opens **Can't turn the gate on yet** (a `.tr-list` of `.tr-ok` / `.tr-no` checks), and
+  nothing else in the modal is written.
 
 The approval page the emails link to is [DeviceApproval](../DeviceApproval/README.md); the
 registration screen is [DeviceGate](../DeviceGate/README.md).

@@ -7,8 +7,8 @@
  * Two gates:
  *   /settings and /approvers — Users › Settings › Browser Registration, for
  *       ADMIN-EQUIVALENT accounts only (Full Read-Write on Users AND Roles),
- *       and only from a browser session: a bearer token can never weaken the
- *       gate (requireAdminSession).
+ *       and only from a browser session: a bearer token can never change the
+ *       gate's settings (requireAdminSession).
  *   everything else — the approver list (deviceApproverService), not a
  *       function key: requireDeviceApprover needs a signed-in account on the
  *       list (a bearer token is never an approver).
@@ -32,7 +32,6 @@ import {
 } from "../../services/deviceGateService.js";
 import {
   GateEnableRefused,
-  WeakenNeedsConfirm,
   deviceGateConfig,
   gateEnableChecks,
   getDeviceGateSettingsView,
@@ -77,8 +76,6 @@ const SettingsSchema = z.object({
     }),
     selfApproval: z.enum(SELF_APPROVAL_VALUES),
   }),
-  /** The person confirmed the weakening dialog. */
-  confirmed: z.boolean().optional(),
 });
 const NetworkPreviewSchema = z.object({ networkFilter: networkFilterConditionSchema.nullish() });
 const ApproversSchema = z.object({
@@ -182,24 +179,18 @@ router.post("/settings/network-preview", ...requireAdminSession, async (req, res
   }
 });
 
-// PUT /api/v1/devices/settings { settings, confirmed? } — 409 with
-// code "confirm_weaken" + changes when the save weakens the gate unconfirmed,
-// 409 with code "gate_enable_refused" + checks when turning it on would lock
-// everyone out. Locked (.env) fields keep the environment's value.
+// PUT /api/v1/devices/settings { settings } → { view, reported }. 409 with
+// code "gate_enable_refused" + checks when turning it on would lock everyone
+// out. A reported change (one that lets more in) emails every approver. Locked (.env) fields keep the environment's value.
 router.put("/settings", ...requireAdminSession, async (req, res, next) => {
   try {
     const body = SettingsSchema.parse(req.body);
     const result = await saveDeviceGateSettings(
       body.settings,
       { actor: actorOf(req), userId: req.session?.userId, sessionDeviceId: req.session?.deviceId, ip: req.ip },
-      { confirmed: body.confirmed === true },
     );
     res.json(result);
   } catch (err) {
-    if (err instanceof WeakenNeedsConfirm) {
-      res.status(409).json({ error: err.message, code: err.code, changes: err.changes });
-      return;
-    }
     if (err instanceof GateEnableRefused) {
       res.status(409).json({ error: err.message, code: err.code, checks: err.checks });
       return;

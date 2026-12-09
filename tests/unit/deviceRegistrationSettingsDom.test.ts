@@ -7,7 +7,7 @@
  * networks (the shared condition builder + a live server count) and typed
  * Custom entries — .env-locked fields, the approver list (Save is held while
  * nobody on it has an email address), who may approve their own browsers
- * (rule 212(e)); a weakening save asks first; a refused gate-on explains why.
+ * (rule 212(e)); a save never asks; a refused gate-on explains why.
  *
  * @vitest-environment happy-dom
  */
@@ -193,11 +193,7 @@ describe("Browser Registration tab — the gate's settings", () => {
     expect((document.querySelector("#dr-ic-q") as HTMLInputElement).disabled).toBe(true);
     const priv = document.querySelector('input[value="rfc1918"]') as HTMLInputElement;
     change(priv, () => { priv.checked = true; });
-    settingResponses.push(() => { throw conflict({ code: "confirm_weaken", changes: [] }); });
-    const saving = PDR.save();
-    await wait(0);
-    (document.querySelector(".modal-overlay [data-dr-ok]") as HTMLElement).click();
-    await saving;
+    await PDR.save();
     expect(settingSaves[0]).toMatchObject({ settings: { autoRegister: { enabled: true, scope: "rfc1918", cidrs: [], networkFilter: null } } });
   });
 
@@ -254,11 +250,7 @@ describe("Browser Registration tab — the gate's settings", () => {
     expect(netPreviews.at(-1)).toEqual({ networkFilter: { op: "and", children: [{ field: "network", operator: "notInSubnetNamed", value: "*guest*" }] } });
     expect(tab.querySelector("#dr-net-preview")!.textContent).toContain("1 network of 2 in IP management match.");
 
-    settingResponses.push(() => { throw conflict({ code: "confirm_weaken", changes: [] }); });
-    const saving = PDR.save();
-    await wait(0);
-    (document.querySelector(".modal-overlay [data-dr-ok]") as HTMLElement).click();
-    await saving;
+    await PDR.save();
     expect(settingSaves[0].settings.autoRegister).toEqual({
       enabled: true, scope: "discovered", cidrs: [],
       networkFilter: { op: "and", children: [{ field: "network", operator: "notInSubnetNamed", value: "*guest*" }] },
@@ -293,34 +285,15 @@ describe("Browser Registration tab — the gate's settings", () => {
 });
 
 describe("Browser Registration tab — saving", () => {
-  it("a weakening change asks first, then saves again confirmed", async () => {
+  it("a change that lets more in saves at once, with no question", async () => {
     const tab = mount();
     const life = tab.querySelector('[data-dr-num="lifetimeDays"]') as HTMLInputElement;
     change(life, () => { life.value = "90"; });
-    settingResponses.push(() => { throw conflict({ code: "confirm_weaken", changes: [{ label: "Expire a browser not seen for (days)", from: "30", to: "90" }] }); });
-    const saving = PDR.save();
-    await wait(0);
-    const ov = document.querySelector(".modal-overlay")!;
-    expect(ov.querySelector("h3")!.textContent).toBe("Weaken browser registration?");
-    expect(ov.querySelector(".cw-list")!.textContent).toContain("30 → 90");
-    (ov.querySelector("[data-dr-ok]") as HTMLElement).click();
-    expect(await saving).toBe(true);
-    expect(settingSaves).toHaveLength(2);
-    expect(settingSaves[1]).toMatchObject({ confirmed: true, settings: { lifetimeDays: 90 } });
-    expect(PDR.isDirty()).toBe(false);
-  });
-
-  it("cancelling the weakening question saves nothing more and keeps the change", async () => {
-    const tab = mount();
-    const max = tab.querySelector('[data-dr-num="maxActive"]') as HTMLInputElement;
-    change(max, () => { max.value = "10"; });
-    settingResponses.push(() => { throw conflict({ code: "confirm_weaken", changes: [{ label: "Registered browsers per person", from: "5", to: "10" }] }); });
-    const saving = PDR.save();
-    await wait(0);
-    (document.querySelector(".modal-overlay [data-dr-cancel]") as HTMLElement).click();
-    expect(await saving).toBe("cancelled");
+    expect(await PDR.save()).toBe(true);
+    expect(document.querySelector(".modal-overlay")).toBeNull();
     expect(settingSaves).toHaveLength(1);
-    expect(PDR.isDirty()).toBe(true);
+    expect(settingSaves[0]).toEqual({ settings: expect.objectContaining({ lifetimeDays: 90 }) });
+    expect(PDR.isDirty()).toBe(false);
   });
 
   it("turning the gate on when it would lock everyone out explains which check failed", async () => {

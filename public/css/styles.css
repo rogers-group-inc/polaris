@@ -5687,7 +5687,6 @@ select option { background: var(--color-bg-secondary); color: var(--color-text-p
 .dr-netlist .ic-net:last-child { border-bottom: 0; }
 .dr-selfapp { border: 0; margin: .4rem 0 0; padding: 0; }
 .dr-selfapp legend { padding: 0; }
-.cw-list { margin: .4rem 0 .9rem; padding-left: 1.2rem; font-size: .88rem; color: var(--color-text-primary); line-height: 1.6; }
 .tr-list { margin: .4rem 0 .9rem; padding: 0; list-style: none; font-size: .88rem; color: var(--color-text-primary); }
 .tr-list li { display: flex; gap: .5rem; align-items: flex-start; padding: .3rem 0; }
 .tr-ok { color: var(--color-success); }
