@@ -492,6 +492,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 **Used by:**
 - `src/api/routes/applicationMap.ts` — `GET /discovery` (+ `assetLabels` for auto-rule Devices cells) + `GET /discovery/filter-schema` + `POST /discovery/{scope-preview,inventory,preview}` (applicationMap=read), `PUT /discovery` + `POST /discovery/unmap` (applicationMap=write **AND** assets=write, chained).
 - `src/api/routes/assets.ts` — the `PUT /assets/:id` pin-diff hook: flips of the four pin arrays become `recordOperatorPinChanges` calls (fire-and-forget after the asset write; audited `application_map.autorule.synced`).
+- `src/services/massPinService.ts` — `applyMassPins` on the Mass Pinning **services** facet: every flip that landed, across all touched assets, in ONE `recordOperatorPinChanges` call (audited `application_map.autorule.synced`, "from mass pinning"). Up to 1000 assets per apply, inside `MAX_ASSET_IDS`.
 - `src/jobs/reconcileAppMapAutoMap.ts` — 30-min tick calling `reconcileAutoMap()`.
 - `public/js/appmap-discovery.js` (the inline rules card on integrations.html, `window.PolarisDiscoveryRules.init`) + `public/js/appmap-rules-wizard.js` (the builder modal). Both load on integrations.html, NOT appmap.html anymore.
 

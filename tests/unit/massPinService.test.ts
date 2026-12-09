@@ -196,3 +196,60 @@ describe("computeFinalPinArrays", () => {
     expect(r.data.monitoredInterfaces).toHaveLength(MASS_PIN_ARRAY_CAP);
   });
 });
+
+describe("services facet", () => {
+  it("buildPinInventory keys rows by kind, stamps Monitor and Map, units first", () => {
+    const a1 = asset("1", { monitoredServices: ["nginx"], mappedServices: ["nginx"], monitoredProcesses: ["java"] });
+    const a2 = asset("2");
+    const items = new Map<string, InventoryItem[]>([
+      ["1", [{ name: "nginx", kind: "service" }, { name: "nginx", kind: "process" }, { name: "java", kind: "process" }]],
+      ["2", [{ name: "nginx", kind: "service" }, { name: "java", kind: "process" }]],
+    ]);
+    const inv = buildPinInventory([a1, a2], items, "services");
+    expect(inv.rows.map((r) => r.kind + ":" + r.name)).toEqual(["service:nginx", "process:java", "process:nginx"]);
+    const unit = inv.rows[0]!;
+    expect(unit.devices).toEqual([
+      { a: 0, pinned: true, mapped: true },
+      { a: 1, pinned: false, mapped: false },
+    ]);
+    // The same name as a process reads the PROCESS arrays, not the unit's.
+    expect(inv.rows[2]!.devices).toEqual([{ a: 0, pinned: false, mapped: false }]);
+  });
+
+  const svcCurrent = () => ({
+    monitoredInterfaces: ["port1"], monitoredStorage: [], monitoredIpsecTunnels: [],
+    monitoredServices: ["nginx", "sshd"], mappedServices: ["nginx"],
+    monitoredProcesses: [] as string[], mappedProcesses: [] as string[],
+  });
+
+  it("writes only the arrays that changed and reports the flips", () => {
+    const r = computeFinalPinArrays(svcCurrent(), [{ name: "java", field: "processMonitor" }], []);
+    expect(Object.keys(r.writeData)).toEqual(["monitoredProcesses"]);
+    expect(r.pinChanges).toEqual([{ kind: "process", name: "java", surface: "monitor", action: "added" }]);
+  });
+
+  it("un-monitoring a mapped unit un-maps it (rule 206 cascade)", () => {
+    const r = computeFinalPinArrays(svcCurrent(), [], [{ name: "nginx", field: "serviceMonitor" }]);
+    expect(r.data.monitoredServices).toEqual(["sshd"]);
+    expect(r.data.mappedServices).toEqual([]);
+    expect(r.unmonitoredMapped).toEqual([]);
+    expect(r.pinChanges).toContainEqual({ kind: "service", name: "nginx", surface: "map", action: "removed" });
+  });
+
+  it("mapping a unit that is not monitored is reported for a skip (rule 206)", () => {
+    const r = computeFinalPinArrays(svcCurrent(), [{ name: "cron", field: "serviceMap" }], []);
+    expect(r.unmonitoredMapped).toEqual(["cron"]);
+  });
+
+  it("mapping and monitoring a unit in one batch passes", () => {
+    const r = computeFinalPinArrays(svcCurrent(),
+      [{ name: "cron", field: "serviceMonitor" }, { name: "cron", field: "serviceMap" }], []);
+    expect(r.unmonitoredMapped).toEqual([]);
+    expect(r.data.mappedServices).toContain("cron");
+  });
+
+  it("enforces the cap on the services arrays too", () => {
+    const pins = Array.from({ length: MASS_PIN_ARRAY_CAP + 1 }, (_, i) => ({ name: "p" + i, field: "processMap" as PinField }));
+    expect(computeFinalPinArrays(svcCurrent(), pins, []).capField).toBe("processMap");
+  });
+});
