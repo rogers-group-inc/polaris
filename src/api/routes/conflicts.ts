@@ -35,6 +35,10 @@ import { resolveWriteScope, inWriteScope, assertInWriteScope, assertFleetWide, r
 import {
   listConflicts,
   countPendingConflicts,
+  getConflictScope,
+  setConflictScope,
+  CONFLICT_SCOPES,
+  type ConflictScope,
   loadPendingConflict,
   acceptConflict,
   mergeAssetConflict,
@@ -65,6 +69,9 @@ import {
 } from "../../services/duplicateReservationConflictService.js";
 
 const KeepReservationSchema = z.object({ reservationId: z.string().min(1) });
+
+// Rule 141 (g): the account's My conflicts / All conflicts choice.
+const ConflictScopeSchema = z.object({ scope: z.enum(CONFLICT_SCOPES) });
 
 // One FortiGate swap = one decision across every subnet it raised (rule 41(a)).
 const ChassisSwapSchema = z.object({
@@ -264,16 +271,54 @@ router.get("/", async (req, res, next) => {
   }
 });
 
-// GET /api/v1/conflicts/count — pending count for nav badge, scoped to role
+/** The caller's stored scope; a bearer token (no session user) is always "all". */
+async function callerConflictScope(req: Request): Promise<ConflictScope> {
+  const userId = req.session?.userId;
+  return userId ? getConflictScope(userId) : "all";
+}
+
+// GET /api/v1/conflicts/count — pending count for the Events Alerts badge and
+// the sidebar Events dot, scoped to role. Business rule 141 (g): when the
+// account chose My conflicts, only conflicts naming an asset that carries one
+// of its tags are counted; `scope` says which count this is.
 router.get("/count", async (req, res, next) => {
   try {
+    const scope = await callerConflictScope(req);
     const entityTypes = visibleEntityTypes(req);
     if (entityTypes.length === 0) {
-      res.json({ count: 0 });
+      res.json({ count: 0, scope });
       return;
     }
-    const count = await countPendingConflicts(entityTypes);
-    res.json({ count });
+    let onlyTouchingTags: ((tags: readonly string[]) => boolean) | undefined;
+    if (scope === "mine") {
+      const caller = await resolveCallerTags(req);
+      onlyTouchingTags = (tags) => carriesCallerTag(caller, tags);
+    }
+    const count = await countPendingConflicts(entityTypes, { onlyTouchingTags });
+    res.json({ count, scope });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/v1/conflicts/scope — the account's My conflicts / All conflicts
+// choice (rule 141 (g)). PUT stores it; a view preference, so the global
+// requireAuth is the whole gate, and it needs a signed-in account (a token
+// has nowhere to keep it).
+router.get("/scope", async (req, res, next) => {
+  try {
+    res.json({ scope: await callerConflictScope(req) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put("/scope", async (req, res, next) => {
+  try {
+    const userId = req.session?.userId;
+    if (!userId) throw new AppError(400, "A conflict view choice is kept per signed-in account");
+    const { scope } = ConflictScopeSchema.parse(req.body);
+    res.json({ scope: await setConflictScope(userId, scope) });
   } catch (err) {
     next(err);
   }

@@ -78,6 +78,7 @@ import {
   acceptConflict, mergeAssetConflict, rejectConflict,
   dismissLinkedIdentityConflicts, assetConflictSourceDescriptor,
   conflictIdsTouchingTaggedAssets,
+  normalizeConflictScope, getConflictScope, setConflictScope,
 } from "../../src/services/conflictResolutionService.js";
 
 const NOW = new Date("2026-06-10T12:00:00Z");
@@ -164,6 +165,29 @@ describe("My conflicts — rule 141 (g): conflicts naming an asset carrying the 
     stubbed(prisma.conflict.findMany).mockResolvedValueOnce([{ id: "c1", assetId: null, proposedAssetFields: null }]);
     expect(await conflictIdsTouchingTaggedAssets({}, isCore)).toEqual([]);
     expect(prisma.asset.findMany).not.toHaveBeenCalled();
+  });
+
+  it("countPendingConflicts under My conflicts counts only those conflicts, pending ones", async () => {
+    stubbed(prisma.conflict.findMany).mockResolvedValueOnce([
+      { id: "c1", assetId: "a1", proposedAssetFields: null },
+      { id: "c2", assetId: "a2", proposedAssetFields: null },
+    ]);
+    stubbed(prisma.asset.findMany).mockResolvedValueOnce([{ id: "a1", tags: ["core"] }, { id: "a2", tags: [] }]);
+    expect(await countPendingConflicts(["asset", "subnet"], { onlyTouchingTags: isCore })).toBe(1);
+    expect(vi.mocked(prisma.conflict.findMany).mock.calls[0][0]!.where).toEqual({ status: "pending", entityType: { in: ["asset", "subnet"] } });
+    expect(prisma.conflict.count).not.toHaveBeenCalled();
+  });
+
+  it("the account's scope is stored and read as all | mine, anything else reading all", async () => {
+    expect(normalizeConflictScope("mine")).toBe("mine");
+    expect(normalizeConflictScope("MINE")).toBe("all");
+    expect(normalizeConflictScope(undefined)).toBe("all");
+    stubbed(prisma.user.findUnique).mockResolvedValueOnce({ conflictScope: "mine" }).mockResolvedValueOnce(null);
+    expect(await getConflictScope("u1")).toBe("mine");
+    expect(await getConflictScope("gone")).toBe("all");
+    stubbed(prisma.user.update).mockResolvedValueOnce({ conflictScope: "mine" });
+    expect(await setConflictScope("u1", "mine")).toBe("mine");
+    expect(vi.mocked(prisma.user.update).mock.calls[0][0]).toMatchObject({ where: { id: "u1" }, data: { conflictScope: "mine" } });
   });
 
   it("listConflicts narrows the paged query to those ids, total included", async () => {
