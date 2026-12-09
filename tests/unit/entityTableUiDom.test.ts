@@ -417,7 +417,7 @@ describe("firewall VIPs on the General tab", () => {
 });
 
 describe("the definition form on the profile", () => {
-  const FNS = ["_widgetFormField", "_mfgEtColumnRowHTML", "_mfgEtLookupDefs", "_mfgEtLookupsHTML", "_readMfgEtLookups", "_widgetEntityTableForm", "_mfgEtSyncRows", "_readWidgetEntityTable", "_entityTableSummary"];
+  const FNS = ["_widgetFormField", "_mfgEtColumnRowHTML", "_mfgEtLookupDefs", "_mfgEtLookupsHTML", "_mfgEtReserveHTML", "_readMfgEtLookups", "_widgetEntityTableForm", "_mfgEtSyncRows", "_readWidgetEntityTable", "_entityTableSummary"];
   const toasts: string[] = [];
   const p = new Function(
     "toasts",
@@ -452,7 +452,7 @@ describe("the definition form on the profile", () => {
       expectedPattern: null,
       addressSymbol: "addr", portSymbol: "port", addressRows: "all", maxRows: 200,
       columns: cfg.columns,
-      lookups: { dns: false, firewallVip: false, ipam: false, owningAsset: false },
+      lookups: { dns: false, firewallVip: false, ipam: false, owningAsset: false }, reserveAddresses: false,
     });
   });
 
@@ -464,6 +464,19 @@ describe("the definition form on the profile", () => {
     expect(Array.from(noAddr.querySelectorAll(".mfg-et-lookup")).every((b) => (b as HTMLInputElement).disabled)).toBe(true);
     expect(p._readWidgetEntityTable(noAddr).lookups).toEqual({ dns: false, firewallVip: false, ipam: false, owningAsset: false });
     expect(p._entityTableSummary({ ...cfg, lookups: { dns: true, ipam: true } })).toContain("looks up DNS name, Network");
+  });
+
+  it("round-trips Reserve each row's address, off by default and greyed out with no address column (rule 218)", () => {
+    const box = (s: HTMLElement) => s.querySelector(".mfg-et-reserve") as HTMLInputElement;
+    expect(box(mount(cfg)).checked).toBe(false);
+    expect(p._readWidgetEntityTable(mount(cfg)).reserveAddresses).toBe(false);
+    const on = mount({ ...cfg, reserveAddresses: true });
+    expect(box(on).checked).toBe(true);
+    expect(p._readWidgetEntityTable(on).reserveAddresses).toBe(true);
+    const noAddr = mount({ ...cfg, addressSymbol: null, reserveAddresses: true });
+    expect(box(noAddr).disabled).toBe(true);
+    expect(p._readWidgetEntityTable(noAddr).reserveAddresses).toBe(false);
+    expect(p._entityTableSummary({ ...cfg, reserveAddresses: true })).toContain("reserves its addresses");
   });
 
   it("round-trips the down-by-design name pattern and its label", () => {

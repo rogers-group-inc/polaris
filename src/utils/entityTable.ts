@@ -112,6 +112,12 @@ export interface EntityTableConfig {
   maxRows: number;
   /** Lookups on the row's address; all false without an address column. */
   lookups: EntityLookups;
+  /**
+   * Business rule 218: reserve each row's address in IP management as a
+   * `virtual_server` reservation. Only `true` turns it on; false without an
+   * address column.
+   */
+  reserveAddresses: boolean;
 }
 
 const DEFAULT_LABELS = { ok: "Up", idle: "Out of service", problem: "Not up", expected: "Down by design" };
@@ -209,6 +215,7 @@ export function normalizeEntityTableConfig(raw: unknown): EntityTableConfig {
     columns,
     maxRows: Number.isInteger(maxRows) && maxRows >= 1 ? Math.min(maxRows, HARD_ENTITY_MAX_ROWS) : DEFAULT_ENTITY_MAX_ROWS,
     lookups: normalizeLookups(o.lookups, !!str(o.addressSymbol)),
+    reserveAddresses: o.reserveAddresses === true && !!str(o.addressSymbol),
   };
 }
 
@@ -269,6 +276,10 @@ export function entityTableConfigProblem(raw: unknown): string | null {
       if (typeof l[k] !== "boolean") return `Polaris lookup "${k}" must be true or false`;
     }
     if (Object.values(l).some((v) => v === true) && !str(o.addressSymbol)) return "Polaris lookups need an address column";
+  }
+  if (o.reserveAddresses !== undefined && o.reserveAddresses !== null) {
+    if (typeof o.reserveAddresses !== "boolean") return "Reserve addresses must be true or false";
+    if (o.reserveAddresses && !str(o.addressSymbol)) return "Reserving addresses needs an address column";
   }
   if (o.maxRows !== undefined) {
     const n = Number(o.maxRows);

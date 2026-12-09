@@ -62,6 +62,7 @@
     dns_resolved:      "a DNS-resolved record",
     external:          "an external IPAM assignment",
     observed:          "a client the gate saw using this IPv6 address",
+    virtual_server:    "a load balancer's virtual server",
   };
 
   function reservationText(r) {

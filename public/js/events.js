@@ -1109,7 +1109,9 @@ function openEventAssetTrigger(trigger) {
           ? "New FortiGate chassis adopted for this network"
           : kind === "decommissioned-agent"
             ? "Asset reactivated — archived thumbprint reinstated"
-            : "Conflict accepted — discovered values applied");
+            : kind === "address-in-use"
+              ? "Address reserved for the virtual server"
+              : "Conflict accepted — discovered values applied");
       } else if (action === "merge") {
         var card = el.closest(".conflict-card");
         var fieldWinners = {};
@@ -1130,7 +1132,9 @@ function openEventAssetTrigger(trigger) {
           ? "Dismissed — this chassis change won't be reported again"
           : kind === "contested-serial"
             ? "Acknowledged — this pair of gates won't be reported again"
-            : "Conflict rejected — existing values kept");
+            : kind === "address-in-use" || kind === "address-in-use-dismiss"
+              ? "Dismissed — this address won't be reported again while it is held"
+              : "Conflict rejected — existing values kept");
       }
       var scrollTop = body.scrollTop;
       await loadConflicts(true);
@@ -1233,7 +1237,8 @@ function openEventAssetTrigger(trigger) {
       vip: "VIP", dhcp_reservation: "DHCP Reservation", dhcp_lease: "DHCP Lease",
       interface_ip: "Interface IP", fortiswitch: "FortiSwitch", fortinap: "FortiAP",
       fortimanager: "FortiManager", manual: "Manual", external: "External IPAM",
-      observed: "Observed (IPv6)",
+      observed: "Observed (IPv6)", virtual_server: "Virtual server",
+      dns_resolved: "DNS resolved", fortigate: "FortiGate",
     };
     return map[sourceType] || sourceType || "Unknown";
   }
@@ -1349,7 +1354,80 @@ function openEventAssetTrigger(trigger) {
   function renderConflictCard(c) {
     if (c.entityType === "asset") return renderAssetConflictCard(c);
     if (c.entityType === "subnet") return renderSubnetConflictCard(c);
+    if (c.addressClaim) return renderAddressClaimCard(c);
     return renderReservationConflictCard(c);
+  }
+
+  // Business rule 218: "address in use" — a load balancer's virtual server
+  // (a table-with-history row whose widget reserves its addresses) wants an
+  // address another reservation holds. The holder is the card's reservation;
+  // `addressClaim` carries the virtual server. A holder that is a device's own
+  // address (canTake false) offers Dismiss only: discovery writes it back.
+  function addressClaimServerText(claim) {
+    var holders = claim.holders || [];
+    var assets = [], widgets = [];
+    holders.forEach(function (h) {
+      if (assets.indexOf(h.assetName) < 0) assets.push(h.assetName);
+      if (h.widgetName && widgets.indexOf(h.widgetName) < 0) widgets.push(h.widgetName);
+    });
+    return "Virtual server · " + assets.join(", ") + (widgets.length ? " · " + widgets.join(", ") : "");
+  }
+
+  // "Manual reservation" -> "manual reservation", but "DHCP reservation" keeps its acronym.
+  function labelInSentence(label) {
+    return /^[A-Z][A-Z]/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);
+  }
+
+  function renderAddressClaimCard(c) {
+    var claim = c.addressClaim || {};
+    var res = c.reservation || {};
+    var subnet = res.subnet || {};
+    var subnetLabel = (subnet.cidr || "") + (subnet.name ? " — " + subnet.name : "");
+    var holders = claim.holders || [];
+    var first = holders[0] || {};
+    var isResolved = c.status !== "pending";
+    var dash = '<span style="color:var(--color-text-tertiary);font-style:italic">—</span>';
+    var cell = function (v, mono) { return v ? '<td' + (mono ? ' class="mono"' : '') + '>' + escapeHtml(String(v)) + '</td>' : '<td>' + dash + '</td>'; };
+    var pushedGate = res.pushStatus && subnet.fortigateDevice ? subnet.fortigateDevice : null;
+    var holderSource = (claim.holderLabel || sourceLabel(claim.holderSourceType)) + (pushedGate ? " · pushed to " + pushedGate : "");
+    var names = holders.map(function (h) { return h.label; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+    var ports = holders.map(function (h) { return h.port; }).filter(function (v, i, a) { return v != null && a.indexOf(v) === i; });
+    var why = claim.canTake
+      ? 'The virtual server <strong>' + escapeHtml(names.join(", ")) + '</strong> on <strong>' + escapeHtml(first.assetName || "") + '</strong> uses this address, but IP management already has it reserved for someone else.'
+      : 'The virtual server <strong>' + escapeHtml(names.join(", ")) + '</strong> on <strong>' + escapeHtml(first.assetName || "") + '</strong> uses an address that is the ' +
+        escapeHtml(labelInSentence(claim.holderLabel || "device address")) + (res.hostname ? ' of <strong>' + escapeHtml(res.hostname) + '</strong>' : '') +
+        '. One of the two devices is configured wrongly: fix it on the device. Polaris cannot give the address to the virtual server, because discovery writes it back on every pass.';
+    var rows =
+      '<tr class="conflict-changed"><td class="conflict-field">Source</td><td>' + escapeHtml(holderSource) + '</td><td><strong>' + escapeHtml(addressClaimServerText(claim)) + '</strong></td></tr>' +
+      '<tr class="conflict-changed"><td class="conflict-field">Hostname</td>' + cell(res.hostname) + '<td><strong>' + escapeHtml(claim.hostname || "") + '</strong></td></tr>' +
+      (res.macAddress ? '<tr><td class="conflict-field">MAC</td>' + cell(res.macAddress, true) + '<td>' + dash + '</td></tr>' : '') +
+      (ports.length ? '<tr><td class="conflict-field">Port</td><td>' + dash + '</td>' + cell(ports.join(", "), true) + '</tr>' : '');
+    var actions;
+    if (isResolved) actions = resolvedActionsHtml(c);
+    else if (c.canResolve === false) actions = '<span class="hint" title="Resolving needs a member you added or that carries one of your tags, or Full Read-Write on Discovery Conflicts">Not yours to resolve</span>';
+    else if (claim.canTake) {
+      actions = '<span class="hint" style="margin-right:auto">' +
+        (pushedGate ? 'Accept removes the ' + escapeHtml(labelInSentence(claim.holderLabel || "reservation")) + ' from ' + escapeHtml(pushedGate) + ', then reserves the address for the virtual server.'
+          : 'Accept releases the ' + escapeHtml(labelInSentence(claim.holderLabel || "reservation")) + ', then reserves the address for the virtual server.') + '</span>' +
+        '<button class="btn btn-secondary btn-sm" data-conflict-action="reject" data-conflict-kind="address-in-use" data-conflict-id="' + c.id + '">Reject</button>' +
+        '<button class="btn btn-primary btn-sm" data-conflict-action="accept" data-conflict-kind="address-in-use" data-conflict-id="' + c.id + '">Accept</button>';
+    } else {
+      actions = '<button class="btn btn-secondary btn-sm" data-conflict-action="reject" data-conflict-kind="address-in-use-dismiss" data-conflict-id="' + c.id + '">Dismiss</button>';
+    }
+    return '<div class="conflict-card">' +
+      '<div class="conflict-card-header">' +
+        '<span class="badge badge-source-device">Virtual server</span>' +
+        (claim.ipAddress ? copyIpHtml(claim.ipAddress, true) : '') +
+        '<span class="conflict-card-subnet">' + escapeHtml(subnetLabel) + '</span>' +
+        '<span class="badge badge-level-warning" style="margin-left:auto">Address in use</span>' +
+      '</div>' +
+      '<p class="hint" style="margin:0;padding:8px 14px 0;font-size:0.82rem">' + why + '</p>' +
+      '<div class="conflict-table" style="padding:0">' +
+        '<table><thead><tr><th class="conflict-field">Field</th><th>Held by now</th><th>Virtual server</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody></table>' +
+      '</div>' +
+      '<div class="conflict-card-actions">' + actions + '</div>' +
+    '</div>';
   }
 
   // Copy the checked addresses onto the new gate. Deliberately does NOT close

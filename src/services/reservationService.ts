@@ -297,7 +297,13 @@ function isSupersedableByCreate(row: {
  * the new gate — the new gate's OWN config states them, so "migrating" one
  * would mean writing Polaris's memory of a dead box over a live device's truth.
  */
-export const DEVICE_OWNED_SOURCE_TYPES: ReadonlySet<string> = new Set(["vip", "interface_ip"]);
+export const DEVICE_OWNED_SOURCE_TYPES: ReadonlySet<string> = new Set([
+  "vip",
+  "interface_ip",
+  // A load balancer's virtual server (business rule 218): its widget's pass
+  // writes and releases it, so an edit or release by hand would be undone.
+  "virtual_server",
+]);
 
 /** True when this row is device-owned and therefore read-only in Polaris. */
 export function isDeviceOwnedRow(row: { sourceType: string }): boolean {

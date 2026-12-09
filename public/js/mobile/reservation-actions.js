@@ -367,6 +367,7 @@
           else if (src === "dhcp_lease") msg = ip + " is held by an active DHCP lease";
           else if (src === "dhcp_reservation") msg = ip + " is already a DHCP reservation";
           else if (src === "interface_ip") msg = ip + " is a FortiGate interface IP";
+          else if (src === "virtual_server") msg = ip + " is a load balancer's virtual server address";
           else if (src === "fortiswitch") msg = ip + " is in use by a FortiSwitch";
           else if (src === "fortinap") msg = ip + " is in use by a FortiAP";
           else if (src === "dns_resolved") msg = ip + " is already in use (DNS-resolved)";
@@ -433,7 +434,7 @@
   // matching the desktop IP panel, which renders the same two source types
   // read-only.
   function isDeviceOwned(row) {
-    return !!row && (row.sourceType === "vip" || row.sourceType === "interface_ip");
+    return !!row && (row.sourceType === "vip" || row.sourceType === "interface_ip" || row.sourceType === "virtual_server");
   }
 
   window.PolarisReservationActions = {
