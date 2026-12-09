@@ -4,6 +4,36 @@
 
 ## Rule 212 — Device registration
 
+> **212(d) round 2 and 212(e), 2026-12-09.** Two complaints after 212(d) shipped: Custom
+> prefilled every private network in IP management ("it should only auto load the networks of
+> the current approved browsers"), a leftover list refused a Private-ranges save, and the
+> Settings modal took 5.7 s while the prefill and a 10 000-row network list were built.
+> Then: "make a third option. rfc1918, discovered networks with include/exclude, then custom
+> networks where the user can just type in anything. with this we don't need to load typeahead
+> 10000 networks", with the include/exclude as "Which Networks? then allow the user to add
+> networks by cidr, named, individual ips" — the automations' *Which devices?* builder. And:
+> "if a user connects with a new browser and they are an approver, they cannot approve
+> themselves" → "Add an option to allow Self Approval, then further disect this into admins can
+> do it or anyone can do it". Decided on canvas 0371e097 (boards AutoRegisterNetworks,
+> SelfApproval, DeviceSelfApprove), approved 2026-12-09.
+>
+> **Why the filter is per network, not per address.** The preview must answer "which
+> networks?", and the sign-in test must be cheap at 10 000 networks. So the tree is evaluated
+> once per network (`utils/networkFilter.ts`), the selection becomes merged IPv4 spans, and a
+> sign-in is a binary search (`buildAddressMatcher`), cached 60 s per filter. "Within" means
+> the WHOLE network is inside the CIDR or range (a narrower CIDR does not pick a wider
+> network); a single address picks the network holding it, so typing a known host works.
+>
+> **Why Discovered is always "wider".** It follows IP management: a network added there
+> counts without anyone saving the tab again, so moving to it from a fixed list is weakening
+> however few networks it selects today. Changes inside Discovered are judged against the
+> networks IP management holds at save time.
+>
+> **Why an own enrollment code is refused too.** At Nobody, an approver issuing themselves a
+> code and redeeming it on the new browser would be self-approval by another door.
+> **Why no `.env` variable for self-approval.** The owner asked for it in the tab only;
+> widening it is a weakening change, so it is confirmed, emailed and logged like the rest.
+
 > **212(d), 2026-12-09 — Users › Settings › Browser Registration.** The owner asked for the
 > gate's settings in the app ("i want the device registration stuff to be admin role only"),
 > for self-registration by an emailed code, for internal networks to register browsers
