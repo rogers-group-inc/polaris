@@ -307,7 +307,11 @@ function assertNotDeviceOwned(
   verb: string,
 ): void {
   if (!reservationService.isDeviceOwnedRow(reservation)) return;
-  const what = reservation.sourceType === "vip" ? "a FortiGate VIP" : "a device interface address";
+  const what = reservation.sourceType === "vip"
+    ? "a FortiGate VIP"
+    : reservation.sourceType === "virtual_server"
+      ? "a load balancer's virtual server address"
+      : "a device interface address";
   throw new AppError(
     409,
     `${reservation.ipAddress ?? "This address"} is ${what} — it is configured on the device, so it cannot be ${verb} from Polaris`,

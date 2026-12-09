@@ -122,10 +122,12 @@ describe("getReservation", () => {
 });
 
 describe("isDeviceOwnedRow", () => {
-  it("is true only for a VIP or an interface address — config the device owns", () => {
-    expect([...DEVICE_OWNED_SOURCE_TYPES].sort()).toEqual(["interface_ip", "vip"]);
+  it("is true only for a VIP, an interface address or a virtual server — config the device owns", () => {
+    expect([...DEVICE_OWNED_SOURCE_TYPES].sort()).toEqual(["interface_ip", "vip", "virtual_server"]);
     expect(isDeviceOwnedRow({ sourceType: "vip" })).toBe(true);
     expect(isDeviceOwnedRow({ sourceType: "interface_ip" })).toBe(true);
+    // Business rule 218: written and released by its widget's pass.
+    expect(isDeviceOwnedRow({ sourceType: "virtual_server" })).toBe(true);
     for (const t of ["manual", "dhcp_reservation", "dhcp_lease", "fortiswitch", "observed"]) {
       expect(isDeviceOwnedRow({ sourceType: t })).toBe(false);
     }

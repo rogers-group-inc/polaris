@@ -57,6 +57,7 @@ const RESERVATION_SOURCE_TYPES = new Set([
   "external",
   "dns_resolved",
   "observed",
+  "virtual_server",
 ]);
 
 function parseSourceTypesParam(raw: unknown): string[] | undefined {

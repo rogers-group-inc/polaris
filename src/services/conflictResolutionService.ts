@@ -86,6 +86,7 @@ import { afterAssetMerged } from "./assetRemovalService.js";
 import { AppError } from "../utils/errors.js";
 import { ENTRA_ASSET_TAG_PREFIX, AD_ASSET_TAG_PREFIX } from "../utils/assetSourceTags.js";
 import { logEvent } from "./eventLogService.js";
+import { acceptAddressClaim } from "./entityRowReservationService.js";
 import { clampAcquiredToLastSeen, bumpLastSeen } from "../utils/assetInvariants.js";
 import { normalizeManufacturer } from "../utils/manufacturerNormalize.js";
 import { MAC_ROW_SELECT } from "../utils/macAddresses.js";
@@ -463,6 +464,10 @@ export async function acceptConflict(conflict: any, actor?: string): Promise<voi
     // onto the subnet so the next discovery pass reads `same`; per-reservation
     // migration is a separate, explicit action.
     await acceptChassisReplacement(conflict, actor);
+  } else if (conflict.addressClaim) {
+    // Business rule 218: an "address in use" card. Never the merge branch of
+    // acceptReservationConflict, which would rewrite the holder to "vip".
+    await acceptAddressClaim(conflict, actor);
   } else {
     await acceptReservationConflict(conflict, actor);
   }
