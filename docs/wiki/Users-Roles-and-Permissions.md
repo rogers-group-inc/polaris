@@ -591,8 +591,10 @@ the private networks already in IP management (a network inside another listed
 one is left out). Remove what should not count, and add more by typing a
 network's range or name: the list offers matching networks from IP management,
 **Enter** adds the first, and a range Polaris does not know can be added as
-typed. A range covering every address (`0.0.0.0/0`, `::/0`) is refused. The tab
-shows the address Polaris sees for you, and whether it falls inside the ranges.
+typed. A range covering every address (`0.0.0.0/0`, `::/0`) is refused, and the
+list holds at most 200 ranges. Only the choice you save is kept: going back to
+Private ranges drops the Custom list. The tab shows the address Polaris sees for
+you, and whether it falls inside the ranges.
 
 Leave Auto-Registration off until you have confirmed how your proxy sets the
 client address. Behind a proxy, Polaris sees the address the proxy reports.
