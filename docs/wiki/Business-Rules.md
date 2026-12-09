@@ -4309,7 +4309,8 @@ expires, stays listed greyed, and must register again. Each person may have 5 re
 browsers (adjustable); at the limit, approving a new one de-registers one they choose. The gate
 needs Polaris to be reached over HTTPS. Turning it on is refused unless your own browser and at
 least one approver's are registered. A setting in the server's `.env` wins over the tab and is
-shown there locked. See [Registered browsers](Users-Roles-and-Permissions#registered-browsers).
+shown there with its value, locked; removing the line puts that setting back to its default
+(the gate: off). See [Registered browsers](Users-Roles-and-Permissions#registered-browsers).
 
 **Who approves, and the emails.** The approvers are a list set on the same tab:
 administrators (which can be turned off), chosen roles, users carrying chosen tags, and named

@@ -129,22 +129,25 @@ var PolarisDeviceRegistrationSettings = (function () {
 
     var st = state.settings;
     var anyLocked = Object.keys(locked).length > 0;
-    function lockLine(field, long) {
-      return '<div class="dr-lock">' + (long ? LOCK_SVG : "") + (long ? "Set in the server's .env file (" : "Set in .env (") +
+    // One wording for every field the .env sets: a lock, the words, the
+    // variable. A block (not a flex row), so a narrow column wraps it as text
+    // instead of stacking each piece on its own line.
+    function lockLine(field) {
+      return '<div class="dr-lock">' + LOCK_SVG + "Set in the server's .env file (" +
         '<code>' + escapeHtml(locked[field]) + '</code>)</div>';
     }
     function toggle(id, label, on, field) {
       var dis = field && isLocked(field) ? " disabled" : "";
       return '<div class="dr-sw">' +
         '<label class="toggle-switch"><input type="checkbox" id="' + id + '"' + (on ? " checked" : "") + dis + ' aria-label="' + escapeHtml(label) + '"><span class="toggle-slider"></span></label>' +
-        '<div><div class="dr-swt">' + escapeHtml(label) + '</div>' + (field && isLocked(field) ? lockLine(field, true) : "") + '</div></div>';
+        '<div><div class="dr-swt">' + escapeHtml(label) + '</div>' + (field && isLocked(field) ? lockLine(field) : "") + '</div></div>';
     }
     var numbers = NUMBERS.map(function (n) {
       var lim = state.limits[n.key] || [1, 100000];
       var dis = isLocked(n.key) ? " disabled" : "";
       return '<div class="form-group"><label for="' + n.id + '">' + escapeHtml(n.label) + '</label>' +
         '<input id="' + n.id + '" type="number" data-dr-num="' + n.key + '" value="' + escapeHtml(String(st[n.key])) + '" min="' + lim[0] + '" max="' + lim[1] + '" step="1"' + dis + '>' +
-        (isLocked(n.key) ? lockLine(n.key, false) : '<div class="hint">' + escapeHtml(n.hint) + '</div>') + '</div>';
+        (isLocked(n.key) ? lockLine(n.key) : '<div class="hint">' + escapeHtml(n.hint) + '</div>') + '</div>';
     }).join("");
 
     var adminMembers = state.roles.filter(function (r) { return r.adminEquivalent; }).reduce(function (n, r) { return n + r.members; }, 0);
@@ -155,7 +158,7 @@ var PolarisDeviceRegistrationSettings = (function () {
     }).join("");
 
     return '' +
-      (anyLocked ? '<div class="dr-info">Some of these settings are set in the server\'s .env file, which wins over this tab. To manage one here, delete its line from .env and restart Polaris once.</div>' : "") +
+      (anyLocked ? '<div class="dr-info">Some of these settings are set in the server\'s .env file, which wins over this tab: each shows the value .env sets, locked. Delete a line from .env and restart Polaris, and that setting goes back to its default here (Require Browser Registration: off).</div>' : "") +
       '<div style="margin-top:.9rem">' + toggle("dr-enabled", "Require Browser Registration", st.enabled, "enabled") + '</div>' +
       '<p class="dr-sec">Lifetimes and limits</p>' +
       '<div class="dr-num">' + numbers + '</div>' +

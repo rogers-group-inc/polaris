@@ -111,8 +111,9 @@ TRUST_PROXY=
 # Browser registration (business rules 212(b), 212(d); utils/deviceGateConfig.ts
 # parses, services/deviceGateSettingsService.ts merges). Managed in Users >
 # Settings > Browser Registration (administrators only); a variable set here
-# WINS and is shown locked in the tab (delete it + restart once to manage it
-# there). A bad value refuses to start. Break-glass:
+# WINS and is shown with its value, locked, in the tab. Delete it + restart and
+# that setting goes back to its DEFAULT there (the gate: off); the tab never
+# stores a value .env sets. A bad value refuses to start. Break-glass:
 # `npm run device:enroll-code -- <username>`. The boot log warns when the gate
 # is on and no administrator has an active browser, and names any retired
 # variable it ignores. Per-person browser limit and Self-Registration are

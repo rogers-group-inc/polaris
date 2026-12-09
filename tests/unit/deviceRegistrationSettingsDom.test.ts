@@ -139,7 +139,10 @@ describe("Browser Registration tab — the gate's settings", () => {
 
   it("a value set in .env is disabled and names its variable, under a banner", () => {
     const tab = mount({ ...SETTINGS, locked: [{ field: "lifetimeDays", envVar: "POLARIS_DEVICE_TOKEN_LIFETIME_DAYS" }, { field: "enabled", envVar: "POLARIS_DEVICE_GATE" }] });
-    expect(tab.querySelector(".dr-info")!.textContent).toContain(".env");
+    expect(tab.querySelector(".dr-info")!.textContent).toContain("goes back to its default");
+    // Number fields use the same wording as the toggle, the variable included.
+    const lifeLock = (tab.querySelector('[data-dr-num="lifetimeDays"]') as HTMLElement).parentElement!.querySelector(".dr-lock")!;
+    expect(lifeLock.textContent).toBe("Set in the server's .env file (POLARIS_DEVICE_TOKEN_LIFETIME_DAYS)");
     expect((tab.querySelector('[data-dr-num="lifetimeDays"]') as HTMLInputElement).disabled).toBe(true);
     expect((tab.querySelector("#dr-enabled") as HTMLInputElement).disabled).toBe(true);
     expect(tab.textContent).toContain("POLARIS_DEVICE_TOKEN_LIFETIME_DAYS");
