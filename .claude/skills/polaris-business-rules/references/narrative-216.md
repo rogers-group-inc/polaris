@@ -15,8 +15,15 @@ way to say what a new account should see.
 1. **Three sets.** *Default* is a new plain pair, Dark (dark grey / grey) and Light (white /
    light grey), with still grounds, no band and no page glow. *Erdtree* is the existing
    morning / noon / nightfall set and its band, kept as it is. *Custom* starts from the Dark
-   or Light base: text, borders and status colours come from the base, and the five
+   or Light base: borders and status colours come from the base, and the five
    background tokens are the account's own.
+7. **Text follows the backgrounds (2026-12-09).** A custom theme also has a text colour.
+   By default it is automatic: light text on dark panels, dark text on light ones, so
+   pale backgrounds on a Dark base can never leave light-on-light text. The account can
+   pick its own instead (`colors.text`); the dialog warns below 4.5:1 contrast with the
+   panels but does not refuse it. The quieter text tones and the phone's on-surface
+   colours are mixed from the chosen text toward the panels, so one pick recolours all
+   of them.
 2. **On the account, not the browser.** `User.themePreference` stores the choice, `/auth/me`
    carries it, and the desktop and the phone both adopt it on boot. `localStorage` keeps a
    copy (`polaris-theme-pref`, `polaris-theme-vars`) only so the first paint, before
