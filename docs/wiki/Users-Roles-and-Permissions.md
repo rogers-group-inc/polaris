@@ -671,7 +671,12 @@ registered browser. To turn the gate off without signing in, set
 `POLARIS_DEVICE_GATE=off` in `.env` and restart. Browsers, approvals and codes
 are kept, so turning it on again picks up where you left off.
 
-**Server `.env` variables** (each one, when set, wins over the tab):
+**Server `.env` variables.** Each one, when set, wins over the tab: the tab shows
+its value, locked, with "Set in the server's .env file" and the variable's name.
+Delete a line and restart, and that setting goes back to its default in the tab
+(Require Browser Registration: off). The tab never keeps its own value for a
+setting the `.env` sets, so removing the line never brings back an older one.
+The variables:
 `POLARIS_DEVICE_GATE`, `POLARIS_DEVICE_TOKEN_LIFETIME_DAYS`,
 `POLARIS_DEVICE_TOKEN_GRACE_SECONDS`, `POLARIS_DEVICE_PENDING_MAX`,
 `POLARIS_DEVICE_ENROLL_CODE_MINUTES`, `POLARIS_DEVICE_GATE_AUTO_REGISTER` and

@@ -1133,7 +1133,11 @@ export async function startApp(): Promise<void> {
   // Say so loudly, with the way back in. Never blocks the boot.
   void (async () => {
     try {
-      const { deviceGateConfig } = await import("./services/deviceGateSettingsService.js");
+      const { deviceGateConfig, resetEnvLockedStoredFields } = await import("./services/deviceGateSettingsService.js");
+      // Rule 212(d): a field the .env sets keeps no stored value of its own, so
+      // removing the .env line returns it to its default (the gate: off).
+      const reset = await resetEnvLockedStoredFields();
+      if (reset.length) logger.info({ fields: reset }, "[Browser registration] Cleared stored values the .env now sets; removing those .env lines returns them to their defaults");
       if (!(await deviceGateConfig()).enabled) return;
       const { approversWithActiveDevice } = await import("./services/deviceGateService.js");
       if ((await approversWithActiveDevice()) === 0) {

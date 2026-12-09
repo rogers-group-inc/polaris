@@ -5668,8 +5668,9 @@ select option { background: var(--color-bg-secondary); color: var(--color-text-p
 .dr-swt { font-size: .9rem; color: var(--color-text-primary); font-weight: 500; }
 .dr-num { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.5rem; row-gap: .25rem; }
 .dr-num input { width: 7rem; }
-.dr-lock { display: inline-flex; align-items: center; gap: .3rem; font-size: .76rem; color: var(--color-text-tertiary); margin-top: .2rem; }
-.dr-lock code { font-size: .74rem; }
+.dr-lock { display: block; font-size: .76rem; line-height: 1.45; color: var(--color-text-tertiary); margin-top: .25rem; }
+.dr-lock svg { vertical-align: -1px; margin-right: .3rem; }
+.dr-lock code { font-size: .74rem; overflow-wrap: anywhere; }
 .dr-info { border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: .6rem .85rem; margin: .9rem 0 .2rem; font-size: .84rem; color: var(--color-text-secondary); }
 .dr-auto { margin-left: 3.1rem; }
 .dr-auto fieldset { border: 0; margin: .2rem 0 0; padding: 0; }
