@@ -2023,15 +2023,15 @@ function _monsetRender() {
   var overridesBody = _monsetOverridesSectionHTML(_monsetOverrides);
   // "" when its module didn't load, which drops the tab.
   var massPinBody   = window.PolarisMassPin ? window.PolarisMassPin.sectionHTML() : "";
-  var tabs = [
+  var settingsTabs = [
     { key: "general",    label: "General",    html: lifecycleBody + (opPolicyBody ? hr + opPolicyBody : "") },
     { key: "monitoring", label: "Monitoring", html: manualBody + hr + overridesBody },
   ];
-  if (massPinBody) tabs.push({ key: "masspin", label: "Mass Pinning", html: massPinBody });
-  if (!tabs.some(function (t) { return t.key === _monsetActiveTab; })) _monsetActiveTab = "general";
+  if (massPinBody) settingsTabs.push({ key: "masspin", label: "Mass Pinning", html: massPinBody });
+  if (!settingsTabs.some(function (t) { return t.key === _monsetActiveTab; })) _monsetActiveTab = "general";
   openModal(
     "Settings",
-    tabbedBodyHTML("monset-settings", tabs),
+    tabbedBodyHTML("monset-settings", settingsTabs),
     '<button class="btn btn-secondary" onclick="closeModal()">Close</button>',
     { wide: true }
   );
