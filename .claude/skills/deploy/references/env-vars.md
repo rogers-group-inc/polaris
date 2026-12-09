@@ -204,13 +204,15 @@ POLARIS_DASH_BIND=
 POLARIS_PROXY_CERT_PATH=
 POLARIS_PUBLIC_URL=
 
-# TimescaleDB chunk compression window (days). Default 7. 0 disables.
-# At the default, detail tables compress almost nothing: the compression and
-# retention policies both key off a chunk's end plus their own window, so a
-# 7-day detail retention drops each chunk about when it becomes compressible
-# (real install: 146 MB compressed of 89 GB, 2026-09). The 10-30× saving lands
-# on the 30d/365d rollups. Set it BELOW detail retention to compress detail.
-TIMESCALE_COMPRESS_AFTER_DAYS=7
+# TimescaleDB chunk compression window (days). Unset = per-class defaults
+# (rule 219): detail tables 1-day chunks, compressed after 1 day (2 for
+# interface/storage/IPsec); rollups 7-day chunks, compressed after 7. A number
+# applies to every table, floored at 2 (selection-aware detail) and 3 (rollups,
+# upserted ~3 days back). 0 disables. Before rule 219 the default was a flat 7,
+# and detail compressed nothing — the 7-day retention dropped each 7-day chunk
+# the moment it became compressible (prod asset_monitor_samples: 43 GB in two
+# uncompressed chunks, 2026-12-09).
+TIMESCALE_COMPRESS_AFTER_DAYS=
 
 # Persistent-state dir. When set, .env / .setup-complete / data/backups /
 # public/uploads all live under this dir (Docker pins to /app/state). Only

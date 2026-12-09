@@ -46,8 +46,9 @@ export const SAMPLE_TABLES = [
 /**
  * Hourly + daily rollup tables produced by sampleRollupService. Partitioned
  * by `bucketStart` (not `timestamp`). Same Timescale treatment as the source
- * tables: hypertable conversion + per-table compression with the
- * `TIMESCALE_COMPRESS_AFTER_DAYS` window.
+ * tables: hypertable conversion + per-table compression — but on the 7-day
+ * default chunk and a compress-after floored at 3 days, because rollups are
+ * upserted up to ~3 days back (see ROLLUP_MIN_COMPRESS_AFTER_DAYS).
  */
 export const ROLLUP_TABLES = [
   "asset_monitor_samples_hourly",
@@ -233,15 +234,16 @@ export async function dropChunks(tableName: string, olderThan: Date): Promise<vo
   }
 }
 
-// Compression-window resolver for `add_compression_policy`. Operators tune
-// via TIMESCALE_COMPRESS_AFTER_DAYS; default 7 keeps the 1h / 24h / 7d UI
-// chart ranges on uncompressed chunks for instant query latency. 0 disables
-// compression entirely (chunks stay uncompressed forever).
-function resolveCompressAfterDays(): number {
+// Compression-window resolver for `add_compression_policy`. Returns the
+// operator's TIMESCALE_COMPRESS_AFTER_DAYS, or null when it is unset or
+// unusable — null means "each table class takes its own default" (see
+// effectiveCompressAfterFor). 0 disables compression entirely (chunks stay
+// uncompressed forever).
+function resolveCompressAfterDays(): number | null {
   const raw = process.env.TIMESCALE_COMPRESS_AFTER_DAYS;
-  if (!raw) return 7;
+  if (!raw) return null;
   const n = Number.parseInt(raw, 10);
-  if (!Number.isFinite(n) || n < 0) return 7;
+  if (!Number.isFinite(n) || n < 0) return null;
   return n;
 }
 
@@ -281,25 +283,51 @@ function resolveCompressAfterDays(): number {
  * on the next table. The prune layer falls back to plain-table deleteMany
  * for any table that didn't make it through.
  */
+// Every DETAIL table — the tiered sources and the standalone detail-only
+// tables alike — is chunked by the day and compressed after one day
+// (business rule 219). TimescaleDB's default is a 7-day chunk, and with the
+// old 7-day compress-after against a 7-day detail retention the two policies
+// raced on the same clock: a chunk became droppable the moment it became
+// compressible, so detail data was NEVER compressed, and drop_chunks — which
+// only drops a WHOLE chunk once every row in it is past the cutoff — kept 7 to
+// 14 days of it on disk. Prod asset_monitor_samples: two uncompressed 7-day
+// chunks, 25 GB + 18 GB, the largest table in the database (2026-12-09).
+// One-day chunks bound the overhang to a day; compressing after a day puts
+// everything but the last ~2 days at columnstore density (segmentby assetId,
+// so a per-asset chart read decompresses only its own segment).
+//
+// The interval applies to chunks created after the call — existing chunks keep
+// theirs and age out.
+const DETAIL_CHUNK_INTERVAL = "1 day";
+const DEFAULT_DETAIL_COMPRESS_AFTER_DAYS = 1;
+
 // Selection-aware source tables (interfaces / storage / ipsec) carry a mix of
 // "fast" (operator-selected, full retention) and "slow"/unselected rows that
-// prune trims to 24h via a per-row deleteMany. Two requirements fall out:
-//   - a small (1-day) chunk interval so drop_chunks peels selected history at
-//     day granularity and the slow 24h trim lands in small recent chunks;
-//   - compress-after >= 2 days as a backstop. The PRIMARY guarantee that the
-//     slow deleteMany never touches a compressed chunk is on the prune side:
-//     it lower-bounds its window at getEffectiveCompressAfterDays() (see
-//     unselectedSlowPruneWindow). A row-level DELETE matching rows in a
-//     compressed chunk forces TimescaleDB to decompress the whole chunk into
-//     its rowstore heap, leaving multi-GB of un-truncatable low-density heap
-//     (prod incident 2026-06-08 — chunks at 0 live tuples / 10 GB on disk).
+// prune trims to 24h via a per-row deleteMany, so they keep compress-after
+// >= 2 days as a backstop. The PRIMARY guarantee that the slow deleteMany never
+// touches a compressed chunk is on the prune side: it lower-bounds its window
+// at getEffectiveCompressAfterDays() (see unselectedSlowPruneWindow). A
+// row-level DELETE matching rows in a compressed chunk forces TimescaleDB to
+// decompress the whole chunk into its rowstore heap, leaving multi-GB of
+// un-truncatable low-density heap (prod incident 2026-06-08 — chunks at 0 live
+// tuples / 10 GB on disk).
 const SELECTION_AWARE_SOURCE_TABLES = new Set<string>([
   "asset_interface_samples",
   "asset_storage_samples",
   "asset_ipsec_tunnel_samples",
 ]);
-const SELECTION_AWARE_CHUNK_INTERVAL = "1 day";
 const SELECTION_AWARE_MIN_COMPRESS_AFTER_DAYS = 2;
+
+// ROLLUP tables keep TimescaleDB's 7-day chunks and a 7-day default window,
+// floored at 3 days. They are not appended to but UPSERTED: the daily rollup
+// re-rolls a 2-day lookback (from the UTC day edge, so a bucket up to ~3 days
+// old), and an upsert into a compressed chunk is the decompress-on-DML bloat
+// above. Their volume is fixed per asset (24 or 1 bucket a day), so a long
+// chunk costs little, while a 1-day chunk would mean 365 chunks per daily
+// table at the default retention.
+const ROLLUP_TABLE_SET = new Set<string>(ROLLUP_TABLES);
+const DEFAULT_ROLLUP_COMPRESS_AFTER_DAYS = 7;
+const ROLLUP_MIN_COMPRESS_AFTER_DAYS = 3;
 
 /** Max chunks compressed per table per boot by the self-heal backlog pass.
  *  Bounds a large first-run / post-outage backlog so it can't stall boot or
@@ -308,22 +336,29 @@ const SELECTION_AWARE_MIN_COMPRESS_AFTER_DAYS = 2;
  *  or after a long compression outage. Overflow is logged + retried next boot. */
 const MAX_BACKLOG_COMPRESS_CHUNKS_PER_TABLE = 8;
 
-/** Resolve the effective compress-after window for a table. Selection-aware
- *  tables (interface/storage/ipsec) floor at SELECTION_AWARE_MIN_COMPRESS_AFTER_DAYS;
- *  the prune lower-bounds its unselected deleteMany at this same window so it
- *  never decompresses a compressed chunk. 0 (compression disabled) passes
- *  through unchanged. */
-function effectiveCompressAfterFor(table: string, compressAfterDays: number): number {
-  const selectionAware = SELECTION_AWARE_SOURCE_TABLES.has(table);
-  return selectionAware && compressAfterDays > 0
-    ? Math.max(compressAfterDays, SELECTION_AWARE_MIN_COMPRESS_AFTER_DAYS)
-    : compressAfterDays;
+/** Resolve the effective compress-after window for a table from the
+ *  operator's setting (null = unset). Detail tables default to 1 day, the
+ *  selection-aware ones (interface/storage/ipsec) floored at
+ *  SELECTION_AWARE_MIN_COMPRESS_AFTER_DAYS; rollups default to 7, floored at
+ *  ROLLUP_MIN_COMPRESS_AFTER_DAYS. The prune bounds its row-deletes at this
+ *  same window so it never decompresses a compressed chunk. 0 (compression
+ *  disabled) passes through unchanged — no floor resurrects it. Pure. */
+function effectiveCompressAfterFor(table: string, setting: number | null): number {
+  if (setting === 0) return 0;
+  if (ROLLUP_TABLE_SET.has(table)) {
+    return Math.max(setting ?? DEFAULT_ROLLUP_COMPRESS_AFTER_DAYS, ROLLUP_MIN_COMPRESS_AFTER_DAYS);
+  }
+  const days = setting ?? DEFAULT_DETAIL_COMPRESS_AFTER_DAYS;
+  return SELECTION_AWARE_SOURCE_TABLES.has(table)
+    ? Math.max(days, SELECTION_AWARE_MIN_COMPRESS_AFTER_DAYS)
+    : days;
 }
 
 /**
  * Public: the effective compress-after window (in days) Polaris applies to a
- * hypertable, folding the operator's `TIMESCALE_COMPRESS_AFTER_DAYS` with the
- * selection-aware floor. Returns 0 when compression is disabled.
+ * hypertable, folding the operator's `TIMESCALE_COMPRESS_AFTER_DAYS` (or the
+ * table class's default when unset) with the selection-aware and rollup
+ * floors. Returns 0 when compression is disabled.
  *
  * The retention prune calls this to lower-bound its unselected-row deleteMany
  * (see `unselectedSlowPruneWindow` in sampleRetentionService): a row-level
@@ -449,7 +484,8 @@ async function compressEligibleBacklog(table: string, compressAfterDays: number)
   if (compressAfterDays <= 0) return;
   // Compute the cutoff in JS (UTC) and compare against the view's timestamptz
   // range_end — avoids session-timezone ambiguity. A few hours of imprecision
-  // is harmless: the window is >= 2 days and chunks are 1d/7d wide.
+  // is harmless: the window is >= 1 day and only chunks whose range has ENDED
+  // that long ago qualify, so a chunk still taking inserts never does.
   const cutoff = new Date(Date.now() - compressAfterDays * 24 * 3600 * 1000);
   let eligible: { qualified: string }[];
   try {
@@ -513,16 +549,16 @@ export async function migrateToHypertables(): Promise<void> {
         );
       }
 
-      // Smaller chunk interval for the selection-aware tables. Affects only
-      // chunks created after this call — existing chunks keep their interval
-      // and age out naturally. Idempotent.
-      // Lock-timed: on a live table it must not queue the writers behind it.
-      // A timeout here skips only the interval (retried next boot); the
-      // compression settings and policy below still apply.
-      if (selectionAware) {
+      // One-day chunks for every DETAIL table (see DETAIL_CHUNK_INTERVAL);
+      // rollups keep the 7-day default. Affects only chunks created after this
+      // call — existing chunks keep their interval and age out naturally.
+      // Idempotent. Lock-timed: on a live table it must not queue the writers
+      // behind it. A timeout here skips only the interval (retried next boot);
+      // the compression settings and policy below still apply.
+      if (partitionColumn === "timestamp") {
         try {
           await runWithLockTimeout(
-            `SELECT set_chunk_time_interval($1::regclass, INTERVAL '${SELECTION_AWARE_CHUNK_INTERVAL}')`,
+            `SELECT set_chunk_time_interval($1::regclass, INTERVAL '${DETAIL_CHUNK_INTERVAL}')`,
             table,
           );
         } catch (err) {
@@ -543,10 +579,10 @@ export async function migrateToHypertables(): Promise<void> {
         );
       }
 
-      // Compression policy. Selection-aware tables keep the recent window
-      // uncompressed long enough that the unselected 24h deleteMany never hits
-      // a compressed chunk. When compression is disabled globally (0), ensure
-      // no policy lingers.
+      // Compression policy at the table's effective window: 1 day for detail,
+      // 2 for the selection-aware tables (their unselected 24h deleteMany must
+      // never hit a compressed chunk), 7 (floor 3) for rollups. When
+      // compression is disabled globally (0), ensure no policy lingers.
       const effectiveCompressAfter = effectiveCompressAfterFor(table, compressAfterDays);
       if (effectiveCompressAfter > 0) {
         // Only remove + re-add when the window actually changed. An

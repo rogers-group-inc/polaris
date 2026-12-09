@@ -26,6 +26,7 @@ import {
   prunesExpiredRows,
   footprintDaysAt,
   peakCombinedBytes,
+  compressionRatioFrom,
   isStaleVacuumTable,
   AUTOVACUUM_BLOAT_DEAD_TUP_RATIO,
 } from "../../src/services/capacityService.js";
@@ -110,6 +111,14 @@ describe("measuredRateUsable — when the measured daily rate may be trusted", (
     // retention 7 > compress 3 → part of the data is compressed; the
     // uncompressed daily rate would over-project.
     expect(measuredRateUsable({ measuredDailyBytes: DAILY, configuredRetentionDays: 7, compressAfterDays: 3 })).toBe(false);
+  });
+
+  it("IS usable past the frontier once the table's compression ratio is measured (rule 219)", () => {
+    expect(measuredRateUsable({ measuredDailyBytes: DAILY, configuredRetentionDays: 7, compressAfterDays: 1, compressedRatio: 0.1 })).toBe(true);
+    // An implausible ratio is no measurement.
+    expect(measuredRateUsable({ measuredDailyBytes: DAILY, configuredRetentionDays: 7, compressAfterDays: 1, compressedRatio: 1.5 })).toBe(false);
+    expect(measuredRateUsable({ measuredDailyBytes: DAILY, configuredRetentionDays: 7, compressAfterDays: 1, compressedRatio: 0 })).toBe(false);
+    expect(measuredRateUsable({ measuredDailyBytes: DAILY, configuredRetentionDays: 7, compressAfterDays: 1, compressedRatio: null })).toBe(false);
   });
 
   it("is NOT usable without a measurement (null / zero)", () => {
@@ -360,6 +369,21 @@ describe("footprintDaysAt — one table's sawtooth over the chunk cycle", () => 
     expect(footprintDaysAt(f, 7 + 6.5, P)).toBeCloseTo(4, 4);
   });
 
+  it("holds a chunk at the compressed ratio once its range ended compress-after ago (rule 219)", () => {
+    // 7d drop-only on 1d chunks, compress after 1 day at 10 %. Just before a
+    // drop: the filling chunk (1 day) + yesterday's, not yet compressed (1) +
+    // seven compressed chunks at 0.1 each.
+    const f = { dailyBytes: 1, retentionDays: 7, chunkIntervalDays: 1, rowDelete: false, compressAfterDays: 1, compressedRatio: 0.1 };
+    expect(footprintDaysAt(f, 20, P, true)).toBeCloseTo(2.7, 6);
+    // Without a ratio nothing shrinks.
+    expect(footprintDaysAt({ ...f, compressedRatio: undefined }, 20, P, true)).toBeCloseTo(9, 6);
+  });
+
+  it("never compresses a chunk that is dropped first (compress-after ≥ life)", () => {
+    const f = { dailyBytes: 1, retentionDays: 7, chunkIntervalDays: 7, rowDelete: false, compressAfterDays: 9, compressedRatio: 0.1 };
+    expect(footprintDaysAt(f, 7 + 1, P, true)).toBe(15);
+  });
+
   it("gives a plain table a flat retention + prune", () => {
     const f = { dailyBytes: 1, retentionDays: 7, chunkIntervalDays: 0, rowDelete: true };
     expect(footprintDaysAt(f, 3.3, P)).toBe(8);
@@ -387,6 +411,11 @@ describe("peakCombinedBytes — the largest simultaneous total", () => {
   it("does add peaks that coincide", () => {
     const f = { dailyBytes: GB, retentionDays: 7, chunkIntervalDays: 7, rowDelete: false };
     expect(peakCombinedBytes([f, f, f], 1)).toBeCloseTo(45 * GB, -3);
+  });
+
+  it("projects the compressed tier at a fraction of the uncompressed peak (rule 219)", () => {
+    const f = { dailyBytes: GB, retentionDays: 7, chunkIntervalDays: 1, rowDelete: false, compressAfterDays: 1, compressedRatio: 0.1 };
+    expect(peakCombinedBytes([f], 1)).toBeCloseTo(2.7 * GB, -3);
   });
 
   it("returns 0 for nothing, and ignores OFF tiers", () => {
@@ -442,5 +471,41 @@ describe("projectSteadyStateSize — prod-shaped mixed retentions", () => {
   it("measured tables project the same at 100 and 2000 assets", () => {
     const small = projectSteadyStateSize({ ...args, monitoredCount: 100, telemetryEligibleCount: 100, systemInfoEligibleCount: 100 });
     expect(small).toBeCloseTo(projectSteadyStateSize(args), -4);
+  });
+});
+
+describe("compressionRatioFrom — a table's compressed ÷ uncompressed bytes", () => {
+  it("divides after by before", () => {
+    expect(compressionRatioFrom(1000, 100)).toBeCloseTo(0.1, 9);
+  });
+
+  it("is null when nothing is compressed, or the stats are implausible", () => {
+    expect(compressionRatioFrom(0, 0)).toBeNull();
+    expect(compressionRatioFrom(1000, 0)).toBeNull();
+    expect(compressionRatioFrom(100, 1000)).toBeNull();
+    expect(compressionRatioFrom(Number.NaN, 10)).toBeNull();
+  });
+});
+
+describe("projectSteadyStateSize — a detail tier that compresses (rule 219)", () => {
+  const DAILY = 1_000_000_000;
+  const args = {
+    ...baseArgs,
+    sampleTables: [saneTables[0]],
+    measuredDetailDailyBytes: { asset_monitor_samples: DAILY },
+    compressAfterByTable: { asset_monitor_samples: 1 },
+    chunkIntervalByTable: { asset_monitor_samples: 1 },
+  };
+  const base = baseArgs.currentDbBytes - saneTables[0].bytes;
+
+  it("uses the measured rate and ratio once a chunk has compressed", () => {
+    const projected = projectSteadyStateSize({ ...args, compressedRatioByTable: { asset_monitor_samples: 0.1 } });
+    expect(projected - base).toBeCloseTo(2.7 * DAILY, -3);
+  });
+
+  it("keeps the workload fallback until the first chunk compresses", () => {
+    const projected = projectSteadyStateSize(args);
+    const withoutMeasurement = projectSteadyStateSize({ ...args, measuredDetailDailyBytes: {} });
+    expect(projected).toBe(withoutMeasurement);
   });
 });
