@@ -3,7 +3,7 @@
  *
  * The URL names the DEVICE and nothing else (`/device-approve.html?id=<id>`):
  * no token, no credential. The reader signs in the normal way, on a registered
- * device of their own (the gate applies here like everywhere else), and the
+ * browser of their own (the gate applies here like everywhere else), and the
  * API decides whether they are an approver. Like the alert-ack page:
  *
  *  1. THE PAGE NEVER DECIDES WHO MAY APPROVE. GET /devices/:id answers 403
@@ -12,7 +12,7 @@
  *     before a human sees it; those fetches carry no session, and even with
  *     one this page acts only when someone presses a button.
  *  3. THE THUMBPRINT IS THE CHECK. The approver asks the person to read the
- *     thumbprint off the waiting device's screen; a mismatch means the
+ *     thumbprint off the waiting browser's screen; a mismatch means the
  *     request is not theirs.
  */
 
@@ -28,6 +28,7 @@
   var appName = "Polaris";
   var device = null;
   var me = null;
+  var replacedName = null; // the browser an at-limit approval de-registered
 
   var PROVIDER_LABELS = {
     local: "Local account",
@@ -94,7 +95,7 @@
   function factsHtml() {
     var rows = [
       ["User", owner()],
-      ["Device name", device.displayName],
+      ["Browser name", device.displayName],
       ["Browser", device.browser],
       ["Requested", fmtTime(device.requestedAt) + " · " + relative(device.requestedAt)],
     ];
@@ -113,7 +114,7 @@
 
   function devicesButton() {
     return '<a class="btn btn-secondary" href="/users.html?devices=' + encodeURIComponent(device.userId) + '">Open '
-      + esc(device.username) + "'s devices</a>";
+      + esc(device.username) + "'s browsers</a>";
   }
 
   function render(state) {
@@ -126,22 +127,59 @@
 
   /* ─── States ────────────────────────────────────────────────────────────── */
 
+  /**
+   * At the owner's limit (rule 212(d)) approving de-registers one of their
+   * browsers: a radio list, the least recently used first and preselected.
+   */
+  function limitHtml() {
+    var list = device.ownerBrowsers || [];
+    return '<fieldset class="al-pick-set"><legend class="da-hint" style="text-align:left;margin:0 0 .4rem">'
+      + esc(device.username) + " already has " + list.length + " registered browsers, the most allowed. Choose one to de-register:</legend>"
+      + list.map(function (b, i) {
+        return '<label class="al-pick"><input type="radio" name="da-replace" value="' + esc(b.id) + '"' + (i === 0 ? " checked" : "") + ">"
+          + "<span><strong>" + esc(b.displayName) + "</strong>"
+          + (b.browser && b.browser !== b.displayName ? ' <span class="hint">' + esc(b.browser) + "</span>" : "") + "</span>"
+          + '<span class="al-when">Last used ' + esc(fmtTime(b.lastSeenAt)) + "</span></label>";
+      }).join("")
+      + "</fieldset>";
+  }
+
+  function chosenReplacement() {
+    var r = bodyEl.querySelector('input[name="da-replace"]:checked');
+    // Before the list is drawn: the preselected one, the least recently used.
+    if (!r) return (device.ownerBrowsers || [])[0] || null;
+    var b = (device.ownerBrowsers || []).find(function (x) { return x.id === r.value; });
+    return b || null;
+  }
+
+  function approveLabel() {
+    var b = device.atLimit ? chosenReplacement() : null;
+    return b ? "De-register " + b.displayName + " and approve" : "Approve";
+  }
+
   function showWaiting(errorText) {
     accent("var(--color-warning)");
     render({
-      title: "Approve a device?",
-      lead: device.username + " asked to register a new device. It sees nothing in " + appName + " until it is approved.",
+      title: "Approve a browser?",
+      lead: device.username + " asked to register a new browser. It sees nothing in " + appName + " until it is approved.",
       html: factsHtml()
         + '<div class="da-thumb" aria-label="Thumbprint">' + esc(device.thumbprint) + "</div>"
         + '<p class="da-hint">Ask ' + esc(device.username) + " to read you the thumbprint on their screen. It must match.</p>"
+        + (device.atLimit ? limitHtml() : "")
         + (errorText ? '<p class="ack-error" role="alert">' + esc(errorText) + "</p>" : "")
         + '<div class="da-actions">'
         + '<button type="button" class="btn btn-secondary" id="da-reject">Reject</button>'
-        + '<button type="button" class="btn btn-primary" id="da-approve">Approve</button>'
+        + '<button type="button" class="btn btn-primary" id="da-approve">' + esc(approveLabel()) + "</button>"
         + "</div>",
       wire: function () {
         document.getElementById("da-approve").addEventListener("click", function (e) { act("approve", e.currentTarget); });
         document.getElementById("da-reject").addEventListener("click", function (e) { act("reject", e.currentTarget); });
+        bodyEl.addEventListener("change", function (e) {
+          if (e.target && e.target.name === "da-replace") {
+            var btn = document.getElementById("da-approve");
+            if (btn) btn.textContent = approveLabel();
+          }
+        });
       },
     });
   }
@@ -151,9 +189,11 @@
     var by = approver(device.approvedBy);
     var viaCode = (device.approvedBy || "").indexOf("code:") === 0;
     render({
-      title: justNow ? "Device approved" : (viaCode ? "Already registered" : "Already approved"),
+      title: justNow ? "Browser approved" : (viaCode ? "Already registered" : "Already approved"),
       lead: justNow
-        ? device.displayName + " can now use " + appName + " as " + device.username + ". They, and the other approvers, get an email saying you approved it."
+        ? device.displayName + " can now use " + appName + " as " + device.username + "."
+          + (replacedName ? " " + replacedName + " was de-registered." : "")
+          + " They, and the other approvers, get an email saying you approved it."
         : (viaCode
             ? device.displayName + " was registered for " + device.username + " with an enrollment code" + (by ? " issued by " + by : "") + (device.approvedAt ? " at " + fmtTime(device.approvedAt) : "") + ". Nothing more to do."
             : (by || "Someone") + " approved " + device.displayName + " for " + device.username + (device.approvedAt ? " at " + fmtTime(device.approvedAt) : "") + ". Nothing more to do."),
@@ -165,11 +205,11 @@
     accent("var(--color-border)");
     var rejected = device.revokeKind === "rejected";
     render({
-      title: justNow ? "Request rejected" : (rejected ? "Already rejected" : "This device was revoked"),
+      title: justNow ? "Request rejected" : (rejected ? "Already rejected" : "This browser was de-registered"),
       lead: justNow
-        ? device.displayName + " stays blocked and its sign-in has ended. " + device.username + " can ask again from that device."
+        ? device.displayName + " stays blocked and its sign-in has ended. " + device.username + " can ask again from that browser."
         : (device.revokedBy ? device.revokedBy + (rejected ? " rejected" : " revoked") + " it. " : "")
-          + "It can no longer be approved; " + device.username + " can ask again from that device.",
+          + "It can no longer be approved; " + device.username + " can ask again from that browser.",
       html: factsHtml() + '<div class="da-actions">' + devicesButton() + "</div>",
     });
   }
@@ -179,7 +219,7 @@
     render({
       title: "Request expired",
       lead: "This request ran out before anyone approved it. " + device.username
-        + " must ask again from the device, or you can give them a one-time enrollment code.",
+        + " must ask again from the browser, or you can give them a one-time enrollment code.",
       html: factsHtml()
         + (errorText ? '<p class="ack-error" role="alert">' + esc(errorText) + "</p>" : "")
         + '<div class="da-actions"><button type="button" class="btn btn-secondary" id="da-code">Issue enrollment code</button></div>',
@@ -193,7 +233,7 @@
     accent("var(--color-accent)");
     render({
       title: "Enrollment code",
-      lead: "Give this code to " + device.username + " in person or by phone. They enter it on the device's screen under “I have an enrollment code”. It works once"
+      lead: "Give this code to " + device.username + " in person or by phone. They enter it on the browser's screen under “I have an enrollment code”. It works once"
         + (issued.expiresAt ? ", until " + fmtTime(issued.expiresAt) : "") + ", and only for their account.",
       html: '<div class="da-code">' + esc(issued.code) + "</div>"
         + '<p class="da-hint" style="margin-top:.5rem">It is shown only here, now. Polaris keeps only a hash of it.</p>',
@@ -204,12 +244,12 @@
     accent("var(--color-border)");
     render({
       title: "You're not an approver",
-      lead: "Only the approvers set in Users › Settings › Device Registration can approve devices. Ask one of them to approve this request.",
+      lead: "Only the approvers set in Users › Settings › Browser Registration can approve browsers. Ask one of them to approve this request.",
     });
   }
 
   function showMissing() {
-    render({ title: "This request is not here any more", lead: "The link may be wrong, or the device was removed." });
+    render({ title: "This request is not here any more", lead: "The link may be wrong, or the browser was removed." });
   }
 
   function showBroken(msg) {
@@ -226,9 +266,11 @@
   async function act(kind, button) {
     var buttons = bodyEl.querySelectorAll(".da-actions .btn");
     buttons.forEach(function (b) { b.disabled = true; });
+    var replace = kind === "approve" && device.atLimit ? chosenReplacement() : null;
+    replacedName = replace ? replace.displayName : null;
     button.textContent = kind === "approve" ? "Approving…" : "Rejecting…";
     try {
-      if (kind === "approve") await api.devices.approve(device.id);
+      if (kind === "approve") await api.devices.approve(device.id, replace ? replace.id : null);
       else await api.devices.reject(device.id);
     } catch (err) {
       // Someone else acted first, or the request ran out: show what is true now.
@@ -255,7 +297,7 @@
   /* ─── Load ──────────────────────────────────────────────────────────────── */
 
   function route(justNow) {
-    document.title = appName + " — " + (device.status === "pending" && !device.expired ? "Approve a device" : "Device request");
+    document.title = appName + " — " + (device.status === "pending" && !device.expired ? "Approve a browser" : "Browser request");
     if (device.status === "active") { showApproved(justNow); return; }
     if (device.status === "revoked") { showEnded(justNow); return; }
     if (device.expired) { showExpired(); return; }

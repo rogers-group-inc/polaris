@@ -5658,6 +5658,36 @@ select option { background: var(--color-bg-secondary); color: var(--color-text-p
 .dr-people-table th.cb, .dr-people-table td.cb { width: 36px; text-align: center; }
 .dr-people-table tbody tr { cursor: pointer; }
 @media (max-width: 640px) { .dr-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Rule 212(d): Users › Settings › Browser Registration. */
+.dr-sw { display: flex; align-items: flex-start; gap: .75rem; padding: .35rem 0; }
+.dr-swt { font-size: .9rem; color: var(--color-text-primary); font-weight: 500; }
+.dr-num { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.5rem; row-gap: .25rem; }
+.dr-num input { width: 7rem; }
+.dr-lock { display: inline-flex; align-items: center; gap: .3rem; font-size: .76rem; color: var(--color-text-tertiary); margin-top: .2rem; }
+.dr-lock code { font-size: .74rem; }
+.dr-info { border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: .6rem .85rem; margin: .9rem 0 .2rem; font-size: .84rem; color: var(--color-text-secondary); }
+.dr-auto { margin-left: 3.1rem; }
+.dr-auto fieldset { border: 0; margin: .2rem 0 0; padding: 0; }
+.dr-auto legend { font-size: .85rem; font-weight: 500; color: var(--color-text-primary); margin-bottom: .25rem; }
+.ic-net { display: flex; align-items: center; gap: .5rem; padding: .3rem .2rem; border-bottom: 1px solid var(--color-border-light); font-size: .86rem; color: var(--color-text-primary); }
+.ic-net .mono { min-width: 9.5rem; }
+.ic-net .ic-name { color: var(--color-text-secondary); flex: 1; }
+.ic-src { font-size: .74rem; color: var(--color-text-tertiary); }
+.ic-x { background: none; border: 0; color: var(--color-text-tertiary); cursor: pointer; font-size: 1.05rem; padding: 0 .3rem; }
+.ic-combo { position: relative; margin-top: .6rem; }
+.ic-combo input { width: 100%; box-sizing: border-box; }
+.cw-list { margin: .4rem 0 .9rem; padding-left: 1.2rem; font-size: .88rem; color: var(--color-text-primary); line-height: 1.6; }
+.tr-list { margin: .4rem 0 .9rem; padding: 0; list-style: none; font-size: .88rem; color: var(--color-text-primary); }
+.tr-list li { display: flex; gap: .5rem; align-items: flex-start; padding: .3rem 0; }
+.tr-ok { color: var(--color-success); }
+.tr-no { color: var(--color-danger); }
+.al-pick { display: flex; align-items: center; gap: .6rem; padding: .45rem .3rem; border-bottom: 1px solid var(--color-border-light); font-size: .87rem; color: var(--color-text-primary); cursor: pointer; }
+.al-pick .al-when { margin-left: auto; font-size: .8rem; color: var(--color-text-tertiary); }
+.al-pick-set { border: 0; margin: 0 0 .5rem; padding: 0; }
+/* An expired browser in a Browsers list: listed, greyed (rule 212(d)). */
+tr.pd-lapsed td { color: var(--color-text-tertiary); }
+tr.pd-lapsed .row-menu-trigger { color: var(--color-text-tertiary); }
+@media (max-width: 640px) { .dr-num { grid-template-columns: minmax(0, 1fr); } .dr-auto { margin-left: 0; } }
 
 /* ─── Full-screen blocking overlay ───────────────────────────────────────────
    Topmost layer in the z-index scheme: modal-overlay 1000 < slideover 1075 <
