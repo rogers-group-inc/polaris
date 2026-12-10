@@ -114,6 +114,7 @@ import {
   rotateTokenState,
   registrationOffer,
   selfApproveBrowser,
+  logRegistrationNeeded,
 } from "../../src/services/deviceGateService.js";
 import { hashDeviceToken, newDeviceToken } from "../../src/services/userDeviceService.js";
 import { resetDiscoveredNetworksForTests } from "../../src/services/deviceGateNetworkService.js";
@@ -920,5 +921,22 @@ describe("no token or code leaks", () => {
     }
     const haystack = [JSON.stringify(logLines), JSON.stringify(events), ...bodies].join("\n");
     for (const s of secrets) expect(haystack).not.toContain(s);
+  });
+});
+
+describe("registration screen shown (rule 212(b))", () => {
+  it("writes one warning Event naming the person, the browser and the address", async () => {
+    events.length = 0;
+    logRegistrationNeeded({
+      userId: "u1", username: "alice", ip: "10.1.2.3", authProvider: "azure",
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      action: "user.device.registration_needed", level: "warning", actor: "alice", resourceId: "u1",
+      details: { deviceLabel: "Chrome on Windows", ip: "10.1.2.3", authProvider: "azure" },
+    });
+    expect(events[0].message).toBe("alice signed in on a browser that is not registered (Chrome on Windows from 10.1.2.3) and was shown the registration screen");
   });
 });

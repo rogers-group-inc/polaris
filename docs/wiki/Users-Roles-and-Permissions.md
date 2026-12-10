@@ -582,6 +582,12 @@ line from `.env` and restart Polaris once.
   their own browsers** allows it (see below). It registers the browser at once.
   A browser already waiting shows **Approve it yourself** instead.
 
+The first time a person is shown that screen in a sign-in, a warning is written
+to Events (*signed in on a browser that is not registered … and was shown the
+registration screen*, with the browser and the address), so you can see who is
+trying to register a browser even before they press anything. Reloading the
+screen does not add another.
+
 **Self-Registration** adds **Email me a code** to that screen. While it is on,
 the approver list is headed **Notify**: the same people, emailed every time
 someone registers a browser so one nobody expected can be removed. They can
