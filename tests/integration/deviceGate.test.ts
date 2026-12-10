@@ -139,6 +139,14 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
     const status = await get("/api/v1/auth/device");
     expect(status.status).toBe(200);
     expect(status.body).toMatchObject({ gate: true, signedIn: true, https: true, state: "unregistered" });
+    // The screen read the status twice (setup + here): one Event for the session.
+    let n = 0;
+    for (let i = 0; i < 50 && n === 0; i++) {
+      n = await prisma.event.count({ where: { action: "user.device.registration_needed", resourceId: userId } });
+      if (n === 0) await new Promise((r) => setTimeout(r, 50));
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await prisma.event.count({ where: { action: "user.device.registration_needed", resourceId: userId } })).toBe(1);
   });
 
   it("an enrollment code registers this browser with a __Host- HttpOnly Secure cookie; data then loads", async () => {
