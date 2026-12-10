@@ -3,7 +3,7 @@
  * session's device, the new-device Event, and the Sign out / Remove verbs.
  */
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 const logEvent = vi.hoisted(() => vi.fn());
@@ -35,6 +35,13 @@ const CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KH
 function base(overrides: Partial<Parameters<typeof attachSessionDevice>[0]> = {}) {
   return { userId: "u1", username: "jsmith", sessionId: "sid-1", cookieToken: null, userAgent: CHROME, ip: "10.0.0.5", authProvider: "azure", ...overrides };
 }
+
+// removeDevice loads deviceGateService lazily (an import cycle). Load it here,
+// with room to spare: paid inside the first Remove test, its module tree
+// overran the 5 s test timeout under the full parallel suite.
+beforeAll(async () => {
+  await import("../../src/services/deviceGateService.js");
+}, 60_000);
 
 beforeEach(() => {
   resetDbStub();

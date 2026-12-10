@@ -496,6 +496,39 @@ export async function registrationOffer(userId: string, cfgIn?: DeviceGateConfig
   };
 }
 
+/**
+ * Rule 212(b): a signed-in person was shown the registration screen on a
+ * browser that is not registered — the start of registering it, before they
+ * press anything (Request, a code, Approve this browser). The caller writes it
+ * once per session, so a reload of the screen is not a second event. Warning,
+ * like `user.device.requested`, so an install that keeps only warnings still
+ * records it and an automation can act on it. Never throws.
+ */
+export function logRegistrationNeeded(input: {
+  userId: string;
+  username: string;
+  userAgent: string | undefined;
+  ip: string | undefined;
+  authProvider: string | undefined;
+}): void {
+  const browser = deviceLabelFromUserAgent(input.userAgent);
+  void logEvent({
+    action: "user.device.registration_needed",
+    resourceType: "user",
+    resourceId: input.userId,
+    resourceName: input.username,
+    actor: input.username,
+    level: "warning",
+    message: `${input.username} signed in on a browser that is not registered (${browser}${input.ip ? ` from ${input.ip}` : ""}) and was shown the registration screen`,
+    details: {
+      username: input.username,
+      deviceLabel: browser,
+      ip: input.ip,
+      authProvider: input.authProvider,
+    },
+  });
+}
+
 /** 403 text: an approver's own browser while self-approval does not cover them. */
 export const SELF_APPROVE_REFUSED = "You cannot approve your own browser. Another approver must approve it.";
 

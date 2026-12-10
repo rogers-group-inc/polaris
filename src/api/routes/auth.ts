@@ -16,6 +16,7 @@ import { revokeUserSessions } from "../../services/sessionRevocationService.js";
 import { listUserDevices, removeDevice, renameDevice, signOutDevice, signOutOtherDevices } from "../../services/userDeviceService.js";
 import {
   emailSelfRegisterCode,
+  logRegistrationNeeded,
   pendingRequestFor,
   registrationOffer,
   redeemEnrollmentCode,
@@ -1698,6 +1699,12 @@ router.get("/device", async (req, res, next) => {
       ? await pendingRequestFor(req.session.userId, req.session.deviceId)
       : null;
     const extra = gate && state !== "active" ? await registrationOffer(req.session.userId, cfg) : {};
+    // The registration screen is showing on a browser nobody registered yet:
+    // record it once per session (the screen re-reads this on every load).
+    if (gate && state === "none" && !req.session.registrationNeededLogged) {
+      req.session.registrationNeededLogged = true;
+      logRegistrationNeeded(deviceRequestInput(req));
+    }
     res.json({
       gate,
       signedIn: true,
