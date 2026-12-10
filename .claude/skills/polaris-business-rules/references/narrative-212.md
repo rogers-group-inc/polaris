@@ -106,6 +106,14 @@
 > per process (a change reaches the other roles within that); a failed read falls back to the
 > last good value, else gate ON (fail closed); env still wins.
 
+> **212(c) amended, 2026-12-10 — any approver, any role.** An administrator's browser request
+> was emailed to an approver in a lower role, who was then refused by rule 48's privilege
+> check. The owner: "i need to allow anyone that gets an approval email to be able to approve
+> a browser registration, regardless of their role". Approve and reject dropped the check;
+> the list is the authority, as the email already implied. Revoke and enrollment codes keep
+> it: they act on an account that is already in (ending its sessions, or minting a way in
+> for whoever holds the code), which approving a request the owner made does not.
+
 > **212(c), 2026-12-08 — device approvers and their emails.** The owner's request: "when there
 > is a waiting approval thing, send an email to the admins … when a device registration is
 > successful then send an email saying who approved it. in the email saying that an approval
