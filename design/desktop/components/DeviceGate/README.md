@@ -12,7 +12,8 @@ sessionStorage, and every localStorage key except the appearance ones.
   touch targets, 16px inputs so a phone does not zoom). The branding mark is painted as
   on the login page. Desktop and phone share the page, and the phone app comes back to
   itself (`?app=mobile`).
-- **Not registered.** A **Device name** `.form-group` with **Request registration**
+- **Not registered.** A **Device name** `.form-group`, pre-filled with the browser and
+  device the server reads from the User-Agent ("Safari on iPhone"), with **Request registration**
   (`.btn-primary`). Under an "or" rule, an **Enrollment code** field (`.mono`,
   `XXXXX-XXXXX`) with **Register with code** (`.btn-secondary`). Errors show inline,
   under the button. A failed code always reads the same, whatever the cause.

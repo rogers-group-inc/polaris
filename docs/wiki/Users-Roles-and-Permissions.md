@@ -568,7 +568,9 @@ line from `.env` and restart Polaris once.
 
 **A person on a new browser** sees one screen, *Register this browser*, and can:
 
-- **Request registration**, giving the browser a name. The screen then shows
+- **Request registration**, giving the browser a name. The name is filled in
+  for you from the browser and device (*Safari on iPhone*, *Chrome on Pixel 8*);
+  change it to something you will recognize if you like. The screen then shows
   the browser's **thumbprint** (like `7c0e-b14a`) to read to whoever approves
   it, and opens Polaris by itself once approved.
 - **Enter an enrollment code**. An approver issues a code from the user's
