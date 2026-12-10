@@ -2711,10 +2711,12 @@ automation fires. If To works out to nobody, nothing is booked and the action
 is recorded as failed.
 
 **(d) A reboot says why.** The Reboot dialog, on the desktop and the phone,
-has a **Reason** field. It is optional unless **Require a reason for every
-reboot** is turned on ([Server Settings](Server-Settings), Customization →
-Reboots); then a reboot or a scheduled reboot without one is refused — in the
-dialog, on the phone and over the API alike. The reason is recorded on the
+has a **Reason** field. It is optional unless **Require Reboot Reason** is
+turned on ([Assets](Assets#reboots--firmware-upgrades), Settings → Reboots &
+Firmware Upgrades); then a reboot or a scheduled reboot without one is refused
+— in the dialog, on the phone and over the API alike. While it is on, the
+dialog opens with the device's active alert as the reason, if it has one; the
+operator may change it. The reason is recorded on the
 device's Events, shown in its reboot history and on the Events calendar, and
 printed in the results email of a scheduled reboot. A scheduled reboot keeps
 the reason it was booked with: turning the requirement on later does not stop
@@ -4439,7 +4441,9 @@ To / Cc / Bcc list. While the switch is on, a reboot or upgrade started now must
 someone (the dialogs lock **Email notifications** on; over the API, no recipients means
 the list's, or a refusal), and a reboot an automation books sends its scheduled and
 started emails too. The list is added to every reboot and firmware upgrade email,
-worked out when each one is sent, each address once, on the operation's own email
-channels; a group upgrade's summary goes to it as well. A settings read that fails
+worked out when each one is sent, each address once; a group upgrade's summary
+goes to it as well. The list's **Delivery** picks the email channel it is sent
+through: on the same channel as the operator's email it is added to that
+message, on a different one it gets its own copy. A settings read that fails
 counts as off, so it never stops a reboot. See
 [Assets](Assets#reboots--firmware-upgrades).
