@@ -1020,15 +1020,6 @@ function renderCapacityCard(capacity, dbInfo, pgTuning, capacityTransition) {
           "accounts for all of it. Read from the catalog (pg_class.relpages) rather than by measuring " +
           "the data directory, so it is accurate as of the last ANALYZE.",
         ) +
-        dbInfoRow(
-          "Steady-state at current settings",
-          _capacityFormatBytes(work.steadyStateSizeBytes),
-          "Steady-state size is what the database grows to if monitoring settings stay as " +
-          "they are. Reduce retention or cadence to lower it.\n\nLegitimately larger than " +
-          "the current size while sample tables are still filling. Retention is reclaimed a " +
-          "whole TimescaleDB chunk at a time, so tables grow and drop in a weekly cycle; this is " +
-          "the largest total they reach together, not each table's own peak added up.",
-        ) +
         (allTables.length ? dbInfoRow("Tables", allTables.length) : "") +
         dbInfoRow("TimescaleDB", tsLabel) +
         dbInfoRow("Monitor queue", queueLabel) +
@@ -1337,7 +1328,7 @@ function _showRetentionPruneInfoModal() {
       '(up to one extra day of data per tier), and rows removed by row-level deletes free space ' +
       'for reuse inside PostgreSQL rather than shrinking files on disk.</p>' +
     '<p style="font-size:0.85rem;color:var(--color-text-tertiary);margin:0">You can confirm the ' +
-      'prune ran on the Maintenance tab — the Database card’s volume bars and steady-state ' +
+      'prune ran on the Maintenance tab — the Database card’s volume bars and current ' +
       'size reflect the new retention after the next pass.</p>';
   var footer = '<button class="btn btn-primary" onclick="closeModal()">Got it</button>';
   openModal("When will the database shrink?", body, footer);

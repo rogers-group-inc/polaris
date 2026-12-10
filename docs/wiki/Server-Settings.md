@@ -585,9 +585,8 @@ from. See [Updates](Updates).
 ### Capacity Advisor
 
 The **Database** card at the top of the tab carries a capacity snapshot — storage
-volumes, the application host, the database, and the monitoring workload — a
-steady-state size projection and a disk forecast, all **measured on this
-install** rather than assumed.
+volumes, the application host, the database, and the monitoring workload —
+all **measured on this install** rather than assumed.
 
 The **Capacity Advisor** card beside Updates appears only when it has something
 to recommend: the queue mode, the connection-pool and worker-count variables,
