@@ -5678,10 +5678,13 @@
     }
     var ack = mode === "change" ? '' : '<label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px;">'
       + '<input type="checkbox" id="rb-confirm-ack"> I understand this device will go down</label>';
-    // Why (business rule 115(d)); required while rb.noteRequired.
+    // Why (business rule 115(d)); required while rb.noteRequired, and then a
+    // new reboot opens with the device's live alert (rb.suggestedNote).
+    var suggested = !existing && rb.suggestedNote ? rb.suggestedNote : "";
     var note = '<label style="display:block;font-size:13px;margin:12px 0 4px;" for="rb-note">Reason'
       + (rb.noteRequired ? ' <span style="color:var(--md-error);">*</span>' : ' <span style="color:var(--md-on-surface-variant);">(optional)</span>') + '</label>'
-      + '<input type="text" id="rb-note" class="input" style="width:100%;" maxlength="500" placeholder="Why is this device being rebooted?" value="' + escapeHtml((existing && existing.note) || "") + '">';
+      + '<input type="text" id="rb-note" class="input" style="width:100%;" maxlength="500" placeholder="Why is this device being rebooted?" value="' + escapeHtml((existing && existing.note) || suggested) + '">'
+      + (suggested ? '<p style="margin:4px 0 0;color:var(--md-on-surface-variant);font-size:12px;">Filled in from this device’s active alert — change it if the reboot is for something else.</p>' : '');
     return ''
       + '<div class="sheet-handle"></div>'
       + '<h3 class="sheet-title" style="margin:0 0 8px;">' + (existing ? "Change scheduled reboot" : "Reboot device?") + '</h3>'

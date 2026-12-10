@@ -38,7 +38,7 @@ const h = vi.hoisted(() => {
     state,
     FakeConflict,
     sendEmail: vi.fn(async (_cfg: unknown, _msg: unknown) => {}),
-    policyFor: vi.fn(async (_assetId: string): Promise<{ to: string[]; cc: string[]; bcc: string[] } | null> => null),
+    policyFor: vi.fn(async (_assetId: string): Promise<{ to: string[]; cc: string[]; bcc: string[]; channelIds: string[] } | null> => null),
   };
 });
 
@@ -271,7 +271,7 @@ describe("group executor (rule 122)", () => {
   it("rule 217: the install's always-notify list hears the summary too, no duplicates, its Bcc kept as a Bcc", async () => {
     setup(1);
     h.state.members = h.state.members.filter((m) => m.assetId === "A1");
-    h.policyFor.mockResolvedValueOnce({ to: ["OPS@example.com", "board@example.com"], cc: [], bcc: ["audit@example.com"] });
+    h.policyFor.mockResolvedValueOnce({ to: ["OPS@example.com", "board@example.com"], cc: [], bcc: ["audit@example.com"], channelIds: [] });
     await advanceGroup("g1");
     await finishRunning();
     const sent = (h.sendEmail.mock.calls as unknown as Array<[unknown, { to: string[]; bcc: string[] }]>).map((c) => ({ to: c[1].to, bcc: c[1].bcc }));

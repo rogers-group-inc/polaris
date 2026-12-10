@@ -291,6 +291,18 @@ describe("the reboot dialog's Reason field (rule 115(d))", () => {
     expect(req.textContent).toContain("requires a reason for every reboot");
   });
 
+  it("opens with the device's active alert as the reason while one is required, and only then", () => {
+    loadDialog();
+    const req = document.createElement("div");
+    req.innerHTML = g._rebootModalHTML(GATE, { ...RB, noteRequired: true, suggestedNote: "Alert: Device down" }, { mode: "choose" });
+    expect((req.querySelector("#rb-note") as HTMLInputElement).value).toBe("Alert: Device down");
+    expect(req.textContent).toContain("Filled in from this device’s active alert");
+    const opt = document.createElement("div");
+    opt.innerHTML = g._rebootModalHTML(GATE, { ...RB, noteRequired: false, suggestedNote: "Alert: Device down" }, { mode: "choose" });
+    expect((opt.querySelector("#rb-note") as HTMLInputElement).value).toBe("");
+    expect(opt.textContent).not.toContain("Filled in from");
+  });
+
   // GET …/reboot/schedules/defaults: the remembered spec, the catalogue, the email channels.
   const DEFAULTS = {
     notify: { to: { addresses: ["me@example.com"], recipientAssetContacts: true }, cc: null, bcc: null, channelIds: ["ch-2"] },

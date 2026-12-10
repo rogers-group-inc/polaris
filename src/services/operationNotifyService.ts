@@ -82,6 +82,17 @@ export interface NotifyTarget {
   cc: string[];
   bcc: string[];
   channelIds: string[];
+  /**
+   * Rule 217: the policy's Always notify readers as a SEPARATE copy, through
+   * the policy's own Delivery, when that differs from this send's channels
+   * (`withPolicyRecipients`). Absent when they were merged into this one.
+   */
+  also?: NotifyTarget;
+}
+
+/** Every address a target reaches, its separate policy copy included. Pure. */
+export function targetAddresses(t: NotifyTarget): string[] {
+  return [...t.to, ...t.cc, ...t.bcc, ...(t.also ? targetAddresses(t.also) : [])];
 }
 
 // ─── Channels ─────────────────────────────────────────────────────────────────
@@ -195,8 +206,15 @@ const OPERATION_NOTIFY_POLICY_KEY = "operationNotifyPolicy";
 export interface OperationNotifyPolicy {
   /** true = every reboot and firmware upgrade emails someone. */
   required: boolean;
-  /** Who always hears while `required` is on (null = nobody added). Rides each operation's own channels. */
+  /** Who always hears while `required` is on (null = nobody added). */
   recipients: NotifyRecipients | null;
+  /**
+   * The Always notify list's Delivery: the email channels its copy goes
+   * through. Empty = the install's default email channel. When a send's own
+   * channels are the same, the list rides that one message; when they differ,
+   * the list gets its own copy through these (`withPolicyRecipients`).
+   */
+  channelIds: string[];
 }
 
 const policyRecipientsSchema = notifySpecSchema.omit({ channelIds: true });
@@ -214,7 +232,10 @@ export function parseOperationNotifyPolicy(raw: unknown): OperationNotifyPolicy 
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const parsed = r.recipients ? policyRecipientsSchema.safeParse(r.recipients) : null;
   const recipients = parsed?.success && recipientsNameAnyone(parsed.data) ? parsed.data : null;
-  return { required: r.required === true, recipients };
+  const channelIds = Array.isArray(r.channelIds)
+    ? Array.from(new Set(r.channelIds.filter((x): x is string => typeof x === "string" && x !== ""))).slice(0, MAX_NOTIFY_CHANNELS)
+    : [];
+  return { required: r.required === true, recipients, channelIds };
 }
 
 const policyStore = createSettingStore<OperationNotifyPolicy>({
@@ -237,13 +258,15 @@ export async function getOperationNotifyPolicy(): Promise<OperationNotifyPolicy>
     return await policyStore.get();
   } catch (err) {
     logger.warn({ err }, "operation notify policy: read failed — treating it as off");
-    return { required: false, recipients: null };
+    return { required: false, recipients: null, channelIds: [] };
   }
 }
 
 export const operationNotifyPolicyInputSchema = z.object({
   required: z.boolean(),
   recipients: policyRecipientsSchema.nullable().optional(),
+  // The list's Delivery (email channels). Omitted = keep what is stored.
+  channelIds: z.array(z.string().min(1).max(64)).max(MAX_NOTIFY_CHANNELS).optional(),
 }).strict();
 
 export async function saveOperationNotifyPolicy(input: z.infer<typeof operationNotifyPolicyInputSchema>, actor: string): Promise<OperationNotifyPolicy> {
@@ -251,7 +274,8 @@ export async function saveOperationNotifyPolicy(input: z.infer<typeof operationN
     ? { to: lowerAddresses(input.recipients.to), cc: input.recipients.cc ? lowerAddresses(input.recipients.cc) : null, bcc: input.recipients.bcc ? lowerAddresses(input.recipients.bcc) : null }
     : null;
   const before = await getOperationNotifyPolicy();
-  const saved = await policyStore.save({ required: input.required, recipients });
+  const channelIds = input.channelIds === undefined ? before.channelIds : await assertNotifyChannels(input.channelIds);
+  const saved = await policyStore.save({ required: input.required, recipients, channelIds });
   if (JSON.stringify(before) !== JSON.stringify(saved)) {
     await logEvent({
       action: "setting.operation_notify_policy_updated", resourceType: "setting", resourceName: OPERATION_NOTIFY_POLICY_KEY, actor, level: "info",
@@ -292,28 +316,70 @@ export function mergeNotifyTargets(base: NotifyTarget, add: { to: string[]; cc: 
   return { to, cc, bcc, channelIds: base.channelIds };
 }
 
-/** The policy's recipients for this device, now; null while the policy adds nobody. Never throws. */
-export async function policyRecipientsFor(assetId: string): Promise<{ to: string[]; cc: string[]; bcc: string[] } | null> {
+/**
+ * The policy's recipients for this device, now, with the list's Delivery
+ * (`channelIds`, empty = the default email channel); null while the policy
+ * adds nobody. Never throws.
+ */
+export async function policyRecipientsFor(assetId: string): Promise<{ to: string[]; cc: string[]; bcc: string[]; channelIds: string[] } | null> {
   const p = await getOperationNotifyPolicy();
   if (!p.required || !p.recipients) return null;
   try {
-    return await resolveNotifyRecipients(p.recipients, assetId);
+    return { ...(await resolveNotifyRecipients(p.recipients, assetId)), channelIds: p.channelIds };
   } catch (err) {
     logger.warn({ err, assetId }, "operation notify policy: its recipients could not be resolved — the operation's own recipients only");
     return null;
   }
 }
 
+/** A channel list as the sender will use it: empty = the default email channel's id. */
+async function effectiveChannelIds(ids: readonly string[]): Promise<string[]> {
+  if (ids.length > 0) return [...ids].sort();
+  const ch = await resolveSummaryChannel(null, []);
+  return ch ? [ch.id] : [];
+}
+
+/**
+ * The policy's readers as their OWN copy (rule 217, Delivery): everyone the
+ * send already reaches dropped (case-blind), and a policy with only a Cc /
+ * Bcc still has a reader on the To. null when nobody is left. Pure.
+ */
+export function separatePolicyCopy(target: NotifyTarget, add: { to: string[]; cc: string[]; bcc: string[]; channelIds: string[] }): NotifyTarget | null {
+  const seen = new Set([...target.to, ...target.cc, ...target.bcc].map((a) => a.trim().toLowerCase()));
+  const fresh = (list: readonly string[]) => list.filter((a) => {
+    const k = a.trim().toLowerCase();
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  let to = fresh(add.to);
+  let cc = fresh(add.cc);
+  let bcc = fresh(add.bcc);
+  if (to.length === 0) { to = [...cc, ...bcc]; cc = []; bcc = []; }
+  if (to.length === 0) return null;
+  return { to, cc, bcc, channelIds: add.channelIds };
+}
+
 /**
  * A target with the policy's recipients added (rule 217) — only to a send that
  * is going out anyway: an empty To stays empty, so nothing the operator turned
  * off starts emailing (a run started now is given recipients up front instead,
- * by `enforceRunNotifyPolicy`).
+ * by `enforceRunNotifyPolicy`). When the policy's Delivery is the send's own
+ * channels (or the policy names none), they ride the one message; when it
+ * differs they get a separate copy through it (`also`).
  */
 async function withPolicyRecipients(target: NotifyTarget, assetId: string): Promise<NotifyTarget> {
   if (target.to.length === 0) return target;
   const add = await policyRecipientsFor(assetId);
-  return add ? mergeNotifyTargets(target, add) : target;
+  if (!add) return target;
+  if (add.channelIds.length > 0) {
+    const [own, policy] = await Promise.all([effectiveChannelIds(target.channelIds), effectiveChannelIds(add.channelIds)]);
+    if (own.join(",") !== policy.join(",")) {
+      const also = separatePolicyCopy(target, add);
+      return also ? { ...target, also } : target;
+    }
+  }
+  return mergeNotifyTargets(target, add);
 }
 
 /**
@@ -333,7 +399,8 @@ export async function enforceRunNotifyPolicy<T extends { notifyEmails: string[] 
   // A policy that only Cc's someone still has a reader: they go on the To.
   const to = resolved.to.length > 0 ? resolved.to : [...resolved.cc, ...resolved.bcc];
   if (to.length === 0) throw new AppError(400, `${refuse}. The install's always-notify list reaches nobody with an email address for this device`);
-  return { notifyEmails: to, notifyRecipients: p.recipients, notifyChannelIds: [] };
+  // The policy alone addresses this run, so it goes through the policy's Delivery.
+  return { notifyEmails: to, notifyRecipients: p.recipients, notifyChannelIds: p.channelIds };
 }
 
 // ─── Sending ──────────────────────────────────────────────────────────────────
@@ -345,6 +412,14 @@ type Render = (zone: string) => { subject: string; text: string; html: string };
  * Answers null when every message went, else why not. Never throws.
  */
 export async function deliverOperationEmail(target: NotifyTarget, render: Render): Promise<string | null> {
+  const own = await deliverOneTarget(target, render);
+  // Rule 217: the Always notify list's separate copy, through its own Delivery.
+  const also = target.also && target.to.length > 0 ? await deliverOneTarget(target.also, render) : null;
+  if (!also) return own;
+  return own ? `${own}; always-notify: ${also}` : `always-notify: ${also}`;
+}
+
+async function deliverOneTarget(target: NotifyTarget, render: Render): Promise<string | null> {
   if (target.to.length === 0) return null;
   let channels: Array<{ id: string; name: string; type: string; config: unknown }>;
   if (target.channelIds.length === 0) {

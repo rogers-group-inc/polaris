@@ -76,7 +76,7 @@ vi.mock("../../src/services/userTimezoneService.js", () => ({ resolveTimeZone: (
 import {
   prepareNotify, targetFor, deliverOperationEmail, defaultNotifyFor, rememberNotifyFor, notifyDialogDefaults, assertNotifyChannels,
   parseOperationNotifyPolicy, recipientsNameAnyone, mergeNotifyTargets, getOperationNotifyPolicy, saveOperationNotifyPolicy,
-  invalidateOperationNotifyPolicyCache, enforceRunNotifyPolicy, policyRequiresNotices, policyRecipientsFor,
+  invalidateOperationNotifyPolicyCache, enforceRunNotifyPolicy, policyRequiresNotices, policyRecipientsFor, separatePolicyCopy, targetAddresses,
 } from "../../src/services/operationNotifyService.js";
 
 const render = (zone: string) => ({ subject: "S", text: `zone ${zone}`, html: "<p/>" });
@@ -237,10 +237,10 @@ function resolveSplit(spec: any) {
 
 describe("rule 217 — parsing and saving the policy", () => {
   it("anything but a literal true is off; recipients that name nobody read as none", () => {
-    expect(parseOperationNotifyPolicy(undefined)).toEqual({ required: false, recipients: null });
-    expect(parseOperationNotifyPolicy({ required: "yes", recipients: POLICY_SPEC })).toEqual({ required: false, recipients: POLICY_SPEC });
-    expect(parseOperationNotifyPolicy({ required: true, recipients: { to: {}, cc: null, bcc: null } })).toEqual({ required: true, recipients: null });
-    expect(parseOperationNotifyPolicy({ required: true, recipients: { nonsense: 1 } })).toEqual({ required: true, recipients: null });
+    expect(parseOperationNotifyPolicy(undefined)).toEqual({ required: false, recipients: null, channelIds: [] });
+    expect(parseOperationNotifyPolicy({ required: "yes", recipients: POLICY_SPEC })).toEqual({ required: false, recipients: POLICY_SPEC, channelIds: [] });
+    expect(parseOperationNotifyPolicy({ required: true, recipients: { to: {}, cc: null, bcc: null } })).toEqual({ required: true, recipients: null, channelIds: [] });
+    expect(parseOperationNotifyPolicy({ required: true, recipients: { nonsense: 1 } })).toEqual({ required: true, recipients: null, channelIds: [] });
   });
 
   it("a recipients spec names someone through any list or a dynamic kind", () => {
@@ -252,19 +252,19 @@ describe("rule 217 — parsing and saving the policy", () => {
 
   it("saving lower-cases typed addresses, drops an empty list, and writes ONE Event per real change", async () => {
     const saved = await saveOperationNotifyPolicy({ required: true, recipients: { to: { addresses: ["Boss@Example.com"] }, cc: null, bcc: null } }, "admin");
-    expect(saved).toEqual({ required: true, recipients: { to: { addresses: ["boss@example.com"] }, cc: null, bcc: null } });
+    expect(saved).toEqual({ required: true, recipients: { to: { addresses: ["boss@example.com"] }, cc: null, bcc: null }, channelIds: [] });
     expect(h.state.events).toHaveLength(1);
     expect(h.state.events[0]).toMatchObject({ action: "setting.operation_notify_policy_updated", actor: "admin" });
     await saveOperationNotifyPolicy({ required: true, recipients: { to: { addresses: ["boss@example.com"] }, cc: null, bcc: null } }, "admin");
     expect(h.state.events).toHaveLength(1);
     const off = await saveOperationNotifyPolicy({ required: false, recipients: { to: {}, cc: null, bcc: null } }, "admin");
-    expect(off).toEqual({ required: false, recipients: null });
+    expect(off).toEqual({ required: false, recipients: null, channelIds: [] });
   });
 
   it("a settings read failure reads as OFF — a settings outage never blocks a reboot", async () => {
     const { prisma } = await import("../../src/db.js");
     (prisma.setting.findUnique as any).mockRejectedValueOnce(new Error("db down"));
-    expect(await getOperationNotifyPolicy()).toEqual({ required: false, recipients: null });
+    expect(await getOperationNotifyPolicy()).toEqual({ required: false, recipients: null, channelIds: [] });
   });
 });
 
@@ -314,7 +314,7 @@ describe("rule 217 — targetFor adds the policy's recipients to every send", ()
     invalidateOperationNotifyPolicyCache();
     h.state.policyRow = { required: true, recipients: POLICY_SPEC };
     h.state.resolveBy = resolveSplit;
-    expect(await policyRecipientsFor("a")).toEqual({ to: ["board@example.com"], cc: [], bcc: ["audit@example.com"] });
+    expect(await policyRecipientsFor("a")).toEqual({ to: ["board@example.com"], cc: [], bcc: ["audit@example.com"], channelIds: [] });
   });
 });
 
@@ -353,6 +353,59 @@ describe("rule 217 — a run started now", () => {
   it("the dialog's defaults carry the policy so it can lock the box", async () => {
     h.state.policyRow = { required: true, recipients: POLICY_SPEC };
     const d = await notifyDialogDefaults(null, "reboot");
-    expect(d.policy).toEqual({ required: true, recipients: POLICY_SPEC });
+    expect(d.policy).toEqual({ required: true, recipients: POLICY_SPEC, channelIds: [] });
+  });
+});
+
+describe("rule 217 — the Always notify list's Delivery", () => {
+  it("parses and saves the list's channels; an omitted list keeps the stored one; a non-email channel is refused", async () => {
+    expect(parseOperationNotifyPolicy({ required: true, channelIds: ["ch-m365", "ch-m365", 7, ""] }).channelIds).toEqual(["ch-m365"]);
+    const saved = await saveOperationNotifyPolicy({ required: true, recipients: null, channelIds: ["ch-m365"] }, "admin");
+    expect(saved.channelIds).toEqual(["ch-m365"]);
+    h.state.policyRow = saved;
+    invalidateOperationNotifyPolicyCache();
+    expect((await saveOperationNotifyPolicy({ required: true, recipients: null }, "admin")).channelIds).toEqual(["ch-m365"]);
+    await expect(saveOperationNotifyPolicy({ required: true, recipients: null, channelIds: ["ch-teams"] }, "admin")).rejects.toMatchObject({ httpStatus: 400 });
+  });
+
+  it("a Delivery that is the send's own channel rides the one message", async () => {
+    h.state.policyRow = { required: true, recipients: POLICY_SPEC, channelIds: ["ch-m365"] };
+    h.state.resolveBy = resolveSplit;
+    const t = await targetFor({ assetId: "a", notifyEmails: ["op@example.com"], notifyRecipients: { to: { addresses: ["op@example.com"] } }, notifyChannelIds: ["ch-m365"] });
+    expect(t).toEqual({ to: ["op@example.com", "board@example.com"], cc: [], bcc: ["audit@example.com"], channelIds: ["ch-m365"] });
+  });
+
+  it("a different Delivery sends the list its own copy through it, and both copies go out", async () => {
+    h.state.policyRow = { required: true, recipients: POLICY_SPEC, channelIds: ["ch-m365"] };
+    h.state.resolveBy = resolveSplit;
+    const t = await targetFor({ assetId: "a", notifyEmails: ["op@example.com"], notifyRecipients: { to: { addresses: ["op@example.com"] } }, notifyChannelIds: ["ch-smtp"] });
+    expect(t).toEqual({
+      to: ["op@example.com"], cc: [], bcc: [], channelIds: ["ch-smtp"],
+      also: { to: ["board@example.com"], cc: [], bcc: ["audit@example.com"], channelIds: ["ch-m365"] },
+    });
+    expect(targetAddresses(t)).toEqual(["op@example.com", "board@example.com", "audit@example.com"]);
+    expect(await deliverOperationEmail(t, render)).toBeNull();
+    expect(h.state.sent.map((s) => [s.via, s.to.join(",")])).toEqual([["Office SMTP", "op@example.com"], ["M365", "board@example.com"]]);
+  });
+
+  it("an empty send's channel list is the default one when comparing", async () => {
+    h.state.policyRow = { required: true, recipients: POLICY_SPEC, channelIds: ["ch-old"] };
+    h.state.resolveBy = resolveSplit;
+    const t = await targetFor({ assetId: "a", notifyEmails: ["op@example.com"] });
+    expect(t.also).toBeUndefined();
+    expect(t.to).toEqual(["op@example.com", "board@example.com"]);
+  });
+
+  it("the separate copy drops whoever the send already reaches, and a Cc-only list goes on the To", () => {
+    const base = { to: ["Board@example.com"], cc: [], bcc: [], channelIds: [] };
+    expect(separatePolicyCopy(base, { to: ["board@example.com"], cc: [], bcc: [], channelIds: ["x"] })).toBeNull();
+    expect(separatePolicyCopy(base, { to: [], cc: ["cc@example.com"], bcc: [], channelIds: ["x"] }))
+      .toEqual({ to: ["cc@example.com"], cc: [], bcc: [], channelIds: ["x"] });
+  });
+
+  it("a run the policy alone addresses goes through the policy's Delivery", async () => {
+    h.state.policyRow = { required: true, recipients: POLICY_SPEC, channelIds: ["ch-m365"] };
+    h.state.resolveBy = resolveSplit;
+    expect(await enforceRunNotifyPolicy("a", { notifyEmails: [] })).toMatchObject({ notifyChannelIds: ["ch-m365"] });
   });
 });

@@ -37,9 +37,9 @@ page's Settings modal, that makes a reboot or firmware upgrade send an email.
   the policy names nobody — "tick Email notifications and add a recipient").
 - **One line per address.** An address already on the To is not repeated on the Cc or Bcc
   (rule 60: a footer must never name a Bcc, and a Bcc that is also on To would be named).
-- **No channels of its own.** The list rides each operation's chosen email channels; a second
-  channel choice in the policy would have to win or lose against the operator's, and either
-  answer surprises someone.
+- **No channels of its own** — superseded 2026-12-10, below. The list rode each operation's
+  chosen email channels; a second channel choice in the policy would have to win or lose
+  against the operator's, and either answer surprises someone.
 - **Automation bookings speak when required.** Rule 115(e) kept them quiet because their notify
   action speaks for them; while the policy is on they send the scheduled and started notices
   too, since "every reboot emails" is the point.
@@ -52,3 +52,27 @@ page's Settings modal, that makes a reboot or firmware upgrade send an email.
 (the owner named the administrator, who already holds the modal's key); merging at booking time
 (would miss automation bookings' plain lists, freeze a role's membership, and leave bookings made
 before the switch unchanged).
+
+### 2026-12-10 — the list gets a Delivery
+
+The owner, looking at the settings modal: "this modal needs to include which Delivery the user
+wants to use." So the policy now stores `channelIds` — the email channels the Always notify
+list's copy goes through (`assertNotifyChannels`: ≤ 5 enabled SMTP / Microsoft 365; empty = the
+default email channel; omitted on a PUT = kept, so an API client that predates the field does
+not wipe it).
+
+The win-or-lose question the original "no channels of its own" bullet feared was put to the
+owner, with three answers: a separate copy, the policy's channel only as a fallback, or one
+message through the union of both. The owner chose **a separate copy**: when the send's own
+channels (an empty list compared as the default channel's id) equal the policy's, the list is
+merged into the one message as before; when they differ, `withPolicyRecipients` puts the list on
+`NotifyTarget.also` (`separatePolicyCopy`: whoever the send already reaches dropped, a
+Cc/Bcc-only list moved to the To) and `deliverOperationEmail` sends it after the main message.
+Every caller of `targetFor` gets this without change. A run the policy alone addresses
+(`enforceRunNotifyPolicy`) stores the policy's channels; the group summary sends the policy's
+addresses through them. Rejected: fallback-only (the Delivery would be silently ignored on most
+sends); union (everyone on a two-channel send receives two copies).
+
+The same day the switches were relabelled "Require Reboot Reason" and "Require Email
+Notification for Reboot and Firmware Upgrades" and their explanatory text removed, at the owner's
+request; the wiki carries the explanation.
