@@ -25,6 +25,7 @@ interface Api {
   _sortPendingFirst(devices: Device[]): Device[];
   _tipHTML(d: Device): string;
   _menuItems(d: Device, ctx: Record<string, unknown>): Item[];
+  openForUser(user: { id: string; username: string }, opts: Record<string, unknown>): void;
 }
 
 let PD: Api;
@@ -195,5 +196,41 @@ describe("expired browsers (rule 212(d))", () => {
   it("offers only Copy thumbprint and Remove browser", () => {
     const items = PD._menuItems(lapsed(), { canWrite: true, admin: true, source: {}, reload: () => {} });
     expect(items.filter((i) => !i.separator).map((i) => i.label)).toEqual(["Copy thumbprint", "Remove browser"]);
+  });
+});
+
+// ─── The Browsers slide-over's Refresh button ─────────────────────────────────
+
+describe("Browsers slide-over: Refresh", () => {
+  it("re-reads the list in place and tells the Users page, without closing", async () => {
+    const g = globalThis as Record<string, unknown>;
+    let calls = 0;
+    let lists: Device[][] = [[dev({ id: "a" })], [dev({ id: "a" }), dev({ id: "b", displayName: "Edge on Windows", status: "pending" })]];
+    g.api = { users: { devices: async () => ({ devices: lists[Math.min(calls++, 1)], gate: true, assets: false }) } };
+    let closed = false;
+    g.buildSlideover = (o: { prefix: string; title: string; headerActions: string; bodyHTML: string; footer: string }) => {
+      const el = document.createElement("div");
+      el.innerHTML = `<h3 id="${o.prefix}-title">${o.title}</h3><div id="${o.prefix}-meta"></div>${o.headerActions}${o.bodyHTML}${o.footer}`;
+      document.body.appendChild(el);
+      return { open: () => {}, close: () => { closed = true; } };
+    };
+    let changes = 0;
+    PD.openForUser({ id: "u1", username: "jsmith" }, { canWrite: true, onChange: () => { changes++; } });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.querySelectorAll("#user-devices-content tr[data-row-menu-row]")).toHaveLength(1);
+
+    const btn = document.getElementById("user-devices-refresh") as HTMLButtonElement;
+    expect(btn.textContent).toBe("Refresh");
+    btn.click();
+    expect(btn.disabled).toBe(true);
+    expect(btn.textContent).toBe("Refreshing…");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toBe(2);
+    expect(changes).toBe(1);
+    expect(document.querySelectorAll("#user-devices-content tr[data-row-menu-row]")).toHaveLength(2);
+    expect(btn.disabled).toBe(false);
+    expect(btn.textContent).toBe("Refresh");
+    expect(closed).toBe(false);
+    lists = [];
   });
 });
