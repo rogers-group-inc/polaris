@@ -652,15 +652,22 @@ Every request, approval, rejection, removal, code and setting change is
 recorded on the Events page. A record is never deleted.
 
 **Who approves.** Tick **Administrators** (on by default; it can be turned
-off), tick roles, use **Choose tags** to add everyone whose account carries a
-tag, and **Choose people** to add named accounts. **Reset to default** goes back
-to Administrators alone. The summary under the list says how many people that
-is and how many have no email address. **Save** stays off until at least one
-person on the list has an email address.
+off), use **Choose Roles** to add everyone in a role, **Choose Tags** to add
+everyone whose account carries a tag, and **Choose People** to add named
+accounts. Each choice shows as a pill you can remove. Choosing a role here is
+what lets its people approve: there is no separate permission in the role
+editor. The read-only and restricted roles, and any role an API token uses,
+are not offered. **Reset to default** goes back to Administrators alone.
+
+Each approver is notified the way they chose in their own account menu:
+email, push, or both. Someone who chose push but has no push device (or whose
+push cannot be delivered) is emailed instead. The summary under the list says
+how many people that is, how many are reached by email and by push, and who
+cannot be reached at all. **Save** stays off until at least one person on the
+list can be reached.
 
 **Approving their own browsers.** By default (**Nobody**) an approver on a new
-browser asks like anyone else, and someone else on the list approves it. That
-also stops a stolen approver password from getting itself past the gate. They
+browser asks like anyone else, and someone else on the list approves it. They
 cannot approve their own request from another browser either, or issue
 themselves an enrollment code. Choose **Administrators** (admin-equivalent
 accounts on the list) or **Any approver** to let those people approve their own
@@ -680,7 +687,8 @@ address on their account:
 - *One of your browsers was de-registered*, when approving at the limit
   removed one.
 
-The approvers (or notify list) get an email when a browser is waiting, with a
+The approvers (or notify list) are notified (by email, push or both, as each
+chose) when a browser is waiting, with a
 **Review request** button; when one is registered, self-registered or
 auto-registered, or approved by its own owner (with an **Open jsmith's
 browsers** button); and when someone changes browser registration to let more
