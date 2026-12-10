@@ -22,6 +22,7 @@ import {
   invalidateRebootSettingsCache,
   normalizeRebootNote,
   resolveRebootNote,
+  rebootNoteFromAlerts,
 } from "../../src/services/rebootSettingsService.js";
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
@@ -174,5 +175,38 @@ describe("resolveRebootNote", () => {
   it("lets the reboot through with no note when the setting cannot be read", async () => {
     findUnique().mockRejectedValue(new Error("db down"));
     expect(await resolveRebootNote("")).toBeNull();
+  });
+});
+
+describe("rebootNoteFromAlerts — the reason the dialog opens with (rule 115(d))", () => {
+  const at = (iso: string) => new Date(iso);
+
+  it("no alert, or none with a message, suggests nothing", () => {
+    expect(rebootNoteFromAlerts([])).toBeNull();
+    expect(rebootNoteFromAlerts([{ severity: "critical", message: "  ", triggeredAt: at("2026-12-01T00:00:00Z") }])).toBeNull();
+  });
+
+  it("one alert becomes 'Alert: <message>', flattened to one line", () => {
+    expect(rebootNoteFromAlerts([{ severity: "warning", message: "CPU at 99%\nfor 10 minutes", triggeredAt: at("2026-12-01T00:00:00Z") }]))
+      .toBe("Alert: CPU at 99% for 10 minutes");
+  });
+
+  it("the worst severity wins, then the newest, and the rest are counted", () => {
+    const note = rebootNoteFromAlerts([
+      { severity: "warning", message: "newer warning", triggeredAt: at("2026-12-03T00:00:00Z") },
+      { severity: "critical", message: "old critical", triggeredAt: at("2026-12-01T00:00:00Z") },
+      { severity: "critical", message: "new critical", triggeredAt: at("2026-12-02T00:00:00Z") },
+    ]);
+    expect(note).toBe("Alert: new critical (+2 more)");
+  });
+
+  it("is cut to REBOOT_NOTE_MAX so the server never refuses its own suggestion", () => {
+    const note = rebootNoteFromAlerts([
+      { severity: "warning", message: "x".repeat(2000), triggeredAt: at("2026-12-01T00:00:00Z") },
+      { severity: "notice", message: "y", triggeredAt: at("2026-12-01T00:00:00Z") },
+    ])!;
+    expect(note.length).toBeLessThanOrEqual(REBOOT_NOTE_MAX);
+    expect(note.endsWith("… (+1 more)")).toBe(true);
+    expect(normalizeRebootNote(note)).toBe(note);
   });
 });
