@@ -38,6 +38,7 @@
  */
 
 import { prisma } from "../db.js";
+import type { Prisma } from "../generated/prisma/client.js";
 import { AppError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { chunkArray } from "../utils/chunk.js";
@@ -54,16 +55,17 @@ import {
   type GroupDropKind,
 } from "./firmwareUpgradeService.js";
 import { CONFLICT_WAIT_MS, LATE_GRACE_MS, assertSchedulableTime, normalizeRecipients } from "./firmwareScheduleService.js";
-import { applyBrandLetterhead, sendEmailThroughChannel } from "./notificationDeliveryService.js";
-import { policyRecipientsFor } from "./operationNotifyService.js";
-import { resolveSummaryChannel } from "./quietTimeSummaryService.js";
-import { resolveTimeZone, serverTimeZone } from "./userTimezoneService.js";
+import { deliverOperationEmail, enforceRunNotifyPolicy, getOperationNotifyPolicy, prepareNotify, targetFor, type NotifyRecipients, type NotifySpec } from "./operationNotifyService.js";
 import { buildInfraParentIndex, controllerGateIdOf, readParentSwitchStamp, resolveInfraParentAsset, type InfraParentCandidate } from "../utils/fortinetParentKey.js";
 import { renderFirmwareGroupResultEmail, type GroupEmailMember, type GroupMemberState, type GroupOutcome } from "../utils/firmwareGroupResultEmailTemplate.js";
 
 /** The most devices one group may select — the bulk cap maintenance uses. */
 export const MAX_GROUP_SIZE = 500;
 export const MAX_CONCURRENCY = 10;
+/** A split booking (one group per FortiGate) may select up to the Repository's device-list cap. */
+export const MAX_SPLIT_SIZE = 2000;
+/** FortiGates planned / booked in parallel by a split. */
+const SPLIT_GATE_CHUNK = 4;
 const MAX_HOPS = 16;
 const ASSESS_CHUNK = 10;
 const ELIGIBLE_TYPES = new Set(["firewall", "switch", "access_point"]);
@@ -203,10 +205,10 @@ interface Resolution {
   gateOf: Map<string, string>;
 }
 
-async function resolve(assetIds: readonly string[]): Promise<Resolution> {
+async function resolve(assetIds: readonly string[], limit = MAX_GROUP_SIZE): Promise<Resolution> {
   const ids = [...new Set(assetIds)];
   if (ids.length === 0) throw new AppError(400, "Select at least one device");
-  if (ids.length > MAX_GROUP_SIZE) throw new AppError(400, `A group upgrade can select at most ${MAX_GROUP_SIZE} devices`);
+  if (ids.length > limit) throw new AppError(400, `A group upgrade can select at most ${limit} devices`);
   const selected = await prisma.asset.findMany({ where: { id: { in: ids } }, select: FIRMWARE_ASSET_SELECT }) as FirmwareAssetRow[];
   if (selected.length !== ids.length) throw new AppError(404, `${ids.length - selected.length} of the selected assets no longer exist — refresh the list`);
 
@@ -293,6 +295,20 @@ export async function resolveGroupSources(assetIds: readonly string[]): Promise<
   return (await resolve(assetIds)).sources;
 }
 
+/**
+ * The Repository device list's FortiGate column (rule 122(i)): each device's
+ * controlling FortiGate by name — a FortiGate names itself; anything Polaris
+ * cannot place, or that is not a FortiGate / FortiSwitch / FortiAP, is null.
+ */
+export async function gateNamesFor(assetIds: readonly string[]): Promise<Record<string, string | null>> {
+  const out: Record<string, string | null> = {};
+  if (assetIds.length === 0) return out;
+  for (const id of assetIds) out[id] = null;
+  const { sources } = (await resolve(assetIds, MAX_SPLIT_SIZE)).sources;
+  for (const src of sources) for (const id of src.assetIds) out[id] = src.gateName;
+  return out;
+}
+
 // ─── Planning ────────────────────────────────────────────────────────────────
 
 interface PlannedMember {
@@ -349,10 +365,17 @@ export async function planGroup(assetIds: readonly string[]): Promise<GroupPlan>
   if (sources.length !== 1) {
     throw new AppError(400, `A group upgrade runs against one FortiGate at a time — the selection spans ${sources.length}: ${sources.map((s) => `${s.gateName} (${s.assetIds.length})`).join(", ")}`);
   }
-  const src = sources[0];
+  return planFor(r, sources[0]);
+}
 
+/** Plans one FortiGate's share of a resolved selection. */
+async function planFor(r: Resolution, src: GroupSource): Promise<GroupPlan> {
+  const selected = r.selected.filter((a) => r.gateOf.get(a.id) === src.gateAssetId);
+  if (selected.length > MAX_GROUP_SIZE) {
+    throw new AppError(400, `${src.gateName} has ${selected.length} selected devices; a group upgrade holds at most ${MAX_GROUP_SIZE}`);
+  }
   const memo = new Map<string, number>();
-  const memberIds = new Set(r.selected.map((a) => a.id));
+  const memberIds = new Set(selected.map((a) => a.id));
   const peers = await prisma.assetMclagPeer.findMany({
     where: { assetId: { in: [...memberIds] }, matchedAssetId: { not: null } },
     select: { assetId: true, matchedAssetId: true },
@@ -369,7 +392,7 @@ export async function planGroup(assetIds: readonly string[]): Promise<GroupPlan>
 
   // Assess in small parallel chunks: a few point queries each.
   const assessed: Array<{ a: FirmwareAssetRow; res: Awaited<ReturnType<typeof assessGroupCandidate>> }> = [];
-  for (const chunk of chunkArray(r.selected, ASSESS_CHUNK)) {
+  for (const chunk of chunkArray(selected, ASSESS_CHUNK)) {
     assessed.push(...await Promise.all(chunk.map(async (a) => ({ a, res: await assessGroupCandidate(a) }))));
   }
 
@@ -410,7 +433,7 @@ export async function planGroup(assetIds: readonly string[]): Promise<GroupPlan>
   dropped.sort(orderKey);
 
   const includedIds = included.map((m) => m.assetId);
-  const nameById = new Map(r.selected.map((a) => [a.id, nameOf(a)]));
+  const nameById = new Map(selected.map((a) => [a.id, nameOf(a)]));
   const [bookings, existing, others] = await Promise.all([
     includedIds.length
       ? prisma.firmwareUpgradeSchedule.findMany({ where: { assetId: { in: includedIds }, status: "pending" }, select: { id: true, assetId: true, scheduledFor: true, toVersion: true } })
@@ -438,22 +461,68 @@ export async function planGroup(assetIds: readonly string[]): Promise<GroupPlan>
 
 export interface CreateGroupInput {
   assetIds: string[];
-  scheduledFor: Date;
+  /** When it fires. Required unless `startNow`. */
+  scheduledFor?: Date;
+  /**
+   * "Upgrade now" (2026-12-10): booked for this instant, with no lead time —
+   * the minute job (`startScheduledFirmwareUpgrades`) starts it on its next
+   * tick, the same claim every booking goes through.
+   */
+  startNow?: boolean;
   concurrency: number;
-  notifyEmails: string[];
+  /** Plain addresses (the original shape). One of this and `notify` is needed. */
+  notifyEmails?: string[];
+  /** The recipient picker's spec (rule 93's shape), resolved against the group's FortiGate. */
+  notify?: NotifySpec;
   /** The operator saw and accepted that pending single-device bookings on these devices are cancelled. */
   cancelIndividual: boolean;
   actor: string;
   now?: Date;
 }
 
-export async function createGroupSchedule(input: CreateGroupInput): Promise<{ group: GroupDetail; plan: GroupPlan }> {
-  assertSchedulableTime(input.scheduledFor, input.now);
-  const recipients = normalizeRecipients(input.notifyEmails);
-  if (!Number.isInteger(input.concurrency) || input.concurrency < 1 || input.concurrency > MAX_CONCURRENCY) {
+interface ValidatedBooking {
+  scheduledFor: Date;
+  /** Normalized plain addresses, or null when a picker spec is given. */
+  plainRecipients: string[] | null;
+}
+
+async function validateBooking(input: Pick<CreateGroupInput, "scheduledFor" | "startNow" | "notifyEmails" | "notify" | "now">): Promise<ValidatedBooking> {
+  const now = input.now ?? new Date();
+  let scheduledFor: Date;
+  if (input.startNow) {
+    scheduledFor = now;
+  } else {
+    if (!input.scheduledFor) throw new AppError(400, "Pick a time, or start the group now");
+    assertSchedulableTime(input.scheduledFor, now);
+    scheduledFor = input.scheduledFor;
+  }
+  if (!input.notify && !(input.notifyEmails && input.notifyEmails.length)) {
+    // None of its own: only the install's always-notify list (rule 217) can
+    // stand in, as it does for a flash started now.
+    const policy = await getOperationNotifyPolicy();
+    if (!(policy.required && policy.recipients)) throw new AppError(400, "Add at least one recipient for the summary email");
+    return { scheduledFor, plainRecipients: [] };
+  }
+  // Plain addresses are checked before the plan; a picker spec needs the gate to resolve against.
+  return { scheduledFor, plainRecipients: input.notify ? null : normalizeRecipients(input.notifyEmails ?? []) };
+}
+
+function assertConcurrency(c: number): void {
+  if (!Number.isInteger(c) || c < 1 || c > MAX_CONCURRENCY) {
     throw new AppError(400, `Concurrency must be a whole number from 1 to ${MAX_CONCURRENCY}`);
   }
+}
+
+export async function createGroupSchedule(input: CreateGroupInput): Promise<{ group: GroupDetail; plan: GroupPlan }> {
+  const v = await validateBooking(input);
+  assertConcurrency(input.concurrency);
   const plan = await planGroup(input.assetIds);
+  return { group: await bookPlan(plan, input, v), plan };
+}
+
+/** Books one planned group: the conflict checks, the transaction, the Events. */
+async function bookPlan(plan: GroupPlan, input: Omit<CreateGroupInput, "assetIds">, v: ValidatedBooking): Promise<GroupDetail> {
+  const { scheduledFor, plainRecipients } = v;
   if (plan.existingGroup) {
     throw new AppError(409, `A group upgrade is already ${plan.existingGroup.status === "running" ? "running" : `scheduled for ${plan.existingGroup.scheduledFor.toISOString()}`} on ${plan.gate.name} — only one group per FortiGate at a time; cancel it first`);
   }
@@ -466,6 +535,14 @@ export async function createGroupSchedule(input: CreateGroupInput): Promise<{ gr
   if (plan.individualBookings.length > 0 && !input.cancelIndividual) {
     throw new AppError(409, `${plan.individualBookings.length} selected device${plan.individualBookings.length === 1 ? " has" : "s have"} a single-device upgrade scheduled (${plan.individualBookings.map((b) => b.name).join(", ")}); booking the group cancels ${plan.individualBookings.length === 1 ? "it" : "them"} — confirm to continue`);
   }
+
+  let notify: { notifyEmails: string[]; notifyRecipients: NotifyRecipients | null; notifyChannelIds: string[] } = input.notify
+    ? await prepareNotify(plan.gate.assetId, input.notify)
+    : { notifyEmails: plainRecipients ?? [], notifyRecipients: null, notifyChannelIds: [] };
+  // No recipients of its own: the policy's always-notify list, resolved for this gate, or a 400.
+  if (notify.notifyEmails.length === 0) notify = await enforceRunNotifyPolicy(plan.gate.assetId, notify);
+  if (notify.notifyEmails.length === 0) throw new AppError(400, "Add at least one recipient for the summary email");
+  const recipients = notify.notifyEmails;
 
   const cancelledAt = new Date();
   let groupId: string;
@@ -482,9 +559,11 @@ export async function createGroupSchedule(input: CreateGroupInput): Promise<{ gr
         data: {
           gateAssetId: plan.gate.assetId,
           integrationId: plan.gate.integrationId,
-          scheduledFor: input.scheduledFor,
+          scheduledFor,
           concurrency: input.concurrency,
           notifyEmails: recipients,
+          ...(notify.notifyRecipients ? { notifyRecipients: notify.notifyRecipients as unknown as Prisma.InputJsonValue } : {}),
+          notifyChannelIds: notify.notifyChannelIds,
           createdBy: input.actor,
           members: {
             create: [
@@ -527,10 +606,11 @@ export async function createGroupSchedule(input: CreateGroupInput): Promise<{ gr
     resourceName: plan.gate.name,
     actor: input.actor,
     level: "info",
-    message: `Group firmware upgrade scheduled for ${input.scheduledFor.toISOString()} on ${plan.gate.name}: ${plan.included.length} device${plan.included.length === 1 ? "" : "s"} to upgrade${plan.dropped.length ? `, ${plan.dropped.length} dropped` : ""}${plan.individualBookings.length ? `, ${plan.individualBookings.length} single-device booking${plan.individualBookings.length === 1 ? "" : "s"} superseded` : ""}; concurrency ${input.concurrency}; results to ${recipients.join(", ")}`,
+    message: `Group firmware upgrade ${input.startNow ? "booked to start now" : `scheduled for ${scheduledFor.toISOString()}`} on ${plan.gate.name}: ${plan.included.length} device${plan.included.length === 1 ? "" : "s"} to upgrade${plan.dropped.length ? `, ${plan.dropped.length} dropped` : ""}${plan.individualBookings.length ? `, ${plan.individualBookings.length} single-device booking${plan.individualBookings.length === 1 ? "" : "s"} superseded` : ""}; concurrency ${input.concurrency}; results to ${recipients.join(", ")}`,
     details: {
       groupId,
-      scheduledFor: input.scheduledFor.toISOString(),
+      scheduledFor: scheduledFor.toISOString(),
+      startNow: !!input.startNow,
       concurrency: input.concurrency,
       notifyEmails: recipients,
       included: plan.included.map((m) => ({ assetId: m.assetId, toVersion: m.toVersion, depth: m.depth })),
@@ -538,7 +618,99 @@ export async function createGroupSchedule(input: CreateGroupInput): Promise<{ gr
       supersededSchedules: plan.individualBookings.map((b) => b.scheduleId),
     },
   });
-  return { group: await getGroupSchedule(groupId), plan };
+  return getGroupSchedule(groupId);
+}
+
+// ─── Split bookings: one group per FortiGate (rule 122(i)) ───────────────────
+
+interface SplitGatePlan {
+  gate: GroupPlan["gate"];
+  assetIds: string[];
+  /** Null when this gate's share cannot be planned — `error` says why. */
+  plan: GroupPlan | null;
+  error: string | null;
+}
+
+export interface SplitPreview {
+  gates: SplitGatePlan[];
+  unresolved: UnplacedAsset[];
+  unsupported: UnplacedAsset[];
+}
+
+function gateOfSource(src: GroupSource): GroupPlan["gate"] {
+  return { assetId: src.gateAssetId, name: src.gateName, integrationId: src.integrationId, integrationName: src.integrationName };
+}
+
+/**
+ * The Repository device list's booking read: the selection split by
+ * controlling FortiGate, one plan per gate. Devices no gate can be named for,
+ * and non-Fortinet assets, are listed as left out rather than refusing the
+ * whole selection — the single-gate `planGroup` refuses them.
+ */
+export async function planSplitGroups(assetIds: readonly string[]): Promise<SplitPreview> {
+  const r = await resolve(assetIds, MAX_SPLIT_SIZE);
+  const gates: SplitGatePlan[] = [];
+  for (const chunk of chunkArray(r.sources.sources, SPLIT_GATE_CHUNK)) {
+    gates.push(...await Promise.all(chunk.map(async (src) => {
+      try {
+        return { gate: gateOfSource(src), assetIds: src.assetIds, plan: await planFor(r, src), error: null };
+      } catch (err) {
+        if (!(err instanceof AppError)) throw err;
+        return { gate: gateOfSource(src), assetIds: src.assetIds, plan: null, error: err.message };
+      }
+    })));
+  }
+  return { gates, unresolved: r.sources.unresolved, unsupported: r.sources.unsupported };
+}
+
+export interface SplitBookingInput extends Omit<CreateGroupInput, "cancelIndividual"> {
+  /** Gates whose pending single-device bookings the operator agreed to cancel. */
+  cancelIndividualGateIds: string[];
+}
+
+export interface SplitOutcome {
+  gate: GroupPlan["gate"];
+  assetIds: string[];
+  group: GroupDetail | null;
+  /** The devices the booked group will flash — rule 112's credential-use record. */
+  includedAssetIds: string[];
+  error: { status: number; message: string } | null;
+}
+
+/**
+ * Books one group per FortiGate in the selection. Each gate succeeds or is
+ * refused on its own (an existing group, a stale single-device booking, a
+ * share with nothing to upgrade); the rest still book. Input that is wrong
+ * for every gate — the time, the recipients, the concurrency — refuses the call.
+ */
+export async function createSplitGroupSchedules(input: SplitBookingInput): Promise<{ outcomes: SplitOutcome[]; unresolved: UnplacedAsset[]; unsupported: UnplacedAsset[] }> {
+  const v = await validateBooking(input);
+  assertConcurrency(input.concurrency);
+  const r = await resolve(input.assetIds, MAX_SPLIT_SIZE);
+  if (r.sources.sources.length === 0) {
+    throw new AppError(400, "None of the selected devices can be placed under a FortiGate Polaris knows — nothing to book");
+  }
+  const cancelFor = new Set(input.cancelIndividualGateIds);
+  const outcomes: SplitOutcome[] = [];
+  for (const chunk of chunkArray(r.sources.sources, SPLIT_GATE_CHUNK)) {
+    outcomes.push(...await Promise.all(chunk.map(async (src): Promise<SplitOutcome> => {
+      const gate = gateOfSource(src);
+      try {
+        const plan = await planFor(r, src);
+        const group = await bookPlan(plan, {
+          ...input,
+          concurrency: input.concurrency,
+          cancelIndividual: cancelFor.has(src.gateAssetId),
+        }, v);
+        return { gate, assetIds: src.assetIds, group, includedAssetIds: plan.included.map((m) => m.assetId), error: null };
+      } catch (err) {
+        if (err instanceof AppError) return { gate, assetIds: src.assetIds, group: null, includedAssetIds: [], error: { status: err.httpStatus, message: err.message } };
+        logger.error({ err, gateAssetId: src.gateAssetId }, "split group upgrade booking failed");
+        return { gate, assetIds: src.assetIds, group: null, includedAssetIds: [], error: { status: 500, message: "Booking failed on the server — see the polaris-web log" } };
+      }
+    })));
+  }
+  return { outcomes, unresolved: r.sources.unresolved, unsupported: r.sources.unsupported };
 }
 
 /**
@@ -1072,63 +1244,31 @@ async function sendGroupResults(groupId: string, outcome: GroupOutcome): Promise
     fromVersion: m.fromVersion, toVersion: m.toVersion, verifiedVersion: m.run?.verifiedVersion ?? null,
   }));
 
-  const channel = await resolveSummaryChannel(null, []);
-  if (!channel) {
-    await recordNotifyError(g, "no enabled email channel (SMTP or Microsoft 365) is configured");
-    return;
-  }
-  // Rule 217: the install's always-notify list hears the summary too — each
-  // address its own message, as the booking's own recipients are.
-  const policyAdd = await policyRecipientsFor(g.gateAssetId);
-  const seen = new Set<string>();
-  const dedupe = (a: string) => { const k = a.trim().toLowerCase(); if (!k || seen.has(k)) return false; seen.add(k); return true; };
-  const own = g.notifyEmails.filter(dedupe);
-  const fromPolicy = (policyAdd ? [...policyAdd.to, ...policyAdd.cc, ...policyAdd.bcc] : []).filter(dedupe);
-  const addresses = [...own, ...fromPolicy];
-  // The always-notify list's own Delivery, when it names one (else the default
-  // channel, as the booking's own recipients get).
-  type Ch = { type: string; config: unknown };
-  let policyChannels: Ch[] = [channel];
-  if (policyAdd && policyAdd.channelIds.length > 0 && fromPolicy.length > 0) {
-    const rows = await prisma.notificationChannel.findMany({
-      where: { id: { in: policyAdd.channelIds }, enabled: true, type: { in: ["smtp", "oauth_m365"] } },
-      select: { type: true, config: true },
-    });
-    if (rows.length > 0) policyChannels = rows;
-  }
-  const policySet = new Set(fromPolicy);
-  const users = await prisma.user.findMany({
-    where: { email: { in: addresses, mode: "insensitive" } },
-    select: { email: true, timezone: true, detectedTimezone: true },
+  // The booking's own recipients — a picker spec resolved afresh against the
+  // FortiGate, else the addresses saved with it — plus the install's
+  // always-notify list (rule 217, merged by targetFor), on the channels the
+  // booking chose: the single-device bookings' send path (rule 93).
+  const stored = await prisma.firmwareGroupSchedule.findUnique({ where: { id: groupId }, select: { notifyRecipients: true, notifyChannelIds: true } });
+  const target = await targetFor({
+    assetId: g.gateAssetId,
+    notifyEmails: g.notifyEmails,
+    notifyRecipients: stored?.notifyRecipients ?? null,
+    notifyChannelIds: stored?.notifyChannelIds ?? [],
   });
-  const zoneOf = new Map<string, string>();
-  for (const u of users) if (u.email) zoneOf.set(u.email.toLowerCase(), resolveTimeZone(u.timezone, u.detectedTimezone));
-
-  const failures: string[] = [];
-  for (const address of addresses) {
-    try {
-      const rendered = renderFirmwareGroupResultEmail({
-        outcome,
-        gateAssetId: g.gateAssetId,
-        gateName: g.gateName,
-        scheduledFor: g.scheduledFor,
-        startedAt: g.firedAt,
-        finishedAt: g.finishedAt,
-        scheduledBy: g.createdBy,
-        cancelledBy: g.cancelledBy,
-        members,
-        zone: zoneOf.get(address) ?? serverTimeZone(),
-      });
-      const msg = await applyBrandLetterhead({ to: [address], subject: rendered.subject, text: rendered.text, html: rendered.html });
-      for (const ch of policySet.has(address) ? policyChannels : [channel]) {
-        await sendEmailThroughChannel({ type: ch.type, config: ch.config as Record<string, unknown> }, msg);
-      }
-    } catch (err) {
-      failures.push(`${address}: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
-    }
-  }
-  if (failures.length > 0) await recordNotifyError(g, failures.join("; "));
-  else logger.info({ groupId, recipients: g.notifyEmails.length, outcome }, "group firmware upgrade summary emailed");
+  const error = await deliverOperationEmail(target, (zone) => renderFirmwareGroupResultEmail({
+    outcome,
+    gateAssetId: g.gateAssetId,
+    gateName: g.gateName,
+    scheduledFor: g.scheduledFor,
+    startedAt: g.firedAt,
+    finishedAt: g.finishedAt,
+    scheduledBy: g.createdBy,
+    cancelledBy: g.cancelledBy,
+    members,
+    zone,
+  }));
+  if (error) await recordNotifyError(g, error);
+  else logger.info({ groupId, recipients: target.to.length + target.cc.length + target.bcc.length, outcome }, "group firmware upgrade summary emailed");
 }
 
 async function recordNotifyError(g: GroupDetail, error: string): Promise<void> {

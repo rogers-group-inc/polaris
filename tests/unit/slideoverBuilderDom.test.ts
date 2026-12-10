@@ -103,7 +103,7 @@ const GOLDENS: Record<string, { id: string; className: string; innerHTML: string
   "server-settings-firmware.js:ensureAssetListDOM": {
     "id": "fw-assets-overlay",
     "className": "slideover-overlay",
-    "innerHTML": "<div class=\"slideover\" id=\"fw-assets-panel\" role=\"dialog\" aria-labelledby=\"fw-assets-title\" tabindex=\"-1\"><div class=\"slideover-resize-handle\"></div><div class=\"slideover-header\"><div class=\"slideover-header-top\"><h3 id=\"fw-assets-title\">Devices</h3><button class=\"btn-icon\" id=\"fw-assets-close\" aria-label=\"Close\">×</button></div><div class=\"slideover-meta\" id=\"fw-assets-meta\"></div></div><div class=\"slideover-body\"><div style=\"padding:1rem 1.25rem\"><input type=\"search\" id=\"fw-assets-filter\" placeholder=\"Filter by hostname, IP, model, serial or version\" style=\"width:100%;margin-bottom:0.75rem\"><div id=\"fw-assets-body\"></div></div></div></div>"
+    "innerHTML": "<div class=\"slideover\" id=\"fw-assets-panel\" role=\"dialog\" aria-labelledby=\"fw-assets-title\" tabindex=\"-1\"><div class=\"slideover-resize-handle\"></div><div class=\"slideover-header\"><div class=\"slideover-header-top\"><h3 id=\"fw-assets-title\">Devices</h3><button class=\"btn-icon\" id=\"fw-assets-close\" aria-label=\"Close\">×</button></div><div class=\"slideover-meta\" id=\"fw-assets-meta\"></div></div><div class=\"slideover-body\"><div class=\"fw-assets-wrap\"><div class=\"fw-assets-bar\" id=\"fw-assets-bar\"><select class=\"page-size-select\" id=\"fw-assets-size\"></select></div><div class=\"table-wrapper table-wrapper-sticky fw-assets-scroll\"><table id=\"fw-assets-table\"><thead><tr><th class=\"cb-col\"></th><th data-sf-key=\"_name\" data-sf-type=\"natural\">Device</th><th data-sf-key=\"ipAddress\" data-sf-type=\"ip\">IP address</th><th data-sf-key=\"serialNumber\">Serial</th><th data-sf-key=\"_version\" data-sf-type=\"natural\" data-sf-options=\"\">Firmware</th><th data-sf-key=\"gateName\" data-sf-filter=\"pick\">FortiGate</th></tr></thead><tbody id=\"fw-assets-body\"></tbody></table></div><div id=\"fw-assets-pager\" class=\"fw-assets-pager\"></div></div></div></div>"
   },
   "server-settings-identification.js:_ensureTagAssetsPanelDOM": {
     "id": "tag-assets-overlay",
@@ -123,6 +123,7 @@ const PANEL_FREE_VARS = [
   "closeInstalledAgentsPanel", "closeComparePanel", "closeLeasePanel", "closeSensorPanel", "closeIpsecPanel",
   "closeStoragePanel", "_closeProcPanel", "closeBlockPanel", "closeIpPanel", "closeAssetList",
   "closeTagAssetsPanel", "closeCredUsagePanel", "_cmpScreenshot", "_cmpExportPdf",
+  "pageSizeSelectHTML", "_listSF", "_listPage", "_listSelected", "LIST_PAGE_SIZE_KEY", "canUpgrade", "assetRowMenuItems",
 ];
 
 let win: Window;
@@ -140,7 +141,10 @@ describe("migrated panels build the markup they built before", () => {
   for (const [key, golden] of Object.entries(GOLDENS)) {
     const [file, fn] = key.split(":");
     it(`${file} ${fn}`, () => {
-      const stubs: Record<string, unknown> = { OVERLAY_ID: "tls-pins-overlay", lastData: {}, _listRows: [] };
+      const stubs: Record<string, unknown> = {
+        OVERLAY_ID: "tls-pins-overlay", lastData: {}, _listRows: [],
+        pageSizeSelectHTML: () => '<select class="page-size-select" id="fw-assets-size"></select>',
+      };
       const args = PANEL_FREE_VARS.map((n) => (n in stubs ? stubs[n] : () => {}));
       new Function(...PANEL_FREE_VARS, fnSrc(file, fn) + `\nreturn ${fn}();`)(...args);
       const overlay = g.document.getElementById(golden.id);

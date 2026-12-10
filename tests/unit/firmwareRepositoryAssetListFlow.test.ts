@@ -10,6 +10,11 @@
  * silently widen to the whole device type — and that a row hands off to
  * PolarisPanels.openAsset with the asset's id.
  *
+ * The list is a standard table (2026-12-10): TableSF column filters, a pager,
+ * hidden cb-col selection, and a row menu — Open, plus Upgrade now / Schedule
+ * upgrade over the row or, on a right click inside a selection, over all of
+ * it (business rule 122(i), firmware-split-booking.js).
+ *
  * @vitest-environment node
  */
 
@@ -32,25 +37,41 @@ function tree() {
 const assets = {
   total: 2, limit: 2000,
   assets: [
-    { id: "a1", hostname: "SW-1", ipAddress: "10.0.0.1", assetType: "switch", model: "FortiSwitch S108FF", serialNumber: "S108FFTF1", osVersion: "7.4.3 build0542", status: "active", monitored: true, monitorStatus: "up", firmwareVsPrimary: "older" },
-    { id: "a2", hostname: "SW-2", ipAddress: "10.0.0.2", assetType: "switch", model: "FortiSwitch S108FF", serialNumber: "S108FFTF2", osVersion: "7.6.8 build1164", status: "active", monitored: false, monitorStatus: null, firmwareVsPrimary: "current" },
+    { id: "a1", hostname: "SW-1", ipAddress: "10.0.0.1", assetType: "switch", model: "FortiSwitch S108FF", serialNumber: "S108FFTF1", osVersion: "7.4.3 build0542", status: "active", monitored: true, monitorStatus: "up", firmwareVsPrimary: "older", gateName: "FG-BNA" },
+    { id: "a2", hostname: "SW-2", ipAddress: "10.0.0.2", assetType: "switch", model: "FortiSwitch S108FF", serialNumber: "S108FFTF2", osVersion: "7.6.8 build1164", status: "active", monitored: false, monitorStatus: null, firmwareVsPrimary: "current", gateName: null },
   ],
 };
 
-async function boot(runs: Array<Record<string, unknown>> = []) {
+type MenuItem = { label?: string; heading?: string; separator?: boolean; primary?: boolean; onSelect?: () => void };
+
+async function boot(opts: { canWrite?: boolean; runs?: Array<Record<string, unknown>> } = {}) {
+  const runs = opts.runs ?? [];
   const win = new Window({ url: "https://polaris.test/server-settings.html" });
   const calls: Array<Record<string, string>> = [];
   const opened: string[] = [];
+  const menus: MenuItem[][] = [];
+  const split: Array<{ ids: string[]; when: string }> = [];
+  const pager: Array<{ total: number; size: number; page: number }> = [];
+  // showRowMenu's contract, small: a plain click runs the primary item, a
+  // right click (rowMenuGesture non-null) shows the menu — recorded here.
+  const gesture = { at: null as null | { x: number; y: number } };
   Object.assign(win as unknown as Record<string, unknown>, {
     formatBytes: (n: number) => n + " B",
     timeAgo: () => "2 days ago",
     escapeHtml: (x: unknown) => String(x ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string)),
     showToast: () => {},
     calloutHTML: () => "",
-    permAtLeast: () => true,
+    permAtLeast: (key: string, level: string) => !(key === "assets" && level === "write" && opts.canWrite === false),
     isAdmin: () => true,
     requestAnimationFrame: (fn: () => void) => fn(),
     PolarisPanels: { openAsset: (id: string) => opened.push(id) },
+    PolarisFirmwareSplit: { open: (ids: string[], o: { when: string }) => split.push({ ids, when: o.when }) },
+    rowMenuGesture: () => gesture.at,
+    showRowMenu: (_a: unknown, items: MenuItem[]) => {
+      menus.push(items);
+      if (!gesture.at) { const p = items.find((i) => i.primary); if (p && p.onSelect) p.onSelect(); }
+    },
+    renderPageControls: (_id: string, total: number, size: number, page: number) => pager.push({ total, size, page }),
     api: { serverSettings: {
       getFirmwareTree: async () => tree(),
       listFirmwareRuns: async () => ({ runs }),
@@ -58,13 +79,22 @@ async function boot(runs: Array<Record<string, unknown>> = []) {
     } },
   });
   win.document.body.innerHTML = '<div id="tab-firmware"></div>';
-  (win as unknown as { eval: (s: string) => void }).eval(SLIDEOVER_BUILDER + "\n" + readFileSync(resolve(__dirname, "../../public/js/server-settings-firmware.js"), "utf8"));
+  (win as unknown as { eval: (s: string) => void }).eval(SLIDEOVER_BUILDER + "\n" +
+    readFileSync(resolve(__dirname, "../../public/js/table-sf.js"), "utf8") + "\nwindow.TableSF = TableSF;\n" +
+    readFileSync(resolve(__dirname, "../../public/js/server-settings-firmware.js"), "utf8"));
   const tab = (win as unknown as { PolarisFirmwareTab: { load: () => Promise<void>; nodeKey: (...p: string[]) => string; _setState: (s: unknown) => void } }).PolarisFirmwareTab;
   await tab.load();
   const doc = win.document as unknown as Document;
   const settle = () => new Promise((r) => setTimeout(r, 20));
   const countOf = (key: string) => doc.querySelector(`.fw-node[data-fw-key="${key}"] > .fw-node-header .fw-asset-count`) as HTMLElement;
-  return { win, tab, doc, calls, opened, settle, countOf };
+  const rowIds = () => Array.from(doc.querySelectorAll("#fw-assets-body tr[data-asset-id]")).map((r) => r.getAttribute("data-asset-id"));
+  const select = (id: string) => {
+    const cb = doc.querySelector(`#fw-assets-body .fw-asset-sel[data-id="${id}"]`) as HTMLInputElement;
+    cb.checked = true;
+    cb.dispatchEvent(new (win as unknown as { Event: typeof Event }).Event("change", { bubbles: true }));
+  };
+  const nameOf = (id: string) => doc.querySelector(`#fw-assets-body .fw-asset-open[data-id="${id}"]`) as HTMLElement;
+  return { win, tab, doc, calls, opened, settle, countOf, menus, split, pager, gesture, rowIds, select, nameOf };
 }
 
 describe("asset count → device list → asset details", () => {
@@ -86,8 +116,8 @@ describe("asset count → device list → asset details", () => {
     ]);
   });
 
-  it("opens the slide-in without folding the node, titled with the scope, listing the devices with their standing", async () => {
-    const { tab, doc, settle, countOf } = await boot();
+  it("opens the slide-in without folding the node, titled with the scope, listing the devices with their standing and FortiGate", async () => {
+    const { tab, doc, settle, countOf, rowIds } = await boot();
     const typeKey = tab.nodeKey("Fortinet", "switch");
     const caretBefore = doc.querySelector(`.fw-node[data-fw-key="${typeKey}"] > .fw-node-header .fw-node-caret`)!.textContent;
     countOf(typeKey).click();
@@ -95,22 +125,85 @@ describe("asset count → device list → asset details", () => {
     expect(doc.querySelector(`.fw-node[data-fw-key="${typeKey}"] > .fw-node-header .fw-node-caret`)!.textContent).toBe(caretBefore);
     expect(doc.getElementById("fw-assets-overlay")!.classList.contains("open")).toBe(true);
     expect(doc.getElementById("fw-assets-title")!.textContent).toBe("Fortinet › Switch");
-    expect(doc.getElementById("fw-assets-meta")!.textContent).toBe("2 devices · 1 behind the primary image · click one to open its details");
-    const rows = Array.from(doc.querySelectorAll("#fw-assets-body .fw-asset-row"));
-    expect(rows.map((r) => r.getAttribute("data-asset-id"))).toEqual(["a1", "a2"]);
+    expect(doc.getElementById("fw-assets-meta")!.textContent).toBe("2 devices · 1 behind the primary image");
+    expect(rowIds()).toEqual(["a1", "a2"]);
+    const rows = Array.from(doc.querySelectorAll("#fw-assets-body tr[data-asset-id]"));
+    expect(rows[0]!.hasAttribute("data-row-menu-row")).toBe(true);
     expect(rows[0]!.textContent).toContain("Behind primary");
+    expect(rows[0]!.textContent).toContain("FG-BNA");
     expect(rows[1]!.textContent).toContain("Current");
     expect(rows[1]!.textContent).toContain("not monitored");
+    // No filter box and no selection bar: the columns filter, the row menu acts.
+    expect(doc.getElementById("fw-assets-filter")).toBeNull();
+    expect(doc.querySelector("#fw-assets-panel .bulk-bar")).toBeNull();
+    expect(doc.querySelector("#fw-assets-bar .sf-clear-btn")!.textContent).toBe("Clear Filters");
   });
 
-  it("a row opens that asset's details through PolarisPanels, by click or by Enter", async () => {
-    const { tab, doc, opened, settle, countOf, win } = await boot();
+  it("a click on a device's name opens its details through PolarisPanels", async () => {
+    const { tab, opened, settle, countOf, nameOf } = await boot();
     countOf(tab.nodeKey("Fortinet", "switch", "FortiSwitch S108FF")).click();
     await settle();
-    (doc.querySelector('#fw-assets-body [data-asset-id="a2"] .fw-asset-row-name') as HTMLElement).click();
-    const row = doc.querySelector('#fw-assets-body [data-asset-id="a1"]') as HTMLElement;
-    row.dispatchEvent(new (win as unknown as { KeyboardEvent: typeof KeyboardEvent }).KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    nameOf("a2").click();
+    nameOf("a1").click();
     expect(opened).toEqual(["a2", "a1"]);
+  });
+
+  it("the row menu is Open, then Upgrade now / Schedule upgrade for that row", async () => {
+    const { tab, settle, countOf, nameOf, menus, split, gesture, opened } = await boot();
+    countOf(tab.nodeKey("Fortinet", "switch")).click();
+    await settle();
+    gesture.at = { x: 5, y: 5 };
+    nameOf("a1").click();
+    const items = menus[0]!;
+    expect(items.map((i) => i.label ?? (i.separator ? "—" : i.heading))).toEqual(["Open", "—", "Upgrade now", "Schedule upgrade"]);
+    expect(items[0]!.primary).toBe(true);
+    items[2]!.onSelect!();
+    items[3]!.onSelect!();
+    items[0]!.onSelect!();
+    expect(split).toEqual([{ ids: ["a1"], when: "now" }, { ids: ["a1"], when: "at" }]);
+    expect(opened).toEqual(["a1"]);
+  });
+
+  it("a right click inside a selection is the selection's menu, and the selection survives a redraw", async () => {
+    const { win, tab, settle, countOf, nameOf, menus, split, gesture, select, pager, doc, rowIds } = await boot();
+    (win as unknown as { localStorage: Storage }).localStorage.setItem("polaris.fwassets.pageSize", "15");
+    countOf(tab.nodeKey("Fortinet", "switch")).click();
+    await settle();
+    select("a1");
+    select("a2");
+    gesture.at = { x: 5, y: 5 };
+    nameOf("a2").click();
+    const items = menus[0]!;
+    expect(items.map((i) => i.label ?? (i.separator ? "—" : i.heading))).toEqual(["2 selected", "Open SW-2", "—", "Upgrade now", "Schedule upgrade"]);
+    items[3]!.onSelect!();
+    expect(split).toEqual([{ ids: ["a1", "a2"], when: "now" }]);
+    // A redraw (here: a new page size) keeps the picks, box and row class both.
+    const size = doc.getElementById("fw-assets-size") as HTMLSelectElement;
+    size.value = "25";
+    size.dispatchEvent(new (win as unknown as { Event: typeof Event }).Event("change", { bubbles: true }));
+    expect(pager.at(-1)).toEqual({ total: 2, size: 25, page: 1 });
+    expect(rowIds()).toEqual(["a1", "a2"]);
+    expect(doc.querySelectorAll("#fw-assets-body .fw-asset-sel:checked").length).toBe(2);
+    expect(doc.querySelectorAll("#fw-assets-body tr.selected").length).toBe(2);
+  });
+
+  it("without assets:write the menu is Open alone", async () => {
+    const { tab, settle, countOf, nameOf, menus, gesture } = await boot({ canWrite: false });
+    countOf(tab.nodeKey("Fortinet", "switch")).click();
+    await settle();
+    gesture.at = { x: 5, y: 5 };
+    nameOf("a1").click();
+    expect(menus[0]!.map((i) => i.label)).toEqual(["Open"]);
+  });
+
+  it("the page size is the stored one, and pages the rows", async () => {
+    const { win, tab, settle, countOf, pager, rowIds } = await boot();
+    (win as unknown as { localStorage: Storage }).localStorage.setItem("polaris.fwassets.pageSize", "15");
+    countOf(tab.nodeKey("Fortinet", "switch")).click();
+    await settle();
+    expect((win.document.getElementById("fw-assets-size") as unknown as HTMLSelectElement).value).toBe("15");
+    expect(pager.at(-1)).toEqual({ total: 2, size: 15, page: 1 });
+    expect(rowIds()).toEqual(["a1", "a2"]);
   });
 
   it("a failed load shows the server's message as text", async () => {
@@ -123,31 +216,28 @@ describe("asset count → device list → asset details", () => {
     expect(body.querySelector(".empty-state")!.textContent).toBe('<b id="inj">nope</b>');
   });
 
-  it("the filter narrows the list in place", async () => {
-    const { tab, doc, settle, countOf, win } = await boot();
+  it("a column filter narrows the rows, and Clear Filters brings them back", async () => {
+    const { win, tab, doc, settle, countOf, rowIds } = await boot();
     countOf(tab.nodeKey("Fortinet", "switch")).click();
     await settle();
-    const f = doc.getElementById("fw-assets-filter") as HTMLInputElement;
+    const th = doc.querySelector('#fw-assets-table th[data-sf-key="ipAddress"]')!;
+    const f = th.querySelector("input.sf-filter") as HTMLInputElement;
     f.value = "10.0.0.2";
     f.dispatchEvent(new (win as unknown as { Event: typeof Event }).Event("input", { bubbles: true }));
-    expect(Array.from(doc.querySelectorAll("#fw-assets-body .fw-asset-row")).map((r) => r.getAttribute("data-asset-id"))).toEqual(["a2"]);
-    f.value = "nothing-like-this";
-    f.dispatchEvent(new (win as unknown as { Event: typeof Event }).Event("input", { bubbles: true }));
-    expect(doc.getElementById("fw-assets-body")!.textContent).toContain("Nothing matches “nothing-like-this”");
-    // The echo is text, never markup.
-    f.value = '<img src=x onerror="x">';
-    f.dispatchEvent(new (win as unknown as { Event: typeof Event }).Event("input", { bubbles: true }));
-    const body = doc.getElementById("fw-assets-body")!;
-    expect(body.querySelector("img")).toBeNull();
-    expect(body.textContent).toContain('<img src=x onerror="x">');
+    await new Promise((r) => setTimeout(r, 260));
+    expect(rowIds()).toEqual(["a2"]);
+    const clear = doc.querySelector("#fw-assets-bar .sf-clear-btn") as HTMLButtonElement;
+    expect(clear.disabled).toBe(false);
+    clear.click();
+    expect(rowIds()).toEqual(["a1", "a2"]);
   });
 });
 
 describe("Recent Upgrades → asset details", () => {
   it("a run's device name opens that asset's slide-in", async () => {
-    const { doc, opened } = await boot([
+    const { doc, opened } = await boot({ runs: [
       { id: "r1", assetId: "a1", asset: { hostname: "SW-1" }, fromVersion: "7.4.3", toVersion: "7.6.8", status: "succeeded", stage: null, startedBy: "admin", startedAt: "2026-12-01T00:00:00Z", error: null },
-    ]);
+    ] });
     expect(doc.body.textContent).toContain("Recent Upgrades");
     const link = doc.querySelector(".fw-run-asset[data-asset-id=\"a1\"]") as HTMLElement;
     expect(link.textContent).toBe("SW-1");

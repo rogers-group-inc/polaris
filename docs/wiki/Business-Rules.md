@@ -2944,6 +2944,11 @@ finished cleanly; a failure skips only the devices above it. Health is checked
 just before each device starts: an unhealthy device is skipped, the next one
 starts, and the devices above it still upgrade. One summary email lists
 failures, health skips, devices skipped above a failure, and what was dropped.
+From the device list in [Server Settings → Repository](Server-Settings#the-devices-behind-a-node),
+a selection that spans several FortiGates is booked as one group per
+FortiGate. Each group is booked or refused on its own, and a group can be
+started now instead of at a set time. A group booked with nobody of its own to
+email goes to the people the install always notifies.
 ([Assets](Assets#group-firmware-upgrades) has the details.)
 
 ### Rule 123

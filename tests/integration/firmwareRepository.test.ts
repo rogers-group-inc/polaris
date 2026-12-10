@@ -71,6 +71,8 @@ function image(token: string, filler: number): Buffer {
 }
 
 const MFR = "Fortinet";
+// Events are not cleaned up between runs: queries for this run's own read from here.
+const RUN_STARTED = new Date();
 let readerU: string, writerU: string, flasherU: string, noneU: string;
 const createdAssetIds: string[] = [];
 const createdImageIds: string[] = [];
@@ -231,6 +233,23 @@ d("firmware repository routes", () => {
       .attach("file", Buffer.concat([image("S108FF-7.06-FW-build1199-260709", 0x04), Buffer.alloc(104_857_601 - 2048)]), "big.out");
     expect(big.status).toBe(413);
     expect(big.body.error).toMatch(/Switch firmware images are limited to 104857600 bytes \(100 MiB\)/);
+  });
+
+  it("every refused upload leaves a warning Event naming the file, the model and why; a 403 leaves none", async () => {
+    const failed = await prisma.event.findMany({
+      where: { action: "firmware.image_upload_failed", resourceName: { startsWith: `${MFR} › switch › FortiSwitch S108FF` }, timestamp: { gte: RUN_STARTED } },
+      orderBy: { timestamp: "asc" },
+    });
+    const byFile = (f: string) => failed.find((e) => (e.details as Record<string, unknown> | null)?.filename === f);
+    expect(byFile("again.out")?.message).toMatch(/Upload of again\.out to Fortinet FortiSwitch S108FF failed: This exact image is already in the repository/);
+    expect(byFile("again.out")).toMatchObject({ level: "warning", actor: writerU });
+    expect((byFile("again.out")?.details as Record<string, unknown>).httpStatus).toBe(409);
+    expect((byFile("notes.bin")?.details as Record<string, unknown>).httpStatus).toBe(400);
+    expect(byFile("big.out")?.message).toMatch(/limited to 104857600 bytes/);
+    // A body that arrived whole is not an interrupted one.
+    expect(failed.every((e) => (e.details as Record<string, unknown>).interrupted === false)).toBe(true);
+    // The reader's 403 was a refusal, not a failed upload.
+    expect(failed.filter((e) => e.actor === readerU)).toEqual([]);
   });
 
   it("a second upload rotates roles; make-primary swaps them; the reader may look and not touch", async () => {

@@ -41,11 +41,22 @@
   var _bindingEdit = {};     // nodeKey → true while its inline editor is open
   var _credentials = null;   // the form-mode http credentials, fetched when an editor opens
   var _newCredentialFor = null; // nodeKey whose "Add a device admin login…" opened the credential modal
-  // nodeKey → { frac } while an upload is in flight (frac: 0..1, or null when
-  // the browser cannot measure it). Kept here, not in the DOM: opening another
-  // node, or another upload finishing, redraws the whole tab, and each upload's
-  // bar must be redrawn from this rather than lost with the old elements.
+  // nodeKey → { frac, loaded, total, samples } while an upload is in flight
+  // (frac: 0..1, or null when the browser cannot measure it; samples: the
+  // recent { t, loaded } ticks the rate is read from). Kept here, not in the
+  // DOM: opening another node, or another upload finishing, redraws the whole
+  // tab, and each upload's bar must be redrawn from this rather than lost with
+  // the old elements.
   var _uploading = {};
+  // nodeKey → { kind: "error" | "warn", text }: how that node's last upload
+  // ended, for the same reason — with several uploads running, the one that
+  // finishes first redraws the tab, and a failure shown only in the old DOM
+  // vanished before the operator could read it. Cleared when a file is chosen
+  // or the next upload starts.
+  var _uploadNotice = {};
+  // The window the upload rate is averaged over: long enough that one stalled
+  // tick does not swing it, short enough to follow a link that changes speed.
+  var RATE_WINDOW_MS = 5000;
 
   // ─── helpers ───────────────────────────────────────────────────────────────
 
@@ -285,11 +296,47 @@
     });
   }
 
+  /** Bytes per second over the last RATE_WINDOW_MS, or 0 until there is a span to measure. */
+  function uploadRate(up) {
+    var s = up && up.samples;
+    if (!s || s.length < 2) return 0;
+    var first = s[0], last = s[s.length - 1];
+    var ms = last.t - first.t;
+    if (ms < 500) return 0;
+    return Math.max(0, (last.loaded - first.loaded) * 1000 / ms);
+  }
+
+  function durationLabel(sec) {
+    sec = Math.max(1, Math.ceil(sec));
+    if (sec < 60) return sec + " s";
+    var m = Math.floor(sec / 60);
+    if (m < 60) return m + " min " + (sec % 60) + " s";
+    return Math.floor(m / 60) + " h " + (m % 60) + " min";
+  }
+
+  /** "142.0 MB / 300.0 MB · 8.4 MB/s · ~19 s left", or the server-side phase once every byte is sent. */
+  function rateText(up) {
+    if (!up || !(up.total > 0)) return "";
+    if (up.loaded >= up.total) return "Sent " + bytes(up.total) + " · checking the image…";
+    var parts = [bytes(up.loaded) + " / " + bytes(up.total)];
+    var rate = uploadRate(up);
+    if (rate > 0) {
+      parts.push(bytes(rate) + "/s");
+      parts.push("~" + durationLabel((up.total - up.loaded) / rate) + " left");
+    }
+    return parts.join(" · ");
+  }
+
   function progressHTML(up) {
     var indeterminate = up && up.frac === null;
     var width = up && typeof up.frac === "number" ? Math.round(up.frac * 100) : 0;
     return '<span class="fw-progress' + (indeterminate ? " is-indeterminate" : "") + '">' +
-      '<span class="fw-progress-fill"' + (indeterminate ? "" : ' style="width:' + width + '%"') + '></span></span>';
+      '<span class="fw-progress-fill"' + (indeterminate ? "" : ' style="width:' + width + '%"') + '></span></span>' +
+      '<span class="fw-upload-rate" style="margin-left:8px;font-variant-numeric:tabular-nums">' + esc(rateText(up)) + '</span>';
+  }
+
+  function noticeClass(notice) {
+    return "fw-upload-status" + (notice ? (notice.kind === "error" ? " is-error" : " is-warn") : "");
   }
 
   /** The upload-status element of the node with this key, as the page holds it NOW. */
@@ -309,11 +356,13 @@
     var backups = backupsByPlatform(mdl);
     var up = _uploading[key];
     var busy = !!up;
+    var notice = busy ? null : _uploadNotice[key];
     return '<div class="fw-upload-row">' +
       '<input type="file" class="fw-upload-file" accept=".out" ' + (busy ? "disabled" : "") + '>' +
       '<button type="button" class="btn btn-sm btn-primary fw-upload-btn" ' + (busy ? "disabled" : "") +
         (backups.length ? ' title="An image for a platform that already has a backup removes that backup (' + esc(backups.join(", ")) + ')"' : "") + '>Upload image</button>' +
-      '<span class="fw-upload-status"' + (busy ? "" : ' style="display:none"') + '>' + (busy ? progressHTML(up) : "") + '</span>' +
+      '<span class="' + noticeClass(notice) + '"' + (busy || notice ? "" : ' style="display:none"') + '>' +
+        (busy ? progressHTML(up) : notice ? esc(notice.text) : "") + '</span>' +
     '</div>';
   }
 
@@ -406,16 +455,7 @@
         'Firmware images for the switches, access points and firewalls in the inventory, filed by manufacturer, device type and model. ' +
         'Bind a device admin login at a manufacturer, a device type or a model — the most specific one wins — and a device ' +
         'whose firmware is older than its model’s primary image offers an upgrade on its asset details.' +
-      '</p>' +
-      (typeof calloutHTML === "function"
-        ? calloutHTML("info", "Fortinet only, over HTTPS",
-            "Upgrades run for Fortinet FortiSwitch and FortiAP devices by signing in to the device’s own web UI over HTTPS, " +
-            "and for standalone FortiGates over the FortiOS REST API — with a device admin login, a REST API token credential, " +
-            "or the API token of the integration that discovered the gate. HA clusters are not upgraded. " +
-            "A FortiGate-managed FortiAP usually has its local UI disabled and will report the device as unreachable. " +
-            "Images for other manufacturers can be stored; their assets show no upgrade action. " +
-            "Switch and access-point images may be up to 100 MiB, FortiGate images up to 300 MiB.")
-        : "");
+      '</p>';
     if (tree.manufacturers.length === 0) {
       html += '<p class="empty-state">No switches, access points or firewalls in the inventory yet — the tree is built from assets’ manufacturer, device type and model.</p>';
     } else {
@@ -535,6 +575,8 @@
       var row = input.closest(".fw-upload-row");
       var status = row && row.querySelector(".fw-upload-status");
       var f = input.files && input.files[0];
+      var owner = nodeOf(input);
+      if (owner) delete _uploadNotice[owner.key];
       if (status) {
         status.style.display = f ? "" : "none";
         status.className = "fw-upload-status";
@@ -641,15 +683,23 @@
         : true;
       if (!ok) return;
     }
-    var up = _uploading[node.key] = { frac: 0 };
+    delete _uploadNotice[node.key];
+    var up = _uploading[node.key] = { frac: 0, loaded: 0, total: file.size, samples: [] };
     var btn = node.el.querySelector(".fw-upload-btn");
     if (btn) btn.disabled = true;
     if (input) input.disabled = true;
     var status = liveUploadStatus(node.key);
     if (status) { status.style.display = ""; status.className = "fw-upload-status"; status.innerHTML = progressHTML(up); }
     try {
-      var res = await api.serverSettings.uploadFirmwareImage(file, { manufacturer: node.manufacturer, assetType: node.assetType, model: node.model }, function (frac) {
+      var res = await api.serverSettings.uploadFirmwareImage(file, { manufacturer: node.manufacturer, assetType: node.assetType, model: node.model }, function (frac, loaded, total) {
         up.frac = frac;
+        if (typeof loaded === "number") {
+          var t = Date.now();
+          up.loaded = loaded;
+          if (total > 0) up.total = total;
+          up.samples.push({ t: t, loaded: loaded });
+          while (up.samples.length > 2 && t - up.samples[0].t > RATE_WINDOW_MS) up.samples.shift();
+        }
         // Looked up on every tick: a redraw since the last one (another node
         // opened, another upload finished) replaced the elements.
         var live = liveUploadStatus(node.key);
@@ -657,18 +707,17 @@
         if (!fill) return;
         if (frac === null) fill.parentElement.classList.add("is-indeterminate");
         else fill.style.width = Math.round(frac * 100) + "%";
+        var rateEl = live.querySelector(".fw-upload-rate");
+        if (rateEl) rateEl.textContent = rateText(up);
       });
       var msg = "Uploaded " + res.image.versionLabel + " — now primary";
       if (res.demoted) msg += "; " + res.demoted.versionLabel + " is the backup";
       if (res.rotatedOut) msg += "; removed " + res.rotatedOut.versionLabel;
       toast(msg, "success");
       delete _uploading[node.key];
+      // Drawn by the reload below, and by every redraw after it.
+      if (res.warnings && res.warnings.length) _uploadNotice[node.key] = { kind: "warn", text: res.warnings.join(" ") };
       await reload();
-      if (res.warnings && res.warnings.length) {
-        // reload() re-rendered the node; find it again by key.
-        var again = liveUploadStatus(node.key);
-        if (again) { again.style.display = ""; again.className = "fw-upload-status is-warn"; again.textContent = res.warnings.join(" "); }
-      }
     } catch (err) {
       delete _uploading[node.key];
       // The node may have been redrawn mid-upload: act on what the page holds now.
@@ -682,7 +731,10 @@
       if (/rejected the request body as too large/.test(msg) && file.size > 104857600) {
         msg += " nginx in front of Polaris still has the old 100 MB limit for firmware uploads — re-apply Server Settings → Web Server, or raise client_max_body_size to 300m in its firmware location.";
       }
-      if (status) { status.style.display = ""; status.className = "fw-upload-status is-error"; status.textContent = msg; }
+      // Kept in state as well as drawn now: the next redraw (another upload
+      // finishing) draws it again instead of wiping it.
+      _uploadNotice[node.key] = { kind: "error", text: "Upload of " + file.name + " failed: " + msg };
+      if (status) { status.style.display = ""; status.className = noticeClass(_uploadNotice[node.key]); status.textContent = _uploadNotice[node.key].text; }
       toast(msg, "error");
     }
   }
@@ -749,12 +801,24 @@
   // ─── device-list slide-in ──────────────────────────────────────────────────
   // The devices behind a node's asset count. Modelled on the credential-usage
   // slide-in (server-settings.js → openCredUsagePanel): a `.slideover-overlay`
-  // appended to <body> once, raised on open, Escape to the topmost only, and a
-  // row click hands off to PolarisPanels.openAsset, which loads the asset
-  // slide-over on this page and stacks it over this one.
+  // appended to <body> once, raised on open, Escape to the topmost only.
+  //
+  // A standard list table (polaris-ui-canon → tables): per-column sort and
+  // filter with Clear Filters, a page-size select and a pager pinned under the
+  // table, which scrolls inside the panel. Rows select like every list table
+  // (click, Shift / Ctrl, drag, Ctrl+A; the hidden cb-col boxes carry the
+  // state); the name opens the device (PolarisPanels.openAsset, stacked over
+  // this panel), and the row menu adds Upgrade now / Schedule upgrade — over
+  // the selection on a right click inside it. Those book one group upgrade per
+  // controlling FortiGate (business rule 122(i), firmware-split-booking.js).
 
   var _listReturnFocus = null;
-  var _listRows = [];
+  var _listRows = null;        // the last GET /firmware/assets response
+  var _listSF = null;          // TableSF over #fw-assets-body
+  var _listPage = 1;
+  var _listSelected = new Set();
+  var LIST_PAGE_SIZES = [15, 25, 50, 100];
+  var LIST_PAGE_SIZE_KEY = "polaris.fwassets.pageSize";
 
   var FW_STANDING = {
     current: { label: "Current", cls: "is-own", title: "Runs the platform's primary image" },
@@ -768,50 +832,98 @@
     return '<span class="fw-pill fw-binding-pill ' + s.cls + '" title="' + esc(s.title) + '">' + esc(s.label) + '</span>';
   }
 
-  function assetListRowHTML(a) {
-    var name = a.hostname || a.ipAddress || a.id;
-    var sub = [];
-    if (a.ipAddress && a.hostname) sub.push(esc(a.ipAddress));
-    if (a.model) sub.push(esc(a.model));
-    if (a.serialNumber) sub.push(esc(a.serialNumber));
-    if (!a.monitored) sub.push('<span style="color:var(--color-text-tertiary)">not monitored</span>');
-    return '<div class="fw-asset-row" data-asset-id="' + esc(a.id) + '" role="button" tabindex="0" title="Open asset details">' +
-      '<div class="fw-asset-row-main">' +
-        '<div class="fw-asset-row-name">' + esc(name) + '</div>' +
-        (sub.length ? '<div class="fw-asset-row-sub">' + sub.join(" · ") + '</div>' : "") +
-      '</div>' +
-      '<div class="fw-asset-row-fw">' +
-        '<span class="fw-asset-row-version">' + esc(a.osVersion || "no version") + '</span>' +
-        standingPillHTML(a.firmwareVsPrimary) +
-      '</div>' +
-    '</div>';
+  function listPageSize() {
+    var n = 25;
+    try { n = parseInt(localStorage.getItem(LIST_PAGE_SIZE_KEY), 10) || 25; } catch (_) { /* storage off */ }
+    return LIST_PAGE_SIZES.indexOf(n) === -1 ? 25 : n;
   }
 
-  /** The list body for a filter string — pure, so the DOM test renders it. */
-  function assetListBodyHTML(res, filter) {
-    var rows = (res && res.assets) || [];
-    if (rows.length === 0) return '<p class="empty-state" style="padding:1rem 0">No devices here.</p>';
-    var f = String(filter || "").trim().toLowerCase();
-    var shown = f
-      ? rows.filter(function (a) {
-          return [a.hostname, a.ipAddress, a.model, a.serialNumber, a.osVersion].some(function (x) { return x && String(x).toLowerCase().indexOf(f) !== -1; });
-        })
-      : rows;
-    var capped = res.total > rows.length
-      ? '<p class="fw-node-meta" style="margin:0 0 0.5rem">Showing the first ' + rows.length + ' of ' + res.total + ' by hostname — filter to find the rest.</p>'
-      : "";
-    if (shown.length === 0) return capped + '<p class="empty-state" style="padding:1rem 0">Nothing matches “<span class="fw-assets-nomatch"></span>”.</p>';
-    return capped + shown.map(assetListRowHTML).join("");
+  function assetNameOf(a) { return a.hostname || a.ipAddress || a.id; }
+
+  /** One device row — pure, so the DOM test renders it. */
+  function assetListRowHTML(a, selected) {
+    var name = assetNameOf(a);
+    return '<tr data-row-menu-row data-asset-id="' + esc(a.id) + '"' + (selected ? ' class="selected"' : "") + '>' +
+      '<td class="cb-col"><input type="checkbox" class="fw-asset-sel" data-id="' + esc(a.id) + '"' + (selected ? " checked" : "") + ' aria-label="Select ' + esc(name) + '"></td>' +
+      '<td><button type="button" class="row-menu-trigger fw-asset-open" data-id="' + esc(a.id) + '" aria-haspopup="menu" aria-expanded="false" title="Open asset details">' + esc(name) + '</button>' +
+        (a.monitored ? "" : ' <span class="fw-node-meta">not monitored</span>') + '</td>' +
+      '<td class="mono">' + esc(a.ipAddress || "") + '</td>' +
+      '<td class="mono">' + esc(a.serialNumber || "") + '</td>' +
+      '<td style="white-space:nowrap">' + (a.osVersion ? esc(a.osVersion) : '<span class="fw-node-meta">no version</span>') + ' ' + standingPillHTML(a.firmwareVsPrimary) + '</td>' +
+      '<td>' + (a.gateName ? esc(a.gateName) : '<span class="fw-node-meta" title="No controlling FortiGate on record">—</span>') + '</td>' +
+    '</tr>';
+  }
+
+  /** The rows the table shows, with the sort / filter keys TableSF reads. */
+  function listRowsFor(res) {
+    return ((res && res.assets) || []).map(function (a) {
+      return Object.assign({}, a, { _name: assetNameOf(a), _version: a.osVersion || "" });
+    });
+  }
+
+  var LIST_COLS = 6;
+  function listMessageRow(text, danger) {
+    return '<tr><td colspan="' + LIST_COLS + '" class="empty-state"' + (danger ? ' style="color:var(--color-danger)"' : "") + '>' + esc(text) + '</td></tr>';
+  }
+
+  /** Draw the current page of the filtered, sorted rows. */
+  function renderAssetList() {
+    var body = document.getElementById("fw-assets-body");
+    if (!body || !_listRows) return;
+    var all = listRowsFor(_listRows);
+    var rows = _listSF ? _listSF.apply(all) : all;
+    var size = listPageSize();
+    var pages = Math.max(1, Math.ceil(rows.length / size));
+    if (_listPage > pages) _listPage = pages;
+    var shown = rows.slice((_listPage - 1) * size, _listPage * size);
+    body.innerHTML = all.length === 0 ? listMessageRow("No devices here.")
+      : shown.length === 0 ? listMessageRow("No device matches the column filters.")
+      : shown.map(function (a) { return assetListRowHTML(a, _listSelected.has(a.id)); }).join("");
+    if (typeof renderPageControls === "function") {
+      renderPageControls("fw-assets-pager", rows.length, size, _listPage, function (p) { _listPage = p; renderAssetList(); }, null, { itemLabel: "devices" });
+    }
+  }
+
+  function openAssetRow(id) {
+    if (window.PolarisPanels && typeof window.PolarisPanels.openAsset === "function") { window.PolarisPanels.openAsset(id); return; }
+    window.location.href = "/assets.html#view=asset:" + encodeURIComponent(id);
+  }
+
+  function canUpgrade() { return typeof permAtLeast === "function" && permAtLeast("assets", "write"); }
+
+  function openSplitBooking(ids, when) {
+    if (window.PolarisFirmwareSplit && typeof window.PolarisFirmwareSplit.open === "function") {
+      window.PolarisFirmwareSplit.open(ids, { when: when });
+    }
   }
 
   /**
-   * Fill the slide-in body. The filter is what the operator typed, so it is
-   * set as text after the markup lands rather than spliced into it.
+   * One row's menu. `selected` (ids, on a right click only) makes it the
+   * selection's menu when this row is one of several selected: a heading, Open
+   * this row, then the upgrade verbs over all of them. Pure apart from the
+   * handlers it returns.
    */
-  function renderAssetList(body, res, filter) {
-    body.innerHTML = assetListBodyHTML(res, filter);
-    var echo = body.querySelector(".fw-assets-nomatch");
-    if (echo) echo.textContent = String(filter || "");
+  function assetRowMenuItems(a, selected, canWrite) {
+    var id = a.id;
+    var sel = (selected || []).filter(function (x) { return x; });
+    var multi = sel.length > 1 && sel.indexOf(id) !== -1;
+    var targets = multi ? sel : [id];
+    var items = multi
+      ? [{ heading: sel.length + " selected" }, { label: "Open " + assetNameOf(a), onSelect: function () { openAssetRow(id); } }]
+      : [{ label: "Open", primary: true, onSelect: function () { openAssetRow(id); } }];
+    if (canWrite) {
+      items.push({ separator: true });
+      items.push({ label: "Upgrade now", onSelect: function () { openSplitBooking(targets, "now"); } });
+      items.push({ label: "Schedule upgrade", onSelect: function () { openSplitBooking(targets, "at"); } });
+    }
+    return items;
+  }
+
+  function pageSizeSelectHTML() {
+    var size = listPageSize();
+    return '<select class="page-size-select" id="fw-assets-size" aria-label="Rows per page" style="width:auto">' +
+      LIST_PAGE_SIZES.map(function (n) { return '<option value="' + n + '"' + (n === size ? " selected" : "") + '>' + n + ' / page</option>'; }).join("") +
+    '</select>';
   }
 
   function ensureAssetListDOM() {
@@ -826,29 +938,59 @@
       closeLabel: "Close",
       bodyId: null,
       bodyHTML:
-        '<div style="padding:1rem 1.25rem">' +
-          '<input type="search" id="fw-assets-filter" placeholder="Filter by hostname, IP, model, serial or version" style="width:100%;margin-bottom:0.75rem">' +
-          '<div id="fw-assets-body"></div>' +
+        '<div class="fw-assets-wrap">' +
+          '<div class="fw-assets-bar" id="fw-assets-bar">' + pageSizeSelectHTML() + '</div>' +
+          '<div class="table-wrapper table-wrapper-sticky fw-assets-scroll">' +
+            '<table id="fw-assets-table"><thead><tr>' +
+              '<th class="cb-col"></th>' +
+              '<th data-sf-key="_name" data-sf-type="natural">Device</th>' +
+              '<th data-sf-key="ipAddress" data-sf-type="ip">IP address</th>' +
+              '<th data-sf-key="serialNumber">Serial</th>' +
+              '<th data-sf-key="_version" data-sf-type="natural" data-sf-options="">Firmware</th>' +
+              '<th data-sf-key="gateName" data-sf-filter="pick">FortiGate</th>' +
+            '</tr></thead><tbody id="fw-assets-body"></tbody></table>' +
+          '</div>' +
+          '<div id="fw-assets-pager" class="fw-assets-pager"></div>' +
         '</div>',
       close: closeAssetList,
       resizeKey: "polaris.panel.width.firmwareassets",
     });
 
     var body = document.getElementById("fw-assets-body");
-    var openRow = function (row) {
-      var id = row && row.getAttribute("data-asset-id");
-      if (!id) return;
-      if (window.PolarisPanels && typeof window.PolarisPanels.openAsset === "function") { window.PolarisPanels.openAsset(id); return; }
-      window.location.href = "/assets.html#view=asset:" + encodeURIComponent(id);
-    };
-    body.addEventListener("click", function (e) { openRow(e.target.closest ? e.target.closest("[data-asset-id]") : null); });
-    body.addEventListener("keydown", function (e) {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      var row = e.target.closest ? e.target.closest("[data-asset-id]") : null;
-      if (row) { e.preventDefault(); openRow(row); }
+    if (typeof TableSF === "function") {
+      _listSF = new TableSF("fw-assets-body", function () { _listPage = 1; renderAssetList(); });
+      _listSF.addClearButton(document.getElementById("fw-assets-bar"));
+      var bar = document.getElementById("fw-assets-bar");
+      var clear = bar.querySelector(".sf-clear-btn");
+      if (clear) bar.insertBefore(clear, bar.firstChild);
+    }
+    document.getElementById("fw-assets-size").addEventListener("change", function (e) {
+      try { localStorage.setItem(LIST_PAGE_SIZE_KEY, String(parseInt(e.target.value, 10) || 25)); } catch (_) { /* storage off */ }
+      _listPage = 1;
+      renderAssetList();
     });
-    document.getElementById("fw-assets-filter").addEventListener("input", function (e) {
-      renderAssetList(body, _listRows, e.target.value);
+
+    // The hidden boxes carry the selection; the set outlives a page change.
+    body.addEventListener("change", function (e) {
+      var cb = e.target;
+      if (!cb || !cb.classList || !cb.classList.contains("fw-asset-sel")) return;
+      var id = cb.getAttribute("data-id");
+      if (cb.checked) _listSelected.add(id); else _listSelected.delete(id);
+    });
+    // A plain click or drag replaces the selection, off-page picks included.
+    body.addEventListener("polaris:rowselect-clear", function () { _listSelected.clear(); });
+
+    body.addEventListener("click", function (e) {
+      var btn = e.target.closest ? e.target.closest(".fw-asset-open") : null;
+      if (!btn) return;
+      var id = btn.getAttribute("data-id");
+      var a = ((_listRows && _listRows.assets) || []).filter(function (x) { return x.id === id; })[0];
+      if (!a) return;
+      // The selection's verbs only on a RIGHT click (the replayed click
+      // rowMenuGesture reports); a left click is about this row alone.
+      var gesture = typeof rowMenuGesture === "function" ? rowMenuGesture() : null;
+      var selected = gesture ? Array.from(_listSelected) : [];
+      showRowMenu(btn, assetRowMenuItems(a, selected, canUpgrade()), { label: "Device actions" });
     });
   }
 
@@ -863,6 +1005,21 @@
     var m = ((_tree && _tree.manufacturers) || []).filter(function (x) { return x.name === mfrName; })[0];
     var t = m && (m.assetTypes || []).filter(function (x) { return x.assetType === assetType; })[0];
     return (t && t.label) || typeWord(assetType, false);
+  }
+
+  /** The column filters' value lists, from the loaded rows. */
+  function fillListFilterOptions(res) {
+    if (!_listSF) return;
+    var versions = [], gates = [];
+    ((res && res.assets) || []).forEach(function (a) {
+      var v = a.osVersion || "";
+      if (versions.indexOf(v) === -1) versions.push(v);
+      if (a.gateName && gates.indexOf(a.gateName) === -1) gates.push(a.gateName);
+    });
+    versions.sort();
+    gates.sort();
+    _listSF.setColumnOptions("_version", versions.map(function (v) { return { value: v, label: v || "no version" }; }));
+    _listSF.setColumnSuggestions("gateName", gates);
   }
 
   async function openAssetList(node) {
@@ -881,11 +1038,13 @@
     }
     document.getElementById("fw-assets-title").textContent = title;
     document.getElementById("fw-assets-meta").textContent = "";
-    var filterEl = document.getElementById("fw-assets-filter");
-    filterEl.value = "";
     var body = document.getElementById("fw-assets-body");
-    body.innerHTML = '<p class="empty-state" style="padding:1rem 0">Loading…</p>';
-    _listRows = [];
+    body.innerHTML = listMessageRow("Loading…");
+    document.getElementById("fw-assets-pager").innerHTML = "";
+    _listRows = null;
+    _listPage = 1;
+    _listSelected.clear();
+    if (_listSF) _listSF.clearFilters();
 
     var overlay = document.getElementById("fw-assets-overlay");
     if (typeof raiseSlideover === "function") raiseSlideover(overlay);
@@ -899,15 +1058,14 @@
       var res = await api.serverSettings.listFirmwareNodeAssets(params);
       _listRows = res;
       var behind = (res.assets || []).filter(function (a) { return a.firmwareVsPrimary === "older"; }).length;
+      var shown = (res.assets || []).length;
       document.getElementById("fw-assets-meta").textContent =
-        res.total + " device" + (res.total === 1 ? "" : "s") + (behind ? " · " + behind + " behind the primary image" : "") + " · click one to open its details";
-      renderAssetList(body, res, filterEl.value);
+        res.total + " device" + (res.total === 1 ? "" : "s") + (behind ? " · " + behind + " behind the primary image" : "") +
+        (res.total > shown ? " · the first " + shown + " by hostname are listed" : "");
+      fillListFilterOptions(res);
+      renderAssetList();
     } catch (err) {
-      var fail = document.createElement("p");
-      fail.className = "empty-state";
-      fail.style.cssText = "padding:1rem 0;color:var(--color-danger)";
-      fail.textContent = err && err.message ? err.message : "Could not load the devices";
-      body.replaceChildren(fail);
+      body.innerHTML = listMessageRow(err && err.message ? err.message : "Could not load the devices", true);
     }
   }
 
@@ -920,7 +1078,8 @@
     runsCardHTML: runsCardHTML,
     bindingPillHTML: bindingPillHTML,
     manufacturerLoginPillHTML: manufacturerLoginPillHTML,
-    assetListBodyHTML: assetListBodyHTML,
+    assetListRowHTML: assetListRowHTML,
+    assetRowMenuItems: assetRowMenuItems,
     renderAssetList: renderAssetList,
     openAssetList: openAssetList,
     credentialOptionsHTML: credentialOptionsHTML,
