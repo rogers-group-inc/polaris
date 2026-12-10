@@ -141,6 +141,8 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
     const status = await get("/api/v1/auth/device");
     expect(status.status).toBe(200);
     expect(status.body).toMatchObject({ gate: true, signedIn: true, https: true, state: "unregistered" });
+    const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+    expect((await get("/api/v1/auth/device").set("User-Agent", iphone)).body.suggestedName).toBe("Safari on iPhone");
     // The screen read the status twice (setup + here): one Event for the session.
     let n = 0;
     for (let i = 0; i < 50 && n === 0; i++) {

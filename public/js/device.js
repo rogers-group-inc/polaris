@@ -95,6 +95,27 @@
     $("dg-request-btn").className = "btn " + (self || selfApprove ? "btn-secondary" : "btn-primary");
     $("dg-no-email").hidden = !(status.selfRegistration === true && status.hasEmail === false && !atLimit);
     show("dg-unregistered", !atLimit);
+    prefillName(status.suggestedName);
+  }
+
+  /**
+   * Pre-fill the Browser name box with the server's User-Agent guess
+   * ("Safari on iPhone"), once, and never over what the person typed. On an
+   * Android phone the User-Agent hides the model; where the browser offers
+   * client hints, the model replaces "Android phone" ("Chrome on Pixel 8").
+   */
+  var nameFilled = false;
+  function prefillName(suggested) {
+    var box = $("dg-name");
+    if (nameFilled || !box || box.value || !suggested || suggested === "Unknown browser") return;
+    nameFilled = true;
+    box.value = suggested;
+    var uad = navigator.userAgentData;
+    if (!/ on Android (phone|tablet)$/.test(suggested) || !uad || typeof uad.getHighEntropyValues !== "function") return;
+    uad.getHighEntropyValues(["model"]).then(function (v) {
+      var model = v && typeof v.model === "string" ? v.model.trim().slice(0, 40) : "";
+      if (model && box.value === suggested) box.value = suggested.replace(/Android (phone|tablet)$/, model);
+    }).catch(function () { /* the guess stands */ });
   }
 
   function minutesUntil(iso) {
