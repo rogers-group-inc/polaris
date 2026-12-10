@@ -383,7 +383,9 @@ function _uploadWithProgress(path, formData, onProgress) {
     Object.keys(headers).forEach(function (k) { xhr.setRequestHeader(k, headers[k]); });
     if (xhr.upload && typeof onProgress === "function") {
       xhr.upload.onprogress = function (e) {
-        onProgress(e.lengthComputable ? e.loaded / e.total : null);
+        // The fraction draws the bar; the byte counts let the caller show a
+        // rate and a time left (total is null when the browser cannot know it).
+        onProgress(e.lengthComputable ? e.loaded / e.total : null, e.loaded, e.lengthComputable ? e.total : null);
       };
     }
     xhr.onload = function () {

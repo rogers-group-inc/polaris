@@ -25,13 +25,13 @@ function tree() {
   ] }] };
 }
 
-type Pending = { model: string; progress: (f: number | null) => void; finish: () => void };
+type Pending = { model: string; progress: (f: number | null, loaded?: number, total?: number | null) => void; finish: () => void; fail: (msg: string) => void };
 
 async function boot() {
   const win = new Window({ url: "https://polaris.test/server-settings.html" });
   const pending: Pending[] = [];
   Object.assign(win as unknown as Record<string, unknown>, {
-    formatBytes: (n: number) => n + " B",
+    formatBytes: (n: number) => Math.round(n) + " B",
     timeAgo: () => "just now",
     escapeHtml: (x: unknown) => String(x ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string)),
     showToast: () => {},
@@ -42,9 +42,14 @@ async function boot() {
     api: { serverSettings: {
       getFirmwareTree: async () => tree(),
       listFirmwareRuns: async () => ({ runs: [] }),
-      uploadFirmwareImage: (_f: unknown, fields: Record<string, string>, onProgress: (f: number | null) => void) =>
-        new Promise((res) => {
-          pending.push({ model: fields.model, progress: onProgress, finish: () => res({ image: { versionLabel: "7.6.8" }, demoted: null, rotatedOut: null, warnings: [] }) });
+      uploadFirmwareImage: (_f: unknown, fields: Record<string, string>, onProgress: (f: number | null, loaded?: number, total?: number | null) => void) =>
+        new Promise((res, rej) => {
+          pending.push({
+            model: fields.model,
+            progress: onProgress,
+            finish: () => res({ image: { versionLabel: "7.6.8" }, demoted: null, rotatedOut: null, warnings: [] }),
+            fail: (msg: string) => rej(new Error(msg)),
+          });
         }),
     } },
   });
@@ -81,6 +86,9 @@ async function startUpload(nodeEl: (m: string) => HTMLElement, model: string) {
   await settle();
 }
 
+const rateOf = (el: HTMLElement) => (el.querySelector(".fw-upload-status .fw-upload-rate") as HTMLElement | null)?.textContent ?? "";
+const statusOf = (el: HTMLElement) => el.querySelector(".fw-upload-status") as HTMLElement;
+
 const fillWidth = (el: HTMLElement) => (el.querySelector(".fw-upload-status .fw-progress-fill") as HTMLElement | null)?.style.width;
 
 describe("two uploads in flight", () => {
@@ -109,5 +117,49 @@ describe("two uploads in flight", () => {
     expect(fillWidth(nodeEl(MODELS[1]))).toBe("20%");
     pending[1].progress(0.9);
     expect(fillWidth(nodeEl(MODELS[1]))).toBe("90%");
+  });
+
+  it("shows bytes sent, the rate and the time left, and keeps them across a redraw", async () => {
+    const { doc, pending, nodeEl } = await boot();
+    await open(doc, nodeEl, MODELS[0]);
+    await startUpload(nodeEl, MODELS[0]);
+    pending[0].progress(0.1, 1000, 10000);
+    // One tick: sizes only, no span yet to read a rate from.
+    expect(rateOf(nodeEl(MODELS[0]))).toBe("1000 B / 10000 B");
+    await new Promise((r) => setTimeout(r, 600));
+    pending[0].progress(0.4, 4000, 10000);
+    expect(rateOf(nodeEl(MODELS[0]))).toMatch(/^4000 B \/ 10000 B · \d+ B\/s · ~\d+ s left$/);
+    await open(doc, nodeEl, MODELS[1]);
+    expect(rateOf(nodeEl(MODELS[0])), "the redraw dropped the readout").toMatch(/^4000 B \/ 10000 B · /);
+    pending[0].progress(1, 10000, 10000);
+    expect(rateOf(nodeEl(MODELS[0]))).toBe("Sent 10000 B · checking the image…");
+  });
+
+  it("a failed upload's reason survives the redraw another upload's finish causes, and a new file clears it", async () => {
+    const { doc, pending, nodeEl } = await boot();
+    await open(doc, nodeEl, MODELS[0]);
+    await open(doc, nodeEl, MODELS[1]);
+    await startUpload(nodeEl, MODELS[0]);
+    await startUpload(nodeEl, MODELS[1]);
+    pending[0].fail("This exact image is already in the repository");
+    await settle();
+    expect(statusOf(nodeEl(MODELS[0])).className).toContain("is-error");
+    // The second upload finishing reloads the whole tab.
+    pending[1].finish();
+    await settle();
+    const st = statusOf(nodeEl(MODELS[0]));
+    expect(st.className).toContain("is-error");
+    expect(st.style.display).toBe("");
+    expect(st.textContent).toBe("Upload of " + MODELS[0] + ".out failed: This exact image is already in the repository");
+    expect((nodeEl(MODELS[0]).querySelector(".fw-upload-btn") as HTMLButtonElement).disabled).toBe(false);
+    // Choosing a new file clears it.
+    const input = nodeEl(MODELS[0]).querySelector(".fw-upload-file") as HTMLInputElement;
+    Object.defineProperty(input, "files", { value: [{ name: "next.out", size: 5 }], configurable: true });
+    input.dispatchEvent(new (input.ownerDocument.defaultView as unknown as { Event: typeof Event }).Event("change", { bubbles: true }));
+    expect(statusOf(nodeEl(MODELS[0])).className).not.toContain("is-error");
+    // ...and stays cleared through the next redraw (folding the other model).
+    (nodeEl(MODELS[1]).querySelector(":scope > .fw-node-header") as HTMLElement).click();
+    await settle();
+    expect(statusOf(nodeEl(MODELS[0])).className).not.toContain("is-error");
   });
 });
