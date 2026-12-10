@@ -7385,6 +7385,9 @@ model FirmwareGroupSchedule {
   scheduledFor  DateTime
   concurrency   Int                   @default(1) // 1–10 (CHECK); parallelism across independent branches only
   notifyEmails  String[]              // lower-cased, de-duplicated; never empty
+  // The recipient picker's spec + email channels (rule 93's shape, 2026-12-10); NULL = plain addresses only.
+  notifyRecipients Json?
+  notifyChannelIds String[]          @default([])
   status        String                @default("pending") // pending | running | completed | cancelled | missed | refused
   error         String?               @db.Text
   createdBy     String
