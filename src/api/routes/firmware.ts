@@ -39,6 +39,7 @@ import {
   getImage,
   getImageDownload,
   registerUploadedImage,
+  recordImageUploadFailure,
   discardIncomingUpload,
   setPrimaryImage,
   deleteImage,
@@ -214,6 +215,12 @@ const imageUpload = multer({
     filename: (_req, _file, cb) => cb(null, `firmware-upload-${Date.now()}-${randomBytes(6).toString("hex")}`),
   }),
   limits: { fileSize: FIRMWARE_MAX_IMAGE_BYTES, files: 1 },
+  // Notes the file's name as its part opens: an upload interrupted part-way
+  // never gets a req.file, and its failure Event should still say which file.
+  fileFilter: (req, file, cb) => {
+    if (req.res) req.res.locals.firmwareUploadName = file.originalname;
+    cb(null, true);
+  },
 });
 
 function uploadSingle(field: string) {
@@ -227,6 +234,32 @@ function uploadSingle(field: string) {
       next(err);
     });
   };
+}
+
+// Every way the upload can fail after the permission check — multer (too big,
+// interrupted), the fields, the service (not an image, a duplicate, a backup
+// being flashed, an unexpected error) — is recorded as an Event, then handed on
+// to the shared error handler unchanged. 401 / 403 are refusals, not failed
+// uploads, and are not recorded.
+function recordUploadFailure(err: unknown, req: Request, res: Response, next: NextFunction) {
+  const status = err instanceof AppError ? err.httpStatus : 500;
+  if (status === 401 || status === 403) return next(err);
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" ? v : null);
+  const declared = Number(req.headers["content-length"]);
+  recordImageUploadFailure({
+    manufacturer: str(body.manufacturer),
+    assetType: str(body.assetType),
+    model: str(body.model),
+    filename: req.file?.originalname ?? str(res.locals.firmwareUploadName),
+    declaredBytes: Number.isFinite(declared) && declared > 0 ? declared : null,
+    httpStatus: status,
+    message: err instanceof Error ? err.message : String(err),
+    // Aborted before the body's end — NOT `destroyed`, which every request is
+    // once it has been read through, a completed upload included.
+    interrupted: req.readableAborted,
+    actor: requestActor(req) ?? null,
+  }).finally(() => next(err));
 }
 
 // ─── /server-settings/firmware ────────────────────────────────────────────────
@@ -270,7 +303,7 @@ firmwareRouter.post("/images", requirePermission("firmware", "write"), uploadSin
     actor: requestActor(req) ?? null,
   });
   res.status(201).json(result);
-}));
+}), recordUploadFailure);
 
 firmwareRouter.get("/images/:id", requirePermission("firmware", "read"), handle(async (req, res) => {
   res.json({ image: await getImage(String(req.params.id)) });
