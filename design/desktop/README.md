@@ -135,8 +135,8 @@ padding. Sticky variant of the header: `.page-header-sticky`.
 
 - **Buttons** — `.btn` plus one of `.btn-primary` (accent fill, dark text; one per header,
   at the far right of `.page-header-actions`), `.btn-secondary` (the default),
-  `.btn-danger`, `.btn-warning`, `.btn-success`. Add `.btn-sm` inside table rows, bulk
-  bars and pagination. `.btn-icon` for a bare glyph. Dropdown:
+  `.btn-danger`, `.btn-warning`, `.btn-success`. Add `.btn-sm` inside table rows and
+  pagination. `.btn-icon` for a bare glyph. Dropdown:
   `.btn-dropdown-wrap > button + .btn-dropdown-menu`, with `.dropdown-heading` and
   `.dropdown-divider` inside. `.btn-secondary` is filled with `color-bg-primary`, so it
   recedes inside a `.card` of the same colour — demonstrate and use it on the page ground.
@@ -146,9 +146,10 @@ padding. Sticky variant of the header: `.page-header-sticky`.
   Ctrl+click, Ctrl+A; a click off the table clears) and a selected row is `tr.selected`.
   Identifiers get `.mono`; the row tied to an open panel is `tr.row-panel-active`; cell
   buttons live in `td.actions`. Empty and loading states are one row of
-  `<td colspan="N" class="empty-state">`. The selection bar above the table is always
-  present — `.bulk-bar.bulk-bar-idle > .bulk-bar-count`, dropping `-idle` once rows are
-  selected, when its live buttons take `map-btn-shadow`. A per-row setting is a switch
+  `<td colspan="N" class="empty-state">`. There is **no selection bar**: the verbs over a
+  selection are the row's right-click menu, headed "N selected" (`.dropdown-heading`) when
+  the clicked row is one of several selected (since 2026-10-27; `.bulk-bar` stays in the
+  stylesheet, hidden, and no new table draws one). A per-row setting is a switch
   button (Monitored / Unmonitored), never a checkbox. A page-level table that is not in a
   folder card sits in `.glass-table-card`. View tabs: `.table-tabs > .table-tab`.
 - **Badges** — `.badge` plus a semantic variant: `badge-active`, `badge-available`,

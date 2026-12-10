@@ -367,6 +367,13 @@ FortiGate and come from the same integration. The menu item is:
 Only one group upgrade can be scheduled or running per FortiGate. Cancel the
 existing one first.
 
+**Across several FortiGates.** The device list behind a model's count in
+[Server Settings → Repository](Server-Settings#the-devices-behind-a-node) has
+**Upgrade now** and **Schedule upgrade** in its row menu. A selection there can
+span many FortiGates: it is booked as one group per FortiGate, each with the
+order and rules below, each booked or refused on its own. **Upgrade now**
+starts each group within a minute.
+
 **The booking dialog** shows:
 
 - the **upgrade order**, by stage: access points first, then the switches above

@@ -60,6 +60,7 @@ import {
   getImage,
   getImageDownload,
   registerUploadedImage,
+  recordImageUploadFailure,
 } from "../../src/services/firmwareRepositoryService.js";
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
@@ -426,5 +427,31 @@ describe("registerUploadedImage — refusals before any byte is read", () => {
   it("a path outside the incoming directory is refused and NOT removed", async () => {
     await expect(registerUploadedImage({ ...base, tmpPath: resolve(FIRMWARE_DIR, "..", "elsewhere") })).rejects.toMatchObject({ httpStatus: 400 });
     expect(h.rm).not.toHaveBeenCalled();
+  });
+});
+
+describe("recordImageUploadFailure", () => {
+  it("writes one warning Event naming the file, the node and the server's own reason", async () => {
+    await recordImageUploadFailure({ manufacturer: "Fortinet", assetType: "switch", model: "FortiSwitch 108F", filename: "fsw.out", declaredBytes: 4096, httpStatus: 409, message: "This exact image is already in the repository", actor: "alice" });
+    expect(eventLog.logEvent).toHaveBeenCalledTimes(1);
+    expect(eventLog.logEvent.mock.calls[0][0]).toMatchObject({
+      action: "firmware.image_upload_failed",
+      level: "warning",
+      actor: "alice",
+      resourceName: "Fortinet › switch › FortiSwitch 108F",
+      message: "Upload of fsw.out to Fortinet FortiSwitch 108F failed: This exact image is already in the repository",
+      details: { httpStatus: 409, declaredBytes: 4096, interrupted: false, filename: "fsw.out" },
+    });
+  });
+
+  it("says the connection closed for an interrupted upload, and copes with no fields at all", async () => {
+    await recordImageUploadFailure({ httpStatus: 500, message: "Request aborted", interrupted: true });
+    expect(eventLog.logEvent.mock.calls[0][0].message).toBe("Upload of a firmware image to an unknown model failed: the connection closed before the whole file arrived (Request aborted)");
+    expect(eventLog.logEvent.mock.calls[0][0].resourceName).toBeUndefined();
+  });
+
+  it("never throws, even when the Event write does", async () => {
+    eventLog.logEvent.mockRejectedValueOnce(new Error("db down"));
+    await expect(recordImageUploadFailure({ httpStatus: 400, message: "x" })).resolves.toBeUndefined();
   });
 });

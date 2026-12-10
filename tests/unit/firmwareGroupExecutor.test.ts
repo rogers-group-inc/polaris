@@ -37,8 +37,8 @@ const h = vi.hoisted(() => {
   return {
     state,
     FakeConflict,
-    sendEmail: vi.fn(async () => {}),
-    policyFor: vi.fn(async (): Promise<{ to: string[]; cc: string[]; bcc: string[]; channelIds: string[] } | null> => null),
+    sendEmail: vi.fn(async (_cfg: unknown, _msg: unknown) => {}),
+    policyFor: vi.fn(async (_assetId: string): Promise<{ to: string[]; cc: string[]; bcc: string[]; channelIds: string[] } | null> => null),
   };
 });
 
@@ -120,7 +120,26 @@ vi.mock("../../src/services/notificationDeliveryService.js", () => ({
 }));
 vi.mock("../../src/services/quietTimeSummaryService.js", () => ({ resolveSummaryChannel: async () => ({ type: "smtp", config: {} }) }));
 vi.mock("../../src/services/userTimezoneService.js", () => ({ resolveTimeZone: () => "UTC", serverTimeZone: () => "UTC" }));
-vi.mock("../../src/services/operationNotifyService.js", () => ({ policyRecipientsFor: h.policyFor }));
+// The summary goes through the shared operation-email path (rule 93 / 217):
+// targetFor merges the policy's list, deliverOperationEmail sends. Both are
+// stood in here — their own tests own the channel and per-address splitting —
+// so what this file pins is WHO the executor asks to be told.
+vi.mock("../../src/services/operationNotifyService.js", async (orig) => {
+  const real = await orig<typeof import("../../src/services/operationNotifyService.js")>();
+  return {
+    ...real,
+    targetFor: async (row: { assetId: string; notifyEmails: string[]; notifyChannelIds?: string[] | null }) => {
+      const base = { to: row.notifyEmails, cc: [] as string[], bcc: [] as string[], channelIds: row.notifyChannelIds ?? [] };
+      const add = await h.policyFor(row.assetId);
+      return add ? real.mergeNotifyTargets(base, add) : base;
+    },
+    deliverOperationEmail: async (target: { to: string[]; cc: string[]; bcc: string[] }, render: (zone: string) => { subject: string; text: string; html: string }) => {
+      if (target.to.length === 0) return null;
+      await h.sendEmail({}, { to: target.to, cc: target.cc, bcc: target.bcc, ...render("UTC") });
+      return null;
+    },
+  };
+});
 
 import { advanceGroup } from "../../src/services/firmwareGroupService.js";
 
@@ -249,14 +268,14 @@ describe("group executor (rule 122)", () => {
     expect(h.sendEmail).toHaveBeenCalledTimes(1);
   });
 
-  it("rule 217: the install's always-notify list hears the summary too, one message each, no duplicates", async () => {
+  it("rule 217: the install's always-notify list hears the summary too, no duplicates, its Bcc kept as a Bcc", async () => {
     setup(1);
     h.state.members = h.state.members.filter((m) => m.assetId === "A1");
     h.policyFor.mockResolvedValueOnce({ to: ["OPS@example.com", "board@example.com"], cc: [], bcc: ["audit@example.com"], channelIds: [] });
     await advanceGroup("g1");
     await finishRunning();
-    const to = (h.sendEmail.mock.calls as unknown as Array<[unknown, { to: string[] }]>).map((c) => c[1].to);
-    expect(to).toEqual([["ops@example.com"], ["board@example.com"], ["audit@example.com"]]);
+    const sent = (h.sendEmail.mock.calls as unknown as Array<[unknown, { to: string[]; bcc: string[] }]>).map((c) => ({ to: c[1].to, bcc: c[1].bcc }));
+    expect(sent).toEqual([{ to: ["ops@example.com", "board@example.com"], bcc: ["audit@example.com"] }]);
     expect(h.policyFor).toHaveBeenCalledWith("G");
   });
 

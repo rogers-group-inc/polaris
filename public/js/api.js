@@ -383,7 +383,9 @@ function _uploadWithProgress(path, formData, onProgress) {
     Object.keys(headers).forEach(function (k) { xhr.setRequestHeader(k, headers[k]); });
     if (xhr.upload && typeof onProgress === "function") {
       xhr.upload.onprogress = function (e) {
-        onProgress(e.lengthComputable ? e.loaded / e.total : null);
+        // The fraction draws the bar; the byte counts let the caller show a
+        // rate and a time left (total is null when the browser cannot know it).
+        onProgress(e.lengthComputable ? e.loaded / e.total : null, e.loaded, e.lengthComputable ? e.total : null);
       };
     }
     xhr.onload = function () {
@@ -1258,6 +1260,9 @@ const api = {
     firmwareGroupSources: (assetIds)  => request("POST", "/assets/firmware-groups/sources", { assetIds }),
     firmwareGroupPreview: (assetIds)  => request("POST", "/assets/firmware-groups/preview", { assetIds }),
     createFirmwareGroup:  (body)      => _bookingWrite(request("POST", "/assets/firmware-groups", body)),
+    // The Repository device list's split booking: one group per FortiGate (rule 122(i)).
+    firmwareGroupSplitPreview: (assetIds) => request("POST", "/assets/firmware-groups/split-preview", { assetIds }),
+    createFirmwareGroupSplit:  (body)     => _bookingWrite(request("POST", "/assets/firmware-groups/split", body)),
     firmwareGroups:       (params)    => request("GET", "/assets/firmware-groups" + toQuery(params)),
     firmwareGroup:        (groupId)   => request("GET", `/assets/firmware-groups/${encodeURIComponent(groupId)}`),
     cancelFirmwareGroup:  (groupId)   => _bookingWrite(request("DELETE", `/assets/firmware-groups/${encodeURIComponent(groupId)}`)),
