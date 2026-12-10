@@ -41,7 +41,11 @@
   var _bindingEdit = {};     // nodeKey → true while its inline editor is open
   var _credentials = null;   // the form-mode http credentials, fetched when an editor opens
   var _newCredentialFor = null; // nodeKey whose "Add a device admin login…" opened the credential modal
-  var _uploading = {};       // nodeKey → true while an upload is in flight
+  // nodeKey → { frac } while an upload is in flight (frac: 0..1, or null when
+  // the browser cannot measure it). Kept here, not in the DOM: opening another
+  // node, or another upload finishing, redraws the whole tab, and each upload's
+  // bar must be redrawn from this rather than lost with the old elements.
+  var _uploading = {};
 
   // ─── helpers ───────────────────────────────────────────────────────────────
 
@@ -281,15 +285,35 @@
     });
   }
 
+  function progressHTML(up) {
+    var indeterminate = up && up.frac === null;
+    var width = up && typeof up.frac === "number" ? Math.round(up.frac * 100) : 0;
+    return '<span class="fw-progress' + (indeterminate ? " is-indeterminate" : "") + '">' +
+      '<span class="fw-progress-fill"' + (indeterminate ? "" : ' style="width:' + width + '%"') + '></span></span>';
+  }
+
+  /** The upload-status element of the node with this key, as the page holds it NOW. */
+  function liveUploadStatus(key) {
+    var found = null;
+    // Compared as a value rather than spliced into a selector: nodeKey()
+    // URI-encodes its parts so a splice would be safe, but only by that
+    // distant invariant.
+    document.querySelectorAll(".fw-node[data-fw-key]").forEach(function (n) {
+      if (!found && n.getAttribute("data-fw-key") === key) found = n.querySelector(".fw-upload-status");
+    });
+    return found;
+  }
+
   function uploadRowHTML(mdl, key) {
     if (!can("write")) return "";
     var backups = backupsByPlatform(mdl);
-    var busy = !!_uploading[key];
+    var up = _uploading[key];
+    var busy = !!up;
     return '<div class="fw-upload-row">' +
       '<input type="file" class="fw-upload-file" accept=".out" ' + (busy ? "disabled" : "") + '>' +
       '<button type="button" class="btn btn-sm btn-primary fw-upload-btn" ' + (busy ? "disabled" : "") +
         (backups.length ? ' title="An image for a platform that already has a backup removes that backup (' + esc(backups.join(", ")) + ')"' : "") + '>Upload image</button>' +
-      '<span class="fw-upload-status"' + (busy ? "" : ' style="display:none"') + '><span class="fw-progress"><span class="fw-progress-fill"></span></span></span>' +
+      '<span class="fw-upload-status"' + (busy ? "" : ' style="display:none"') + '>' + (busy ? progressHTML(up) : "") + '</span>' +
     '</div>';
   }
 
@@ -590,8 +614,6 @@
     var input = node.el.querySelector(".fw-upload-file");
     var file = input && input.files && input.files[0];
     if (!file) { toast("Choose a .out file first", "error"); return; }
-    var status = node.el.querySelector(".fw-upload-status");
-    var fill = status && status.querySelector(".fw-progress-fill");
     // Only the backup of the uploaded image's OWN platform is removed (rule 87).
     // The platform is read from the image header on the server, so name every
     // platform that has a backup rather than guess which one this file is.
@@ -609,16 +631,22 @@
         : true;
       if (!ok) return;
     }
-    _uploading[node.key] = true;
+    var up = _uploading[node.key] = { frac: 0 };
     var btn = node.el.querySelector(".fw-upload-btn");
     if (btn) btn.disabled = true;
-    if (status) { status.style.display = ""; status.className = "fw-upload-status"; status.innerHTML = '<span class="fw-progress"><span class="fw-progress-fill"></span></span>'; fill = status.querySelector(".fw-progress-fill"); }
+    if (input) input.disabled = true;
+    var status = liveUploadStatus(node.key);
+    if (status) { status.style.display = ""; status.className = "fw-upload-status"; status.innerHTML = progressHTML(up); }
     try {
       var res = await api.serverSettings.uploadFirmwareImage(file, { manufacturer: node.manufacturer, assetType: node.assetType, model: node.model }, function (frac) {
-        if (fill) {
-          if (frac === null) { fill.parentElement.classList.add("is-indeterminate"); }
-          else fill.style.width = Math.round(frac * 100) + "%";
-        }
+        up.frac = frac;
+        // Looked up on every tick: a redraw since the last one (another node
+        // opened, another upload finished) replaced the elements.
+        var live = liveUploadStatus(node.key);
+        var fill = live && live.querySelector(".fw-progress-fill");
+        if (!fill) return;
+        if (frac === null) fill.parentElement.classList.add("is-indeterminate");
+        else fill.style.width = Math.round(frac * 100) + "%";
       });
       var msg = "Uploaded " + res.image.versionLabel + " — now primary";
       if (res.demoted) msg += "; " + res.demoted.versionLabel + " is the backup";
@@ -627,18 +655,17 @@
       delete _uploading[node.key];
       await reload();
       if (res.warnings && res.warnings.length) {
-        // reload() re-rendered the node; find it again by key. Compared as a
-        // value rather than spliced into a selector: nodeKey() URI-encodes its
-        // parts so a splice was safe, but only by that distant invariant.
-        var again = null;
-        document.querySelectorAll(".fw-node[data-fw-key]").forEach(function (n) {
-          if (!again && n.getAttribute("data-fw-key") === node.key) again = n.querySelector(".fw-upload-status");
-        });
+        // reload() re-rendered the node; find it again by key.
+        var again = liveUploadStatus(node.key);
         if (again) { again.style.display = ""; again.className = "fw-upload-status is-warn"; again.textContent = res.warnings.join(" "); }
       }
     } catch (err) {
       delete _uploading[node.key];
-      if (btn) btn.disabled = false;
+      // The node may have been redrawn mid-upload: act on what the page holds now.
+      var liveNode = liveUploadStatus(node.key);
+      var row = liveNode && liveNode.closest(".fw-upload-row");
+      if (row) row.querySelectorAll(".fw-upload-btn, .fw-upload-file").forEach(function (el) { el.disabled = false; });
+      status = liveNode;
       var msg = err && err.message ? err.message : "Upload failed";
       // The proxy's 413, on an image the app itself would take: nginx in front
       // still carries the pre-FortiGate 100m ceiling.
