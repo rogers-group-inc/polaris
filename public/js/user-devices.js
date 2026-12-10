@@ -434,7 +434,7 @@
    */
   function openIssueCode(user, ctx) {
     var dlg = buildOverlay(1300, "Issue enrollment code for " + user.username,
-      "<p style=\"margin:0 0 0.5rem\">The code registers one browser signed in as <strong>" + esc(user.username) + "</strong> as a registered browser, without a request. It works once.</p>" +
+      "<p style=\"margin:0 0 0.5rem\">The code lets <strong>" + esc(user.username) + "</strong> register one browser without waiting for approval. It does not sign anyone in: they sign in with their own credentials as usual, then enter the code on that browser. It works once.</p>" +
       '<p class="hint" style="margin:0">Use it when someone cannot wait for approval, or to let yourself back in.</p>',
       '<button class="btn btn-secondary" data-pd="cancel">Cancel</button><button class="btn btn-primary" data-pd="ok">Issue code</button>');
     dlg.dialog.querySelector('[data-pd="cancel"]').addEventListener("click", dlg.close);
