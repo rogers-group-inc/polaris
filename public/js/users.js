@@ -1796,6 +1796,7 @@ function _roleMenuItems(r) {
     : null;
   var items = [
     { label: "Edit", primary: true, onSelect: function () { openRoleSlideover(r.id); } },
+    { label: "Clone", onSelect: function () { openRoleSlideover(null, { cloneFrom: r.id }); } },
   ];
   if (r.grantReviewNeeded) {
     items.push({ label: "Mark reviewed", onSelect: function () { markRoleReviewed(r.id); } });
@@ -2035,13 +2036,33 @@ function _permClampToKey(f, lvl) {
   return best;
 }
 
-async function openRoleSlideover(roleId) {
+/** A free name for a copy of `name`: "<name>-copy", then "-copy2"… within the
+ *  32-character name limit, never one an existing role already holds. */
+function _cloneRoleName(name) {
+  var taken = {};
+  Object.keys(_rolesById).forEach(function (id) { taken[String(_rolesById[id].name).toLowerCase()] = true; });
+  for (var n = 1; n < 100; n++) {
+    var suffix = n === 1 ? "-copy" : "-copy" + n;
+    var cand = String(name).slice(0, 32 - suffix.length) + suffix;
+    if (!taken[cand.toLowerCase()]) return cand;
+  }
+  return "";
+}
+
+async function openRoleSlideover(roleId, opts) {
   if (!_matrixSpec) {
     try { _matrixSpec = await api.roles.functions(); }
     catch (err) { showToast("Could not load permission catalogue: " + err.message, "error"); return; }
   }
-  var role = roleId ? _rolesById[roleId] : null;
-  var isCreate = !role;
+  // Clone: the New Role panel, pre-filled from another role (its permissions,
+  // description and colour) under a free "-copy" name. Nothing is stored until
+  // Save, which creates the role like any other.
+  var source = opts && opts.cloneFrom ? _rolesById[opts.cloneFrom] : null;
+  var role = source
+    ? { name: _cloneRoleName(source.name), description: source.description || "", color: source.color || null,
+        permissions: source.permissions || {}, userCount: 0, isBuiltIn: false, isProtected: false, cloneOf: source.name }
+    : (roleId ? _rolesById[roleId] : null);
+  var isCreate = !role || !!source;
   var isProtected = !!(role && role.isProtected);
   var permissions = role ? Object.assign({}, role.permissions) : {};
   // Pre-fill new roles with all-none. Clamping a stored value into its key's
@@ -2161,10 +2182,11 @@ if (typeof wireSlideoverEscape === "function") {
 }
 
 function buildRoleSlideoverHtml(role, isCreate, isProtected, permissions) {
-  var titleText = isCreate ? "New Role" : ("Role: " + (role ? role.name : ""));
+  var titleText = role && role.cloneOf ? ("New Role (copy of " + role.cloneOf + ")")
+    : isCreate ? "New Role" : ("Role: " + (role ? role.name : ""));
   var builtInBadge = role && role.isBuiltIn ? ' <span class="badge" style="background:var(--color-bg-secondary);color:var(--color-text-secondary);font-size:0.7em">Built-in</span>' : "";
   var protectedBadge = isProtected ? ' <span class="badge" style="background:rgba(239,68,68,0.15);color:var(--color-danger);font-size:0.7em">Locked</span>' : "";
-  var userCountMeta = role ? (role.userCount + " user(s) hold this role") : "Not yet assigned";
+  var userCountMeta = role && !isCreate ? (role.userCount + " user(s) hold this role") : "Not yet assigned";
 
   // Section headers name the page each function is managed on, in sidebar
   // order (FUNCTION_SECTIONS in src/api/middleware/permissions.ts — the
