@@ -41,11 +41,22 @@
   var _bindingEdit = {};     // nodeKey → true while its inline editor is open
   var _credentials = null;   // the form-mode http credentials, fetched when an editor opens
   var _newCredentialFor = null; // nodeKey whose "Add a device admin login…" opened the credential modal
-  // nodeKey → { frac } while an upload is in flight (frac: 0..1, or null when
-  // the browser cannot measure it). Kept here, not in the DOM: opening another
-  // node, or another upload finishing, redraws the whole tab, and each upload's
-  // bar must be redrawn from this rather than lost with the old elements.
+  // nodeKey → { frac, loaded, total, samples } while an upload is in flight
+  // (frac: 0..1, or null when the browser cannot measure it; samples: the
+  // recent { t, loaded } ticks the rate is read from). Kept here, not in the
+  // DOM: opening another node, or another upload finishing, redraws the whole
+  // tab, and each upload's bar must be redrawn from this rather than lost with
+  // the old elements.
   var _uploading = {};
+  // nodeKey → { kind: "error" | "warn", text }: how that node's last upload
+  // ended, for the same reason — with several uploads running, the one that
+  // finishes first redraws the tab, and a failure shown only in the old DOM
+  // vanished before the operator could read it. Cleared when a file is chosen
+  // or the next upload starts.
+  var _uploadNotice = {};
+  // The window the upload rate is averaged over: long enough that one stalled
+  // tick does not swing it, short enough to follow a link that changes speed.
+  var RATE_WINDOW_MS = 5000;
 
   // ─── helpers ───────────────────────────────────────────────────────────────
 
@@ -285,11 +296,47 @@
     });
   }
 
+  /** Bytes per second over the last RATE_WINDOW_MS, or 0 until there is a span to measure. */
+  function uploadRate(up) {
+    var s = up && up.samples;
+    if (!s || s.length < 2) return 0;
+    var first = s[0], last = s[s.length - 1];
+    var ms = last.t - first.t;
+    if (ms < 500) return 0;
+    return Math.max(0, (last.loaded - first.loaded) * 1000 / ms);
+  }
+
+  function durationLabel(sec) {
+    sec = Math.max(1, Math.ceil(sec));
+    if (sec < 60) return sec + " s";
+    var m = Math.floor(sec / 60);
+    if (m < 60) return m + " min " + (sec % 60) + " s";
+    return Math.floor(m / 60) + " h " + (m % 60) + " min";
+  }
+
+  /** "142.0 MB / 300.0 MB · 8.4 MB/s · ~19 s left", or the server-side phase once every byte is sent. */
+  function rateText(up) {
+    if (!up || !(up.total > 0)) return "";
+    if (up.loaded >= up.total) return "Sent " + bytes(up.total) + " · checking the image…";
+    var parts = [bytes(up.loaded) + " / " + bytes(up.total)];
+    var rate = uploadRate(up);
+    if (rate > 0) {
+      parts.push(bytes(rate) + "/s");
+      parts.push("~" + durationLabel((up.total - up.loaded) / rate) + " left");
+    }
+    return parts.join(" · ");
+  }
+
   function progressHTML(up) {
     var indeterminate = up && up.frac === null;
     var width = up && typeof up.frac === "number" ? Math.round(up.frac * 100) : 0;
     return '<span class="fw-progress' + (indeterminate ? " is-indeterminate" : "") + '">' +
-      '<span class="fw-progress-fill"' + (indeterminate ? "" : ' style="width:' + width + '%"') + '></span></span>';
+      '<span class="fw-progress-fill"' + (indeterminate ? "" : ' style="width:' + width + '%"') + '></span></span>' +
+      '<span class="fw-upload-rate" style="margin-left:8px;font-variant-numeric:tabular-nums">' + esc(rateText(up)) + '</span>';
+  }
+
+  function noticeClass(notice) {
+    return "fw-upload-status" + (notice ? (notice.kind === "error" ? " is-error" : " is-warn") : "");
   }
 
   /** The upload-status element of the node with this key, as the page holds it NOW. */
@@ -309,11 +356,13 @@
     var backups = backupsByPlatform(mdl);
     var up = _uploading[key];
     var busy = !!up;
+    var notice = busy ? null : _uploadNotice[key];
     return '<div class="fw-upload-row">' +
       '<input type="file" class="fw-upload-file" accept=".out" ' + (busy ? "disabled" : "") + '>' +
       '<button type="button" class="btn btn-sm btn-primary fw-upload-btn" ' + (busy ? "disabled" : "") +
         (backups.length ? ' title="An image for a platform that already has a backup removes that backup (' + esc(backups.join(", ")) + ')"' : "") + '>Upload image</button>' +
-      '<span class="fw-upload-status"' + (busy ? "" : ' style="display:none"') + '>' + (busy ? progressHTML(up) : "") + '</span>' +
+      '<span class="' + noticeClass(notice) + '"' + (busy || notice ? "" : ' style="display:none"') + '>' +
+        (busy ? progressHTML(up) : notice ? esc(notice.text) : "") + '</span>' +
     '</div>';
   }
 
@@ -525,6 +574,8 @@
       var row = input.closest(".fw-upload-row");
       var status = row && row.querySelector(".fw-upload-status");
       var f = input.files && input.files[0];
+      var owner = nodeOf(input);
+      if (owner) delete _uploadNotice[owner.key];
       if (status) {
         status.style.display = f ? "" : "none";
         status.className = "fw-upload-status";
@@ -631,15 +682,23 @@
         : true;
       if (!ok) return;
     }
-    var up = _uploading[node.key] = { frac: 0 };
+    delete _uploadNotice[node.key];
+    var up = _uploading[node.key] = { frac: 0, loaded: 0, total: file.size, samples: [] };
     var btn = node.el.querySelector(".fw-upload-btn");
     if (btn) btn.disabled = true;
     if (input) input.disabled = true;
     var status = liveUploadStatus(node.key);
     if (status) { status.style.display = ""; status.className = "fw-upload-status"; status.innerHTML = progressHTML(up); }
     try {
-      var res = await api.serverSettings.uploadFirmwareImage(file, { manufacturer: node.manufacturer, assetType: node.assetType, model: node.model }, function (frac) {
+      var res = await api.serverSettings.uploadFirmwareImage(file, { manufacturer: node.manufacturer, assetType: node.assetType, model: node.model }, function (frac, loaded, total) {
         up.frac = frac;
+        if (typeof loaded === "number") {
+          var t = Date.now();
+          up.loaded = loaded;
+          if (total > 0) up.total = total;
+          up.samples.push({ t: t, loaded: loaded });
+          while (up.samples.length > 2 && t - up.samples[0].t > RATE_WINDOW_MS) up.samples.shift();
+        }
         // Looked up on every tick: a redraw since the last one (another node
         // opened, another upload finished) replaced the elements.
         var live = liveUploadStatus(node.key);
@@ -647,18 +706,17 @@
         if (!fill) return;
         if (frac === null) fill.parentElement.classList.add("is-indeterminate");
         else fill.style.width = Math.round(frac * 100) + "%";
+        var rateEl = live.querySelector(".fw-upload-rate");
+        if (rateEl) rateEl.textContent = rateText(up);
       });
       var msg = "Uploaded " + res.image.versionLabel + " — now primary";
       if (res.demoted) msg += "; " + res.demoted.versionLabel + " is the backup";
       if (res.rotatedOut) msg += "; removed " + res.rotatedOut.versionLabel;
       toast(msg, "success");
       delete _uploading[node.key];
+      // Drawn by the reload below, and by every redraw after it.
+      if (res.warnings && res.warnings.length) _uploadNotice[node.key] = { kind: "warn", text: res.warnings.join(" ") };
       await reload();
-      if (res.warnings && res.warnings.length) {
-        // reload() re-rendered the node; find it again by key.
-        var again = liveUploadStatus(node.key);
-        if (again) { again.style.display = ""; again.className = "fw-upload-status is-warn"; again.textContent = res.warnings.join(" "); }
-      }
     } catch (err) {
       delete _uploading[node.key];
       // The node may have been redrawn mid-upload: act on what the page holds now.
@@ -672,7 +730,10 @@
       if (/rejected the request body as too large/.test(msg) && file.size > 104857600) {
         msg += " nginx in front of Polaris still has the old 100 MB limit for firmware uploads — re-apply Server Settings → Web Server, or raise client_max_body_size to 300m in its firmware location.";
       }
-      if (status) { status.style.display = ""; status.className = "fw-upload-status is-error"; status.textContent = msg; }
+      // Kept in state as well as drawn now: the next redraw (another upload
+      // finishing) draws it again instead of wiping it.
+      _uploadNotice[node.key] = { kind: "error", text: "Upload of " + file.name + " failed: " + msg };
+      if (status) { status.style.display = ""; status.className = noticeClass(_uploadNotice[node.key]); status.textContent = _uploadNotice[node.key].text; }
       toast(msg, "error");
     }
   }
