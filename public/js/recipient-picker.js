@@ -723,8 +723,9 @@ function createRecipientPicker(ctx) {
  *   opts.spec      what to show: a booking's { to, cc, bcc, channelIds } — or
  *                  null for the defaults' remembered spec
  *   opts.withBook  show the Address book button (needs PolarisAddressBook)
- *   opts.noChannels no "Send through" list — the install's always-notify list
- *                  (rule 217) rides each operation's own channels
+ *   opts.noChannels no "Send through" list at all
+ *   opts.channelsLabel the channel list's label (default "Send through"; the
+ *                  install's always-notify list, rule 217, calls it "Delivery")
  *
  * The spec it reads back is the server's `notifySpecSchema`: To carries every
  * kind including the device's dynamic recipients; Cc / Bcc are fixed lists.
@@ -765,7 +766,7 @@ function notifyEditor(opts) {
         picker.recipBoxHtml("bcc", "Bcc", recipientsToPills(spec.bcc, users, catalog.roles), false, "email") +
       "</div>" + (opts.noChannels ? "" :
       '<div class="form-group" id="' + prefix + '-notify-channels" style="margin:0.4rem 0 0">' +
-        '<label style="display:block;font-size:0.8rem;margin-bottom:0.25rem">Send through</label>' +
+        '<label style="display:block;font-size:0.8rem;margin-bottom:0.25rem">' + esc(opts.channelsLabel || "Send through") + '</label>' +
         '<div style="display:flex;flex-wrap:wrap;gap:0.4rem 1rem">' + chans + "</div>" +
       "</div>");
   }

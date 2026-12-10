@@ -2147,9 +2147,9 @@ async function _monsetSaveLifecycle() {
 
 // ─── Reboots & Firmware Upgrades (business rules 115(d), 217) ────────────────
 // Two install-wide switches and a list, saved together:
-//   * "Require a reason for every reboot" (`rebootConfig.requireNote`, rule
+//   * "Require Reboot Reason" (`rebootConfig.requireNote`, rule
 //     115(d) — moved here from Server Settings → Customization, 2026-12-08);
-//   * "Require an email for every reboot and firmware upgrade" (rule 217): no
+//   * "Require Email Notification for Reboot and Firmware Upgrades" (rule 217): no
 //     reboot or flash — booked, run now, or booked by an automation — goes
 //     ahead without emailing someone, and the Always notify list hears every
 //     one of them.
@@ -2161,10 +2161,11 @@ function _monsetOpPolicyEditor(p) {
   var rec = p.policy && p.policy.recipients;
   return PolarisRecipientPicker.notifyEditor({
     prefix: "onp",
-    defaults: { catalog: p.catalog, users: p.users, channels: [] },
-    spec: { to: (rec && rec.to) || {}, cc: (rec && rec.cc) || null, bcc: (rec && rec.bcc) || null, channelIds: [] },
+    defaults: { catalog: p.catalog, users: p.users, channels: p.channels || [] },
+    // The list's Delivery (rule 217): the email channels its copy goes through.
+    spec: { to: (rec && rec.to) || {}, cc: (rec && rec.cc) || null, bcc: (rec && rec.bcc) || null, channelIds: (p.policy && p.policy.channelIds) || [] },
     withBook: !!(window.PolarisAddressBook && typeof permAtLeast === "function" && permAtLeast("contacts", "read")),
-    noChannels: true,
+    channelsLabel: "Delivery",
   });
 }
 
@@ -2185,22 +2186,15 @@ function _monsetOpPolicySectionHTML(p) {
   }
   var ed = _monsetOpPolicyEditor(p);
   return head +
-    '<label style="display:flex;gap:0.5rem;align-items:flex-start;font-size:0.85rem;cursor:pointer;margin-bottom:0.75rem">' +
-      '<input type="checkbox" id="f-reboot-require-note"' + (noteRequired ? ' checked' : '') + ' style="margin-top:0.2rem">' +
-      '<span>Require a reason for every reboot' +
-        '<span class="hint" style="display:block;margin-top:0.15rem">The Reboot dialog always offers a <strong>Reason</strong> field — recorded on the device’s Events, shown in its reboot history and printed in a scheduled reboot’s results email. Ticked, a reboot or a scheduled reboot without one is refused — in the dialog, on the phone and over the API. Reboots an automation books give the automation’s name as their reason. Bookings made before this was turned on still run.</span>' +
-      '</span>' +
+    '<label style="display:flex;gap:0.5rem;align-items:center;font-size:0.85rem;cursor:pointer;margin-bottom:0.6rem">' +
+      '<input type="checkbox" id="f-reboot-require-note"' + (noteRequired ? ' checked' : '') + '> Require Reboot Reason' +
     '</label>' +
-    '<label style="display:flex;gap:0.5rem;align-items:flex-start;font-size:0.85rem;cursor:pointer">' +
-      '<input type="checkbox" id="f-onp-required"' + (pol.required ? ' checked' : '') + ' style="margin-top:0.2rem">' +
-      '<span>Require an email for every reboot and firmware upgrade' +
-        '<span class="hint" style="display:block;margin-top:0.15rem">Booked, run now, or booked by an automation. The <strong>Email notifications</strong> box in the reboot and upgrade dialogs is locked on, and an automation’s reboot also sends its scheduled and started emails.</span>' +
-      '</span>' +
+    '<label style="display:flex;gap:0.5rem;align-items:center;font-size:0.85rem;cursor:pointer">' +
+      '<input type="checkbox" id="f-onp-required"' + (pol.required ? ' checked' : '') + '> Require Email Notification for Reboot and Firmware Upgrades' +
     '</label>' +
     '<div id="onp-fields" style="margin-top:0.75rem' + (pol.required ? '' : ';display:none') + '">' +
       '<label style="display:block;font-size:0.8rem;margin-bottom:0.25rem">Always notify</label>' +
       (ed ? ed.html() : '') +
-      '<p class="hint" style="margin:0.35rem 0 0">Added to every reboot and firmware upgrade email, alongside whoever the operator picks, and sent through the same email channels. Roles, regions and the device’s own recipients are worked out when each email is sent. Left empty, the operator must name a recipient in every reboot and upgrade dialog.</p>' +
     '</div>' +
     '<button class="btn btn-primary btn-sm" id="btn-monset-save-onp" style="margin-top:0.9rem">Save Reboot &amp; Firmware Settings</button>';
 }
@@ -2220,7 +2214,7 @@ function _monsetWireOpPolicy() {
       var spec = ed && fields ? ed.read(fields) : null;
       var recipients = spec ? { to: spec.to || {}, cc: spec.cc, bcc: spec.bcc } : null;
       var noteBox = document.getElementById("f-reboot-require-note");
-      var res = await api.assets.updateOperationNotifyPolicy({ required: !!(box && box.checked), recipients: recipients, requireNote: !!(noteBox && noteBox.checked) });
+      var res = await api.assets.updateOperationNotifyPolicy({ required: !!(box && box.checked), recipients: recipients, channelIds: spec ? spec.channelIds || [] : undefined, requireNote: !!(noteBox && noteBox.checked) });
       _monsetOpPolicy = Object.assign({}, p, { policy: res.policy, reboot: res.reboot });
       showToast("Reboot and firmware settings saved");
     } catch (err) {

@@ -250,7 +250,7 @@ async function notifyBooking(
   try {
     const full = await targetFor(s);
     const target: NotifyTarget = onlyTo ? { to: [...onlyTo], cc: [], bcc: [], channelIds: full.channelIds } : full;
-    const recipients = [...target.to, ...target.cc, ...target.bcc];
+    const recipients = [...target.to, ...target.cc, ...target.bcc, ...(target.also ? [...target.also.to, ...target.also.cc, ...target.also.bcc] : [])];
     const asset = await firmwareEmailAsset(s.assetId);
     const error = await sendFirmwareEmail(target, {
       outcome: notice,
