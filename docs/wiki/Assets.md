@@ -2594,7 +2594,7 @@ Install-wide rules for reboots and firmware upgrades, saved together. Only an
 administrator (Full Read-Write on **Asset monitoring settings**) can change
 them; everyone else who opens the modal sees whether they are on.
 
-- **Require a reason for every reboot** — the [Reboot](#reboot) dialog always
+- **Require Reboot Reason** — the [Reboot](#reboot) dialog always
   has a **Reason** field; ticked, a reboot or a scheduled reboot without one is
   refused — in the dialog, on the phone and over the API
   ([rule 115](Business-Rules#rule-115)). Reboots booked before you turned it on
@@ -2608,7 +2608,7 @@ them; everyone else who opens the modal sees whether they are on.
 The two below make every reboot and firmware upgrade email someone
 ([rule 217](Business-Rules#rule-217)):
 
-- **Require an email for every reboot and firmware upgrade** — booked, started
+- **Require Email Notification for Reboot and Firmware Upgrades** — booked, started
   now, or booked by an automation. The **Email notifications** box in the
   [reboot](#reboot) and [firmware upgrade](#firmware) dialogs (desktop and
   phone) is ticked and locked, and a reboot an automation books also sends its
@@ -2617,12 +2617,15 @@ The two below make every reboot and firmware upgrade email someone
   below names someone — then it goes to them.
 - **Always notify** — **To**, **Cc** and **Bcc**, built like an
   automation's Notify recipients. They are added to every reboot and firmware
-  upgrade email, alongside whoever the operator picked, and sent through the
-  same email channels. Roles, regions and the device's own recipients are
-  worked out when each email is sent, so a booking made before the setting was
-  turned on hears it too. A group upgrade's summary email goes to them as well.
-  Left empty, operators must name a recipient in every reboot and upgrade
-  dialog.
+  upgrade email, alongside whoever the operator picked. Roles, regions and the
+  device's own recipients are worked out when each email is sent, so a booking
+  made before the setting was turned on hears it too. A group upgrade's summary
+  email goes to them as well. Left empty, operators must name a recipient in
+  every reboot and upgrade dialog.
+- **Delivery** — the email channel(s) the Always notify list is sent through
+  (none ticked = the install's default email channel). When an operator's email
+  goes through the same channel, the list is simply added to it; when it goes
+  through a different one, the list gets its own copy through this Delivery.
 
 ### Sources
 

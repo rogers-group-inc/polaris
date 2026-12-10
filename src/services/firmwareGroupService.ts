@@ -1081,8 +1081,22 @@ async function sendGroupResults(groupId: string, outcome: GroupOutcome): Promise
   // address its own message, as the booking's own recipients are.
   const policyAdd = await policyRecipientsFor(g.gateAssetId);
   const seen = new Set<string>();
-  const addresses = [...g.notifyEmails, ...(policyAdd ? [...policyAdd.to, ...policyAdd.cc, ...policyAdd.bcc] : [])]
-    .filter((a) => { const k = a.trim().toLowerCase(); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+  const dedupe = (a: string) => { const k = a.trim().toLowerCase(); if (!k || seen.has(k)) return false; seen.add(k); return true; };
+  const own = g.notifyEmails.filter(dedupe);
+  const fromPolicy = (policyAdd ? [...policyAdd.to, ...policyAdd.cc, ...policyAdd.bcc] : []).filter(dedupe);
+  const addresses = [...own, ...fromPolicy];
+  // The always-notify list's own Delivery, when it names one (else the default
+  // channel, as the booking's own recipients get).
+  type Ch = { type: string; config: unknown };
+  let policyChannels: Ch[] = [channel];
+  if (policyAdd && policyAdd.channelIds.length > 0 && fromPolicy.length > 0) {
+    const rows = await prisma.notificationChannel.findMany({
+      where: { id: { in: policyAdd.channelIds }, enabled: true, type: { in: ["smtp", "oauth_m365"] } },
+      select: { type: true, config: true },
+    });
+    if (rows.length > 0) policyChannels = rows;
+  }
+  const policySet = new Set(fromPolicy);
   const users = await prisma.user.findMany({
     where: { email: { in: addresses, mode: "insensitive" } },
     select: { email: true, timezone: true, detectedTimezone: true },
@@ -1106,7 +1120,9 @@ async function sendGroupResults(groupId: string, outcome: GroupOutcome): Promise
         zone: zoneOf.get(address) ?? serverTimeZone(),
       });
       const msg = await applyBrandLetterhead({ to: [address], subject: rendered.subject, text: rendered.text, html: rendered.html });
-      await sendEmailThroughChannel({ type: channel.type, config: channel.config as Record<string, unknown> }, msg);
+      for (const ch of policySet.has(address) ? policyChannels : [channel]) {
+        await sendEmailThroughChannel({ type: ch.type, config: ch.config as Record<string, unknown> }, msg);
+      }
     } catch (err) {
       failures.push(`${address}: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
     }
