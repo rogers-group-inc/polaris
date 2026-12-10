@@ -246,7 +246,7 @@ fonts, no filled icon sets.
   turns border accent. The default for everything else.
 - `.btn-danger` / `.btn-warning` / `.btn-success` — tinted, not solid (danger is
   `rgba(255,23,68,.15)` on accent-red text).
-- `.btn-sm` for anything inside a table row, bulk bar, or pagination.
+- `.btn-sm` for anything inside a table row or pagination.
 - Copy: `+ Add Thing`, `Save`, `Cancel`, `Delete selected`, `Import / Export ▾`.
 - Menu entries never end in "…" — `Edit`, `Tags`, `Acknowledge alert` — even when
   they open a dialog. Only a progress state (`Saving…`) keeps one.
@@ -370,13 +370,11 @@ record id.
   grid `1fr auto 1fr`: centered page nav, right-aligned action buttons + the
   "Show N" selector (top row only). No separate "Show" filter bar above the
   table.
-- Bulk bar sits between the header and the table and is **always visible**:
-  `.bulk-bar.bulk-bar-idle` with a `.bulk-bar-count` label ("No things
-  selected"); on selection drop `-idle` (accent outline, buttons enable). Push
-  the destructive button right with `margin-left:auto`. The Assets list is the
-  exception: its bar is hidden and the selection's verbs are the row's
-  right-click menu (right-click anywhere on a row; a selected row of several
-  gets the whole selection's verbs).
+- **No selection bar.** A selection's verbs are the row's right-click menu
+  (right-click anywhere on a row; a selected row of several gets the whole
+  selection's verbs, headed "N selected"). The Assets list hid its bar on
+  2026-10-27 and no table draws one since; `.bulk-bar` survives in the
+  stylesheet only for that hidden element.
 
 ### Row verbs — a menu on the name, not an Actions column
 
@@ -421,7 +419,7 @@ and a verb can be added without re-cutting the layout.
 ### View tabs above a table
 
 Per-user saved views, each carrying its own filter + sort state: `.table-tabs`
-strip (a lighter sibling of `.page-tabs`) directly above the bulk bar, with
+strip (a lighter sibling of `.page-tabs`) directly above the table, with
 `.table-tab` children, `.table-tab-dot` when the view has filters, an inline
 `.table-tab-close`, `.table-tab-input` for rename-in-place, and a trailing
 `.table-tab-add` `+`. The strip scrolls horizontally — it never wraps to a
