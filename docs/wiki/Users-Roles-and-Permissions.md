@@ -704,7 +704,9 @@ browser), run this on the Polaris server to get a one-time code for an account:
     cd /opt/polaris && sudo -u polaris npm run device:enroll-code -- <username>
 
 In a container, run `npm run device:enroll-code -- <username>` inside it. The
-server log warns at start-up when the gate is on and no administrator has a
+code signs nobody in. It only registers a browser: give it to that person, who
+signs in with their own credentials as usual and then enters it under
+**I have an enrollment code**. The server log warns at start-up when the gate is on and no administrator has a
 registered browser. To turn the gate off without signing in, set
 `POLARIS_DEVICE_GATE=off` in `.env` and restart. Browsers, approvals and codes
 are kept, so turning it on again picks up where you left off.
