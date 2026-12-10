@@ -25,6 +25,7 @@ import {
 } from "../../services/deviceGateService.js";
 import { isDeviceApprover } from "../../services/deviceApproverService.js";
 import { readDeviceToken, setDeviceCookie } from "../../utils/deviceCookie.js";
+import { deviceLabelFromUserAgent } from "../../utils/deviceLabel.js";
 import { deviceGateConfig } from "../../services/deviceGateSettingsService.js";
 import { DEVICE_COOKIE_MAX_AGE_MS } from "../middleware/deviceRegistration.js";
 import { resolveSessionDevice } from "../middleware/deviceRegistration.js";
@@ -1711,6 +1712,9 @@ router.get("/device", async (req, res, next) => {
       username: req.session.username,
       https: req.secure,
       state: state === "none" ? "unregistered" : state,
+      // The screen pre-fills the Browser name box with this ("Safari on
+      // iPhone"), the same User-Agent guess every device row's label carries.
+      ...(state === "none" ? { suggestedName: deviceLabelFromUserAgent(req.get("user-agent")) } : {}),
       ...(request ? { request } : {}),
       ...extra,
     });
