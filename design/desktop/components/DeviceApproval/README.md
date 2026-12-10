@@ -19,8 +19,9 @@ an approved device of their own, and the API decides whether they are an approve
   and approve**. The Users page's Browsers slide-over shows the same list in its Approve
   confirmation.
 - **Approved** (success accent). Approved just now, or already approved by someone else
-  (named), or registered with an enrollment code (the issuer named). A button opens the
-  owner's Devices slide-over (`/users.html?devices=<userId>`).
+  (named), or registered with an enrollment code (the issuer named). No button: the
+  page ends there (an "Open <user>'s browsers" link was removed 2026-12-10 — it opened the
+  approver's own session, which read as opening the other person's browser).
 - **Rejected / revoked.** Says who, and that the person can ask again from the device.
 - **Expired.** Offers **Issue enrollment code**. The code then shows once, large and
   selectable, with who to give it to.
