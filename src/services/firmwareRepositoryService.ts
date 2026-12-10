@@ -574,6 +574,60 @@ export async function sweepFirmwareFiles(now: Date = new Date()): Promise<Firmwa
   return result;
 }
 
+export interface ImageUploadFailureInput {
+  /** The scoping fields as the request carried them; any may be missing (multer failed before they parsed). */
+  manufacturer?: string | null;
+  assetType?: string | null;
+  model?: string | null;
+  filename?: string | null;
+  /** The size the client declared (Content-Length), when known. */
+  declaredBytes?: number | null;
+  httpStatus: number;
+  message: string;
+  /** The connection closed before the whole body arrived. */
+  interrupted?: boolean;
+  actor?: string | null;
+}
+
+/**
+ * Record an upload the Repository did not take, as a warning Event. Only a
+ * success wrote an Event before, and the reason for a failure lived only in
+ * the browser that saw it: with several uploads running, the first to finish
+ * redrew the tab and wiped the others' errors, leaving nothing anywhere to say
+ * why they failed. The message is the server's own — for an unexpected error
+ * that is the real cause, where the browser was only told "Internal server
+ * error". Never throws: it runs on a request that is already failing.
+ */
+export async function recordImageUploadFailure(input: ImageUploadFailureInput): Promise<void> {
+  try {
+    const where = [input.manufacturer, input.model].filter((v) => typeof v === "string" && v.trim()).join(" ") || "an unknown model";
+    const file = input.filename || "a firmware image";
+    const reason = input.interrupted
+      ? `the connection closed before the whole file arrived (${input.message})`
+      : input.message;
+    logger.warn({ ...input }, "firmware image upload failed");
+    await logEvent({
+      action: "firmware.image_upload_failed",
+      resourceType: "firmware_image",
+      resourceName: [input.manufacturer, input.assetType, input.model].filter(Boolean).join(" › ") || undefined,
+      actor: input.actor ?? undefined,
+      level: "warning",
+      message: `Upload of ${file} to ${where} failed: ${reason}`,
+      details: {
+        manufacturer: input.manufacturer ?? null,
+        assetType: input.assetType ?? null,
+        model: input.model ?? null,
+        filename: input.filename ?? null,
+        declaredBytes: input.declaredBytes ?? null,
+        httpStatus: input.httpStatus,
+        interrupted: !!input.interrupted,
+      },
+    });
+  } catch (err) {
+    logger.warn({ err }, "could not record a failed firmware upload");
+  }
+}
+
 /**
  * Register an upload that multer already wrote under FIRMWARE_INCOMING_DIR.
  * Identity from the header (filename fallback), sha256 by stream, then ONE
