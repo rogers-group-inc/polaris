@@ -131,6 +131,31 @@ describe("device.html — registering this browser", () => {
     expect(p.$("dg-unreg-msg").textContent).toContain("De-register one you no longer use first");
   });
 
+  it("the Browser name box is pre-filled with the server's guess, and the request sends it", async () => {
+    const p = await render({ suggestedName: "Safari on iPhone" });
+    expect((p.$("dg-name") as HTMLInputElement).value).toBe("Safari on iPhone");
+    p.$("dg-request-btn").click();
+    await tick();
+    expect(g.api.auth.requestDevice).toHaveBeenCalledWith("Safari on iPhone");
+  });
+
+  it("an unknown browser leaves the box empty, with its placeholder", async () => {
+    const p = await render({ suggestedName: "Unknown browser" });
+    expect((p.$("dg-name") as HTMLInputElement).value).toBe("");
+  });
+
+  it("on Android, the client-hint model replaces 'Android phone'", async () => {
+    const getHighEntropyValues = vi.fn(async () => ({ model: "Pixel 8" }));
+    Object.defineProperty(navigator, "userAgentData", { value: { getHighEntropyValues }, configurable: true });
+    try {
+      const p = await render({ suggestedName: "Chrome on Android phone" });
+      expect(getHighEntropyValues).toHaveBeenCalledWith(["model"]);
+      expect((p.$("dg-name") as HTMLInputElement).value).toBe("Chrome on Pixel 8");
+    } finally {
+      delete (navigator as any).userAgentData;
+    }
+  });
+
   it("pending and allowed: Approve it yourself", async () => {
     const p = await render({ state: "pending", selfApprove: true, request: { displayName: "Desk", thumbprint: "ab12-cd34" } });
     expect(p.visible("dg-pending")).toBe(true);
