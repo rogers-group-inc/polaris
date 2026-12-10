@@ -585,9 +585,8 @@ from. See [Updates](Updates).
 ### Capacity Advisor
 
 The **Database** card at the top of the tab carries a capacity snapshot — storage
-volumes, the application host, the database, and the monitoring workload — a
-steady-state size projection and a disk forecast, all **measured on this
-install** rather than assumed.
+volumes, the application host, the database, and the monitoring workload —
+all **measured on this install** rather than assumed.
 
 The **Capacity Advisor** card beside Updates appears only when it has something
 to recommend: the queue mode, the connection-pool and worker-count variables,
@@ -711,14 +710,11 @@ conditions are called out in place rather than left to guess at:
   wrong until it is fixed; the total is not. This is the shape a TimescaleDB
   major upgrade can break, so it is worth a look after one.
 
-**Steady-state at current settings** is a projection, not a measurement: the
-peak size the database reaches if monitoring settings stay as they are. It
-legitimately sits ABOVE the current size while sample tables are still filling.
-Old samples are removed a whole chunk (usually a week) at a time, so each table
-grows and drops in a regular cycle — and tables with different retention peak on
-different days. The figure is the largest size they reach *together*, which is
-what the disk actually has to hold. Shorter retention or a slower cadence lowers
-it; hover the row for a reminder.
+The card does not show a projected size. A capacity warning that names a
+*steady-state* size is quoting a projection, not a measurement: the peak size
+the database reaches if monitoring settings stay as they are, which can sit
+above the current size while sample tables are still filling. Shorter retention
+or a slower cadence lowers it.
 
 ### Platform Lifecycle
 

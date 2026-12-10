@@ -442,8 +442,8 @@ foreign key to Asset** and are never row-updated where a row could sit in a
 compressed chunk. That is why deleting an asset does not cascade into its
 history.
 
-**Server Settings → Maintenance** reports a capacity snapshot, a steady-state
-size projection and a disk forecast, all measured on your install.
+**Server Settings → Maintenance** reports a capacity snapshot measured on your
+install.
 
 ---
 

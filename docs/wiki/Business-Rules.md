@@ -4426,9 +4426,9 @@ install's response-time table reached 40 GB that way. After an update, chunks th
 already exist keep their old size, so the saving arrives over the following week.
 
 `TIMESCALE_COMPRESS_AFTER_DAYS` overrides the window for every table, within those
-floors. `0` turns compression off. The steady-state size on the
-[Server Settings](Server-Settings) Maintenance tab takes compression into account
-once a table has compressed its first chunk.
+floors. `0` turns compression off. The steady-state projection behind the
+[Server Settings](Server-Settings) Maintenance tab's capacity warnings takes
+compression into account once a table has compressed its first chunk.
 
 ### Rule 217
 
