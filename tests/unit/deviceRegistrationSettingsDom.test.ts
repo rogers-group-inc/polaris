@@ -49,11 +49,13 @@ const SETTINGS = {
 const APPROVERS = {
   gate: true,
   config: { admins: true, roleIds: ["r-help"], tags: ["Service Desk"], userIds: ["u-2"] },
-  summary: { approvers: 4, withoutEmail: 1 },
+  summary: { approvers: 4, withoutEmail: 1, byEmail: 2, byPush: 1, unreachable: 1, pushOn: true },
   roles: [
-    { id: "r-admin", name: "admin", color: null, members: 2, adminEquivalent: true },
-    { id: "r-help", name: "helpdesk", color: null, members: 5, adminEquivalent: false },
-    { id: "r-ro", name: "readonly", color: null, members: 12, adminEquivalent: false },
+    { id: "r-admin", name: "admin", color: null, members: 2, adminEquivalent: true, choosable: false },
+    { id: "r-help", name: "helpdesk", color: null, members: 5, adminEquivalent: false, choosable: true },
+    { id: "r-ro", name: "readonly", color: null, members: 12, adminEquivalent: false, choosable: false },
+    { id: "r-ops", name: "operators", color: null, members: 3, adminEquivalent: false, choosable: true },
+    { id: "r-bot", name: "ci-bot", color: null, members: 0, adminEquivalent: false, choosable: false },
   ],
   accounts: [
     { id: "u-1", username: "jsmith", displayName: "Jane Smith", email: "j@example.com", role: "user" },
@@ -67,7 +69,7 @@ let previews: any[];
 let saves: any[];
 let settingSaves: any[];
 let settingResponses: Array<(body: any) => any>;
-let nextPreview: { approvers: number; withoutEmail: number };
+let nextPreview: { approvers: number; withoutEmail: number; byEmail?: number; byPush?: number; unreachable?: number; pushOn?: boolean };
 let validity: boolean[];
 let netPreviews: any[];
 
@@ -274,7 +276,9 @@ describe("Browser Registration tab — the gate's settings", () => {
     const tab = mount();
     const off = tab.querySelector('input[name="dr-selfapp"][value="off"]') as HTMLInputElement;
     expect(off.checked).toBe(true);
-    expect(tab.querySelector("#dr-selfapp-hint")!.textContent).toContain("someone else on this list approves it");
+    // Nobody needs no explanation: the hint is empty and hidden.
+    expect(tab.querySelector("#dr-selfapp-hint")!.textContent).toBe("");
+    expect((tab.querySelector("#dr-selfapp-hint") as HTMLElement).hidden).toBe(true);
     const admins = tab.querySelector('input[name="dr-selfapp"][value="admins"]') as HTMLInputElement;
     change(admins, () => { admins.checked = true; });
     expect(tab.querySelector("#dr-selfapp-hint")!.textContent).toContain("An administrator signing in on a new browser");
@@ -322,20 +326,53 @@ describe("Browser Registration tab — saving", () => {
 });
 
 describe("Browser Registration tab — approvers", () => {
-  it("offers Administrators and the non-admin roles, and shows the chosen tags and people", () => {
+  it("Administrators ticked, the chosen roles, tags and people as pills, the new wording, and how each is reached", () => {
     const tab = mount();
     expect((tab.querySelector("#dr-admins") as HTMLInputElement).checked).toBe(true);
-    expect(tab.querySelector('[data-dr-role="r-admin"]')).toBeNull();
-    expect((tab.querySelector('[data-dr-role="r-help"]') as HTMLInputElement).checked).toBe(true);
-    expect(tab.querySelector("#dr-chips")!.textContent).toContain("Tag: Service Desk");
-    expect(tab.querySelector("#dr-chips")!.textContent).toContain("rkhan (Rahul Khan)");
-    expect(tab.querySelector("#dr-summary")!.textContent).toBe("4 people. 1 has no email address, so they won't be emailed.");
+    // No list of role checkboxes on the tab: roles are chosen in a dialog.
+    expect(tab.querySelector("[data-dr-role]")).toBeNull();
+    const chips = tab.querySelector("#dr-chips")!.textContent!;
+    expect(chips).toContain("Role: helpdesk");
+    expect(chips).toContain("Tag: Service Desk");
+    expect(chips).toContain("rkhan (Rahul Khan)");
+    expect(["#dr-choose-roles", "#dr-choose-tags", "#dr-choose-people"].map((id) => tab.querySelector(id)!.textContent))
+      .toEqual(["Choose Roles", "Choose Tags", "Choose People"]);
+    expect(tab.querySelector("#dr-appr-head")!.textContent).toContain("Select Browser Registration Approvers. At least one selection must be made.");
+    expect(tab.querySelector("#dr-appr-head")!.textContent).toContain("email, push or both");
+    expect(tab.querySelector("#dr-summary")!.textContent)
+      .toBe("4 people (2 by email, 1 by push). 1 has no email address or push device, so they won't be notified.");
     expect(validity).toEqual([true]);
+  });
+
+  it("Choose Roles offers only the choosable roles, and the picks show as pills", () => {
+    const tab = mount();
+    (tab.querySelector("#dr-choose-roles") as HTMLElement).click();
+    const ov = document.querySelector(".modal-overlay")!;
+    expect([...ov.querySelectorAll("tr[data-dr-role-row]")].map((tr) => tr.getAttribute("data-dr-role-row"))).toEqual(["r-help", "r-ops"]);
+    expect((ov.querySelector('tr[data-dr-role-row="r-help"] input') as HTMLInputElement).checked).toBe(true);
+    (ov.querySelector('tr[data-dr-role-row="r-ops"] td:nth-child(2)') as HTMLElement).click();
+    expect(ov.querySelector("#dr-role-count")!.textContent).toBe("2 selected");
+    (ov.querySelector("[data-dr-ok]") as HTMLElement).click();
+    expect(tab.querySelector("#dr-chips")!.textContent).toContain("Role: operators");
+    (tab.querySelector('[data-dr-remove-role="r-help"]') as HTMLElement).click();
+    expect(tab.querySelector("#dr-chips")!.textContent).not.toContain("Role: helpdesk");
+    expect(PDR.isDirty()).toBe(true);
+  });
+
+  it("a stored role that may no longer be chosen is not shown and does not mark the tab changed", () => {
+    APPROVERS.config.roleIds.push("r-bot");
+    try {
+      const tab = mount();
+      expect(tab.querySelector("#dr-chips")!.textContent).not.toContain("ci-bot");
+      expect(PDR.isDirty()).toBe(false);
+    } finally {
+      APPROVERS.config.roleIds.pop();
+    }
   });
 
   it("deselecting Administrators is allowed; when nobody would be emailed, Save is held", async () => {
     const tab = mount();
-    nextPreview = { approvers: 1, withoutEmail: 1 };
+    nextPreview = { approvers: 1, withoutEmail: 1, byEmail: 0, byPush: 0, unreachable: 1, pushOn: false };
     const admins = tab.querySelector("#dr-admins") as HTMLInputElement;
     change(admins, () => { admins.checked = false; });
     await wait();
@@ -343,7 +380,7 @@ describe("Browser Registration tab — approvers", () => {
     expect(validity.at(-1)).toBe(false);
     expect(PDR.blocked()).toBe(true);
     const sum = tab.querySelector("#dr-summary")!;
-    expect(sum.textContent).toMatch(/Nobody on this list has an email address/);
+    expect(sum.textContent).toMatch(/Nobody on this list can be notified/);
     expect(sum.getAttribute("role")).toBe("alert");
   });
 
@@ -361,8 +398,8 @@ describe("Browser Registration tab — approvers", () => {
   it("Reset to default puts back Administrators alone", () => {
     const tab = mount();
     (tab.querySelector("#dr-reset-approvers") as HTMLElement).click();
-    expect((tab.querySelector('[data-dr-role="r-help"]') as HTMLInputElement).checked).toBe(false);
     expect(tab.querySelector("#dr-chips")!.textContent).toBe("");
+    expect((tab.querySelector("#dr-admins") as HTMLInputElement).checked).toBe(true);
     expect(PDR.isDirty()).toBe(true);
   });
 

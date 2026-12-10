@@ -89,7 +89,12 @@ describe("browser registered email", () => {
 
   it("approved: the other approvers in the third person, with no button", () => {
     const m = renderDeviceApprovedEmail(approved, "UTC", false);
-    expect(m.subject).toContain("Browser approved for jsmith");
+    expect(m.subject).toBe("Polaris: Browser approved for jsmith by Maria Lopez (7c0e-b14a)");
+    // No display name: the username.
+    expect(renderDeviceApprovedEmail({ ...approved, approvedByName: null }, "UTC", false).subject)
+      .toBe("Polaris: Browser approved for jsmith by mlopez (7c0e-b14a)");
+    // The owner's copy is unchanged.
+    expect(renderDeviceApprovedEmail(approved, "UTC", true).subject).toBe("Polaris: Your browser was approved (7c0e-b14a)");
     expect(m.html).not.toContain("Your browser");
     expect(m.html).not.toContain("Open jsmith");
   });
@@ -98,7 +103,7 @@ describe("browser registered email", () => {
     const owner = renderDeviceApprovedEmail({ ...approved, how: "code" }, "UTC", true);
     expect(owner.subject).toContain("You registered a new browser");
     expect(owner.html).toContain("Enrollment code issued by");
-    expect(renderDeviceApprovedEmail({ ...approved, how: "code" }, "UTC", false).subject).toContain("Browser registered for jsmith");
+    expect(renderDeviceApprovedEmail({ ...approved, how: "code" }, "UTC", false).subject).toBe("Polaris: Browser registered for jsmith with a code from Maria Lopez (7c0e-b14a)");
   });
 
   it("self: the Notify list sees the masked address, a warning, and a button to the person's browsers", () => {

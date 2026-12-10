@@ -4414,6 +4414,23 @@ released. A virtual server's reservation is never pushed to a FortiGate and cann
 be edited or released by hand. See [IPAM](IPAM#virtual-server-reservations) and
 [Conflict resolution](Conflict-Resolution#address-in-use).
 
+### Rule 220
+
+**A role is for people or for API tokens, never both.** A role that any user
+holds, or that a group mapping hands out at sign-in, cannot be bound to an API
+token. A role a live API token is bound to cannot be given to a user or named by
+a group mapping. Each refusal is a `409` that names the way out: **Clone** the
+role and use the copy. A revoked token no longer counts. Without this rule, a
+permission change made for a script would also change what everyone holding the
+role can do, and the reverse.
+
+Roles that were already shared when the rule arrived keep working. The Roles
+table names them above the list, and no new person or token can be added to
+them. That includes the built-in `admin` role: while a live token is bound to
+it, no other account can be made `admin`. To separate a shared role, clone it,
+mint the tokens again on the copy, update the callers, then revoke the old
+tokens. See [Users, Roles and Permissions](Users-Roles-and-Permissions#api-tokens).
+
 ### Rule 219
 
 **Raw monitoring data is stored in one-day pieces and compressed once it is a day

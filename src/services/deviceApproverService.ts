@@ -8,14 +8,23 @@
  * resolves to may approve, reject and revoke devices and issue enrollment
  * codes, sees the pending dots, and is emailed when a device is waiting and
  * when it is approved. It replaced the `devices` function key, so nothing about
- * device approval lives in the role matrix any more.
+ * device approval lives in the role matrix any more: choosing a role here is
+ * what grants it.
  *
  * Resolution reads the recipient index (notificationRecipientService), which
  * already leaves disabled accounts out and resolves group-derived tags — the
  * same "users carrying this tag" an alert's tag recipient reaches.
  *
- * A save must leave at least one approver WITH an email address: otherwise a
- * waiting device would tell nobody.
+ * Roles that can be chosen (2026-12-10): never `readonly` or `restricted`
+ * (the reserved built-ins), never a role an API token is bound to, and not an
+ * admin-equivalent role (the Administrators box covers those). A stored id
+ * that stops being eligible (a token bound to it later) drops out when the
+ * list is resolved, and is dropped from the list on the next save.
+ *
+ * Each approver is notified their own way (business rule 39's preference:
+ * email, push or both; deviceRegistrationNotifyService). A save must leave at
+ * least one approver who can be REACHED — an email address, or a push device
+ * while Web Push is on: otherwise a waiting device would tell nobody.
  */
 
 import { prisma } from "../db.js";
@@ -30,6 +39,33 @@ import {
 } from "./notificationRecipientService.js";
 import { isAdminEquivalentPermissions, normalizePermissions } from "../api/middleware/permissions.js";
 import type { SelfApproval } from "../utils/deviceGateConfig.js";
+import { getWebPushChannel } from "./notificationChannelService.js";
+
+/** The reserved built-ins no approver list may name (matched as roleService reserves them). */
+const NEVER_APPROVER_ROLES = new Set(["readonly", "restricted"]);
+
+/**
+ * Pure — exported for tests. May this role be picked under Choose Roles?
+ * Not a reserved built-in, not bound to an API token, not admin-equivalent.
+ */
+export function roleIsChoosable(r: { name: string; apiTokenCount: number; adminEquivalent: boolean }): boolean {
+  return !NEVER_APPROVER_ROLES.has(r.name.toLowerCase()) && r.apiTokenCount === 0 && !r.adminEquivalent;
+}
+
+/** The ids among `ids` that are still choosable roles. */
+async function choosableRoleIds(ids: string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  const roles = await prisma.role.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, name: true, permissions: true, _count: { select: { apiTokens: true } } },
+  });
+  const ok = new Set(roles.filter((r) => roleIsChoosable({
+    name: r.name,
+    apiTokenCount: r._count.apiTokens,
+    adminEquivalent: isAdminEquivalentPermissions(normalizePermissions(r.permissions)),
+  })).map((r) => r.id));
+  return ids.filter((id) => ok.has(id));
+}
 
 export const DEVICE_APPROVERS_SETTING_KEY = "deviceApprovers";
 
@@ -91,7 +127,7 @@ async function adminRoleIds(): Promise<string[]> {
 /** Everyone the list resolves to, de-duplicated. Disabled accounts never appear. */
 export async function resolveDeviceApprovers(cfg?: DeviceApproverConfig): Promise<RecipientUser[]> {
   const c = cfg ?? (await store.get());
-  const roleIds = [...c.roleIds];
+  const roleIds = await choosableRoleIds(c.roleIds);
   if (c.admins) roleIds.push(...(await adminRoleIds()));
   const groups = await Promise.all([
     roleIds.length ? resolveUsersByRoles([...new Set(roleIds)]) : Promise.resolve([]),
@@ -128,32 +164,76 @@ export async function mayApproveOwnBrowser(userId: string | null | undefined, se
 export interface ApproverSummary {
   approvers: number;
   withoutEmail: number;
+  /** Reached by email (preference email/any, or push with no push device). */
+  byEmail: number;
+  /** Reached by push (preference push/any, a push device, Web Push on). */
+  byPush: number;
+  /** Neither: no usable email address and no push device. */
+  unreachable: number;
+  /** Is Web Push turned on (a push device only counts when it is)? */
+  pushOn: boolean;
+}
+
+/** Pure — exported for tests. How one approver is reached, by their preference. */
+export function approverReach(
+  u: { email: string | null; notificationPreference: string },
+  hasPushDevice: boolean,
+): { email: boolean; push: boolean } {
+  const hasEmail = !!u.email?.trim();
+  const pref = u.notificationPreference;
+  const push = hasPushDevice && (pref === "push" || pref === "any");
+  // Email when they asked for it, or as the fallback when push cannot reach them.
+  const email = hasEmail && (pref !== "push" || !push);
+  return { email, push };
+}
+
+/** Is the Web Push channel on with a keypair? */
+export async function webPushIsOn(): Promise<boolean> {
+  const ch = await getWebPushChannel();
+  const cfg = (ch?.config ?? {}) as Record<string, unknown>;
+  return !!(ch && ch.enabled && cfg.publicKey && cfg.privateKey);
 }
 
 export async function summarizeDeviceApprovers(cfg?: DeviceApproverConfig): Promise<ApproverSummary> {
-  const list = await resolveDeviceApprovers(cfg);
-  return { approvers: list.length, withoutEmail: list.filter((u) => !u.email).length };
+  const [list, pushOn] = await Promise.all([resolveDeviceApprovers(cfg), webPushIsOn()]);
+  const withPush = pushOn && list.length
+    ? new Set((await prisma.pushSubscription.findMany({
+      where: { userId: { in: list.map((u) => u.id) } },
+      select: { userId: true },
+      distinct: ["userId"],
+    })).map((r) => r.userId))
+    : new Set<string>();
+  let byEmail = 0, byPush = 0, unreachable = 0;
+  for (const u of list) {
+    const r = approverReach(u, withPush.has(u.id));
+    if (r.email) byEmail++;
+    if (r.push) byPush++;
+    if (!r.email && !r.push) unreachable++;
+  }
+  return { approvers: list.length, withoutEmail: list.filter((u) => !u.email).length, byEmail, byPush, unreachable, pushOn };
 }
 
 /**
- * Replace the list. Refused (400) when nobody on it has an email address — a
- * waiting device must reach someone. Role and user ids that no longer exist
- * are dropped rather than refused (a role deleted while the tab was open).
+ * Replace the list. Refused (400) when nobody on it can be reached (an email
+ * address, or a push device while Web Push is on) — a waiting device must
+ * reach someone. Role and user ids that no longer exist, and roles that may
+ * not be chosen, are dropped rather than refused (a role deleted, or bound
+ * to an API token, while the tab was open).
  */
 export async function saveDeviceApproverConfig(input: unknown, actor: string): Promise<DeviceApproverConfig> {
   const parsed = parseDeviceApproverConfig(input);
-  const [roles, users] = await Promise.all([
-    parsed.roleIds.length ? prisma.role.findMany({ where: { id: { in: parsed.roleIds } }, select: { id: true } }) : Promise.resolve([]),
+  const [roleIds, users] = await Promise.all([
+    choosableRoleIds(parsed.roleIds),
     parsed.userIds.length ? prisma.user.findMany({ where: { id: { in: parsed.userIds } }, select: { id: true } }) : Promise.resolve([]),
   ]);
   const cfg: DeviceApproverConfig = {
     ...parsed,
-    roleIds: parsed.roleIds.filter((id) => roles.some((r) => r.id === id)),
+    roleIds,
     userIds: parsed.userIds.filter((id) => users.some((u) => u.id === id)),
   };
   const summary = await summarizeDeviceApprovers(cfg);
-  if (summary.approvers - summary.withoutEmail < 1) {
-    throw new AppError(400, "Nobody would be emailed when a device is waiting. Choose at least one approver with an email address.");
+  if (summary.approvers - summary.unreachable < 1) {
+    throw new AppError(400, "Nobody on this list can be notified when a browser is waiting. Choose at least one approver with an email address or a push device.");
   }
   const before = await store.get();
   await store.save(cfg);
@@ -170,7 +250,8 @@ export async function saveDeviceApproverConfig(input: unknown, actor: string): P
 }
 
 export interface ApproverChoices {
-  roles: Array<{ id: string; name: string; color: string | null; members: number; adminEquivalent: boolean }>;
+  /** Every role; `choosable` marks the ones Choose Roles offers (roleIsChoosable). */
+  roles: Array<{ id: string; name: string; color: string | null; members: number; adminEquivalent: boolean; choosable: boolean }>;
   accounts: Array<{ id: string; username: string; displayName: string | null; email: string | null; role: string }>;
 }
 
@@ -184,7 +265,10 @@ export async function listApproverChoices(): Promise<ApproverChoices> {
   const [roles, users] = await Promise.all([
     prisma.role.findMany({
       orderBy: { name: "asc" },
-      select: { id: true, name: true, color: true, permissions: true, _count: { select: { users: { where: { disabledAt: null } } } } },
+      select: {
+        id: true, name: true, color: true, permissions: true,
+        _count: { select: { users: { where: { disabledAt: null } }, apiTokens: true } },
+      },
     }),
     prisma.user.findMany({
       where: { disabledAt: null },
@@ -193,13 +277,17 @@ export async function listApproverChoices(): Promise<ApproverChoices> {
     }),
   ]);
   return {
-    roles: roles.map((r) => ({
-      id: r.id,
-      name: r.name,
-      color: r.color,
-      members: r._count.users,
-      adminEquivalent: isAdminEquivalentPermissions(normalizePermissions(r.permissions)),
-    })),
+    roles: roles.map((r) => {
+      const adminEquivalent = isAdminEquivalentPermissions(normalizePermissions(r.permissions));
+      return {
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        members: r._count.users,
+        adminEquivalent,
+        choosable: roleIsChoosable({ name: r.name, apiTokenCount: r._count.apiTokens, adminEquivalent }),
+      };
+    }),
     accounts: users.map((u) => ({ id: u.id, username: u.username, displayName: u.displayName, email: u.email, role: u.role.name })),
   };
 }

@@ -10,7 +10,9 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+const h = vi.hoisted(() => ({ assertRoleAssignableToPeople: vi.fn() }));
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
+vi.mock("../../src/services/roleService.js", () => ({ assertRoleAssignableToPeople: h.assertRoleAssignableToPeople }));
 vi.mock("../../src/services/eventLogService.js", (orig) => import("./_eventLogStub.js").then((s) => s.withEventLogStubs(orig)));
 
 import { prisma } from "../../src/db.js";
@@ -297,6 +299,19 @@ describe("createGroupMapping", () => {
   it("rethrows any other create error", async () => {
     stubbed(prisma.groupMapping.create).mockRejectedValue(new Error("boom"));
     await expect(createGroupMapping({ provider: "oidc", groupKey: "ops" })).rejects.toThrow("boom");
+  });
+
+  it("refuses (rule 220) a role bound to an API token, before creating", async () => {
+    h.assertRoleAssignableToPeople.mockRejectedValueOnce(new Error("bound to 1 API token"));
+    await expect(createGroupMapping({ provider: "oidc", groupKey: "ops", roleId: "r-bot" })).rejects.toThrow("API token");
+    expect(h.assertRoleAssignableToPeople).toHaveBeenCalledWith("r-bot");
+    expect(prisma.groupMapping.create).not.toHaveBeenCalled();
+  });
+
+  it("a tags-only mapping (no role) skips the rule 220 check", async () => {
+    h.assertRoleAssignableToPeople.mockClear();
+    await createGroupMapping({ provider: "oidc", groupKey: "ops" });
+    expect(h.assertRoleAssignableToPeople).not.toHaveBeenCalled();
   });
 
   it("writes an info-level groupMapping.created Event for an ordinary role", async () => {

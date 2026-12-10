@@ -106,6 +106,18 @@
 > per process (a change reaches the other roles within that); a failed read falls back to the
 > last good value, else gate ON (fail closed); env still wins.
 
+> **212(c) amended again, 2026-12-10 — Choose Roles, and each approver's own delivery.** The
+> owner asked first for a role-editor permission for approving, then withdrew it: "instead of
+> listing the roles here, add a button that says Choose Roles … when roles are chosen, show the
+> pills here. Administrators is selected by default. with this setup, we don't need the
+> permission added to the role permissions slide-in, the permission will be given here when the
+> role is chosen. readonly and restricted need to be removed as options. if a role is created
+> and then assigned to an API, then that option needs to be removed." Asked how approvers should
+> hear, they chose each person's own email / push preference (rule 39). The tab's wording became
+> "Select Browser Registration Approvers. At least one selection must be made.", and the
+> Nobody self-approval hint was removed. "A role cannot both be assigned to an API and to a
+> user" was confirmed as an app-wide rule to enforce separately.
+
 > **212(c) amended, 2026-12-10 — any approver, any role.** An administrator's browser request
 > was emailed to an approver in a lower role, who was then refused by rule 48's privilege
 > check. The owner: "i need to allow anyone that gets an approval email to be able to approve

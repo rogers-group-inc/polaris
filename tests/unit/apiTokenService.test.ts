@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   hashPassword: vi.fn(),
   verifyPassword: vi.fn(),
   deleteTokenAndTombstoneOwnership: vi.fn(),
+  assertRoleBindableToToken: vi.fn(),
 }));
 
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
@@ -25,6 +26,9 @@ vi.mock("../../src/utils/password.js", () => ({
 }));
 vi.mock("../../src/services/userOwnershipService.js", () => ({
   deleteTokenAndTombstoneOwnership: h.deleteTokenAndTombstoneOwnership,
+}));
+vi.mock("../../src/services/roleService.js", () => ({
+  assertRoleBindableToToken: h.assertRoleBindableToToken,
 }));
 
 import { prisma } from "../../src/db.js";
@@ -117,6 +121,14 @@ describe("createToken", () => {
     stubbed(prisma.apiToken.findUnique).mockResolvedValue({ id: "old" });
     await expect(createToken({ name: " siem ", roleId: "role-1", createdBy: "a" })).rejects.toMatchObject({ httpStatus: 409 });
     expect(prisma.apiToken.findUnique).toHaveBeenCalledWith({ where: { name: "siem" } });
+  });
+
+  it("refuses (rule 220) a role people hold, before minting anything", async () => {
+    stubbed(prisma.role.findUnique).mockResolvedValue(role("role-1", READ_PERMS));
+    h.assertRoleBindableToToken.mockRejectedValueOnce(Object.assign(new Error("Role is held by 3 users"), { httpStatus: 409 }));
+    await expect(createToken({ name: "siem", roleId: "role-1", createdBy: "alice" })).rejects.toThrow("held by 3 users");
+    expect(h.assertRoleBindableToToken).toHaveBeenCalledWith("role-1");
+    expect(prisma.apiToken.create).not.toHaveBeenCalled();
   });
 
   it("mints a polaris_ token, stores only its hash + 16-char prefix, and returns the raw value once", async () => {
@@ -279,13 +291,25 @@ describe("listRoleChoices", () => {
       role("r", { assetsQuarantine: "read" }, "api-read"),
     ]);
     const out = await listRoleChoices();
-    expect(stubbed(prisma.role.findMany).mock.calls[0][0]).toEqual({ orderBy: { name: "asc" } });
+    expect(stubbed(prisma.role.findMany).mock.calls[0][0]).toEqual({
+      orderBy: { name: "asc" },
+      include: { _count: { select: { users: true, groupMappings: true } } },
+    });
     expect(out.map((r) => [r.id, r.grantsQuarantineWrite, r.adminEquivalent])).toEqual([
       ["a", false, true],
       ["q", true, false],
       ["r", false, false],
     ]);
     expect(out[0]).not.toHaveProperty("permissions");
+  });
+
+  it("marks a role people hold or a group mapping names as heldByPeople (rule 220)", async () => {
+    stubbed(prisma.role.findMany).mockResolvedValue([
+      { ...role("u", READ_PERMS, "people"), _count: { users: 3, groupMappings: 0 } },
+      { ...role("m", READ_PERMS, "mapped"), _count: { users: 0, groupMappings: 1 } },
+      { ...role("t", READ_PERMS, "api-read"), _count: { users: 0, groupMappings: 0 } },
+    ]);
+    expect((await listRoleChoices()).map((r) => [r.id, r.heldByPeople])).toEqual([["u", true], ["m", true], ["t", false]]);
   });
 });
 
