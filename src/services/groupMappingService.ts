@@ -22,6 +22,7 @@
 import { prisma } from "../db.js";
 import { AppError } from "../utils/errors.js";
 import { logEvent } from "./eventLogService.js";
+import { assertRoleAssignableToPeople } from "./roleService.js";
 import { normalizeTags, unionTags } from "../utils/tagNormalize.js";
 import {
   normalizePermissions,
@@ -267,6 +268,8 @@ export async function createGroupMapping(input: CreateGroupMappingInput, actor?:
   const otherTags = normalizeTags(input.otherTags, "tag");
   const description = normalizeDescription(input.description);
   const roleId = input.roleId || null;
+  // Business rule 220: a mapping hands its role to people at sign-in.
+  if (roleId) await assertRoleAssignableToPeople(roleId);
   const adminRoleName = await adminEquivalentRoleName(roleId);
 
   let created;
@@ -349,6 +352,7 @@ export async function updateGroupMapping(id: string, input: UpdateGroupMappingIn
   if (input.roleId !== undefined) {
     nextRoleId = input.roleId || null;
     if (nextRoleId !== before.roleId) {
+      if (nextRoleId) await assertRoleAssignableToPeople(nextRoleId);   // business rule 220
       data.roleId = nextRoleId;
       diff.roleId = { from: before.roleId, to: nextRoleId };
     }

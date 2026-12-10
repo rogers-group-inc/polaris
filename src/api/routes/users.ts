@@ -26,6 +26,7 @@ import { assertPasswordMeetsPolicy } from "../../services/passwordPolicyService.
 import { countPasskeysByUser, listPasskeys, deleteAllPasskeys } from "../../services/passkeyService.js";
 import { clearLockout } from "../../utils/loginLockout.js";
 import {
+  assertRoleAssignableToPeople,
   countAdminEquivalentUsers,
   isAdminEquivalentRole,
 } from "../../services/roleService.js";
@@ -245,6 +246,8 @@ router.post("/", requirePermission("users", "write"), async (req, res, next) => 
     // full control of the install. Rule 114(g): nor on any role that grants
     // more than the creator holds.
     assertGrantWithinCaller(req, role.permissions, `the role "${role.name}"`);
+    // Business rule 220: a role bound to an API token is never a person's.
+    await assertRoleAssignableToPeople(role.id);
 
     const passwordHash = await hashPassword(password);
     const user = await prisma.user.create({
@@ -336,6 +339,8 @@ router.put("/:id/role", requirePermission("users", "write"), async (req, res, ne
     // ...and the mirror image: an account that is ALREADY admin-equivalent is not
     // demoted (or re-roled) by someone who is not.
     assertMayActOnAccount(req, user);
+    // Business rule 220: a role bound to an API token is never a person's.
+    if (role.id !== user.roleId) await assertRoleAssignableToPeople(role.id);
 
     // lastAdminEquivalent invariant: refuse to move the last admin-equiv
     // user into a non-admin-equiv role.

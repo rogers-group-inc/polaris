@@ -130,9 +130,13 @@ function renderApiTokensTab(tokens, roles, quarantineIntegrations, apiBaseUrl, d
   // everywhere in the API. Purpose-built minimal roles (Users → Manage
   // Roles) are the recommended choice; picking an admin-equivalent role
   // surfaces a warning banner (and logs a warning Event server-side).
+  // Business rule 220: a role people hold (or a group mapping names) cannot
+  // also be a token's — shown disabled with the reason, so the way out (clone
+  // it under Users › Roles) is discoverable.
   var roleOpts = '<option value="">Select a role…</option>' + (roles || []).map(function (r) {
-    return '<option value="' + escapeHtml(r.id) + '">' + escapeHtml(r.name) +
-      (r.adminEquivalent ? " (admin-equivalent)" : "") + '</option>';
+    var held = r.heldByPeople ? " (held by people; clone it for a token)" : "";
+    return '<option value="' + escapeHtml(r.id) + '"' + (r.heldByPeople ? " disabled" : "") + '>' + escapeHtml(r.name) +
+      (r.adminEquivalent ? " (admin-equivalent)" : "") + held + '</option>';
   }).join("");
 
   // Integration picker — only relevant when the chosen role can push

@@ -881,6 +881,16 @@ grants, filter-don't-403 surfaces included.
   `deleted:api:<name>` and only Full Read-Write holders can change it, so a new
   token given the same name inherits nothing ([rule 48](Business-Rules#rule-48)).
   Revoking a token leaves its ownership stamps alone.
+- **A token's role is for tokens only** ([rule 220](Business-Rules#rule-220)).
+  The role picker shows a role that people hold, or that a group mapping
+  names, greyed out. Clone it under **Users › Roles** and pick the copy. In the
+  other direction, a role a token is bound to is not offered when you create
+  a user, change a user's role, or edit a group mapping. If a role was already
+  shared before this rule, it keeps working and is named above the Roles table
+  as *People + API tokens*. A token's role cannot be changed after minting,
+  so to separate them: clone the role, mint new tokens on the copy, switch the
+  callers over, then revoke the old tokens. Until then, no new person can be
+  given that role, including `admin`.
 - Binding a token to an admin-equivalent role needs you to be admin-equivalent yourself: **API Tokens** Read-Write alone is refused **403**. When an administrator does it, a **warning Event** is logged.
 - **Trusted hosts** (optional) limit the source addresses a token is accepted
   from. Set them at creation or change them later with **Edit Hosts** on the

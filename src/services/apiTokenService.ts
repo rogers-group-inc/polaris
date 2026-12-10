@@ -35,6 +35,7 @@ import { prisma } from "../db.js";
 import { AppError } from "../utils/errors.js";
 import { hashPassword, verifyPassword } from "../utils/password.js";
 import { logEvent } from "./eventLogService.js";
+import { assertRoleBindableToToken } from "./roleService.js";
 import { deleteTokenAndTombstoneOwnership, type TombstoneCounts } from "./userOwnershipService.js";
 import { ipMatchesAllowlist, isValidAllowlistEntry } from "../utils/ipAllowlist.js";
 import { detectIpVersion, isValidIpAddress, normalizeCidr } from "../utils/cidr.js";
@@ -184,6 +185,8 @@ export async function createToken(input: CreateTokenInput): Promise<CreateTokenR
   const role = await prisma.role.findUnique({ where: { id: input.roleId } });
   if (!role) throw new AppError(400, `Role ${input.roleId} not found`);
   input.authorizeRole?.(role);
+  // Business rule 220: a token never shares a role with people.
+  await assertRoleBindableToToken(role.id);
   const perms = normalizePermissions(role.permissions);
 
   const existing = await prisma.apiToken.findUnique({ where: { name: input.name.trim() } });
@@ -264,7 +267,11 @@ export async function listQuarantineIntegrations() {
  * adminEquivalent drives the "full control" warning banner.
  */
 export async function listRoleChoices() {
-  return (await prisma.role.findMany({ orderBy: { name: "asc" } })).map((r) => {
+  const rows = await prisma.role.findMany({
+    orderBy: { name: "asc" },
+    include: { _count: { select: { users: true, groupMappings: true } } },
+  });
+  return rows.map((r) => {
     const perms = normalizePermissions(r.permissions);
     return {
       id: r.id,
@@ -273,6 +280,9 @@ export async function listRoleChoices() {
       grantsQuarantineWrite:
         perms.assetsQuarantine === "write" || perms.assetsQuarantine === "fullwrite",
       adminEquivalent: isAdminEquivalentPermissions(perms),
+      // Business rule 220: people hold it (or a group mapping hands it out),
+      // so no token may bind it. The picker shows it disabled.
+      heldByPeople: (r._count?.users ?? 0) > 0 || (r._count?.groupMappings ?? 0) > 0,
     };
   });
 }
