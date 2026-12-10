@@ -792,9 +792,11 @@ FirmwareGroupSchedule           -- A GROUP firmware upgrade (business rule 122):
   id            UUID PK
   gateAssetId   UUID FK → Asset (cascade) -- the controlling FortiGate; the "source" a group is one-per
   integrationId String?         -- the gate's discovering integration when booked (no FK, informational)
-  scheduledFor  DateTime        -- absolute instant
+  scheduledFor  DateTime        -- absolute instant; "Upgrade now" (rule 122(j)) books the request's instant and the minute job starts it
   concurrency   Int             -- 1–10 (CHECK); parallelism across independent branches only
-  notifyEmails  String[]        -- CHECK cardinality ≥ 1
+  notifyEmails  String[]        -- CHECK cardinality ≥ 1; the To resolved at booking (the fallback when the spec reaches nobody later)
+  notifyRecipients Json?        -- the recipient picker's spec (rule 93's shape; migration 20261210150000_firmware_group_notify_spec), resolved against the gate at the summary send; NULL = plain addresses
+  notifyChannelIds String[]     -- default []; the summary's email channels, empty = the oldest enabled one
   status        String          -- pending | running | completed | cancelled | missed | refused (CHECK)
   error         String?         -- why missed
   createdBy, createdAt, updatedBy, updatedAt, cancelledBy, cancelledAt

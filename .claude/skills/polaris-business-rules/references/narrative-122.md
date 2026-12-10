@@ -108,6 +108,23 @@ selections with 400.
 in parallel chunks of 10; a selection is capped at 500 (the bulk cap maintenance uses).
 A pass reads the group's members once and starts at most `concurrency` runs.
 
+**The Repository device list (2026-12-10, 122(i) + (j)).** Server Settings → Repository
+→ a model's device count opens a standard list table (sort / filter per column, a
+FortiGate column, a pager) whose row menu is Open, **Upgrade now** and **Schedule
+upgrade** — over the right-clicked selection when the row is in it. The operator asked
+for multi-select across a model's devices, which routinely spans many FortiGates, so a
+selection is SPLIT: one group per gate, each planned, booked and refused on its own, and
+the result dialog reports each gate (Started / Scheduled, Refused with Try again, Left
+out). This is not group scope by integration (rejected below): nothing is ordered across
+gates; it is N ordinary groups booked from one dialog. "Upgrade now" books the group for
+this instant and lets the minute job start it — the same claim every booking goes
+through — rather than kicking `advanceGroup` from the request. The dialog uses the
+recipient picker (rule 93's spec, stored on the group: migration
+`20261210150000_firmware_group_notify_spec`) and shows the rule 217 always-notify list
+read-only so nobody adds the same person twice; with that list and nobody else, the
+booking takes the list. Scale: one resolve for the whole selection (≤ 2000), plans and
+bookings run four gates at a time.
+
 **Known limit.** A FortiGate-managed FortiAP usually has its local web UI turned off, so
 the direct `fortiap-https` engine fails on it (rule 87's engine note) — and a failed AP
 skips its switch and gate. The plan warns on every AP no run has ever flashed.
