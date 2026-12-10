@@ -35,7 +35,7 @@ import {
   getOperationNotifyPolicy, saveOperationNotifyPolicy, operationNotifyPolicyInputSchema, notifyPickerCatalog,
 } from "../../services/operationNotifyService.js";
 import { setAgentRebootEnabled } from "../../services/agentRebootPermissionService.js";
-import { getRebootSettings, saveRebootSettings } from "../../services/rebootSettingsService.js";
+import { getRebootSettings, saveRebootSettings, suggestRebootNote } from "../../services/rebootSettingsService.js";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -83,7 +83,10 @@ export const rebootAssetRouter: Router = Router({ mergeParams: true });
 rebootAssetRouter.get("/", requirePermission("assets", "read"), handle(async (req, res) => {
   const assetId = String(req.params.id);
   const [availability, schedule, settings] = await Promise.all([getRebootAvailability(assetId), getPendingRebootSchedule(assetId), getRebootSettings()]);
-  res.json({ ...availability, schedule, noteRequired: settings.requireNote });
+  // Rule 115(d): while a reason is required, the dialog opens with the
+  // device's live alert as one (the operator may change it).
+  const suggestedNote = settings.requireNote ? await suggestRebootNote(assetId) : null;
+  res.json({ ...availability, schedule, noteRequired: settings.requireNote, suggestedNote });
 }));
 
 // Reboot now. 202 — the run is watched, not awaited.

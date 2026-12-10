@@ -44,7 +44,8 @@ const assets = {
 
 type MenuItem = { label?: string; heading?: string; separator?: boolean; primary?: boolean; onSelect?: () => void };
 
-async function boot(opts: { canWrite?: boolean } = {}) {
+async function boot(opts: { canWrite?: boolean; runs?: Array<Record<string, unknown>> } = {}) {
+  const runs = opts.runs ?? [];
   const win = new Window({ url: "https://polaris.test/server-settings.html" });
   const calls: Array<Record<string, string>> = [];
   const opened: string[] = [];
@@ -73,7 +74,7 @@ async function boot(opts: { canWrite?: boolean } = {}) {
     renderPageControls: (_id: string, total: number, size: number, page: number) => pager.push({ total, size, page }),
     api: { serverSettings: {
       getFirmwareTree: async () => tree(),
-      listFirmwareRuns: async () => ({ runs: [] }),
+      listFirmwareRuns: async () => ({ runs }),
       listFirmwareNodeAssets: async (p: Record<string, string>) => { calls.push(p); return assets; },
     } },
   });
@@ -229,5 +230,18 @@ describe("asset count → device list → asset details", () => {
     expect(clear.disabled).toBe(false);
     clear.click();
     expect(rowIds()).toEqual(["a1", "a2"]);
+  });
+});
+
+describe("Recent Upgrades → asset details", () => {
+  it("a run's device name opens that asset's slide-in", async () => {
+    const { doc, opened } = await boot({ runs: [
+      { id: "r1", assetId: "a1", asset: { hostname: "SW-1" }, fromVersion: "7.4.3", toVersion: "7.6.8", status: "succeeded", stage: null, startedBy: "admin", startedAt: "2026-12-01T00:00:00Z", error: null },
+    ] });
+    expect(doc.body.textContent).toContain("Recent Upgrades");
+    const link = doc.querySelector(".fw-run-asset[data-asset-id=\"a1\"]") as HTMLElement;
+    expect(link.textContent).toBe("SW-1");
+    link.click();
+    expect(opened).toEqual(["a1"]);
   });
 });

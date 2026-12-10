@@ -183,7 +183,7 @@ async function notifyRebootBooking(s: Row, notice: "scheduled" | "rescheduled", 
     const full = await targetFor(s);
     // An address added to the booking hears it is booked — alone, no Cc.
     const target: NotifyTarget = onlyTo ? { to: [...onlyTo], cc: [], bcc: [], channelIds: full.channelIds } : full;
-    const recipients = [...target.to, ...target.cc, ...target.bcc];
+    const recipients = [...target.to, ...target.cc, ...target.bcc, ...(target.also ? [...target.also.to, ...target.also.cc, ...target.also.bcc] : [])];
     const asset = await rebootEmailAsset(s.assetId);
     const error = await sendRebootEmail(target, {
       outcome: notice, scheduled: true, assetId: s.assetId, deviceName: asset.deviceName, model: asset.model,

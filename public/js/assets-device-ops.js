@@ -1572,12 +1572,12 @@ function _rebootNotifyHTML(defaults, locked, existing) {
  * GET /assets/:id/reboot so an assets:write user sees it without Server
  * Settings access; the server refuses a blank one either way. Pure.
  */
-function _rebootNoteFieldHTML(rb, value) {
+function _rebootNoteFieldHTML(rb, value, fromAlert) {
   var required = !!(rb && rb.noteRequired);
   return '<div class="form-group" style="margin:0.75rem 0 0">' +
       '<label for="rb-note">Reason' + (required ? ' <span style="color:var(--color-danger)">*</span>' : ' <span style="color:var(--color-text-tertiary);font-weight:normal">(optional)</span>') + '</label>' +
       '<input type="text" id="rb-note" maxlength="500" placeholder="Why is this device being rebooted?" value="' + escapeHtml(value || "") + '">' +
-      '<p class="hint" style="margin:0.25rem 0 0">Recorded on the device’s Events and, for a scheduled reboot, in its results email.' + (required ? ' This install requires a reason for every reboot.' : '') + '</p>' +
+      '<p class="hint" style="margin:0.25rem 0 0">' + (fromAlert ? 'Filled in from this device’s active alert — change it if the reboot is for something else. ' : '') + 'Recorded on the device’s Events and, for a scheduled reboot, in its results email.' + (required ? ' This install requires a reason for every reboot.' : '') + '</p>' +
     '</div>';
 }
 
@@ -1638,7 +1638,10 @@ function _rebootModalHTML(a, rb, opts) {
         _rebootNotifyHTML(opts.defaults, locked) +
       '</div>';
   }
-  return device + warnBox + _rebootNoteFieldHTML(rb, "") + schedulePart;
+  // Rule 115(d): while a reason is required, the server suggests the device's
+  // live alert as one (rb.suggestedNote) — pre-filled, still editable.
+  var suggested = rb.noteRequired && rb.suggestedNote ? rb.suggestedNote : "";
+  return device + warnBox + _rebootNoteFieldHTML(rb, suggested, !!suggested) + schedulePart;
 }
 
 async function _openRebootModal(a, rb, existing) {

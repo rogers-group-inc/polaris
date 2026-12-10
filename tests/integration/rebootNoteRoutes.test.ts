@@ -114,7 +114,7 @@ d("the reboot reason (rule 115(d))", () => {
 
     const on = await admin.agent.put("/api/v1/assets/operation-notify-policy").set("X-CSRF-Token", admin.csrf).send({ required: false, requireNote: true });
     expect(on.status, JSON.stringify(on.body)).toBe(200);
-    expect(on.body).toEqual({ reboot: { requireNote: true }, policy: { required: false, recipients: null } });
+    expect(on.body).toEqual({ reboot: { requireNote: true }, policy: { required: false, recipients: null, channelIds: [] } });
     const ev = await prisma.event.findFirst({ where: { action: "setting.reboot_updated", actor: settingsAdmin }, orderBy: { timestamp: "desc" } });
     expect(ev?.message).toMatch(/now required/);
   });
