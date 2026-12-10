@@ -112,11 +112,6 @@
       + '<a href="/">' + esc(appName) + " home</a></p>";
   }
 
-  function devicesButton() {
-    return '<a class="btn btn-secondary" href="/users.html?devices=' + encodeURIComponent(device.userId) + '">Open '
-      + esc(device.username) + "'s browsers</a>";
-  }
-
   function render(state) {
     titleEl.textContent = state.title;
     leadEl.textContent = state.lead || "";
@@ -197,7 +192,7 @@
         : (viaCode
             ? device.displayName + " was registered for " + device.username + " with an enrollment code" + (by ? " issued by " + by : "") + (device.approvedAt ? " at " + fmtTime(device.approvedAt) : "") + ". Nothing more to do."
             : (by || "Someone") + " approved " + device.displayName + " for " + device.username + (device.approvedAt ? " at " + fmtTime(device.approvedAt) : "") + ". Nothing more to do."),
-      html: factsHtml() + '<div class="da-actions">' + devicesButton() + "</div>",
+      html: factsHtml(),
     });
   }
 
@@ -210,7 +205,7 @@
         ? device.displayName + " stays blocked and its sign-in has ended. " + device.username + " can ask again from that browser."
         : (device.revokedBy ? device.revokedBy + (rejected ? " rejected" : " revoked") + " it. " : "")
           + "It can no longer be approved; " + device.username + " can ask again from that browser.",
-      html: factsHtml() + '<div class="da-actions">' + devicesButton() + "</div>",
+      html: factsHtml(),
     });
   }
 

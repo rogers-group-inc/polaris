@@ -118,7 +118,8 @@ describe("device-approve.js", () => {
     await p.click("#da-approve");
     expect(p.calls).toContain("approve");
     expect(p.title()).toBe("Browser approved");
-    expect(p.body().querySelector('a[href="/users.html?devices=u-1"]')).toBeTruthy();
+    // No "Open <user>'s browsers" button: it opened the APPROVER's own session.
+    expect(p.body().querySelector('a[href^="/users.html"]')).toBeNull();
   });
 
   it("at the owner's limit, approving names the browser to de-register: least recently used preselected (rule 212(d))", async () => {
