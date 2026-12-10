@@ -427,12 +427,14 @@
 
   function runsCardHTML() {
     var runs = _runs || [];
+    // The name is a link only for a role that can see assets (as the tree's counts).
+    var mayOpen = typeof permAtLeast === "function" && permAtLeast("assets", "read");
     var rows = runs.map(function (r) {
       var who = r.asset ? (r.asset.hostname || r.asset.ipAddress || r.assetId) : r.assetId;
       var status = r.status;
       var color = status === "succeeded" ? "var(--color-success)" : status === "failed" ? "var(--color-danger)" : status === "unverified" ? "var(--color-warning)" : "var(--color-text-secondary)";
       return '<tr>' +
-        '<td>' + esc(who) + '</td>' +
+        '<td>' + (r.assetId && mayOpen ? '<a href="#" class="fw-run-asset" data-asset-id="' + esc(r.assetId) + '" style="color:var(--color-accent);text-decoration:none;font-weight:600" title="Open asset details">' + esc(who) + '</a>' : esc(who)) + '</td>' +
         '<td>' + esc(r.fromVersion || "?") + ' → ' + esc(r.toVersion) + '</td>' +
         '<td><span style="color:' + color + '">' + esc(status) + (r.stage && (status === "running" || status === "queued") ? " · " + esc(r.stage) : "") + '</span></td>' +
         '<td title="' + esc(r.startedAt ? when(r.startedAt) : "") + '">' + esc(r.startedBy) + ' · ' + esc(r.startedAt ? ago(r.startedAt) : "") + '</td>' +
@@ -441,7 +443,7 @@
       '</tr>';
     }).join("");
     return '<div class="settings-card">' +
-      '<h4>Recent upgrade runs</h4>' +
+      '<h4>Recent Upgrades</h4>' +
       (runs.length === 0
         ? '<p class="empty-state">No firmware upgrades have run yet.</p>'
         : '<table class="data-table"><thead><tr><th>Device</th><th>Version</th><th>Status</th><th>Started</th><th>Error</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>') +
@@ -494,6 +496,13 @@
     };
   }
 
+  // A run's device name opens its asset slide-in, as the device list's rows do.
+  function openRunAsset(id) {
+    if (!id) return;
+    if (window.PolarisPanels && typeof window.PolarisPanels.openAsset === "function") { window.PolarisPanels.openAsset(id); return; }
+    window.location.href = "/assets.html#view=asset:" + encodeURIComponent(id);
+  }
+
   function wire() {
     var container = document.getElementById("tab-firmware");
     if (!container || container.__fwWired) return;
@@ -503,6 +512,7 @@
       if (!(target instanceof Element)) return;
       var btn;
       if ((btn = target.closest(".fw-run-view"))) return viewRun(btn.getAttribute("data-id"));
+      if ((btn = target.closest(".fw-run-asset"))) { e.preventDefault(); return openRunAsset(btn.getAttribute("data-asset-id")); }
       var node = nodeOf(target);
       if (!node) return;
       // Before the header toggle: the count sits in the header, and a click on

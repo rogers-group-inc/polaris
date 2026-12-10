@@ -317,12 +317,12 @@ model. On a very large node it shows the first 2000 by hostname and says so;
 filter to find the rest. The count is a link only for a role that can see
 assets.
 
-### Recent upgrade runs
+### Recent Upgrades
 
 Every flash, fleet-wide, with its result and a **View log** that shows the
 run's transcript — sign-in, upload, the switch's erase / write / verify
 progress, reboot, verification. That transcript is what to read when a run
-ends *unverified* or *failed*.
+ends *unverified* or *failed*. Click a device's name to open its asset details.
 
 **Before the first fleet use, bench-test one switch and one access point on
 hardware you can afford to lose, with a console cable attached.** The upgrade
@@ -344,7 +344,7 @@ wallboard.
 
 ### Reboots
 
-The **Require a reason for every reboot** switch moved to the Assets page:
+The **Require Reboot Reason** switch moved to the Assets page:
 **Settings → Reboots & Firmware Upgrades** ([Assets](Assets#reboots--firmware-upgrades)).
 
 ### Default Theme
