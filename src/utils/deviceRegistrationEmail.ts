@@ -307,9 +307,14 @@ export function renderDeviceApprovedEmail(input: DeviceApprovedInput, zone: stri
     headline, "", summary, "", factsText(facts), `Times are shown in ${zone}.`,
     button ? `\n${button.label}: ${button.url}` : null, warn ? `\n${warn}` : null, "", why,
   ]);
+  // The approvers' copy names who acted in the subject, so the inbox line
+  // alone says who approved (or issued the code): the display name when the
+  // account has one, else the username.
+  const actor = input.approvedByName || input.approvedBy;
+  const byWhom = !actor ? "" : input.how === "approved" ? ` by ${actor}` : input.how === "code" ? ` with a code from ${actor}` : "";
   const subject = forOwner
     ? `Polaris: ${headline} (${input.thumbprint})`
-    : `Polaris: ${headline} for ${input.username} (${input.thumbprint})`;
+    : `Polaris: ${headline} for ${input.username}${byWhom} (${input.thumbprint})`;
   return { subject, text, html };
 }
 
