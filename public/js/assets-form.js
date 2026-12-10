@@ -2198,9 +2198,9 @@ function _monsetOpPolicySectionHTML(p) {
       '</span>' +
     '</label>' +
     '<div id="onp-fields" style="margin-top:0.75rem' + (pol.required ? '' : ';display:none') + '">' +
-      '<label style="display:block;font-size:0.8rem;margin-bottom:0.25rem">Always notify <span style="color:var(--color-text-tertiary);font-weight:normal">(optional)</span></label>' +
+      '<label style="display:block;font-size:0.8rem;margin-bottom:0.25rem">Always notify</label>' +
       (ed ? ed.html() : '') +
-      '<p class="hint" style="margin:0.35rem 0 0">Added to every reboot and firmware upgrade email, alongside whoever the operator picks, and sent through the same email channels. Roles, regions and the device’s own recipients are worked out when each email is sent.</p>' +
+      '<p class="hint" style="margin:0.35rem 0 0">Added to every reboot and firmware upgrade email, alongside whoever the operator picks, and sent through the same email channels. Roles, regions and the device’s own recipients are worked out when each email is sent. Left empty, the operator must name a recipient in every reboot and upgrade dialog.</p>' +
     '</div>' +
     '<button class="btn btn-primary btn-sm" id="btn-monset-save-onp" style="margin-top:0.9rem">Save Reboot &amp; Firmware Settings</button>';
 }
