@@ -272,8 +272,13 @@ less. There is exactly one deliberate exception: `user` holds `networkScan: none
 where `readonly` holds `read`, because that role exists for address-space
 self-service and an active sweep is IDS-visible.
 
-Create custom roles with **+ Add Role** in the **Roles** section. A role bound
-to any API token refuses deletion.
+Create custom roles with **+ Add Role** in the **Roles** section. To start
+from an existing role instead, choose **Clone** from that role's menu: a new
+role opens with the same permissions, description and colour under the name
+`<role>-copy`. Rename it, change what you need, and **Save**; nothing is
+created until you do. A built-in role can be cloned too, and the copy is an
+ordinary custom role you can edit. A role bound to any API token refuses
+deletion.
 
 ---
 
