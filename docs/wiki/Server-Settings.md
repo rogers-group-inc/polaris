@@ -191,6 +191,9 @@ is what a device is actually matched on. An image whose header cannot be read
 (only the file name says `v7-build1164`) is stored but never offered to any
 device.
 
+You can upload to several models at once: start one, expand another model and
+start the next. Each model shows its own progress bar until its upload finishes.
+
 **Each platform keeps two images.** A model can hold images for several
 platforms, such as a 61F and a 601E under a standalone FortiGate integration's
 "FortiGate" model, and the rows are grouped by platform. Uploading a new image
