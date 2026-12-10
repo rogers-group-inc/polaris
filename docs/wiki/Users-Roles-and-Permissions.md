@@ -629,7 +629,10 @@ the Users page. Only approvers see it. Open the user's **Browsers** from the
 row menu; waiting requests are listed first, marked **Pending**. Click the
 browser's name to **Approve** it. The confirmation shows the thumbprint, so
 check it matches the one on the person's screen. Right-click the row for
-**Reject**.
+**Reject**. Any approver can approve or reject anyone's request, whatever
+their own role, an administrator's included. Removing an administrator's
+browser, or issuing an administrator an enrollment code, still needs an
+administrator.
 
 **At the limit.** A person who already has the most registered browsers
 allowed cannot register another by a code, by email or automatically. Their

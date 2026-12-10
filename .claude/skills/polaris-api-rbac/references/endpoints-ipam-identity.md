@@ -215,7 +215,7 @@ Who approves is the `deviceApprovers` list (`deviceApproverService`), edited in 
 - `POST   /devices/:id/reject`                  — A pending request → revoked (kind `rejected`), its sessions ended.
 - `POST   /devices/:id/revoke`                  — Revoked (kind `revoked`): every session on it ends at once; the row is kept. 400 for the caller's own current device.
 - `POST   /devices/enrollment-codes`            — `{ userId }` (409 at the owner's browser limit; the host CLI is exempt; a code for the caller's OWN account is 403 unless the Self-approval setting covers them, rule 212(e)) → 201 `{ code, expiresAt, username }`, `Cache-Control: no-store`. The only time the code exists outside the issuer's screen; only its hash is stored. Event `user.device.enroll_code_issued`.
-Each act runs `assertNoPrivilegeEscalation` on the owner's role (rule 48). Host break-glass with no web sign-in: `npm run device:enroll-code -- <username>`.
+Approve and reject are open to every approver whatever their role: the approval email goes to the list, so a lower-role approver approves an administrator's browser (rule 212(c), 2026-12-10). Revoke and enrollment codes still run `assertNoPrivilegeEscalation` on the owner's role (rule 48). Host break-glass with no web sign-in: `npm run device:enroll-code -- <username>`.
 
 ### Group Mappings — mounted at `/group-mappings`, gated `users:fullwrite`
 - `GET    /group-mappings`                      — All mappings (optional `?provider=oidc|ldap|saml`). Each: `{ id, provider, groupKey, groupLabel, roleId, roleName, regionTags, otherTags, enabled, description, createdAt, updatedAt }`.

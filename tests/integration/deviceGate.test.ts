@@ -16,6 +16,8 @@
  *   - rule 212(e): at Nobody (the default) an approver cannot approve their
  *     own request or issue themselves a code; at Any approver their pending
  *     browser approves itself (a warning Event);
+ *   - an approver of ANY role approves and rejects an administrator's browser;
+ *     revoking it, or issuing it a code, still needs an admin (rule 48);
  *   - revoking the device deletes its session rows, so the next request is
  *     signed out.
  *
@@ -276,6 +278,38 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
       else await prisma.setting.update({ where: { key: GATE_SETTING_KEY }, data: { value: savedGate as object } });
       resetDeviceGateSettingsForTests();
     }
+  });
+
+  it("an approver approves and rejects an ADMINISTRATOR's browser whatever its own role; revoking one still needs an admin", async () => {
+    // The approver (every key at read, named on the list) is far below an
+    // administrator. The approval email goes to the list, so the list decides.
+    await setApprovers({ admins: true, roleIds: [], tags: [], userIds: [userId] });
+    const full: Record<string, string> = {};
+    for (const { key } of FUNCTION_KEYS) full[key] = "fullwrite";
+    const adminRole = await prisma.role.create({ data: { name: `${PFX}-admin-role`, permissions: full } });
+    const admin = await prisma.user.create({
+      data: { username: `${PFX}-admin`, passwordHash: await hashPassword(PASSWORD), roleId: adminRole.id, authProvider: "local" },
+    });
+    const row = (n: number, status: string) => ({
+      userId: admin.id, tokenHash: `${PFX}-hash-${n}`, label: `Browser ${n}`, status,
+      thumbprint: `000${n}-0000`, expiresAt: new Date(Date.now() + 30 * 86_400_000),
+    });
+    const toApprove = await prisma.userDevice.create({ data: row(1, "pending") });
+    const toReject = await prisma.userDevice.create({ data: row(2, "pending") });
+    const toRevoke = await prisma.userDevice.create({ data: row(3, "active") });
+
+    const ok = await post(`/api/v1/devices/${toApprove.id}/approve`, {});
+    expect(ok.status).toBe(200);
+    expect((await prisma.userDevice.findUniqueOrThrow({ where: { id: toApprove.id } })).status).toBe("active");
+
+    const rej = await post(`/api/v1/devices/${toReject.id}/reject`, {});
+    expect(rej.status).toBe(200);
+    expect(await prisma.userDevice.findUniqueOrThrow({ where: { id: toReject.id } })).toMatchObject({ status: "revoked", revokeKind: "rejected" });
+
+    // Rule 48 still guards revoke and enrollment codes.
+    expect((await post(`/api/v1/devices/${toRevoke.id}/revoke`, {})).status).toBe(403);
+    expect((await prisma.userDevice.findUniqueOrThrow({ where: { id: toRevoke.id } })).status).toBe("active");
+    expect((await post("/api/v1/devices/enrollment-codes", { userId: admin.id })).status).toBe(403);
   });
 
   it("revoking the device ends its sessions at once", async () => {

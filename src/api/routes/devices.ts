@@ -12,8 +12,11 @@
  *   everything else — the approver list (deviceApproverService), not a
  *       function key: requireDeviceApprover needs a signed-in account on the
  *       list (a bearer token is never an approver).
- * Acting on an admin-equivalent account's browsers still needs an
- * admin-equivalent caller (rule 48 / assertNoPrivilegeEscalation). Thin: the
+ * Approve and reject are open to every approver whatever their role — the
+ * approval email goes to the list, so the list is the authority (212(c)).
+ * Revoking an admin-equivalent account's browser, or issuing it an enrollment
+ * code, still needs an admin-equivalent caller (rule 48 /
+ * assertNoPrivilegeEscalation). Thin: the
  * lifecycle and its Events live in services/deviceGateService.ts.
  */
 
@@ -201,6 +204,21 @@ router.put("/settings", ...requireAdminSession, async (req, res, next) => {
 
 router.use(requireDeviceApprover);
 
+/**
+ * Approve and reject: any approver, whatever their role (rule 212(c)). Being
+ * on the approver list is what the approval email is sent on, so the email
+ * and the authority agree; rule 48's privilege check is NOT applied here, so
+ * a lower-role approver can approve an administrator's browser. Self-approval
+ * (rule 212(e)) still applies.
+ */
+async function ownerForDecision(req: Request): Promise<{ userId: string; username: string }> {
+  return deviceOwnerForAct(req.params.id as string);
+}
+
+/**
+ * Revoke: rule 48 still applies — de-registering an admin-equivalent
+ * account's browser ends its sessions, so it needs an admin-equivalent caller.
+ */
 async function ownerChecked(req: Request): Promise<{ userId: string; username: string }> {
   const owner = await deviceOwnerForAct(req.params.id as string);
   assertNoPrivilegeEscalation(req, owner.rolePermissions, `the account "${owner.username}"`);
@@ -262,7 +280,7 @@ router.get("/:id", async (req, res, next) => {
 // limit, replaceDeviceId names the browser to de-register (409 without it).
 router.post("/:id/approve", async (req, res, next) => {
   try {
-    const owner = await ownerChecked(req);
+    const owner = await ownerForDecision(req);
     const self = await assertSelfApprovalAllowed(req, owner.userId);
     const body = ApproveSchema.parse(req.body ?? {});
     const { replaced } = await approveDevice(req.params.id as string, actorOf(req), { replaceDeviceId: body?.replaceDeviceId ?? null, self });
@@ -275,7 +293,7 @@ router.post("/:id/approve", async (req, res, next) => {
 // POST /api/v1/devices/:id/reject
 router.post("/:id/reject", async (req, res, next) => {
   try {
-    await ownerChecked(req);
+    await ownerForDecision(req);
     res.json(await revokeDevice(req.params.id as string, "rejected", { actor: actorOf(req) }));
   } catch (err) {
     next(err);
