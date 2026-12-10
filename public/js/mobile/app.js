@@ -127,6 +127,20 @@ window.PolarisTheme = {
       // the desktop /login.html instead.
       var res = await fetch("/api/v1/auth/me", { signal: bootController.signal });
       clearTimeout(bootTimeout);
+      // Rule 212(b): signed in, but on a browser that is not registered. The
+      // registration screen, never the login — the login would send a skip-
+      // login SSO install straight back through Azure / OIDC, which signs in
+      // silently and lands here again, for ever. (api.js's fetch wrapper also
+      // sees this 403, but it navigates after clearing local data, which the
+      // login's SSO redirect would beat.)
+      if (res.status === 403 && window.PolarisDeviceGate) {
+        var refusal = await res.clone().json().catch(function () { return null; });
+        if (PolarisDeviceGate.isRefusal(403, refusal)) {
+          app.innerHTML = '<div class="empty-state" style="padding-top:64px;"><div class="desc">Opening browser registration…</div></div>';
+          PolarisDeviceGate.lock();
+          return;
+        }
+      }
       if (res.ok) {
         var data = await res.json();
         // /auth/me returns { authenticated, username, role: {id,name,permissions,...},
