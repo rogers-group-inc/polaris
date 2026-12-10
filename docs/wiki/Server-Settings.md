@@ -192,7 +192,13 @@ is what a device is actually matched on. An image whose header cannot be read
 device.
 
 You can upload to several models at once: start one, expand another model and
-start the next. Each model shows its own progress bar until its upload finishes.
+start the next. Each model shows its own progress bar until its upload finishes,
+with how much has been sent, the current speed and the time left.
+
+If an upload fails, the reason stays under that model until you choose another
+file, and the **Events** page records it as a warning (*Upload of … failed:*),
+with the file, the model and the reason, including an upload whose connection
+dropped part-way.
 
 **Each platform keeps two images.** A model can hold images for several
 platforms, such as a 61F and a 601E under a standalone FortiGate integration's
