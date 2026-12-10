@@ -3,6 +3,9 @@
  * registration emails (business rules 212(c) and 212(d)): the person ALWAYS
  * gets their own copy, whatever the lists say, and only that one if they are
  * on the list too; and a mail failure is a warning Event, never a throw.
+ * Approvers are reached their own way (rule 39's preference): push to their
+ * devices, email, or both; a push that reaches no device falls back to email,
+ * and a dead subscription is pruned.
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
@@ -11,7 +14,12 @@ const h = vi.hoisted(() => ({
   device: null as null | Record<string, unknown>,
   device2: null as null | Record<string, unknown>,
   approverAccount: null as null | { id: string; displayName: string | null },
-  approvers: [] as Array<{ id: string; email: string | null }>,
+  approvers: [] as Array<{ id: string; email: string | null; notificationPreference?: string }>,
+  pushOn: false,
+  subs: [] as Array<{ userId: string; endpoint: string; p256dh: string; auth: string; surface: string | null }>,
+  pushes: [] as Array<{ endpoint: string; title: string; url: string | null }>,
+  pushFail: {} as Record<string, { gone?: boolean; message: string }>,
+  pruned: [] as string[],
   sent: [] as Array<{ to: string[]; subject: string; text: string }>,
   deliverError: null as string | null,
   events: [] as Array<Record<string, unknown>>,
@@ -22,10 +30,28 @@ vi.mock("../../src/db.js", () => ({
   prisma: {
     userDevice: { findUnique: async ({ where }: { where: { id: string } }) => (where.id === "dev-2" ? h.device2 : h.device) },
     user: { findUnique: async () => h.approverAccount },
+    pushSubscription: {
+      findMany: async ({ where }: { where: { userId: { in: string[] } } }) => h.subs.filter((s) => where.userId.in.includes(s.userId)),
+      deleteMany: async ({ where }: { where: { endpoint: string } }) => { h.pruned.push(where.endpoint); },
+    },
   },
 }));
 vi.mock("../../src/services/eventLogService.js", () => ({ logEvent: async (e: Record<string, unknown>) => void h.events.push(e) }));
-vi.mock("../../src/services/deviceApproverService.js", () => ({ resolveDeviceApprovers: async () => h.approvers }));
+vi.mock("../../src/services/deviceApproverService.js", async (orig) => ({
+  ...(await orig<typeof import("../../src/services/deviceApproverService.js")>()),
+  resolveDeviceApprovers: async () => h.approvers,
+  webPushIsOn: async () => h.pushOn,
+}));
+vi.mock("../../src/services/notificationChannelService.js", () => ({
+  getWebPushChannel: async () => ({ enabled: h.pushOn, config: { publicKey: "pub", privateKey: "priv" } }),
+}));
+vi.mock("../../src/services/notificationChannels/webPushChannel.js", () => ({
+  sendWebPush: async (_v: unknown, t: { endpoint: string }, p: { title: string; url: string | null }) => {
+    const f = h.pushFail[t.endpoint];
+    if (f) throw Object.assign(new Error(f.message), { gone: f.gone });
+    h.pushes.push({ endpoint: t.endpoint, title: p.title, url: p.url });
+  },
+}));
 vi.mock("../../src/utils/publicUrl.js", () => ({ publicBaseUrl: () => h.base }));
 vi.mock("../../src/services/operationNotifyService.js", () => ({
   deliverOperationEmail: async (target: { to: string[] }, render: (zone: string) => unknown) => {
@@ -66,6 +92,11 @@ beforeEach(() => {
   h.sent = [];
   h.events = [];
   h.deliverError = null;
+  h.pushOn = false;
+  h.subs = [];
+  h.pushes = [];
+  h.pushFail = {};
+  h.pruned = [];
   h.base = "https://polaris.example.com";
 });
 
@@ -175,5 +206,57 @@ describe("notifyGateSettingsChanged", () => {
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].to).toEqual(["a1@example.com", "a2@example.com", "jsmith@example.com"]);
     expect(h.sent[0].subject).toContain("settings changed by approver1");
+  });
+});
+
+describe("approvers reached their own way", () => {
+  const sub = (userId: string, endpoint: string) => ({ userId, endpoint, p256dh: "k", auth: "a", surface: "desktop" });
+
+  it("push preference with a device: a push to the approval page, no email; email preference still emailed", async () => {
+    h.pushOn = true;
+    h.approvers = [
+      { id: "u-a1", email: "a1@example.com", notificationPreference: "push" },
+      { id: "u-a2", email: "a2@example.com", notificationPreference: "email" },
+    ];
+    h.subs = [sub("u-a1", "https://push.example/1"), sub("u-a2", "https://push.example/2")];
+    await notifyDeviceRequested("dev-1");
+    expect(h.pushes).toEqual([{ endpoint: "https://push.example/1", title: "Polaris: browser waiting for approval", url: "/device-approve.html?id=dev-1" }]);
+    expect(subjectsTo("a1@example.com")).toEqual([]);
+    expect(subjectsTo("a2@example.com")).toHaveLength(1);
+  });
+
+  it("any: both a push and an email", async () => {
+    h.pushOn = true;
+    h.approvers = [{ id: "u-a1", email: "a1@example.com", notificationPreference: "any" }];
+    h.subs = [sub("u-a1", "https://push.example/1")];
+    await notifyGateSettingsChanged([], { actor: "x", userId: undefined, sessionDeviceId: undefined, ip: undefined });
+    expect(h.pushes).toHaveLength(1);
+    expect(subjectsTo("a1@example.com")).toHaveLength(1);
+  });
+
+  it("a push that reaches no device falls back to email; a dead subscription is pruned", async () => {
+    h.pushOn = true;
+    h.approvers = [{ id: "u-a1", email: "a1@example.com", notificationPreference: "push" }];
+    h.subs = [sub("u-a1", "https://push.example/dead")];
+    h.pushFail = { "https://push.example/dead": { gone: true, message: "410" } };
+    await notifyDeviceRegistered("dev-1", "self", null, { lifetimeDays: 30 });
+    expect(h.pruned).toEqual(["https://push.example/dead"]);
+    expect(subjectsTo("a1@example.com")).toHaveLength(1);
+  });
+
+  it("Web Push off: a push-preferring approver is emailed", async () => {
+    h.approvers = [{ id: "u-a1", email: "a1@example.com", notificationPreference: "push" }];
+    h.subs = [sub("u-a1", "https://push.example/1")];
+    await notifyDeviceRequested("dev-1");
+    expect(h.pushes).toEqual([]);
+    expect(subjectsTo("a1@example.com")).toHaveLength(1);
+  });
+
+  it("the approved push carries the email's subject, naming the approver", async () => {
+    h.pushOn = true;
+    h.approvers = [{ id: "u-a2", email: null, notificationPreference: "push" }];
+    h.subs = [sub("u-a2", "https://push.example/2")];
+    await notifyDeviceRegistered("dev-1", "approved", "approver1", { lifetimeDays: 30 });
+    expect(h.pushes[0].title).toBe("Polaris: Browser approved for jsmith by Approver One (7c0e-b14a)");
   });
 });
