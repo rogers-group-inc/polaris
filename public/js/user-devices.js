@@ -481,6 +481,9 @@
       prefix: "user-devices",
       title: "Browsers",
       headerActions:
+        // Re-reads the list in place: a request that arrived, an approval or
+        // sign-out made elsewhere (another approver, the approval page).
+        '<button type="button" class="btn btn-glyph btn-glyph-refresh btn-sm btn-secondary" id="user-devices-refresh" title="Reload this account\'s browsers">Refresh</button>' +
         '<button type="button" class="btn btn-sm btn-secondary" id="user-devices-issue-code" style="display:none">Issue enrollment code</button>' +
         '<button type="button" class="btn btn-sm btn-secondary" id="user-devices-signout-all">Sign out everywhere</button>',
       bodyHTML: '<div id="user-devices-content" style="padding:1rem 1.25rem 1rem 2.5rem"></div>',
@@ -519,7 +522,7 @@
     };
 
     function load() {
-      source.list().then(function (res) {
+      return source.list().then(function (res) {
         var devices = sortPendingFirst((res && res.devices) || []);
         var gate = !!(res && res.gate);
         ctx.devices = devices;
@@ -541,6 +544,21 @@
     }
 
     codeBtn.onclick = function () { openIssueCode(user, ctx); };
+
+    // The list repaints in place (a failed read shows its own message), and
+    // the Users page re-reads its pending dots.
+    var refreshBtn = document.getElementById("user-devices-refresh");
+    refreshBtn.disabled = false;
+    refreshBtn.textContent = "Refresh";
+    refreshBtn.onclick = function () {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = "Refreshing…";
+      if (typeof opts.onChange === "function") opts.onChange();
+      load().then(function () {
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = "Refresh";
+      });
+    };
 
     allBtn.onclick = function () {
       var msg = isSelf

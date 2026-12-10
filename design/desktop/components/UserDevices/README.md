@@ -5,7 +5,8 @@ The browsers an account has signed in from (business rule 212), drawn by
 
 - **Where.** The Users page row menu's **Devices** opens it as a slide-over
   (`openForUser`): the header meta carries the sign-in path, the counts and a
-  **Sign out everywhere** button (users Read-Write). The account menu's **My devices**
+  **Sign out everywhere** button (users Read-Write); the header's action group starts
+  with a **Refresh** glyph button (`.btn-glyph-refresh`) that re-reads the list in place. The account menu's **My devices**
   opens the same table in a modal (`openMine`) with **Sign out all other devices** in
   the footer and no First seen column.
 - **Table.** Device (the name is the `.row-menu-trigger`, plus a `device-menu` JS hook; the
