@@ -158,6 +158,12 @@ function createRecipientPicker(ctx) {
   // address set, its push-device counts — read through getters so a catalogue
   // the host loads AFTER create() is still the one used.
   function scopeOptions() { return (ctx.scopeOptions && ctx.scopeOptions()) || null; }
+  /**
+   * Why a pill may not be added ("" / null when it may): the host's own rule,
+   * e.g. the firmware dialog refusing someone the install always notifies
+   * (rule 217) so nobody is listed twice.
+   */
+  function excludedReason(p) { return (ctx.exclude && p && ctx.exclude(p)) || null; }
   function contactEmails() { return (ctx.contactEmails && ctx.contactEmails()) || null; }
   function pushDevices() { return (ctx.pushDevices && ctx.pushDevices()) || {}; }
   /** The suggestion-row badge for one account on a push box. */
@@ -398,6 +404,8 @@ function createRecipientPicker(ctx) {
 
   function addPill(box, p) {
     if (!p || !p.value) return false;
+    var why = excludedReason(p);
+    if (why) { showToast(why, "error"); return false; }
     var dup = pillsOf(box).some(function (x) {
       return x.kind === p.kind && String(x.value).toLowerCase() === String(p.value).toLowerCase();
     });
@@ -456,6 +464,11 @@ function createRecipientPicker(ctx) {
           // with no enrolled browser is picked exactly as easily as one with
           // three, and nothing else on screen tells them apart.
           if (mode === "push" && e.source === "user") badge = pushDeviceBadge(e.id);
+          var why = excludedReason(entryToPill(e));
+          if (why) {
+            return '<div class="aw-suggest-item" data-i="' + i + '" data-excluded style="opacity:0.55;cursor:default" title="' + escapeHtml(why) + '">' +
+              escapeHtml(label) + ' <span class="hint" style="margin:0">— ' + escapeHtml(why) + "</span></div>";
+          }
           return '<div class="aw-suggest-item" data-i="' + i + '" title="' + escapeHtml(e.email || e.description || "") + '">' +
             escapeHtml(label) +
             ' <span style="opacity:.6;font-size:.85em">' + escapeHtml(badge) + "</span></div>";
@@ -723,6 +736,8 @@ function createRecipientPicker(ctx) {
  *   opts.spec      what to show: a booking's { to, cc, bcc, channelIds } — or
  *                  null for the defaults' remembered spec
  *   opts.withBook  show the Address book button (needs PolarisAddressBook)
+ *   opts.exclude   (pill) => reason string | null — a pill the host refuses
+ *                  (greyed in the typeahead, refused when typed or picked)
  *   opts.noChannels no "Send through" list — the install's always-notify list
  *                  (rule 217) rides each operation's own channels
  *
@@ -738,7 +753,7 @@ function notifyEditor(opts) {
   var prefix = opts.prefix || "op";
   var spec = opts.spec || d.notify || { to: {}, cc: null, bcc: null, channelIds: [] };
   var maxLevel = catalog.regionLevels && typeof catalog.regionLevels.maxLevel === "number" ? catalog.regionLevels.maxLevel : 1;
-  var picker = createRecipientPicker({ scopeOptions: function () { return catalog; } });
+  var picker = createRecipientPicker({ scopeOptions: function () { return catalog; }, exclude: opts.exclude });
   var esc = typeof escapeHtml === "function" ? escapeHtml : function (x) {
     return String(x == null ? "" : x).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
   };

@@ -1260,6 +1260,9 @@ const api = {
     firmwareGroupSources: (assetIds)  => request("POST", "/assets/firmware-groups/sources", { assetIds }),
     firmwareGroupPreview: (assetIds)  => request("POST", "/assets/firmware-groups/preview", { assetIds }),
     createFirmwareGroup:  (body)      => _bookingWrite(request("POST", "/assets/firmware-groups", body)),
+    // The Repository device list's split booking: one group per FortiGate (rule 122(i)).
+    firmwareGroupSplitPreview: (assetIds) => request("POST", "/assets/firmware-groups/split-preview", { assetIds }),
+    createFirmwareGroupSplit:  (body)     => _bookingWrite(request("POST", "/assets/firmware-groups/split", body)),
     firmwareGroups:       (params)    => request("GET", "/assets/firmware-groups" + toQuery(params)),
     firmwareGroup:        (groupId)   => request("GET", `/assets/firmware-groups/${encodeURIComponent(groupId)}`),
     cancelFirmwareGroup:  (groupId)   => _bookingWrite(request("DELETE", `/assets/firmware-groups/${encodeURIComponent(groupId)}`)),

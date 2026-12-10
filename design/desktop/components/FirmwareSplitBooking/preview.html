@@ -1,0 +1,167 @@
+<!-- @dsCard group="Data" page width=1280 -->
+<!DOCTYPE html>
+<html lang="en" data-theme="nightfall">
+<head>
+<meta charset="UTF-8">
+<title>Firmware upgrade from the Repository device list</title>
+<style>
+  body { padding: 24px; }
+  .pv-stage { position: relative; height: 560px; overflow: hidden; border: 1px solid var(--color-border); border-radius: 8px; margin-bottom: 24px; background: var(--color-bg-secondary); }
+  .pv-panel { position: absolute; top: 0; right: 0; bottom: 0; width: 760px; transform: none; display: flex; flex-direction: column; }
+  .pv-menu { position: absolute; top: 210px; left: 300px; min-width: 220px; }
+  .pv-modal { position: relative; width: 880px; max-height: none; transform: none; margin: 0 auto 24px; }
+  .pv-result { position: relative; width: 672px; transform: none; margin: 0 auto; }
+  .pv-caption { font-size: 0.8rem; opacity: .75; margin: 0 0 0.5rem; }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>Device list → group upgrades per FortiGate</h2></div>
+
+  <p class="pv-caption">The slide-in: the table scrolls inside the panel and the pager stays under it. Right-click inside a selection for its menu.</p>
+  <div class="pv-stage">
+    <div class="slideover pv-panel">
+      <div class="slideover-header">
+        <div class="slideover-header-top"><h3>Fortinet › Access point › FAP-231F</h3><button type="button" class="btn-icon" aria-label="Close">&times;</button></div>
+        <div class="slideover-meta">128 devices · 97 behind the primary image</div>
+      </div>
+      <div class="slideover-body" style="overflow:hidden;display:flex;flex-direction:column;min-height:0">
+        <div class="fw-assets-wrap">
+          <div class="fw-assets-bar">
+            <button type="button" class="btn btn-sm btn-secondary" disabled>Clear Filters</button>
+            <select aria-label="Rows per page" style="width:auto"><option>15 / page</option><option selected>25 / page</option><option>50 / page</option><option>100 / page</option></select>
+          </div>
+          <div class="table-wrapper table-wrapper-sticky fw-assets-scroll">
+            <table>
+              <thead><tr>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">Device</span><span class="sf-sort-icon">▲</span></div><div class="sf-filter-text"><button type="button" class="sf-filter-op">▾</button><input class="sf-filter" type="text" placeholder="filter…"></div></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">IP address</span><span class="sf-sort-icon">⇅</span></div><div class="sf-filter-text"><button type="button" class="sf-filter-op">▾</button><input class="sf-filter" type="text" placeholder="filter…"></div></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">Serial</span><span class="sf-sort-icon">⇅</span></div><div class="sf-filter-text"><button type="button" class="sf-filter-op">▾</button><input class="sf-filter" type="text" placeholder="filter…"></div></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">Firmware</span><span class="sf-sort-icon">⇅</span></div><div class="sf-filter-multi"><button type="button" class="sf-filter sf-multi-button">All</button></div></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">FortiGate</span><span class="sf-sort-icon">⇅</span></div><div class="sf-filter-pick"><button type="button" class="sf-filter sf-multi-button">All</button></div></th>
+              </tr></thead>
+              <tbody>
+                <tr><td><button type="button" class="row-menu-trigger">ap-bna-q1-01</button></td><td class="mono">10.40.12.21</td><td class="mono">FP231FTF21001234</td><td>7.4.3 <span class="fw-pill fw-binding-pill is-none">Behind primary</span></td><td>FG-BNA-Q1</td></tr>
+                <tr class="selected"><td><button type="button" class="row-menu-trigger">ap-bna-q1-02</button></td><td class="mono">10.40.12.22</td><td class="mono">FP231FTF21001877</td><td>7.4.3 <span class="fw-pill fw-binding-pill is-none">Behind primary</span></td><td>FG-BNA-Q1</td></tr>
+                <tr class="selected"><td><button type="button" class="row-menu-trigger">ap-clk-q4-01</button></td><td class="mono">10.52.8.31</td><td class="mono">FP231FTF22004410</td><td>7.4.2 <span class="fw-pill fw-binding-pill is-none">Behind primary</span></td><td>FG-CLK-Q4</td></tr>
+                <tr class="selected"><td><button type="button" class="row-menu-trigger">ap-clk-q4-02</button></td><td class="mono">10.52.8.32</td><td class="mono">FP231FTF22004518</td><td>7.4.2 <span class="fw-pill fw-binding-pill is-none">Behind primary</span></td><td>FG-CLK-Q4</td></tr>
+                <tr><td><button type="button" class="row-menu-trigger">ap-gal-shop-01</button></td><td class="mono">10.61.3.40</td><td class="mono">FP231FTF23000921</td><td>7.6.4 <span class="fw-pill fw-binding-pill is-own">Current</span></td><td>FG-GAL-SHOP</td></tr>
+                <tr><td><button type="button" class="row-menu-trigger">ap-lab-01</button></td><td class="mono">172.22.130.15</td><td class="mono">FP231FTF20000105</td><td>7.4.3 <span class="fw-pill fw-binding-pill is-none">Behind primary</span></td><td>—</td></tr>
+                <tr><td><button type="button" class="row-menu-trigger">ap-lex-dc-01</button></td><td class="mono">10.70.1.21</td><td class="mono">FP231FTF22007012</td><td>7.4.3 <span class="fw-pill fw-binding-pill is-none">Behind primary</span></td><td>FG-LEX-DC</td></tr>
+                <tr><td><button type="button" class="row-menu-trigger">ap-lex-dc-02</button></td><td class="mono">10.70.1.22</td><td class="mono">FP231FTF22007033</td><td>7.4.3 <span class="fw-pill fw-binding-pill is-none">Behind primary</span></td><td>FG-LEX-DC</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="fw-assets-pager" style="display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px">
+            <span></span>
+            <div style="display:flex;align-items:center;gap:12px;justify-content:center;flex-wrap:wrap">
+              <button type="button" class="btn btn-secondary btn-sm" disabled>&laquo; Prev</button>
+              <button type="button" class="btn btn-primary btn-sm" disabled>1</button>
+              <button type="button" class="btn btn-secondary btn-sm">2</button>
+              <button type="button" class="btn btn-secondary btn-sm">3</button>
+              <button type="button" class="btn btn-secondary btn-sm">4</button>
+              <button type="button" class="btn btn-secondary btn-sm">5</button>
+              <span style="color:var(--color-text-tertiary)">...</span>
+              <button type="button" class="btn btn-secondary btn-sm">6</button>
+              <button type="button" class="btn btn-secondary btn-sm">Next &raquo;</button>
+              <span style="font-size:0.82rem;color:var(--color-text-tertiary);white-space:nowrap">128 devices</span>
+            </div>
+            <span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="btn-dropdown-menu row-context-menu open pv-menu" role="menu">
+      <div class="dropdown-heading">3 selected</div>
+      <button type="button" role="menuitem">Open ap-clk-q4-01</button>
+      <div class="dropdown-divider"></div>
+      <button type="button" role="menuitem">Upgrade now</button>
+      <button type="button" role="menuitem">Schedule upgrade</button>
+    </div>
+  </div>
+
+  <p class="pv-caption">The booking dialog: one group per FortiGate, the install's always-notified list read-only above the picker.</p>
+  <div class="modal modal-large pv-modal" role="dialog">
+    <div class="modal-header"><h3>Upgrade firmware — 9 devices on 3 FortiGates</h3><button type="button" class="btn-icon" aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <div class="form-group"><label>When</label>
+        <div style="display:flex;gap:1.5rem;align-items:center;flex-wrap:wrap">
+          <label class="fws-radio"><input type="radio" name="pv-when" checked> Now</label>
+          <label class="fws-radio"><input type="radio" name="pv-when"> At</label>
+          <input type="datetime-local" value="2026-12-11T02:00" disabled style="width:220px">
+        </div>
+        <p class="hint" style="margin:0.25rem 0 0">Now starts each group within a minute. A time is yours (America/Chicago); a group Polaris only gets to more than 15 minutes late is not started.</p>
+      </div>
+      <h4 style="margin:1rem 0 0.4rem">FortiGates (3)</h4>
+      <div class="fws-gates">
+        <details class="fws-card" open>
+          <summary style="cursor:pointer"><strong>FG-BNA-Q1</strong> <span style="color:var(--color-text-secondary)"> · FortiManager prod · 3 to upgrade</span></summary>
+          <div class="table-wrapper" style="margin-top:0.5rem"><table style="font-size:0.82rem;width:100%">
+            <thead><tr><th>Stage</th><th>Device</th><th>Type</th><th>Firmware</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td>ap-bna-q1-02</td><td>FAP-231F</td><td>7.4.3 → <strong>7.6.4</strong></td><td></td></tr>
+              <tr><td>2</td><td>sw-bna-q1-core</td><td>FS-148F</td><td>7.4.2 → <strong>7.6.1</strong></td><td></td></tr>
+              <tr><td>3</td><td>FG-BNA-Q1</td><td>FG-100F</td><td>7.4.5 → <strong>7.4.7</strong></td><td></td></tr>
+            </tbody>
+          </table></div>
+        </details>
+        <details class="fws-card"><summary style="cursor:pointer"><strong>FG-CLK-Q4</strong> <span style="color:var(--color-text-secondary)"> · FortiManager prod · 2 to upgrade</span></summary></details>
+        <div class="fws-warn" style="margin:0"><strong>ap-clk-q4-02 has its own upgrade scheduled</strong> (7.6.4, Dec 14 02:00). Booking cancels it and the FG-CLK-Q4 group upgrades it instead.
+          <label style="display:flex;gap:0.5rem;align-items:center;margin-top:0.4rem;font-weight:normal;cursor:pointer"><input type="checkbox"> Cancel that upgrade and include the device</label></div>
+        <div class="fws-card fws-card-warn"><div><strong>FG-GAL-SHOP</strong> <span style="color:var(--color-text-secondary)"> · FortiManager prod · 1 selected device</span>
+          <div class="hint" style="margin:0.15rem 0 0">A group upgrade is already scheduled for Dec 12 02:00 on this FortiGate. It is left out of this booking.</div></div>
+          <button type="button" class="btn btn-sm btn-secondary">Open it</button></div>
+      </div>
+      <h4 style="margin:1rem 0 0.4rem">Not under a FortiGate Polaris can name (1)</h4>
+      <div class="fws-gates"><div class="fws-card fws-card-warn"><div>ap-lab-01 <span class="hint">— Polaris cannot tell which FortiGate controls it. Upgrade it from its own Firmware card.</span></div><button type="button" class="btn btn-sm btn-secondary">Open</button></div></div>
+      <div class="fws-settings">
+        <div class="form-group" style="max-width:240px"><label>At once, per FortiGate</label><input type="number" min="1" max="10" value="1"><p class="hint" style="margin:0.25rem 0 0">Devices on separate branches only.</p></div>
+        <div class="form-group" style="margin-bottom:0.6rem"><label>Email notifications</label>
+          <p class="hint" style="margin:0 0 0.5rem">Each FortiGate's recipients get one summary when its group finishes.</p>
+          <div class="fws-policy">
+            <div class="fws-policy-head"><strong style="font-size:0.85rem">Always notified</strong><span class="hint" style="margin:0">Required by Assets › Settings · cannot be changed here</span></div>
+            <div class="fws-policy-row"><span class="fws-policy-label">To</span><div class="fws-policy-pills"><span class="tag-chip">netops@example.com</span><span class="tag-chip"><span style="opacity:.6;font-size:.85em">role</span> Network Admins</span></div></div>
+            <div class="fws-policy-row"><span class="fws-policy-label">Cc</span><div class="fws-policy-pills"><span class="tag-chip"><span style="opacity:.6;font-size:.85em">user</span> Dana Whitfield</span></div></div>
+          </div>
+          <div style="font-size:0.85rem;font-weight:600;margin:0 0 0.35rem">Also notify</div>
+          <div class="na-recips">
+            <div class="na-recip-row"><label class="na-recip-label">To</label>
+              <div class="na-recip-box" style="position:relative">
+                <span class="tag-chip">jlee@example.com<button type="button" class="tag-chip-delete">&times;</button></span>
+                <input type="text" class="na-recip-input" value="netops">
+                <div class="aw-suggest open" style="position:absolute;top:100%;left:0;z-index:5;min-width:320px">
+                  <div class="aw-suggest-item" style="opacity:0.55;cursor:default">netops@example.com <span class="hint" style="margin:0">— already notified (Assets › Settings)</span></div>
+                  <div class="aw-suggest-item">netops-oncall@example.com <span style="opacity:.6;font-size:.85em">contact</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="na-recip-row"><label class="na-recip-label">Cc</label><div class="na-recip-box"><input type="text" class="na-recip-input"></div></div>
+            <div class="na-recip-row"><label class="na-recip-label">Bcc</label><div class="na-recip-box"><input type="text" class="na-recip-input"></div></div>
+          </div>
+          <p class="hint" style="margin:0.35rem 0 0">Someone already in Always notified is not added again, here or through a role or region that includes them.</p>
+        </div>
+        <div class="fws-warn" style="font-size:0.82rem;margin:0.25rem 0 0.6rem">Each device reboots during its upgrade, and everything behind it goes down with it. Polaris checks that each image is newer and fits the platform, not that the jump is on Fortinet's supported upgrade path.</div>
+        <label style="display:flex;gap:0.5rem;align-items:center;font-size:0.85rem;cursor:pointer"><input type="checkbox"> I have checked the devices, versions and order above</label>
+      </div>
+    </div>
+    <div class="modal-footer"><button type="button" class="btn btn-secondary">Cancel</button><button type="button" class="btn btn-primary" disabled>Start 1 group upgrade</button></div>
+  </div>
+
+  <p class="pv-caption">The result: one row per FortiGate.</p>
+  <div class="modal modal-wide pv-result" role="dialog">
+    <div class="modal-header"><h3>Group upgrades — 1 started, 1 refused, 1 left out</h3><button type="button" class="btn-icon" aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <p style="margin:0 0 0.75rem">Each FortiGate was booked on its own, so one refusal leaves the others in place.</p>
+      <div class="table-wrapper"><table style="width:100%">
+        <thead><tr><th>FortiGate</th><th>Outcome</th><th>Devices</th><th></th></tr></thead>
+        <tbody>
+          <tr><td>FG-BNA-Q1</td><td><span class="badge badge-active">Started</span></td><td>3 to upgrade</td><td class="actions"><button type="button" class="btn btn-sm btn-secondary">Open</button></td></tr>
+          <tr><td>FG-CLK-Q4</td><td><span class="badge badge-conflict">Refused</span><div class="hint" style="margin:0.2rem 0 0">A group upgrade was just booked on FG-CLK-Q4 — only one group per FortiGate at a time</div></td><td>2 selected devices</td><td class="actions"><button type="button" class="btn btn-sm btn-secondary">Try again</button></td></tr>
+          <tr><td>FG-GAL-SHOP</td><td><span class="badge badge-disabled">Left out</span><div class="hint" style="margin:0.2rem 0 0">A group upgrade is already scheduled on this FortiGate.</div></td><td>1 selected device</td><td class="actions"><button type="button" class="btn btn-sm btn-secondary">Open it</button></td></tr>
+        </tbody>
+      </table></div>
+      <p class="hint" style="margin:0.75rem 0 0">Every booking and refusal is also on the Events page, and the groups are on Events → Calendar.</p>
+    </div>
+    <div class="modal-footer"><button type="button" class="btn btn-primary">Done</button></div>
+  </div>
+</body>
+</html>

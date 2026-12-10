@@ -73,9 +73,13 @@ import { notifySpecSchema, prepareNotify, rememberNotifyFor, defaultNotifyFor, n
 import {
   MAX_GROUP_SIZE,
   MAX_CONCURRENCY,
+  MAX_SPLIT_SIZE,
   resolveGroupSources,
   planGroup,
+  planSplitGroups,
+  gateNamesFor,
   createGroupSchedule,
+  createSplitGroupSchedules,
   recordGroupCredentialUse,
   cancelGroupSchedule,
   listGroupSchedules,
@@ -175,13 +179,32 @@ const GroupAssetIdsSchema = z.array(z.string().guid()).min(1, "Select at least o
 
 const GroupSelectionSchema = z.object({ assetIds: GroupAssetIdsSchema });
 
+// `scheduledFor` or `startNow` (2026-12-10: "Upgrade now" books this instant);
+// `notifyEmails` or the picker's `notify` spec — the service refuses neither.
+const GroupWhenFields = {
+  scheduledFor: ScheduledForSchema.optional(),
+  startNow: z.boolean().default(false),
+  concurrency: z.number().int().min(1).max(MAX_CONCURRENCY).default(1),
+  notifyEmails: RecipientsSchema.optional(),
+  notify: notifySpecSchema.optional(),
+};
+
 const CreateGroupSchema = z.object({
   assetIds: GroupAssetIdsSchema,
-  scheduledFor: ScheduledForSchema,
-  concurrency: z.number().int().min(1).max(MAX_CONCURRENCY).default(1),
-  notifyEmails: RecipientsSchema,
+  ...GroupWhenFields,
   // The operator saw the single-device bookings this group supersedes.
   cancelIndividual: z.boolean().default(false),
+});
+
+const SplitAssetIdsSchema = z.array(z.string().guid()).min(1, "Select at least one device").max(MAX_SPLIT_SIZE, `Select at most ${MAX_SPLIT_SIZE} devices`);
+
+const SplitSelectionSchema = z.object({ assetIds: SplitAssetIdsSchema });
+
+const CreateSplitSchema = z.object({
+  assetIds: SplitAssetIdsSchema,
+  ...GroupWhenFields,
+  // The gates whose superseded single-device bookings the operator saw.
+  cancelIndividualGateIds: z.array(z.string().guid()).max(MAX_SPLIT_SIZE).default([]),
 });
 
 const GroupListQuerySchema = z.object({
@@ -276,7 +299,10 @@ firmwareRouter.get("/tree", requirePermission("firmware", "read"), handle(async 
 firmwareRouter.get("/assets", requirePermission("firmware", "read"), requirePermission("assets", "read"), handle(async (req, res) => {
   const q = NodeAssetsQuerySchema.safeParse(req.query);
   if (!q.success) throw new AppError(400, firstIssue(q.error));
-  res.json(await listAssetsForNode(q.data));
+  const list = await listAssetsForNode(q.data);
+  // The FortiGate column: a device deleted between the two reads is not worth failing the list over.
+  const gates = await gateNamesFor(list.assets.map((a) => a.id)).catch((): Record<string, string | null> => ({}));
+  res.json({ ...list, assets: list.assets.map((a) => ({ ...a, gateName: gates[a.id] ?? null })) });
 }));
 
 firmwareRouter.get("/images", requirePermission("firmware", "read"), handle(async (req, res) => {
@@ -519,6 +545,42 @@ firmwareGroupRouter.post("/preview", requirePermission("assets", "write"), scope
   });
 }));
 
+// The Repository device list's booking dialog (rule 122(i)): the selection
+// split by FortiGate, a plan per gate, plus the recipient picker's defaults
+// and the rule 217 policy the dialog shows read-only.
+firmwareGroupRouter.post("/split-preview", requirePermission("assets", "write"), scopeAssetIds("assets", "upgrade the firmware of devices", (r) => ((r.body && r.body.assetIds) || [])), handle(async (req, res) => {
+  const body = SplitSelectionSchema.safeParse(req.body ?? {});
+  if (!body.success) throw new AppError(400, firstIssue(body.error));
+  const [split, notify] = await Promise.all([
+    planSplitGroups(body.data.assetIds),
+    notifyDialogDefaults(req.session?.userId ?? null, "firmware"),
+  ]);
+  res.json({ ...split, notify: { ...notify, maxRecipients: MAX_RECIPIENTS }, maxConcurrency: MAX_CONCURRENCY });
+}));
+
+// Books one group per FortiGate; each gate's outcome is reported on its own.
+firmwareGroupRouter.post("/split", requirePermission("assets", "write"), scopeAssetIds("assets", "upgrade the firmware of devices", (r) => ((r.body && r.body.assetIds) || [])), handle(async (req, res) => {
+  const body = CreateSplitSchema.safeParse(req.body ?? {});
+  if (!body.success) throw new AppError(400, firstIssue(body.error));
+  const d = body.data;
+  const result = await createSplitGroupSchedules({
+    assetIds: d.assetIds,
+    scheduledFor: d.scheduledFor ? new Date(d.scheduledFor) : undefined,
+    startNow: d.startNow,
+    concurrency: d.concurrency,
+    notifyEmails: d.notifyEmails,
+    notify: d.notify,
+    cancelIndividualGateIds: d.cancelIndividualGateIds,
+    actor: requestActor(req) ?? "unknown",
+  });
+  const booked = result.outcomes.filter((o) => o.group);
+  if (booked.length) {
+    await recordGroupCredentialUse(booked.flatMap((o) => o.includedAssetIds), credentialUseActor(req));
+    if (d.notify) await rememberNotifyFor(req.session?.userId, "firmware", d.notify);
+  }
+  res.status(booked.length ? 201 : 200).json(result);
+}));
+
 firmwareGroupRouter.get("/", requirePermission("assets", "read"), handle(async (req, res) => {
   const q = GroupListQuerySchema.safeParse(req.query);
   if (!q.success) throw new AppError(400, firstIssue(q.error));
@@ -530,13 +592,16 @@ firmwareGroupRouter.post("/", requirePermission("assets", "write"), scopeAssetId
   if (!body.success) throw new AppError(400, firstIssue(body.error));
   const { group, plan } = await createGroupSchedule({
     assetIds: body.data.assetIds,
-    scheduledFor: new Date(body.data.scheduledFor),
+    scheduledFor: body.data.scheduledFor ? new Date(body.data.scheduledFor) : undefined,
+    startNow: body.data.startNow,
     concurrency: body.data.concurrency,
     notifyEmails: body.data.notifyEmails,
+    notify: body.data.notify,
     cancelIndividual: body.data.cancelIndividual,
     actor: requestActor(req) ?? "unknown",
   });
   await recordGroupCredentialUse(plan.included.map((m) => m.assetId), credentialUseActor(req));
+  if (body.data.notify) await rememberNotifyFor(req.session?.userId, "firmware", body.data.notify);
   res.status(201).json({ group });
 }));
 

@@ -396,6 +396,9 @@ function sizeStickyTableWrappers() {
     // Inside a folder card the wrapper is sized by the card's flex column
     // (styles.css "Folder CARD"), not by the viewport.
     if (w.closest(".folder-card")) { w.style.maxHeight = ""; return; }
+    // Inside a slide-over the panel's own flex column sizes it (the Repository
+    // device list), so the pager under it stays in view.
+    if (w.closest(".slideover")) { w.style.maxHeight = ""; return; }
     var docTop = w.getBoundingClientRect().top + window.scrollY;
     var h = window.innerHeight - docTop - 72;
     w.style.maxHeight = Math.max(260, Math.round(h)) + "px";
