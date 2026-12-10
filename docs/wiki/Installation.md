@@ -127,8 +127,7 @@ shows a connection to npm's real addresses.
 Read *Disk sizing* in the install guide before provisioning. Sample retention
 dominates, and the figure scales with fleet size and cadence. Polaris then
 tracks the real number for you: **Server Settings → Maintenance** shows a
-capacity snapshot, a steady-state size projection and a disk forecast measured
-on your install rather than assumed.
+capacity snapshot measured on your install rather than assumed.
 
 ---
 
