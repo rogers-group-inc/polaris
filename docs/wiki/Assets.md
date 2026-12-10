@@ -2599,7 +2599,10 @@ them; everyone else who opens the modal sees whether they are on.
   refused — in the dialog, on the phone and over the API
   ([rule 115](Business-Rules#rule-115)). Reboots booked before you turned it on
   still run, and a reboot an automation books gives the automation's name as its
-  reason. Turning it on or off is recorded as an Event. (This was on Server
+  reason. While it is on and the device has an active alert, the dialog opens
+  with that alert as the reason (the most severe, then the newest, with a count
+  of any others) — change it if the reboot is for something else. Turning it
+  on or off is recorded as an Event. (This was on Server
   Settings → Customization until 2026-12-08.)
 
 The two below make every reboot and firmware upgrade email someone
@@ -2612,12 +2615,14 @@ The two below make every reboot and firmware upgrade email someone
   *scheduled* and *started* emails, not just its result. A reboot or upgrade
   started now through the API with no recipients is refused, unless the list
   below names someone — then it goes to them.
-- **Always notify** (optional) — **To**, **Cc** and **Bcc**, built like an
+- **Always notify** — **To**, **Cc** and **Bcc**, built like an
   automation's Notify recipients. They are added to every reboot and firmware
   upgrade email, alongside whoever the operator picked, and sent through the
   same email channels. Roles, regions and the device's own recipients are
   worked out when each email is sent, so a booking made before the setting was
   turned on hears it too. A group upgrade's summary email goes to them as well.
+  Left empty, operators must name a recipient in every reboot and upgrade
+  dialog.
 
 ### Sources
 

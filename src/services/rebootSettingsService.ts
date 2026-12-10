@@ -18,6 +18,8 @@ import { createSettingStore } from "./settingsStore.js";
 import { logEvent } from "./eventLogService.js";
 import { AppError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
+import { alertSeverityRank } from "../utils/alertSeverity.js";
+import { prisma } from "../db.js";
 
 export const REBOOT_SETTING_KEY = "rebootConfig";
 
@@ -83,6 +85,54 @@ export function normalizeRebootNote(note: unknown): string | null {
   if (!flat) return null;
   if (flat.length > REBOOT_NOTE_MAX) throw new AppError(400, `The reboot note is ${flat.length} characters — keep it to ${REBOOT_NOTE_MAX}`);
   return flat;
+}
+
+/** One live alert, as rebootNoteFromAlerts reads it. */
+export interface RebootNoteAlert {
+  severity: string | null;
+  message: string | null;
+  triggeredAt: Date | string;
+}
+
+/**
+ * The reason the Reboot dialog opens with when the install requires one
+ * (rule 115(d)): the device's worst live alert (then the newest), as
+ * "Alert: <message>", plus "(+N more)" when there are others. Flattened and
+ * cut to REBOOT_NOTE_MAX like any note. null when no alert has a message.
+ * Pure — exported for tests.
+ */
+export function rebootNoteFromAlerts(alerts: RebootNoteAlert[]): string | null {
+  const live = alerts.filter((a) => typeof a.message === "string" && a.message.trim() !== "");
+  if (live.length === 0) return null;
+  const top = [...live].sort((a, b) =>
+    alertSeverityRank(b.severity) - alertSeverityRank(a.severity)
+    || new Date(b.triggeredAt).getTime() - new Date(a.triggeredAt).getTime())[0]!;
+  const more = live.length > 1 ? ` (+${live.length - 1} more)` : "";
+  const flat = String(top.message).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/ {2,}/g, " ").trim();
+  const head = "Alert: ";
+  const room = REBOOT_NOTE_MAX - head.length - more.length;
+  const body = flat.length > room ? flat.slice(0, room - 1).trimEnd() + "…" : flat;
+  return head + body + more;
+}
+
+/**
+ * The suggested reason for rebooting this asset, read from its live (not
+ * cleared, not test) alerts — null when it has none. Only a suggestion: the
+ * dialog pre-fills it and the operator may change it; nothing is stored here.
+ */
+export async function suggestRebootNote(assetId: string): Promise<string | null> {
+  try {
+    const rows = await prisma.notification.findMany({
+      where: { assetId, cleared: false, testRun: false },
+      select: { severity: true, message: true, triggeredAt: true },
+      orderBy: { triggeredAt: "desc" },
+      take: 200,
+    });
+    return rebootNoteFromAlerts(rows);
+  } catch (err) {
+    logger.warn({ err, assetId }, "reboot note suggestion: alert read failed — no suggestion");
+    return null;
+  }
 }
 
 /**
