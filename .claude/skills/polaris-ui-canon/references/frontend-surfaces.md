@@ -39,7 +39,7 @@ Vanilla JavaScript SPA served from `/public/`. No build step — plain ES module
 
 ## Server Settings → Repository
 
-**What it is:** the firmware repository for switches, access points and (2026-10-06) firewalls (business rule 87) — a three-level accordion, manufacturer › device type › model, each model holding its two images (primary + backup), an upload control and the login bound at that node; a "Recent upgrade runs" card beneath. Its own module, `public/js/server-settings-firmware.js`, exposing `window.PolarisFirmwareTab = { load, render, … }` (the HA-tab precedent), which server-settings.js calls on tab open; it guards its own once-per-page load.
+**What it is:** the firmware repository for switches, access points and (2026-10-06) firewalls (business rule 87) — a three-level accordion, manufacturer › device type › model, each model holding its two images (primary + backup), an upload control and the login bound at that node; a "Recent Upgrades" card beneath (each device name a link to its asset slide-in, `PolarisPanels.openAsset`, for a role with `assets:read`). Its own module, `public/js/server-settings-firmware.js`, exposing `window.PolarisFirmwareTab = { load, render, … }` (the HA-tab precedent), which server-settings.js calls on tab open; it guards its own once-per-page load.
 
 **Canonical implementation:** `public/js/server-settings-firmware.js` → `cardHTML()` / `renderFwNode()` (via `manufacturerNodeHTML` → `typeNodeHTML` → `modelNodeHTML`) / `bindingPillHTML()` / `bindingEditorHTML()` / `imagesTableHTML()` / `uploadRowHTML()` / `wire()`.
 
