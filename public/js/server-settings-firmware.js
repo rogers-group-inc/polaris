@@ -455,16 +455,7 @@
         'Firmware images for the switches, access points and firewalls in the inventory, filed by manufacturer, device type and model. ' +
         'Bind a device admin login at a manufacturer, a device type or a model — the most specific one wins — and a device ' +
         'whose firmware is older than its model’s primary image offers an upgrade on its asset details.' +
-      '</p>' +
-      (typeof calloutHTML === "function"
-        ? calloutHTML("info", "Fortinet only, over HTTPS",
-            "Upgrades run for Fortinet FortiSwitch and FortiAP devices by signing in to the device’s own web UI over HTTPS, " +
-            "and for standalone FortiGates over the FortiOS REST API — with a device admin login, a REST API token credential, " +
-            "or the API token of the integration that discovered the gate. HA clusters are not upgraded. " +
-            "A FortiGate-managed FortiAP usually has its local UI disabled and will report the device as unreachable. " +
-            "Images for other manufacturers can be stored; their assets show no upgrade action. " +
-            "Switch and access-point images may be up to 100 MiB, FortiGate images up to 300 MiB.")
-        : "");
+      '</p>';
     if (tree.manufacturers.length === 0) {
       html += '<p class="empty-state">No switches, access points or firewalls in the inventory yet — the tree is built from assets’ manufacturer, device type and model.</p>';
     } else {
