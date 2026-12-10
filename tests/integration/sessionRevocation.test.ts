@@ -29,18 +29,22 @@ const d = dbDescribe;
 const PASSWORD = "Session-Test-Passw0rd-2026!";
 const PLAIN_ROLE = "test-session-plain";
 const CONFLICT_ROLE = "test-session-conflicts";
+// Business rule 220: a token never shares a role with people, so the tokens
+// here bind a role of their own.
+const TOKEN_ROLE = "test-session-token";
 const TOKEN_PREFIX = "test-session-";
 const USERS = ["test-session-delete", "test-session-role", "test-session-pw", "test-session-conflict", "test-session-passkey", "test-session-victim"];
 
 let plainRoleId = "";
 let conflictRoleId = "";
+let tokenRoleId = "";
 const ids: Record<string, string> = {};
 
 async function cleanup() {
   await prisma.apiToken.deleteMany({ where: { name: { startsWith: TOKEN_PREFIX } } });
   await prisma.userPasskey.deleteMany({ where: { user: { username: { in: USERS } } } });
   await prisma.user.deleteMany({ where: { username: { in: USERS } } });
-  await prisma.role.deleteMany({ where: { name: { in: [PLAIN_ROLE, CONFLICT_ROLE] } } });
+  await prisma.role.deleteMany({ where: { name: { in: [PLAIN_ROLE, CONFLICT_ROLE, TOKEN_ROLE] } } });
 }
 
 beforeAll(async () => {
@@ -50,6 +54,7 @@ beforeAll(async () => {
   await cleanup();
   plainRoleId = (await createRole({ name: PLAIN_ROLE, permissions: { assets: "read" } })).id;
   conflictRoleId = (await createRole({ name: CONFLICT_ROLE, permissions: { discoveryConflicts: "write" } })).id;
+  tokenRoleId = (await createRole({ name: TOKEN_ROLE, permissions: { assets: "read" } })).id;
   const passwordHash = await hashPassword(PASSWORD);
   for (const username of USERS) {
     const roleId = username === "test-session-conflict" ? conflictRoleId : plainRoleId;
@@ -64,6 +69,7 @@ afterAll(async () => {
   await cleanup();
   await deleteRole(plainRoleId).catch(() => {});
   await deleteRole(conflictRoleId).catch(() => {});
+  await deleteRole(tokenRoleId).catch(() => {});
   await savePasskeySettings({ ...defaultPasskeySettings() });
   invalidatePasskeyCache();
   for (const u of USERS) clearLockout(u);
@@ -133,8 +139,7 @@ d("self-service routes need a user session, not a token (F229)", () => {
         transports: [],
       } as never,
     });
-    const role = await prisma.role.findFirst({ where: { name: PLAIN_ROLE } });
-    const { rawToken } = await createToken({ name: `${TOKEN_PREFIX}t`, roleId: role!.id, createdBy: "integration-test" });
+    const { rawToken } = await createToken({ name: `${TOKEN_PREFIX}t`, roleId: tokenRoleId, createdBy: "integration-test" });
     const del = await request(app).delete(`/api/v1/auth/passkeys/${passkey.id}`).set("Authorization", `Bearer ${rawToken}`);
     expect(del.status).toBe(401);
     const ren = await request(app).patch(`/api/v1/auth/passkeys/${passkey.id}`).set("Authorization", `Bearer ${rawToken}`).send({ name: "pwned" });
@@ -173,8 +178,8 @@ d("conflicts decide on a current role snapshot (F239)", () => {
   });
 
   it("a bearer token resolves its bound role instead of always being denied", async () => {
-    await updateRole(conflictRoleId, { permissions: { discoveryConflicts: "read" } });
-    const { rawToken } = await createToken({ name: `${TOKEN_PREFIX}conflicts`, roleId: conflictRoleId, createdBy: "integration-test" });
+    await updateRole(tokenRoleId, { permissions: { discoveryConflicts: "read" } });
+    const { rawToken } = await createToken({ name: `${TOKEN_PREFIX}conflicts`, roleId: tokenRoleId, createdBy: "integration-test" });
     const res = await request(app).get("/api/v1/conflicts/count").set("Authorization", `Bearer ${rawToken}`);
     expect(res.status).toBe(200);
     expect(res.body.count).toBeGreaterThanOrEqual(1);

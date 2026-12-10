@@ -95,27 +95,24 @@
           </div>
         </div>
         <p class="dr-sec">Notify</p>
-        <p class="hint" style="margin:0 0 .4rem">Emailed every time someone registers a browser, so one nobody expected can be removed. Default: Administrators.</p>
+        <p class="hint" style="margin:0 0 .4rem">Notified every time someone registers a browser, so one nobody expected can be revoked. They can still approve requests and issue enrollment codes. At least one selection must be made. Each is notified the way they chose in their account menu: email, push or both.</p>
         <label class="dr-row"><input type="checkbox" checked> Administrators <span class="dr-meta">2 people</span></label>
-        <div class="dr-grid">
-          <label class="dr-row"><input type="checkbox" checked> helpdesk <span class="dr-meta">5 people</span></label>
-          <label class="dr-row"><input type="checkbox"> readonly <span class="dr-meta">12 people</span></label>
-        </div>
         <div class="dr-chips" style="margin-top:.4rem">
+          <span class="badge dr-chip">Role: helpdesk <button type="button" aria-label="Remove Role: helpdesk">&times;</button></span>
           <span class="badge dr-chip">Tag: Service Desk <button type="button" aria-label="Remove Tag: Service Desk">&times;</button></span>
           <span class="badge dr-chip">rkhan (Rahul Khan) <button type="button" aria-label="Remove rkhan">&times;</button></span>
         </div>
-        <div style="display:flex;gap:.5rem">
-          <button class="btn btn-sm btn-secondary" type="button">Choose tags</button>
-          <button class="btn btn-sm btn-secondary" type="button">Choose people</button>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+          <button class="btn btn-sm btn-secondary" type="button">Choose Roles</button>
+          <button class="btn btn-sm btn-secondary" type="button">Choose Tags</button>
+          <button class="btn btn-sm btn-secondary" type="button">Choose People</button>
           <button class="btn btn-sm btn-secondary" type="button" style="margin-left:auto">Reset to default</button>
         </div>
-        <p class="dr-sum">9 people. 1 has no email address, so they won't be emailed.</p>
+        <p class="dr-sum">9 people (7 by email, 2 by push). 1 has no email address or push device, so they won't be notified.</p>
         <fieldset class="dr-selfapp"><legend class="dr-sec">Approving their own browsers</legend>
           <label class="dr-row"><input type="radio" name="demo-self" checked> Nobody <span class="dr-meta">another approver must approve it (default)</span></label>
           <label class="dr-row"><input type="radio" name="demo-self"> Administrators <span class="dr-meta">admin-equivalent accounts only</span></label>
           <label class="dr-row"><input type="radio" name="demo-self"> Any approver</label>
-          <p class="hint" style="margin:.3rem 0 0">An approver signing in on a new browser asks like anyone else, and someone else on this list approves it. This also stops a stolen approver password getting itself past the gate.</p>
         </fieldset>
       </div>
     </div>

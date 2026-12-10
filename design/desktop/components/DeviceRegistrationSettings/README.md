@@ -30,12 +30,17 @@ Users and Roles) see the tab; the server refuses everyone else.
     No typeahead.
   Under the panel: "Polaris sees your address as X (inside / outside)".
 - **Approvers / Notify.** The heading reads **Notify** while Self-Registration is on.
-  **Administrators**, the other roles as `.dr-row` ticks, tag and people `.dr-chip` chips,
-  **Choose tags** / **Choose people** stacked choosers (z 1300), and **Reset to default**.
-  The `.dr-sum` summary turns `.dr-err` and the modal's Save is held while nobody on the list
-  has an email address.
+  The hint reads "Select Browser Registration Approvers. At least one selection must be
+  made." and says each approver is notified their own way (email, push or both).
+  **Administrators** (a `.dr-row` tick, on by default), then role, tag and people `.dr-chip`
+  pills, and **Choose Roles** / **Choose Tags** / **Choose People** stacked choosers (z 1300)
+  with **Reset to default**. Choose Roles never offers readonly, restricted, a role an API
+  token uses, or an admin-equivalent role. The `.dr-sum` summary counts who is reached by email
+  and by push; it turns `.dr-err` and the modal's Save is held while nobody on the list can be
+  reached.
 - **Approving their own browsers.** A `.dr-selfapp` fieldset of three radios under the
-  summary: **Nobody** (default), **Administrators**, **Any approver**, with a hint per choice.
+  summary: **Nobody** (default, no hint), **Administrators**, **Any approver**, with a hint
+  for each of the last two.
   Moving off Nobody emails every approver.
 - **Saving.** The tab saves first, without asking. A change that lets more in (gate off,
   Self-Registration on, wider Auto-Registration, a longer expiry, a higher limit,

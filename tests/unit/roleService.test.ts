@@ -23,6 +23,9 @@ import { resetDbStub, stubbed } from "./_dbStub.js";
 import { eventLog, resetEventLogStub } from "./_eventLogStub.js";
 import { FUNCTION_KEYS } from "../../src/api/middleware/permissions.js";
 import {
+  assertRoleAssignableToPeople,
+  assertRoleBindableToToken,
+  roleUse,
   assertRoleDemotionAllowed,
   countAdminEquivalentUsers,
   createRole,
@@ -358,5 +361,59 @@ describe("countAdminEquivalentUsers / isAdminEquivalentRole", () => {
     expect(await isAdminEquivalentRole("r")).toBe(true);
     stubbed(prisma.role.findUnique).mockResolvedValueOnce({ id: "r", permissions: { users: "fullwrite", roles: "write" } });
     expect(await isAdminEquivalentRole("r")).toBe(false);
+  });
+});
+
+describe("business rule 220 — a role is for people or for API tokens", () => {
+  const use = (users: number, groupMappings: number, apiTokens: number) =>
+    stubbed(prisma.role.findUnique).mockResolvedValue({ name: "ops", _count: { users, groupMappings, apiTokens } });
+
+  it("roleUse counts users, mappings and LIVE tokens only", async () => {
+    use(2, 1, 3);
+    expect(await roleUse("r")).toEqual({ name: "ops", users: 2, mappings: 1, tokens: 3 });
+    const q = stubbed(prisma.role.findUnique).mock.calls[0][0];
+    expect(q.select._count.select.apiTokens).toEqual({ where: { revokedAt: null } });
+    stubbed(prisma.role.findUnique).mockResolvedValue(null);
+    expect(await roleUse("gone")).toBeNull();
+  });
+
+  it("people may get a role no live token holds", async () => {
+    use(5, 2, 0);
+    await expect(assertRoleAssignableToPeople("r")).resolves.toBeUndefined();
+  });
+
+  it("people may not get a token-bound role (409, names the way out)", async () => {
+    use(0, 0, 1);
+    await expect(assertRoleAssignableToPeople("r")).rejects.toMatchObject({
+      httpStatus: 409,
+      message: expect.stringContaining("bound to 1 API token"),
+    });
+  });
+
+  it("a token may bind a role nobody holds and no mapping names", async () => {
+    use(0, 0, 4);
+    await expect(assertRoleBindableToToken("r")).resolves.toBeUndefined();
+  });
+
+  it("a token may not bind a role people hold, or one a group mapping names", async () => {
+    use(3, 0, 0);
+    await expect(assertRoleBindableToToken("r")).rejects.toMatchObject({ httpStatus: 409, message: expect.stringContaining("held by 3 users") });
+    use(0, 1, 0);
+    await expect(assertRoleBindableToToken("r")).rejects.toMatchObject({ message: expect.stringContaining("1 group mapping") });
+    use(1, 2, 0);
+    await expect(assertRoleBindableToToken("r")).rejects.toMatchObject({ message: expect.stringContaining("1 user and 2 group mappings") });
+  });
+
+  it("listRoles flags a role that already serves both (mixedUse) and counts each", async () => {
+    stubbed(prisma.role.findMany).mockResolvedValue([
+      roleRow({ id: "a", _count: { users: 2, groupMappings: 0, apiTokens: 1 } }),
+      roleRow({ id: "b", _count: { users: 0, groupMappings: 1, apiTokens: 1 } }),
+      roleRow({ id: "c", _count: { users: 0, groupMappings: 0, apiTokens: 3 } }),
+      roleRow({ id: "d", _count: { users: 4 } }),
+    ]);
+    const rows = await listRoles();
+    expect(rows.map(r => r.mixedUse)).toEqual([true, true, false, false]);
+    expect(rows[2]).toMatchObject({ tokenCount: 3, mappingCount: 0, userCount: 0 });
+    expect(rows[3]).toMatchObject({ tokenCount: 0, mappingCount: 0 });
   });
 });

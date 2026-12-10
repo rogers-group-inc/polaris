@@ -595,7 +595,9 @@ function roleSelectHtml(selectId, selectedId, defaultName) {
     var d = _rolesRaw.filter(function (r) { return r.name === defaultName; })[0];
     if (d) fallbackId = d.id;
   }
-  var opts = _rolesRaw.map(function (r) {
+  // Business rule 220: a role bound to an API token is never a person's, so it
+  // is not offered — unless it is already the selected one (a pre-rule mix).
+  var opts = _rolesRaw.filter(function (r) { return !(r.tokenCount > 0) || r.id === fallbackId; }).map(function (r) {
     var label = r.name + (r.isBuiltIn ? "" : " (custom)");
     var selected = r.id === fallbackId ? " selected" : "";
     return '<option value="' + escapeHtml(r.id) + '"' + selected + '>' + escapeHtml(label) + '</option>';
@@ -1740,7 +1742,27 @@ async function loadRoles() {
   }
 }
 
+/** Business rule 220: name every role that people and API tokens share. The
+ *  table hides the protected built-ins, and `admin` is the likeliest such role,
+ *  so the list sits above the table rather than only as a row badge. */
+function renderRolesMixedNote() {
+  var note = document.getElementById("roles-mixed-note");
+  if (!note) return;
+  var mixed = _rolesRaw.filter(function (r) { return r.mixedUse; });
+  if (!mixed.length) { note.hidden = true; note.innerHTML = ""; return; }
+  var names = mixed.map(function (r) {
+    return '<strong>' + escapeHtml(r.name) + '</strong> (' + r.tokenCount + ' API token' + (r.tokenCount === 1 ? '' : 's') + ')';
+  }).join(", ");
+  note.hidden = false;
+  note.innerHTML = '<div class="alert alert-warning" style="padding:0.6rem 0.75rem;margin-bottom:0.75rem;border-radius:6px;background:rgba(214,137,16,0.12);border:1px solid var(--color-warning,#d68910);color:var(--color-text-primary)">' +
+    'People and API tokens share ' + (mixed.length === 1 ? 'a role' : 'roles') + ': ' + names + '. ' +
+    'A permission change made for the tokens also changes what those people can do. ' +
+    'They keep working, but no new person or token can be added to a shared role. To separate them, Clone the role, mint the tokens again on the copy, then revoke the old ones.' +
+    '</div>';
+}
+
 function renderRolesBody() {
+  renderRolesMixedNote();
   var tbody = document.getElementById("roles-tbody");
   // Hide the two protected built-ins (admin + readonly) from the editable
   // list — they're always-locked-and-pre-populated by definition. Custom
@@ -1772,7 +1794,16 @@ function renderRolesBody() {
       (r.grantReviewNeeded
         ? ' <span class="badge" style="background:var(--color-warning-bg,#fff4e0);color:var(--color-warning,#d98c00);font-size:0.75em;vertical-align:middle"' +
           ' title="This role holds Read-Write on Server Settings (System or Data), Automation Scripts, Automations or Maintenance — a stronger grant since the September 2026 permission update. Check the access is intended, then save the role or choose Mark reviewed.">Review grants</span>'
-        : '');
+        : '') +
+      // Business rule 220: a role is for people or for API tokens. One that is
+      // both predates the rule; it keeps working and is flagged here.
+      (r.mixedUse
+        ? ' <span class="badge" style="background:var(--color-warning-bg,#fff4e0);color:var(--color-warning,#d98c00);font-size:0.75em;vertical-align:middle"' +
+          ' title="People and API tokens share this role, so a permission change for one changes the other. Clone the role, mint the tokens again on the copy, then revoke the old tokens.">People + API tokens</span>'
+        : r.tokenCount > 0
+          ? ' <span class="badge" style="background:var(--color-bg-secondary);color:var(--color-text-secondary);font-size:0.75em;vertical-align:middle"' +
+            ' title="Bound to API tokens, so it cannot be given to a person or a group mapping.">API tokens</span>'
+          : '');
     var descCell = '<span style="color:var(--color-text-secondary);font-size:0.88em">' + escapeHtml(r.description || "—") + '</span>';
     var usersCell = '<span class="badge" style="background:var(--color-bg-secondary);color:var(--color-text-primary)">' + r.userCount + '</span>';
     var builtInCell = r.isBuiltIn
@@ -1796,6 +1827,7 @@ function _roleMenuItems(r) {
     : null;
   var items = [
     { label: "Edit", primary: true, onSelect: function () { openRoleSlideover(r.id); } },
+    { label: "Clone", onSelect: function () { openRoleSlideover(null, { cloneFrom: r.id }); } },
   ];
   if (r.grantReviewNeeded) {
     items.push({ label: "Mark reviewed", onSelect: function () { markRoleReviewed(r.id); } });
@@ -1927,7 +1959,7 @@ async function openGroupMappingSlideover(id) {
     return '<option value="' + p.value + '"' + (provider === p.value ? " selected" : "") + '>' + p.label + '</option>';
   }).join("");
   var roleOpts = '<option value="">(tags only — no role)</option>' +
-    _rolesRaw.map(function (r) {
+    _rolesRaw.filter(function (r) { return !(r.tokenCount > 0) || (m && m.roleId === r.id); }).map(function (r) {   // rule 220
       return '<option value="' + r.id + '"' + (m && m.roleId === r.id ? " selected" : "") + '>' + escapeHtml(r.name) + '</option>';
     }).join("");
 
@@ -2035,13 +2067,33 @@ function _permClampToKey(f, lvl) {
   return best;
 }
 
-async function openRoleSlideover(roleId) {
+/** A free name for a copy of `name`: "<name>-copy", then "-copy2"… within the
+ *  32-character name limit, never one an existing role already holds. */
+function _cloneRoleName(name) {
+  var taken = {};
+  Object.keys(_rolesById).forEach(function (id) { taken[String(_rolesById[id].name).toLowerCase()] = true; });
+  for (var n = 1; n < 100; n++) {
+    var suffix = n === 1 ? "-copy" : "-copy" + n;
+    var cand = String(name).slice(0, 32 - suffix.length) + suffix;
+    if (!taken[cand.toLowerCase()]) return cand;
+  }
+  return "";
+}
+
+async function openRoleSlideover(roleId, opts) {
   if (!_matrixSpec) {
     try { _matrixSpec = await api.roles.functions(); }
     catch (err) { showToast("Could not load permission catalogue: " + err.message, "error"); return; }
   }
-  var role = roleId ? _rolesById[roleId] : null;
-  var isCreate = !role;
+  // Clone: the New Role panel, pre-filled from another role (its permissions,
+  // description and colour) under a free "-copy" name. Nothing is stored until
+  // Save, which creates the role like any other.
+  var source = opts && opts.cloneFrom ? _rolesById[opts.cloneFrom] : null;
+  var role = source
+    ? { name: _cloneRoleName(source.name), description: source.description || "", color: source.color || null,
+        permissions: source.permissions || {}, userCount: 0, isBuiltIn: false, isProtected: false, cloneOf: source.name }
+    : (roleId ? _rolesById[roleId] : null);
+  var isCreate = !role || !!source;
   var isProtected = !!(role && role.isProtected);
   var permissions = role ? Object.assign({}, role.permissions) : {};
   // Pre-fill new roles with all-none. Clamping a stored value into its key's
@@ -2161,10 +2213,11 @@ if (typeof wireSlideoverEscape === "function") {
 }
 
 function buildRoleSlideoverHtml(role, isCreate, isProtected, permissions) {
-  var titleText = isCreate ? "New Role" : ("Role: " + (role ? role.name : ""));
+  var titleText = role && role.cloneOf ? ("New Role (copy of " + role.cloneOf + ")")
+    : isCreate ? "New Role" : ("Role: " + (role ? role.name : ""));
   var builtInBadge = role && role.isBuiltIn ? ' <span class="badge" style="background:var(--color-bg-secondary);color:var(--color-text-secondary);font-size:0.7em">Built-in</span>' : "";
   var protectedBadge = isProtected ? ' <span class="badge" style="background:rgba(239,68,68,0.15);color:var(--color-danger);font-size:0.7em">Locked</span>' : "";
-  var userCountMeta = role ? (role.userCount + " user(s) hold this role") : "Not yet assigned";
+  var userCountMeta = role && !isCreate ? (role.userCount + " user(s) hold this role") : "Not yet assigned";
 
   // Section headers name the page each function is managed on, in sidebar
   // order (FUNCTION_SECTIONS in src/api/middleware/permissions.ts — the

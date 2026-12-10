@@ -159,12 +159,17 @@ var PolarisDeviceRegistrationSettings = (function () {
       netPreview: null, netPreviewTimer: null, netPreviewSeq: 0, netProblem: null,
       typedProblem: null,
       admins: approvers.config.admins !== false,
-      roleIds: (approvers.config.roleIds || []).slice(),
+      // Only roles Choose Roles offers (never readonly / restricted, a role an
+      // API token is bound to, or an admin-equivalent one): the server drops
+      // any other stored id when it resolves the list.
+      roleIds: (approvers.config.roleIds || []).filter(function (id) {
+        return (approvers.roles || []).some(function (r) { return r.id === id && r.choosable; });
+      }),
       tags: (approvers.config.tags || []).slice(),
       userIds: (approvers.config.userIds || []).slice(),
       roles: approvers.roles || [],
       accounts: approvers.accounts || [],
-      summary: approvers.summary || { approvers: 0, withoutEmail: 0 },
+      summary: approvers.summary || { approvers: 0, withoutEmail: 0, unreachable: 0 },
       gateOriginal: "", apprOriginal: "",
       onValidity: null, previewTimer: null, previewSeq: 0,
     };
@@ -195,11 +200,6 @@ var PolarisDeviceRegistrationSettings = (function () {
     }).join("");
 
     var adminMembers = state.roles.filter(function (r) { return r.adminEquivalent; }).reduce(function (n, r) { return n + r.members; }, 0);
-    var roleRows = state.roles.filter(function (r) { return !r.adminEquivalent; }).map(function (r) {
-      var on = state.roleIds.indexOf(r.id) >= 0;
-      return '<label class="dr-row"><input type="checkbox" data-dr-role="' + escapeHtml(r.id) + '"' + (on ? " checked" : "") +
-        ' aria-label="' + escapeHtml(r.name) + '"> ' + escapeHtml(r.name) + ' <span class="dr-meta">' + plural(r.members, "person", "people") + '</span></label>';
-    }).join("");
 
     return '' +
       (anyLocked ? '<div class="dr-info">Some of these settings are set in the server\'s .env file, which wins over this tab: each shows the value .env sets, locked. Delete a line from .env and restart Polaris, and that setting goes back to its default here (Require Browser Registration: off).</div>' : "") +
@@ -212,11 +212,11 @@ var PolarisDeviceRegistrationSettings = (function () {
       '<div id="dr-appr-head"></div>' +
       '<label class="dr-row"><input type="checkbox" id="dr-admins"' + (state.admins ? " checked" : "") + ' aria-label="Administrators"> Administrators' +
         ' <span class="dr-meta">' + plural(adminMembers, "person", "people") + '</span></label>' +
-      (roleRows ? '<div class="dr-grid">' + roleRows + '</div>' : "") +
       '<div class="dr-chips" id="dr-chips" style="margin-top:.4rem"></div>' +
-      '<div style="display:flex;gap:.5rem">' +
-        '<button class="btn btn-sm btn-secondary" type="button" id="dr-choose-tags">Choose tags</button>' +
-        '<button class="btn btn-sm btn-secondary" type="button" id="dr-choose-people">Choose people</button>' +
+      '<div style="display:flex;gap:.5rem;flex-wrap:wrap">' +
+        '<button class="btn btn-sm btn-secondary" type="button" id="dr-choose-roles">Choose Roles</button>' +
+        '<button class="btn btn-sm btn-secondary" type="button" id="dr-choose-tags">Choose Tags</button>' +
+        '<button class="btn btn-sm btn-secondary" type="button" id="dr-choose-people">Choose People</button>' +
         '<button class="btn btn-sm btn-secondary" type="button" id="dr-reset-approvers" style="margin-left:auto">Reset to default</button>' +
       '</div>' +
       '<p class="dr-sum" id="dr-summary" aria-live="polite"></p>' +
@@ -235,13 +235,15 @@ var PolarisDeviceRegistrationSettings = (function () {
   }
 
   var SELF_HINTS = {
-    off: "An approver signing in on a new browser asks like anyone else, and someone else on this list approves it. This also stops a stolen approver password getting itself past the gate.",
+    off: "",
     admins: "An administrator signing in on a new browser can approve it on the registration screen, or from another of their browsers. Other approvers ask like anyone else. Every approver is emailed each time.",
     approvers: "Anyone on this list signing in on a new browser can approve it on the registration screen, or from another of their browsers. Every approver is emailed each time.",
   };
   function drawSelfHint() {
     var el = document.getElementById("dr-selfapp-hint");
-    if (el) el.textContent = SELF_HINTS[state.settings.selfApproval] || "";
+    if (!el) return;
+    el.textContent = SELF_HINTS[state.settings.selfApproval] || "";
+    el.hidden = !el.textContent;
   }
 
   // ─── Approvers / Notify ──────────────────────────────────────────────────────
@@ -249,9 +251,12 @@ var PolarisDeviceRegistrationSettings = (function () {
   function drawApproverHead() {
     var el = document.getElementById("dr-appr-head");
     if (!el) return;
+    // How they hear: each person's own choice in the account menu
+    // (Notifications: email, push or both), email when push can't reach them.
+    var how = ' Each is notified the way they chose in their account menu: email, push or both.';
     el.innerHTML = state.settings.selfRegistration
-      ? '<p class="dr-sec">Notify</p><p class="hint" style="margin:0 0 .4rem">Emailed every time someone registers a browser, so one nobody expected can be revoked. They can still approve requests and issue enrollment codes. Default: Administrators.</p>'
-      : '<p class="dr-sec">Approvers</p><p class="hint" style="margin:0 0 .4rem">Approve and reject requests and issue enrollment codes. Emailed about every request and about changes made here. Default: Administrators.</p>';
+      ? '<p class="dr-sec">Notify</p><p class="hint" style="margin:0 0 .4rem">Notified every time someone registers a browser, so one nobody expected can be revoked. They can still approve requests and issue enrollment codes. At least one selection must be made.' + how + '</p>'
+      : '<p class="dr-sec">Approvers</p><p class="hint" style="margin:0 0 .4rem">Select Browser Registration Approvers. At least one selection must be made.' + how + '</p>';
   }
 
   function chipHtml(kind, value, label) {
@@ -262,7 +267,10 @@ var PolarisDeviceRegistrationSettings = (function () {
   function drawChips() {
     var box = document.getElementById("dr-chips");
     if (!box) return;
-    var chips = state.tags.map(function (t) { return chipHtml("tag", t, "Tag: " + t); })
+    var chips = state.roleIds.map(function (id) {
+      var r = state.roles.find(function (x) { return x.id === id; });
+      return chipHtml("role", id, "Role: " + (r ? r.name : id));
+    }).concat(state.tags.map(function (t) { return chipHtml("tag", t, "Tag: " + t); }))
       .concat(state.userIds.map(function (id) {
         var a = state.accounts.find(function (x) { return x.id === id; });
         return chipHtml("user", id, a ? accountLabel(a) : id);
@@ -270,8 +278,10 @@ var PolarisDeviceRegistrationSettings = (function () {
     box.innerHTML = chips.join("");
   }
 
+  function unreachable(s) { return s.unreachable != null ? s.unreachable : s.withoutEmail; }
+
   function blocked() {
-    return !!state && state.summary.approvers - state.summary.withoutEmail < 1;
+    return !!state && state.summary.approvers - unreachable(state.summary) < 1;
   }
 
   function drawSummary() {
@@ -281,11 +291,19 @@ var PolarisDeviceRegistrationSettings = (function () {
     var ok = !blocked();
     el.classList.toggle("dr-err", !ok);
     el.setAttribute("role", ok ? "status" : "alert");
+    var u = unreachable(s);
     if (!ok) {
-      el.textContent = "Nobody on this list has an email address, so nobody would hear about a browser. Choose at least one person with an email address before you save.";
+      el.textContent = s.approvers
+        ? "Nobody on this list can be notified (no email address, and no push device), so nobody would hear about a browser. Choose at least one person who can before you save."
+        : "Nobody is selected. Choose at least one approver before you save.";
     } else {
-      el.textContent = plural(s.approvers, "person", "people") + "." +
-        (s.withoutEmail ? " " + s.withoutEmail + (s.withoutEmail === 1 ? " has" : " have") + " no email address, so they won't be emailed." : "");
+      var parts = [];
+      if (s.byEmail != null) {
+        if (s.byEmail) parts.push(s.byEmail + " by email");
+        if (s.byPush) parts.push(s.byPush + " by push");
+      }
+      el.textContent = plural(s.approvers, "person", "people") + (parts.length ? " (" + parts.join(", ") + ")" : "") + "." +
+        (u ? " " + u + (u === 1 ? " has" : " have") + " no email address or push device, so they won't be notified." : "");
     }
     if (state.onValidity) state.onValidity(ok);
   }
@@ -485,7 +503,7 @@ var PolarisDeviceRegistrationSettings = (function () {
     }
     if (!chips) chips = '<p class="hint" style="margin:0">' + (failed ? "Could not load the tag list." : "No tags yet.") + '</p>';
 
-    var ov = buildOverlay(1300, "Choose tags",
+    var ov = buildOverlay(1300, "Choose Tags",
       '<p class="hint" style="margin:0 0 .75rem">Everyone whose account carries a chosen tag is on the list. Click a tag to select it.</p>' +
       '<div class="tag-picker" id="dr-tag-picker">' + chips + '</div>',
       '<span class="dr-count" id="dr-tag-count"></span>' +
@@ -517,6 +535,51 @@ var PolarisDeviceRegistrationSettings = (function () {
     root.querySelector("[data-dr-cancel]").addEventListener("click", function () { ov.close(); });
     root.querySelector("[data-dr-ok]").addEventListener("click", function () {
       state.tags = ticked();
+      ov.close();
+      approversChanged();
+    });
+  }
+
+  /** Choose Roles: the roles the server marks choosable, as a tickable list. */
+  function openRoleChooser() {
+    var selected = state.roleIds.slice();
+    var offered = state.roles.filter(function (r) { return r.choosable; });
+    var rows = offered.map(function (r) {
+      var on = selected.indexOf(r.id) >= 0;
+      return '<tr data-dr-role-row="' + escapeHtml(r.id) + '"' + (on ? ' class="selected"' : "") + '>' +
+        '<td class="cb"><input type="checkbox"' + (on ? " checked" : "") + ' aria-label="Select ' + escapeHtml(r.name) + '"></td>' +
+        '<td>' + escapeHtml(r.name) + '</td><td>' + plural(r.members, "person", "people") + '</td></tr>';
+    }).join("");
+    var ov = buildOverlay(1300, "Choose Roles",
+      '<p class="hint" style="margin:0 0 .6rem">Everyone in a chosen role becomes an approver. Administrators are covered by their own box; read-only, restricted and roles an API token uses aren\'t offered.</p>' +
+      '<div class="table-wrapper dr-people-table"><table><thead><tr><th class="cb"></th><th>Role</th><th>Members</th></tr></thead>' +
+      '<tbody id="dr-role-body">' + (rows || '<tr><td colspan="3" class="hint">No roles can be chosen.</td></tr>') + '</tbody></table></div>',
+      '<span class="dr-count" id="dr-role-count"></span>' +
+      '<button type="button" class="btn btn-secondary" data-dr-cancel>Cancel</button>' +
+      '<button type="button" class="btn btn-primary" data-dr-ok>Done</button>', null, true);
+    var root = ov.overlay;
+    var body = root.querySelector("#dr-role-body");
+    function count() {
+      root.querySelector("#dr-role-count").textContent = selected.length ? selected.length + " selected" : "";
+    }
+    body.addEventListener("click", function (e) {
+      var tr = e.target.closest("tr[data-dr-role-row]");
+      if (!tr) return;
+      var box = tr.querySelector("input");
+      var on = e.target === box ? box.checked : !box.checked;
+      var id = tr.getAttribute("data-dr-role-row");
+      var i = selected.indexOf(id);
+      if (on && i < 0) selected.push(id);
+      if (!on && i >= 0) selected.splice(i, 1);
+      tr.classList.toggle("selected", on);
+      box.checked = on;
+      count();
+    });
+    count();
+    root.querySelector("[data-dr-cancel]").addEventListener("click", function () { ov.close(); });
+    root.querySelector("[data-dr-ok]").addEventListener("click", function () {
+      state.roleIds = state.roleIds.filter(function (id) { return selected.indexOf(id) >= 0; })
+        .concat(selected.filter(function (id) { return state.roleIds.indexOf(id) < 0; }));
       ov.close();
       approversChanged();
     });
@@ -619,14 +682,7 @@ var PolarisDeviceRegistrationSettings = (function () {
       if (t.name === "dr-selfapp") { st.selfApproval = t.value; drawSelfHint(); return; }
       var num = t.getAttribute && t.getAttribute("data-dr-num");
       if (num) { var v = parseInt(t.value, 10); if (!isNaN(v)) st[num] = v; return; }
-      if (t.id === "dr-admins") { state.admins = t.checked; schedulePreview(); return; }
-      var roleId = t.getAttribute && t.getAttribute("data-dr-role");
-      if (roleId) {
-        var i = state.roleIds.indexOf(roleId);
-        if (t.checked && i < 0) state.roleIds.push(roleId);
-        if (!t.checked && i >= 0) state.roleIds.splice(i, 1);
-        schedulePreview();
-      }
+      if (t.id === "dr-admins") { state.admins = t.checked; schedulePreview(); }
     });
     panel.addEventListener("input", function (e) {
       if (e.target.id === "dr-ic-q" && state.typedProblem) {
@@ -645,11 +701,11 @@ var PolarisDeviceRegistrationSettings = (function () {
     panel.addEventListener("click", function (e) {
       var t = e.target;
       if (t.id === "dr-ic-add") { addTyped(); return; }
+      if (t.id === "dr-choose-roles") { openRoleChooser(); return; }
       if (t.id === "dr-choose-tags") { openTagChooser(); return; }
       if (t.id === "dr-choose-people") { openPeopleChooser(); return; }
       if (t.id === "dr-reset-approvers") {
         state.admins = true; state.roleIds = []; state.tags = []; state.userIds = [];
-        panel.querySelectorAll("[data-dr-role]").forEach(function (cb) { cb.checked = false; });
         var adm = document.getElementById("dr-admins");
         if (adm) adm.checked = true;
         approversChanged();
@@ -662,6 +718,8 @@ var PolarisDeviceRegistrationSettings = (function () {
         drawAuto();
         return;
       }
+      var role = t.getAttribute && t.getAttribute("data-dr-remove-role");
+      if (role != null) { state.roleIds = state.roleIds.filter(function (x) { return x !== role; }); approversChanged(); return; }
       var tag = t.getAttribute && t.getAttribute("data-dr-remove-tag");
       if (tag != null) { state.tags = state.tags.filter(function (x) { return x !== tag; }); approversChanged(); return; }
       var user = t.getAttribute && t.getAttribute("data-dr-remove-user");

@@ -272,8 +272,13 @@ less. There is exactly one deliberate exception: `user` holds `networkScan: none
 where `readonly` holds `read`, because that role exists for address-space
 self-service and an active sweep is IDS-visible.
 
-Create custom roles with **+ Add Role** in the **Roles** section. A role bound
-to any API token refuses deletion.
+Create custom roles with **+ Add Role** in the **Roles** section. To start
+from an existing role instead, choose **Clone** from that role's menu: a new
+role opens with the same permissions, description and colour under the name
+`<role>-copy`. Rename it, change what you need, and **Save**; nothing is
+created until you do. A built-in role can be cloned too, and the copy is an
+ordinary custom role you can edit. A role bound to any API token refuses
+deletion.
 
 ---
 
@@ -652,15 +657,22 @@ Every request, approval, rejection, removal, code and setting change is
 recorded on the Events page. A record is never deleted.
 
 **Who approves.** Tick **Administrators** (on by default; it can be turned
-off), tick roles, use **Choose tags** to add everyone whose account carries a
-tag, and **Choose people** to add named accounts. **Reset to default** goes back
-to Administrators alone. The summary under the list says how many people that
-is and how many have no email address. **Save** stays off until at least one
-person on the list has an email address.
+off), use **Choose Roles** to add everyone in a role, **Choose Tags** to add
+everyone whose account carries a tag, and **Choose People** to add named
+accounts. Each choice shows as a pill you can remove. Choosing a role here is
+what lets its people approve: there is no separate permission in the role
+editor. The read-only and restricted roles, and any role an API token uses,
+are not offered. **Reset to default** goes back to Administrators alone.
+
+Each approver is notified the way they chose in their own account menu:
+email, push, or both. Someone who chose push but has no push device (or whose
+push cannot be delivered) is emailed instead. The summary under the list says
+how many people that is, how many are reached by email and by push, and who
+cannot be reached at all. **Save** stays off until at least one person on the
+list can be reached.
 
 **Approving their own browsers.** By default (**Nobody**) an approver on a new
-browser asks like anyone else, and someone else on the list approves it. That
-also stops a stolen approver password from getting itself past the gate. They
+browser asks like anyone else, and someone else on the list approves it. They
 cannot approve their own request from another browser either, or issue
 themselves an enrollment code. Choose **Administrators** (admin-equivalent
 accounts on the list) or **Any approver** to let those people approve their own
@@ -680,7 +692,8 @@ address on their account:
 - *One of your browsers was de-registered*, when approving at the limit
   removed one.
 
-The approvers (or notify list) get an email when a browser is waiting, with a
+The approvers (or notify list) are notified (by email, push or both, as each
+chose) when a browser is waiting, with a
 **Review request** button; when one is registered, self-registered or
 auto-registered, or approved by its own owner (with an **Open jsmith's
 browsers** button); and when someone changes browser registration to let more
@@ -868,6 +881,16 @@ grants, filter-don't-403 surfaces included.
   `deleted:api:<name>` and only Full Read-Write holders can change it, so a new
   token given the same name inherits nothing ([rule 48](Business-Rules#rule-48)).
   Revoking a token leaves its ownership stamps alone.
+- **A token's role is for tokens only** ([rule 220](Business-Rules#rule-220)).
+  The role picker shows a role that people hold, or that a group mapping
+  names, greyed out. Clone it under **Users › Roles** and pick the copy. In the
+  other direction, a role a token is bound to is not offered when you create
+  a user, change a user's role, or edit a group mapping. If a role was already
+  shared before this rule, it keeps working and is named above the Roles table
+  as *People + API tokens*. A token's role cannot be changed after minting,
+  so to separate them: clone the role, mint new tokens on the copy, switch the
+  callers over, then revoke the old tokens. Until then, no new person can be
+  given that role, including `admin`.
 - Binding a token to an admin-equivalent role needs you to be admin-equivalent yourself: **API Tokens** Read-Write alone is refused **403**. When an administrator does it, a **warning Event** is logged.
 - **Trusted hosts** (optional) limit the source addresses a token is accepted
   from. Set them at creation or change them later with **Edit Hosts** on the
