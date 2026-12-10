@@ -82,9 +82,12 @@ import {
   advanceGroupForRun,
   cancelGroupSchedule,
   createGroupSchedule,
+  createSplitGroupSchedules,
+  gateNamesFor,
   getGroupSchedule,
   listGroupSchedules,
   planGroup,
+  planSplitGroups,
   recordGroupCredentialUse,
   resolveGroupSources,
   runDueGroupSchedules,
@@ -734,6 +737,120 @@ describe("runDueGroupSchedules", () => {
 });
 
 // ─── The summary email ───────────────────────────────────────────────────────
+
+describe("createGroupSchedule — start now, recipients", () => {
+  beforeEach(() => {
+    siteFleet();
+    db.firmwareGroupSchedule.create.mockResolvedValue({ id: "grp-1" });
+    db.firmwareGroupSchedule.findUnique.mockResolvedValue(groupDetailRow("grp-1"));
+  });
+
+  it("startNow books this instant with no lead-time check, and says so in the Event", async () => {
+    await createGroupSchedule(booking({ scheduledFor: undefined, startNow: true }));
+    expect(h.assertTime).not.toHaveBeenCalled();
+    expect(db.firmwareGroupSchedule.create.mock.calls[0][0].data.scheduledFor).toEqual(NOW);
+    const ev = eventLog.logEvent.mock.calls.find((c) => c[0].action === "firmware.group_upgrade_scheduled")![0];
+    expect(ev.message).toMatch(/booked to start now on gate-a/);
+    expect(ev.details?.startNow).toBe(true);
+  });
+
+  it("no time and not now is a 400 before any read", async () => {
+    await expect(createGroupSchedule(booking({ scheduledFor: undefined }))).rejects.toMatchObject({ httpStatus: 400, message: "Pick a time, or start the group now" });
+    expect(db.asset.findMany).not.toHaveBeenCalled();
+  });
+
+  it("no recipients of its own, and no always-notify policy, is a 400 before any read", async () => {
+    await expect(createGroupSchedule(booking({ notifyEmails: [] }))).rejects.toMatchObject({ httpStatus: 400, message: "Add at least one recipient for the summary email" });
+    expect(db.asset.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("split bookings — one group per FortiGate (rule 122(i))", () => {
+  /** siteFleet's gate-a (G, S1, A1) plus gate-b (G2 ── S2), an orphan AP and a server. */
+  function twoSites(): void {
+    siteFleet();
+    asset("G2", "firewall", { serialNumber: "FGT2", hostname: "gate-b" });
+    asset("S2", "switch", { fortinetTopology: { controllerSerial: "FGT2" } });
+    asset("AX", "access_point");
+    asset("SRV", "server");
+  }
+
+  beforeEach(() => {
+    twoSites();
+    let n = 0;
+    db.firmwareGroupSchedule.create.mockImplementation(async () => ({ id: `grp-${++n}` }));
+    db.firmwareGroupSchedule.findUnique.mockImplementation(async ({ where }: any) => groupDetailRow(where.id));
+  });
+
+  it("plans each gate on its own and lists what no gate takes, instead of refusing the selection", async () => {
+    const r = await planSplitGroups(["S1", "S2", "AX", "SRV"]);
+    expect(r.gates.map((g) => [g.gate.name, g.assetIds, g.plan!.included.map((m) => m.assetId), g.error])).toEqual([
+      ["gate-a", ["S1"], ["S1"], null],
+      ["gate-b", ["S2"], ["S2"], null],
+    ]);
+    expect(r.unresolved.map((u) => u.assetId)).toEqual(["AX"]);
+    expect(r.unsupported.map((u) => u.assetId)).toEqual(["SRV"]);
+  });
+
+  it("takes more than one group's cap across gates", async () => {
+    const many = Array.from({ length: MAX_GROUP_SIZE + 1 }, (_, i) => `a${i}`);
+    // Past the single-group cap the split still reads; the vanished ids are the 404.
+    await expect(planSplitGroups(many)).rejects.toMatchObject({ httpStatus: 404 });
+  });
+
+  it("books each gate on its own: one refused (existing group) leaves the other booked", async () => {
+    db.firmwareGroupSchedule.findFirst.mockImplementation(async ({ where }: any) =>
+      where.gateAssetId === "G2" ? { id: "g-old", scheduledFor: NOW, status: "pending" } : null);
+    const out = await createSplitGroupSchedules({
+      assetIds: ["S1", "S2", "AX"], startNow: true, concurrency: 1, notifyEmails: ["ops@example.com"],
+      cancelIndividualGateIds: [], actor: "alice", now: NOW,
+    });
+    expect(out.outcomes.map((o) => [o.gate.name, o.group?.id ?? null, o.error?.status ?? null, o.includedAssetIds])).toEqual([
+      ["gate-a", "grp-1", null, ["S1"]],
+      ["gate-b", null, 409, []],
+    ]);
+    expect(out.outcomes[1]!.error!.message).toMatch(/already scheduled .* on gate-b/);
+    expect(out.unresolved.map((u) => u.assetId)).toEqual(["AX"]);
+    expect(db.firmwareGroupSchedule.create).toHaveBeenCalledTimes(1);
+    expect(db.firmwareGroupSchedule.create.mock.calls[0][0].data).toMatchObject({ gateAssetId: "G", scheduledFor: NOW });
+  });
+
+  it("cancels single-device bookings only on the gates the operator agreed for", async () => {
+    db.firmwareUpgradeSchedule.findMany.mockImplementation(async ({ where }: any) =>
+      where.assetId.in.flatMap((id: string) => (id === "S1" || id === "S2") ? [{ id: `sch-${id}`, assetId: id, scheduledFor: NOW, toVersion: "7.6.8" }] : []));
+    db.firmwareUpgradeSchedule.updateMany.mockResolvedValue({ count: 1 });
+    const out = await createSplitGroupSchedules({
+      assetIds: ["S1", "S2"], startNow: true, concurrency: 1, notifyEmails: ["ops@example.com"],
+      cancelIndividualGateIds: ["G"], actor: "alice", now: NOW,
+    });
+    expect(out.outcomes.map((o) => [o.gate.name, !!o.group, o.error?.status ?? null])).toEqual([["gate-a", true, null], ["gate-b", false, 409]]);
+    expect(db.firmwareUpgradeSchedule.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.firmwareUpgradeSchedule.updateMany.mock.calls[0][0].where).toEqual({ id: "sch-S1", status: "pending" });
+  });
+
+  it("input wrong for every gate refuses the call; a selection no gate takes is a 400", async () => {
+    const base = { assetIds: ["S1"], startNow: true, concurrency: 1, notifyEmails: ["ops@example.com"], cancelIndividualGateIds: [], actor: "alice", now: NOW };
+    await expect(createSplitGroupSchedules({ ...base, concurrency: 11 })).rejects.toMatchObject({ httpStatus: 400 });
+    await expect(createSplitGroupSchedules({ ...base, assetIds: ["AX", "SRV"] })).rejects.toMatchObject({ httpStatus: 400, message: expect.stringMatching(/^None of the selected devices/) });
+    expect(db.firmwareGroupSchedule.create).not.toHaveBeenCalled();
+  });
+
+  it("an unexpected failure on one gate is reported as a 500 for that gate, not thrown", async () => {
+    db.$transaction.mockRejectedValueOnce(new Error("db down"));
+    const out = await createSplitGroupSchedules({
+      assetIds: ["S1", "S2"], startNow: true, concurrency: 1, notifyEmails: ["ops@example.com"], cancelIndividualGateIds: [], actor: "alice", now: NOW,
+    });
+    expect(out.outcomes.filter((o) => o.error).map((o) => o.error!.status)).toEqual([500]);
+    expect(out.outcomes.filter((o) => o.group)).toHaveLength(1);
+  });
+
+  it("gateNamesFor: a gate names itself, a device its controller, anything unplaced null", async () => {
+    expect(await gateNamesFor([])).toEqual({});
+    expect(await gateNamesFor(["G", "S1", "A1", "S2", "AX", "SRV"])).toEqual({
+      G: "gate-a", S1: "gate-a", A1: "gate-a", S2: "gate-b", AX: null, SRV: null,
+    });
+  });
+});
 
 describe("the summary email", () => {
   beforeEach(() => { asset("G", "firewall", { hostname: "gate-a" }); asset("S1", "switch", { model: "FS-148F" }); });

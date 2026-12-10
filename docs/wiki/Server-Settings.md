@@ -314,14 +314,35 @@ shows no warning at all.
 ### The devices behind a node
 
 The **asset count** on a manufacturer, device type or model is a link. Click it
-to open a panel listing those devices: hostname, address, model, serial, the
-version each one runs, and whether that is **Current**, **Behind primary** or
-**Ahead of primary** against its platform's primary image. Filter by any of
-those, and click a device to open its details over the list. The list counts
-exactly what the tree counts, so *(no model)* lists the devices with a blank
-model. On a very large node it shows the first 2000 by hostname and says so;
-filter to find the rest. The count is a link only for a role that can see
-assets.
+to open a panel listing those devices in a table: the device, its address,
+serial, the version it runs with whether that is **Current**, **Behind primary**
+or **Ahead of primary** against its platform's primary image, and the
+**FortiGate** that controls it. Each column sorts and filters like any list
+table, **Clear Filters** resets them, and the rows page at the size you pick,
+with the page buttons always under the table. The list counts exactly what the
+tree counts, so *(no model)* lists the devices with a blank model. On a very
+large node it lists the first 2000 by hostname and says so. The count is a link
+only for a role that can see assets.
+
+Click a device's name to open its details over the list. Select rows the way
+you do on the Assets page (click, Shift or Ctrl+click, drag, Ctrl+A), and
+right-click for the menu: **Open**, and, with Read-Write on Assets,
+**Upgrade now** and **Schedule upgrade**. Right-click a row inside a selection
+and the menu acts on every selected device.
+
+Both upgrade verbs book a [group firmware upgrade](Assets#group-firmware-upgrades)
+for **each FortiGate** the selection touches: each FortiGate's switches,
+access points and the FortiGate itself, upgraded from the bottom up. The dialog
+shows each FortiGate's upgrade order, and it lists the FortiGates that are left
+out and why: a group is already booked there, or nothing needs upgrading. It
+also lists devices Polaris cannot place under a FortiGate, each with
+**Open**, so you can upgrade them from their own Firmware card. **Upgrade now**
+starts each group within a minute; **Schedule upgrade** asks for a time. If
+[Assets › Settings](Assets#the-settings-modal) requires an email for every upgrade, the
+people it always notifies are shown and cannot be removed, and the picker will
+not add any of them a second time. Each FortiGate is booked on its own, so
+one refusal does not stop the others. The result lists each FortiGate as
+started or scheduled, refused (with **Try again**), or left out.
 
 ### Recent upgrade runs
 

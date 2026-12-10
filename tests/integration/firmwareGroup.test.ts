@@ -10,6 +10,8 @@
  *   - booking supersedes a pending single-device booking only when the
  *     operator confirmed it, and a single-device booking is then refused;
  *   - one pending / running group per FortiGate (service 409 + partial unique);
+ *   - the split (rule 122(i)): a plan per gate, the device list's FortiGate
+ *     column, and each gate booking or refused on its own, started now;
  *   - the job's tick runs a due group through the REAL startFirmwareUpgrade,
  *     whose last gate (the image file on disk) refuses the switch — so it
  *     fails, the FortiGate above it is skipped as upstream, and the group
@@ -221,6 +223,43 @@ d("group firmware upgrade routes", () => {
     const base = { gateAssetId: ids.gateB, scheduledFor: new Date(Date.now() + 3_600_000), createdBy: "test", status: "cancelled" };
     await expect(prisma.firmwareGroupSchedule.create({ data: { ...base, concurrency: 11, notifyEmails: ["a@example.com"] } })).rejects.toThrow();
     await expect(prisma.firmwareGroupSchedule.create({ data: { ...base, notifyEmails: [] } })).rejects.toThrow();
+  });
+
+  it("split (rule 122(i)): a plan per FortiGate, the device list names each one, and each gate books or is refused on its own", async () => {
+    const reader = await loginAs(readerU);
+    const flasher = await loginAs(flasherU);
+    const sel = [ids.sw1, ids.ap1, ids.swB];
+    expect((await reader.agent.post(`${BASE}/split-preview`).set("X-CSRF-Token", reader.csrf).send({ assetIds: sel })).status).toBe(403);
+    const pv = await flasher.agent.post(`${BASE}/split-preview`).set("X-CSRF-Token", flasher.csrf).send({ assetIds: sel });
+    expect(pv.status, JSON.stringify(pv.body)).toBe(200);
+    expect(pv.body.gates.map((g: { gate: { name: string } }) => g.gate.name)).toEqual(["fwgroup-gateA", "fwgroup-gateB"]);
+    expect(pv.body.gates[0].plan.included.map((m: { name: string }) => m.name)).toEqual(["fwgroup-ap1", "fwgroup-sw1"]);
+    expect(pv.body.notify.policy).toBeDefined();
+    expect(pv.body.maxConcurrency).toBe(10);
+
+    // The Repository device list carries each device's FortiGate.
+    const list = await reader.agent.get("/api/v1/server-settings/firmware/assets").query({ manufacturer: MFR, assetType: "switch" });
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    const gateOf = Object.fromEntries(list.body.assets.map((a: { id: string; gateName: string | null }) => [a.id, a.gateName]));
+    expect(gateOf[ids.sw1]).toBe("fwgroup-gateA");
+    expect(gateOf[ids.swB]).toBe("fwgroup-gateB");
+
+    // A group already pending on gate B: that gate is refused, gate A still books — to start now.
+    const old = await prisma.firmwareGroupSchedule.create({ data: { gateAssetId: ids.gateB, scheduledFor: new Date(Date.now() + 3_600_000), notifyEmails: ["a@example.com"], createdBy: "test" } });
+    const before = Date.now();
+    const res = await flasher.agent.post(`${BASE}/split`).set("X-CSRF-Token", flasher.csrf)
+      .send({ assetIds: sel, startNow: true, concurrency: 1, notifyEmails: ["flasher@example.com"] });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const [a, b] = res.body.outcomes;
+    expect(a.gate.name).toBe("fwgroup-gateA");
+    expect(a.group).toMatchObject({ gateAssetId: ids.gateA, status: "pending", notifyEmails: ["flasher@example.com"] });
+    expect(new Date(a.group.scheduledFor).getTime()).toBeLessThanOrEqual(Date.now());
+    expect(new Date(a.group.scheduledFor).getTime()).toBeGreaterThanOrEqual(before - 1000);
+    expect(b).toMatchObject({ group: null, error: { status: 409 } });
+    expect(b.error.message).toMatch(/only one group per FortiGate/);
+
+    // Out of the way of the job's tick below.
+    await prisma.firmwareGroupSchedule.updateMany({ where: { id: { in: [old.id, a.group.id] } }, data: { status: "cancelled" } });
   });
 
   it("the job's tick runs a due group: the switch's flash is refused, the FortiGate above it is skipped, the group completes", async () => {
