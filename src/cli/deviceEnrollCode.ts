@@ -43,7 +43,7 @@ async function main(): Promise<number> {
     [
       `Enrollment code for ${issued.username}: ${issued.code}`,
       `It works once, only for ${issued.username}, and expires in ${minutes} minutes (${issued.expiresAt.toISOString()}).`,
-      `Sign in as ${issued.username}, choose "I have an enrollment code" on the registration screen, and enter it.`,
+      `Give it to ${issued.username} over a channel you trust. It does not sign anyone in: ${issued.username} signs in with their own credentials as usual, then enters it under "I have an enrollment code" on the registration screen to register the browser they are on.`,
       cfg.enabled ? "" : "Note: Require Browser Registration is off on this server, so no registered browser is needed to sign in right now.",
     ]
       .filter(Boolean)
