@@ -479,16 +479,17 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **What it owns:** CRUD over the `Role` table for the dynamic-role RBAC model — enforces protected/built-in/custom invariants, normalizes the permission matrix + tags, emits `role.*` Events, and bumps the role-version cache so live sessions refresh.
 
-**Public API:** `RoleSummary`, `CreateRoleInput`, `UpdateRoleInput`, `listRoles`, `getRole`, `createRole`, `updateRole`, `deleteRole`, `countAdminEquivalentUsers`, `isAdminEquivalentRole`
+**Public API:** `RoleSummary`, `CreateRoleInput`, `UpdateRoleInput`, `listRoles`, `getRole`, `createRole`, `updateRole`, `deleteRole`, `countAdminEquivalentUsers`, `isAdminEquivalentRole`, `roleUse`, `assertRoleAssignableToPeople`, `assertRoleBindableToToken` (rule 220)
 
 **Cross-service deps:** `prisma`, `AppError`, `logEvent`, `tagNormalize`, `bumpRoleVersion` + `normalizePermissions` + `FUNCTION_KEYS` (permissions middleware).
 
-**Used by:** `src/api/routes/roles.ts` (CRUD + `GET /roles/functions`), `src/api/routes/users.ts` (role assignment + admin-equivalent checks).
+**Used by:** `src/api/routes/roles.ts` (CRUD + `GET /roles/functions`), `src/api/routes/users.ts` (role assignment + admin-equivalent checks + rule 220), `apiTokenService.createToken` and `groupMappingService` create/update (rule 220).
 
 **Invariants:**
 - Protected roles (`admin`, `readonly`, `restricted` — rule 214) can't be edited/renamed/deleted; built-in roles (`networkadmin`, `assetsadmin`, `user`) can be edited but not deleted; reserved names are case-insensitively protected even for new custom roles.
 - Delete refuses with 409 when any user holds the role; `regionTags`/`otherTags` are normalized (trim/dedupe/cap); badge color is `#rrggbb` or null.
 - Every write bumps the role-version cache via `bumpRoleVersion` (live sessions refresh on next request) and emits a per-field diff Event.
+- **Rule 220 (2026-12-10):** a role is for people (users, group mappings) or for live API tokens, never both. `roleUse` counts the three (`_count`, tokens filtered `revokedAt: null`); `assertRoleBindableToToken` / `assertRoleAssignableToPeople` refuse 409 naming Clone as the way out. `RoleSummary` carries `tokenCount`, `mappingCount`, `mixedUse` through the shared `ROLE_COUNTS` include — every `summarize` caller must use it, or the counts read 0. Pre-rule mixes are reported, never repaired. A new path that assigns a role to a person or binds one to a token must call the matching assert.
 
 - **`assertRoleDemotionAllowed(roleId, currentPermissions, nextIsAdmin, callerIsAdmin)` (rule 48(d), 2026-10-13).** Taking admin-equivalence away from a role needs an admin-equivalent caller and is refused (409) when no other admin-equivalent account would remain. Called by `PUT /roles/:id` after `assertGrantWithinCaller`.
 

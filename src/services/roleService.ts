@@ -41,6 +41,12 @@ export interface RoleSummary {
   // Business rule 114(i): flagged for an administrator's grant review.
   grantReviewNeeded: boolean;
   userCount: number;
+  // Business rule 220: live (unrevoked) API tokens bound to this role, and the
+  // SSO group mappings that name it. mixedUse = people AND tokens — allowed
+  // only because it predates the rule; the Roles table flags it.
+  tokenCount: number;
+  mappingCount: number;
+  mixedUse: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -112,8 +118,10 @@ function summarize(role: {
   grantReviewNeeded?: boolean;
   createdAt: Date;
   updatedAt: Date;
-  _count: { users: number };
+  _count: { users: number; apiTokens?: number; groupMappings?: number };
 }): RoleSummary {
+  const tokenCount = role._count.apiTokens ?? 0;
+  const mappingCount = role._count.groupMappings ?? 0;
   return {
     id: role.id,
     name: role.name,
@@ -124,14 +132,23 @@ function summarize(role: {
     isProtected: role.isProtected,
     grantReviewNeeded: role.grantReviewNeeded === true,
     userCount: role._count.users,
+    tokenCount,
+    mappingCount,
+    mixedUse: tokenCount > 0 && (role._count.users > 0 || mappingCount > 0),
     createdAt: role.createdAt,
     updatedAt: role.updatedAt,
   };
 }
 
+const ROLE_COUNTS = {
+  users: true,
+  groupMappings: true,
+  apiTokens: { where: { revokedAt: null } },
+} as const;
+
 export async function listRoles(): Promise<RoleSummary[]> {
   const rows = await prisma.role.findMany({
-    include: { _count: { select: { users: true } } },
+    include: { _count: { select: ROLE_COUNTS } },
     orderBy: { name: "asc" },
   });
   return rows.map(summarize);
@@ -140,7 +157,7 @@ export async function listRoles(): Promise<RoleSummary[]> {
 export async function getRole(id: string): Promise<RoleSummary> {
   const row = await prisma.role.findUnique({
     where: { id },
-    include: { _count: { select: { users: true } } },
+    include: { _count: { select: ROLE_COUNTS } },
   });
   if (!row) throw new AppError(404, `Role ${id} not found`);
   return summarize(row);
@@ -174,7 +191,7 @@ export async function createRole(input: CreateRoleInput, actor?: string): Promis
       isBuiltIn: false,
       isProtected: false,
     },
-    include: { _count: { select: { users: true } } },
+    include: { _count: { select: ROLE_COUNTS } },
   });
   bumpRoleVersion(created.id, created.updatedAt);
 
@@ -272,7 +289,7 @@ export async function updateRole(id: string, input: UpdateRoleInput, actor?: str
   const updated = await prisma.role.update({
     where: { id },
     data,
-    include: { _count: { select: { users: true } } },
+    include: { _count: { select: ROLE_COUNTS } },
   });
   bumpRoleVersion(updated.id, updated.updatedAt);
 
@@ -300,7 +317,7 @@ export async function markRoleGrantReviewed(id: string, actor?: string): Promise
   const updated = await prisma.role.update({
     where: { id },
     data: { grantReviewNeeded: false },
-    include: { _count: { select: { users: true } } },
+    include: { _count: { select: ROLE_COUNTS } },
   });
   await logEvent({
     action: "role.grant_reviewed",
@@ -412,6 +429,60 @@ export async function countAdminEquivalentUsers(excludeUserId?: string): Promise
       ...(excludeUserId ? { NOT: { id: excludeUserId } } : {}),
     },
   });
+}
+
+/**
+ * Business rule 220: a role is either a PEOPLE role (held by user accounts,
+ * or named by an SSO group mapping, which hands it to accounts at sign-in) or
+ * an API-TOKEN role (bound to a live token) — never both. Sharing one role
+ * meant a permission edit made for a script silently widened (or narrowed)
+ * every person holding it, and the reverse. Revoked tokens act as nobody and
+ * do not count. A role that was already both when this rule arrived is left
+ * working and flagged (`mixedUse` on the role summary).
+ */
+export interface RoleUse {
+  name: string;
+  users: number;
+  mappings: number;
+  tokens: number;
+}
+
+export async function roleUse(roleId: string): Promise<RoleUse | null> {
+  const row = await prisma.role.findUnique({
+    where: { id: roleId },
+    select: {
+      name: true,
+      _count: { select: { users: true, groupMappings: true, apiTokens: { where: { revokedAt: null } } } },
+    },
+  });
+  if (!row) return null;
+  return { name: row.name, users: row._count.users, mappings: row._count.groupMappings, tokens: row._count.apiTokens };
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Refuse (409) giving a token-bound role to a person or to a group mapping. */
+export async function assertRoleAssignableToPeople(roleId: string): Promise<void> {
+  const use = await roleUse(roleId);
+  if (!use || use.tokens === 0) return;
+  throw new AppError(
+    409,
+    `Role "${use.name}" is bound to ${plural(use.tokens, "API token", "API tokens")}. A role is for people or for API tokens, not both: choose another role, or clone this one.`,
+  );
+}
+
+/** Refuse (409) binding a token to a role people hold or a group mapping names. */
+export async function assertRoleBindableToToken(roleId: string): Promise<void> {
+  const use = await roleUse(roleId);
+  if (!use || (use.users === 0 && use.mappings === 0)) return;
+  const held = [
+    use.users ? plural(use.users, "user", "users") : "",
+    use.mappings ? plural(use.mappings, "group mapping", "group mappings") : "",
+  ].filter(Boolean).join(" and ");
+  throw new AppError(
+    409,
+    `Role "${use.name}" is held by ${held}. A role is for people or for API tokens, not both: clone it (Users › Roles › Clone) and bind the token to the copy.`,
+  );
 }
 
 /**

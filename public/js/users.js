@@ -595,7 +595,9 @@ function roleSelectHtml(selectId, selectedId, defaultName) {
     var d = _rolesRaw.filter(function (r) { return r.name === defaultName; })[0];
     if (d) fallbackId = d.id;
   }
-  var opts = _rolesRaw.map(function (r) {
+  // Business rule 220: a role bound to an API token is never a person's, so it
+  // is not offered — unless it is already the selected one (a pre-rule mix).
+  var opts = _rolesRaw.filter(function (r) { return !(r.tokenCount > 0) || r.id === fallbackId; }).map(function (r) {
     var label = r.name + (r.isBuiltIn ? "" : " (custom)");
     var selected = r.id === fallbackId ? " selected" : "";
     return '<option value="' + escapeHtml(r.id) + '"' + selected + '>' + escapeHtml(label) + '</option>';
@@ -1740,7 +1742,27 @@ async function loadRoles() {
   }
 }
 
+/** Business rule 220: name every role that people and API tokens share. The
+ *  table hides the protected built-ins, and `admin` is the likeliest such role,
+ *  so the list sits above the table rather than only as a row badge. */
+function renderRolesMixedNote() {
+  var note = document.getElementById("roles-mixed-note");
+  if (!note) return;
+  var mixed = _rolesRaw.filter(function (r) { return r.mixedUse; });
+  if (!mixed.length) { note.hidden = true; note.innerHTML = ""; return; }
+  var names = mixed.map(function (r) {
+    return '<strong>' + escapeHtml(r.name) + '</strong> (' + r.tokenCount + ' API token' + (r.tokenCount === 1 ? '' : 's') + ')';
+  }).join(", ");
+  note.hidden = false;
+  note.innerHTML = '<div class="alert alert-warning" style="padding:0.6rem 0.75rem;margin-bottom:0.75rem;border-radius:6px;background:rgba(214,137,16,0.12);border:1px solid var(--color-warning,#d68910);color:var(--color-text-primary)">' +
+    'People and API tokens share ' + (mixed.length === 1 ? 'a role' : 'roles') + ': ' + names + '. ' +
+    'A permission change made for the tokens also changes what those people can do. ' +
+    'They keep working, but no new person or token can be added to a shared role. To separate them, Clone the role, mint the tokens again on the copy, then revoke the old ones.' +
+    '</div>';
+}
+
 function renderRolesBody() {
+  renderRolesMixedNote();
   var tbody = document.getElementById("roles-tbody");
   // Hide the two protected built-ins (admin + readonly) from the editable
   // list — they're always-locked-and-pre-populated by definition. Custom
@@ -1772,7 +1794,16 @@ function renderRolesBody() {
       (r.grantReviewNeeded
         ? ' <span class="badge" style="background:var(--color-warning-bg,#fff4e0);color:var(--color-warning,#d98c00);font-size:0.75em;vertical-align:middle"' +
           ' title="This role holds Read-Write on Server Settings (System or Data), Automation Scripts, Automations or Maintenance — a stronger grant since the September 2026 permission update. Check the access is intended, then save the role or choose Mark reviewed.">Review grants</span>'
-        : '');
+        : '') +
+      // Business rule 220: a role is for people or for API tokens. One that is
+      // both predates the rule; it keeps working and is flagged here.
+      (r.mixedUse
+        ? ' <span class="badge" style="background:var(--color-warning-bg,#fff4e0);color:var(--color-warning,#d98c00);font-size:0.75em;vertical-align:middle"' +
+          ' title="People and API tokens share this role, so a permission change for one changes the other. Clone the role, mint the tokens again on the copy, then revoke the old tokens.">People + API tokens</span>'
+        : r.tokenCount > 0
+          ? ' <span class="badge" style="background:var(--color-bg-secondary);color:var(--color-text-secondary);font-size:0.75em;vertical-align:middle"' +
+            ' title="Bound to API tokens, so it cannot be given to a person or a group mapping.">API tokens</span>'
+          : '');
     var descCell = '<span style="color:var(--color-text-secondary);font-size:0.88em">' + escapeHtml(r.description || "—") + '</span>';
     var usersCell = '<span class="badge" style="background:var(--color-bg-secondary);color:var(--color-text-primary)">' + r.userCount + '</span>';
     var builtInCell = r.isBuiltIn
@@ -1928,7 +1959,7 @@ async function openGroupMappingSlideover(id) {
     return '<option value="' + p.value + '"' + (provider === p.value ? " selected" : "") + '>' + p.label + '</option>';
   }).join("");
   var roleOpts = '<option value="">(tags only — no role)</option>' +
-    _rolesRaw.map(function (r) {
+    _rolesRaw.filter(function (r) { return !(r.tokenCount > 0) || (m && m.roleId === r.id); }).map(function (r) {   // rule 220
       return '<option value="' + r.id + '"' + (m && m.roleId === r.id ? " selected" : "") + '>' + escapeHtml(r.name) + '</option>';
     }).join("");
 

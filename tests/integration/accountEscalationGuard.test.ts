@@ -29,6 +29,9 @@ const d = dbDescribe;
 
 const MANAGER_ROLE = "test-escalation-manager";
 const PLAIN_ROLE = "test-escalation-plain";
+// Business rule 220: a token never shares a role with people, so the token
+// minted "within its own level" binds this twin of PLAIN_ROLE.
+const PLAIN_TOKEN_ROLE = "test-escalation-plain-token";
 // Admin-equivalent (users + roles Full Read-Write) without the quarantine grant
 // that makes the built-in admin role demand a FortiGate integration on a token.
 const ADMINLIKE_ROLE = "test-escalation-adminlike";
@@ -40,6 +43,7 @@ const NEW_PASSWORD = "Tr1cky-Unlikely-Passphrase-2026!";
 let adminRoleId = "";
 let managerRoleId = "";
 let plainRoleId = "";
+let plainTokenRoleId = "";
 let adminLikeRoleId = "";
 let adminTargetId = "";
 let plainTargetId = "";
@@ -52,7 +56,7 @@ const bearer = (raw: string) => ({ Authorization: `Bearer ${raw}` });
 async function cleanup() {
   await prisma.apiToken.deleteMany({ where: { name: { startsWith: TOKEN_PREFIX } } });
   await prisma.user.deleteMany({ where: { username: { in: [ADMIN_TARGET, PLAIN_TARGET] } } });
-  await prisma.role.deleteMany({ where: { name: { in: [MANAGER_ROLE, PLAIN_ROLE, ADMINLIKE_ROLE] } } });
+  await prisma.role.deleteMany({ where: { name: { in: [MANAGER_ROLE, PLAIN_ROLE, PLAIN_TOKEN_ROLE, ADMINLIKE_ROLE] } } });
 }
 
 beforeAll(async () => {
@@ -72,6 +76,7 @@ beforeAll(async () => {
     permissions: { users: "write", apiTokens: "write", assets: "read" },
   })).id;
   plainRoleId = (await createRole({ name: PLAIN_ROLE, permissions: { assets: "read" } })).id;
+  plainTokenRoleId = (await createRole({ name: PLAIN_TOKEN_ROLE, permissions: { assets: "read" } })).id;
   adminLikeRoleId = (await createRole({
     name: ADMINLIKE_ROLE,
     permissions: { users: "fullwrite", roles: "fullwrite", apiTokens: "write" },
@@ -97,6 +102,7 @@ afterAll(async () => {
   await cleanup();
   await deleteRole(managerRoleId).catch(() => {});
   await deleteRole(plainRoleId).catch(() => {});
+  await deleteRole(plainTokenRoleId).catch(() => {});
   await deleteRole(adminLikeRoleId).catch(() => {});
   await prisma.$disconnect();
 });
@@ -186,7 +192,7 @@ d("apiTokens:write binding a token to a role", () => {
     const res = await request(app)
       .post("/api/v1/api-tokens")
       .set(bearer(managerToken))
-      .send({ name: `${TOKEN_PREFIX}plain`, roleId: plainRoleId });
+      .send({ name: `${TOKEN_PREFIX}plain`, roleId: plainTokenRoleId });
     expect(res.status).toBe(201);
     expect(typeof res.body.rawToken).toBe("string");
   });
