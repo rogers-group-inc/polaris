@@ -1113,6 +1113,10 @@ async function reservationAssetsByMac(reservations: ReadonlyArray<SubnetIpReserv
   return linkReservationsByMac(owners);
 }
 
+/** Above this many addresses a page is read by subnetId (reservations) or in
+ *  slices of this size (assets) rather than one `IN` list. */
+const SUBNET_IPS_IN_LIMIT = 4096;
+
 export async function getSubnetIps(id: string, page: number, pageSize: number) {
   // Reservations are NOT included here. This endpoint answers ONE page of
   // addresses (50-256), and an actively-leased /20 or /21 carries thousands of
@@ -1284,9 +1288,19 @@ export async function getSubnetIps(id: string, page: number, pageSize: number) {
   // Only the rows this page can display. The dedupe below is unchanged —
   // several reservations can share an IP across statuses (a released row
   // beside the active one), and active still wins.
-  const pageReservations = pageAddrs.length > 0
-    ? await prisma.reservation.findMany({ where: { subnetId: id, ipAddress: { in: pageAddrs } } })
-    : [];
+  //
+  // A big page (the network slide-over loads up to 16 384 addresses at once
+  // so it can sort and filter the whole network in the browser; the export
+  // asks for every address) reads the subnet's rows by subnetId and keeps the
+  // page's in memory instead: an `IN` list of tens of thousands of addresses
+  // is a slow plan, and past 65 535 it is a bind-parameter error.
+  const pageAddrSet = new Set(pageAddrs);
+  const pageReservations = pageAddrs.length === 0
+    ? []
+    : pageAddrs.length > SUBNET_IPS_IN_LIMIT
+      ? (await prisma.reservation.findMany({ where: { subnetId: id } }))
+          .filter((r) => r.ipAddress != null && pageAddrSet.has(r.ipAddress))
+      : await prisma.reservation.findMany({ where: { subnetId: id, ipAddress: { in: pageAddrs } } });
 
   const reservationMap = new Map<string, SubnetIpReservationRow>();
   for (const r of pageReservations) {
@@ -1297,13 +1311,17 @@ export async function getSubnetIps(id: string, page: number, pageSize: number) {
       }
     }
   }
+  // Assets have no subnet to scope by, so a big page asks in slices — in
+  // parallel, a handful at most (16 384 addresses → 4 queries).
+  const addrSlices: string[][] = [];
+  for (let i = 0; i < pageAddrs.length; i += SUBNET_IPS_IN_LIMIT) {
+    addrSlices.push(pageAddrs.slice(i, i + SUBNET_IPS_IN_LIMIT));
+  }
   const [pageAssets, byMac] = await Promise.all([
-    pageAddrs.length > 0
-      ? prisma.asset.findMany({
-          where: { ipAddress: { in: pageAddrs } },
-          select: { id: true, ipAddress: true, hostname: true },
-        })
-      : Promise.resolve([]),
+    Promise.all(addrSlices.map((slice) => prisma.asset.findMany({
+      where: { ipAddress: { in: slice } },
+      select: { id: true, ipAddress: true, hostname: true },
+    }))).then((parts) => parts.flat()),
     reservationAssetsByMac([...reservationMap.values()]),
   ]);
   const assetByIp = new Map<string, string>();
