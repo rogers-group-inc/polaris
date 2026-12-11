@@ -7,7 +7,10 @@
 // `npm run typecheck` already covers type correctness. Tighten over time.
 //
 // Frontend (public/) is plain browser globals with no module system and is not
-// linted here. Generated Prisma client + vendored libs are ignored.
+// linted here: it is IGNORED outright, so `npx eslint public/js/x.js` reports
+// "File ignored" instead of a page of bogus no-undef errors (window, document,
+// cross-file globals) — that run misled a session ~9 times (error-log review 3).
+// Check frontend files with `node --check`. Generated Prisma client is ignored too.
 
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
@@ -16,7 +19,7 @@ export default tseslint.config(
   {
     ignores: [
       "src/generated/**",
-      "public/js/vendor/**",
+      "public/**",
       "dist/**",
       "node_modules/**",
     ],
