@@ -12,6 +12,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { BASH } from "./_bash.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +20,7 @@ import { join } from "node:path";
 import { renderNginxConfig } from "../../src/services/nginxRenderer.js";
 import { defaultProxyConfig, type ProxyConfig } from "../../src/types/proxyConfig.js";
 
-const haveBash = spawnSync("bash", ["-c", "command -v awk"]).status === 0;
+const haveBash = spawnSync(BASH, ["-c", "command -v awk"]).status === 0;
 const SCRIPT = join(process.cwd(), "deploy", "scripts", "polaris-nginx-apply.sh").replace(/\\/g, "/");
 
 function check(conf: string): { ok: boolean; stderr: string } {
@@ -27,7 +28,7 @@ function check(conf: string): { ok: boolean; stderr: string } {
   try {
     const f = join(dir, "polaris.conf");
     writeFileSync(f, conf.replace(/\r\n/g, "\n"));
-    const r = spawnSync("bash", ["-c", `POLARIS_NGINX_APPLY_LIB=1 . "${SCRIPT}"; nginx_conf_ok "$1"`, "x", f.replace(/\\/g, "/")], { encoding: "utf8" });
+    const r = spawnSync(BASH, ["-c", `POLARIS_NGINX_APPLY_LIB=1 . "${SCRIPT}"; nginx_conf_ok "$1"`, "x", f.replace(/\\/g, "/")], { encoding: "utf8" });
     return { ok: r.status === 0, stderr: r.stderr };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -105,7 +106,7 @@ describe.skipIf(!haveBash)("nginx_conf_ok", () => {
   });
 
   it("refuses a path that is not a regular file", () => {
-    const r = spawnSync("bash", ["-c", `POLARIS_NGINX_APPLY_LIB=1 . "${SCRIPT}"; nginx_conf_ok /nonexistent/x`], { encoding: "utf8" });
+    const r = spawnSync(BASH, ["-c", `POLARIS_NGINX_APPLY_LIB=1 . "${SCRIPT}"; nginx_conf_ok /nonexistent/x`], { encoding: "utf8" });
     expect(r.status).not.toBe(0);
   });
 });
