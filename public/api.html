@@ -2193,6 +2193,10 @@
             <li><code>sortBy</code> ∈ <code>timestamp, level, action, resourceType, resourceName,
                 actor, message</code> + <code>sortDir</code>; default newest first. Sorting by
                 <code>level</code> orders by severity, not alphabetically.</li>
+            <li><code>mine=1</code> &mdash; only events about a device, or filed on a network,
+                that carries one of the signed-in account's tags; the response adds
+                <code>mine</code> and <code>callerHasTags</code>. A bearer token carries no
+                tags, so it reads nothing this way.</li>
           </ul>
           <pre class="curl"><code>curl -H "Authorization: Bearer $POLARIS_TOKEN" \
   "<span class="js-base-url">/api/v1</span>/events?level=warning,error&amp;since=2026-09-01T00:00:00Z&amp;limit=200"</code></pre>

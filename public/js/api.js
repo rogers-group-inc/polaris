@@ -1458,7 +1458,7 @@ const api = {
   // windows, reboots and firmware upgrades over a LOCAL day range; every time
   // comes back as a server-local wall-clock string, never an instant.
   calendar: {
-    get: (from, to) => request("GET", `/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+    get: (from, to, opts) => request("GET", `/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` + (opts && opts.mine ? "&mine=1" : "")),
   },
   maintenanceSchedules: {
     // target: "assets" | "pathChecks" narrows the list to one kind (business
