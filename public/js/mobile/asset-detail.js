@@ -5196,9 +5196,6 @@
    * ticked and locked), "change" (a booking's time and recipients), "now-only"
    * (a booking already exists, so no second one is offered).
    */
-  var FW_NOTIFY_HINT_NOW = "Emailed when the upgrade starts and when it finishes. Roles, regions and the device’s own recipients are worked out when each email is sent.";
-  var FW_NOTIFY_HINT_SCHEDULED = "Emailed when it is scheduled, starts and finishes, or if it cannot be started. A scheduled upgrade always emails someone.";
-
   /**
    * The sheets' notify editor — the desktop's To / Cc / Bcc picker and email
    * channels (public/js/recipient-picker.js), without the Address book button
@@ -5209,10 +5206,6 @@
   function opPolicyLocks(defaults) {
     var RP = window.PolarisRecipientPicker;
     return !!(RP && RP.policyLocksNotify && RP.policyLocksNotify(defaults));
-  }
-  function opPolicyNote(defaults) {
-    var RP = window.PolarisRecipientPicker;
-    return RP && RP.policyNoteHTML ? RP.policyNoteHTML(defaults) : "";
   }
 
   function opNotifyEditor(prefix, defaults, existing) {
@@ -5233,10 +5226,8 @@
     var when = existing ? new Date(existing.scheduledFor) : (function () { var d = new Date(Date.now() + 60 * 60000); d.setMinutes(0, 0, 0); return d; })();
     // Who hears about it: the To / Cc / Bcc picker + email channels (rule 93).
     var editor = opNotifyEditor("fw", opts.defaults, existing);
-    function emailsField(hint) {
-      return '<div style="margin-top:10px;">' + (editor ? editor.html() : '') + '</div>'
-        + '<p id="fw-notify-hint" style="margin:6px 0 0;font-size:12px;color:var(--md-on-surface-variant);">' + escapeHtml(hint) + '</p>'
-        + opPolicyNote(opts.defaults);
+    function emailsField() {
+      return '<div style="margin-top:10px;">' + (editor ? editor.html() : '') + '</div>';
     }
     var fields = ''
       + (fw.blockers && fw.blockers.length ? '<p style="margin:0 0 8px;font-size:13px;color:var(--md-warning);">Right now ' + escapeHtml(fw.blockers.join("; ")) + '. That is checked again when it is due.</p>' : '')
@@ -5247,7 +5238,7 @@
       locked = locked || opPolicyLocks(opts.defaults);
       return '<label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px;">'
         + '<input type="checkbox" id="fw-confirm-notify"' + (locked ? ' checked disabled' : '') + '> Email notifications</label>'
-        + '<div id="fw-notify-fields" style="' + (locked ? '' : 'display:none;') + '">' + emailsField(locked ? FW_NOTIFY_HINT_SCHEDULED : FW_NOTIFY_HINT_NOW) + '</div>';
+        + '<div id="fw-notify-fields" style="' + (locked ? '' : 'display:none;') + '">' + emailsField() + '</div>';
     }
     var schedule;
     if (mode === "change") {
@@ -5312,7 +5303,6 @@
       var fwEditor = opNotifyEditor("fw", opts.defaults, opts.existing);
       var notify = sheet.querySelector("#fw-confirm-notify");
       var notifyFields = sheet.querySelector("#fw-notify-fields");
-      var notifyHint = sheet.querySelector("#fw-notify-hint");
       if (fwEditor && notifyFields) fwEditor.wire(notifyFields, function () { sync(); });
       // A booking always emails someone: scheduling ticks and locks the box;
       // unticking "Schedule for later" puts back the operator's own choice.
@@ -5328,7 +5318,6 @@
           notify.checked = scheduling() || policyOn || notifyChoice;
         }
         if (notifyFields) notifyFields.style.display = emailing() ? "" : "none";
-        if (notifyHint && notify) notifyHint.textContent = scheduling() ? FW_NOTIFY_HINT_SCHEDULED : FW_NOTIFY_HINT_NOW;
         if (!opts.existing) ok.textContent = scheduling() ? "Schedule" : "Upgrade";
         var emailsOk = !emailing() || !!(fwEditor && notifyFields && fwEditor.ready(notifyFields));
         ok.disabled = !emailsOk || (scheduling() && !(whenEl && whenEl.value));
@@ -5619,9 +5608,6 @@
    * the box is ticked and locked), "change" (a booking's time and
    * recipients), "now-only" (a booking already exists).
    */
-  var RB_NOTIFY_HINT_NOW = "Emailed when the reboot is sent and when the device is back, or did not come back. Roles, regions and the device’s own recipients are worked out when each email is sent.";
-  var RB_NOTIFY_HINT_SCHEDULED = "Emailed when it is scheduled, starts and finishes, or if it cannot be started. A scheduled reboot always emails someone.";
-
   function rbConfirmBodyHtml(asset, rb, opts) {
     opts = opts || {};
     var mode = opts.mode || "choose";
@@ -5647,16 +5633,14 @@
     var when = existing ? new Date(existing.scheduledFor) : (function () { var d = new Date(Date.now() + 60 * 60000); d.setMinutes(0, 0, 0); return d; })();
     // Who hears about it: the To / Cc / Bcc picker + email channels (rule 93).
     var editor = opNotifyEditor("rb", opts.defaults, existing);
-    function emailsField(hint) {
-      return '<div style="margin-top:10px;">' + (editor ? editor.html() : '') + '</div>'
-        + '<p id="rb-notify-hint" style="margin:6px 0 0;font-size:12px;color:var(--md-on-surface-variant);">' + escapeHtml(hint) + '</p>'
-        + opPolicyNote(opts.defaults);
+    function emailsField() {
+      return '<div style="margin-top:10px;">' + (editor ? editor.html() : '') + '</div>';
     }
     function notifyBlock(locked) {
       locked = locked || opPolicyLocks(opts.defaults);
       return '<label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px;">'
         + '<input type="checkbox" id="rb-confirm-notify"' + (locked ? ' checked disabled' : '') + '> Email notifications</label>'
-        + '<div id="rb-notify-fields" style="' + (locked ? '' : 'display:none;') + '">' + emailsField(locked ? RB_NOTIFY_HINT_SCHEDULED : RB_NOTIFY_HINT_NOW) + '</div>';
+        + '<div id="rb-notify-fields" style="' + (locked ? '' : 'display:none;') + '">' + emailsField() + '</div>';
     }
     var fields = ''
       + (mode === "schedule-only" && rb.reason ? '<p style="margin:0 0 8px;font-size:13px;color:var(--md-warning);">Right now: ' + escapeHtml(rb.reason) + ' That is checked again when it is due.</p>' : '')
@@ -5731,7 +5715,6 @@
       var noteEl = sheet.querySelector("#rb-note");
       var notify = sheet.querySelector("#rb-confirm-notify");
       var notifyFields = sheet.querySelector("#rb-notify-fields");
-      var notifyHint = sheet.querySelector("#rb-notify-hint");
       if (rbEditor && notifyFields) rbEditor.wire(notifyFields, function () { sync(); });
       // A booking always emails someone: scheduling ticks and locks the box,
       // and unticking "Schedule for later" puts back the operator's choice.
@@ -5748,7 +5731,6 @@
           notify.checked = scheduling() || policyOn || notifyChoice;
         }
         if (notifyFields) notifyFields.style.display = emailing() ? "" : "none";
-        if (notifyHint && notify) notifyHint.textContent = scheduling() ? RB_NOTIFY_HINT_SCHEDULED : RB_NOTIFY_HINT_NOW;
         if (!opts.existing) ok.textContent = scheduling() ? "Schedule" : "Reboot";
         var acked = (!ack || ack.checked) && (!rb.noteRequired || noteValue() !== "");
         var emailsOk = !emailing() || !!(rbEditor && notifyFields && rbEditor.ready(notifyFields));

@@ -261,7 +261,7 @@ describe("asset panel header verbs (Discover Now, Reboot)", () => {
 });
 
 describe("the reboot dialog's Reason field (rule 115(d))", () => {
-  const DIALOG_FNS = ["_rebootNoteFieldHTML", "_rebootMethodText", "_rebootScheduleFieldsHTML", "_rebootNotifyEditor", "_opPolicyLocks", "_opPolicyNote", "_rebootNotifyHTML", "_rebootModalHTML"];
+  const DIALOG_FNS = ["_rebootNoteFieldHTML", "_rebootMethodText", "_rebootScheduleFieldsHTML", "_rebootNotifyEditor", "_opPolicyLocks", "_rebootNotifyHTML", "_rebootModalHTML"];
   // The notify hints are module-level strings the dialog functions read.
   const HINT_VARS = (assetsSrc.match(/^var _RB_NOTIFY_HINT_\w+ = .*;\r?$/gm) ?? []).join("\n");
 
@@ -315,7 +315,7 @@ describe("the reboot dialog's Reason field (rule 115(d))", () => {
 
   it("Email notifications: unticked for a reboot now, the To / Cc / Bcc picker + email channels pre-filled, hidden until ticked; ticked and locked when it can only be scheduled", () => {
     loadDialog();
-    expect(HINT_VARS).toContain("_RB_NOTIFY_HINT_NOW");
+    expect(HINT_VARS).toBe(""); // the notify hints are gone (2026-12-11)
     const now = document.createElement("div");
     now.innerHTML = g._rebootModalHTML(GATE, RB, { mode: "choose", defaults: DEFAULTS });
     const box = now.querySelector("#rb-notify") as HTMLInputElement;
@@ -327,16 +327,16 @@ describe("the reboot dialog's Reason field (rule 115(d))", () => {
     expect(pills(now, "to")).toEqual(["Asset’s Responsible Contacts", "me@example.com"]);
     const chans = Array.from(now.querySelectorAll("#rb-notify-channels [data-notify-channel]")) as HTMLInputElement[];
     expect(chans.map((c) => c.checked)).toEqual([false, true]);
-    expect(now.querySelector("#rb-notify-hint")!.textContent).toContain("when the reboot is sent");
+    expect(now.querySelector("#rb-notify-hint")).toBeNull();
     const later = document.createElement("div");
     later.innerHTML = g._rebootModalHTML(GATE, { ...RB, available: false, reason: "The agent is offline." }, { mode: "schedule-only", defaults: DEFAULTS });
     const locked = later.querySelector("#rb-notify") as HTMLInputElement;
     expect(locked.checked).toBe(true);
     expect(locked.disabled).toBe(true);
-    expect(later.querySelector("#rb-notify-hint")!.textContent).toContain("when it is scheduled");
+    expect(later.querySelector("#rb-notify-hint")).toBeNull();
   });
 
-  it("rule 217: while the install requires an email, a reboot now has Email notifications ticked and locked, with the policy named", () => {
+  it("rule 217: while the install requires an email, a reboot now has Email notifications ticked and locked, with no explanation under it", () => {
     loadDialog();
     const div = document.createElement("div");
     div.innerHTML = g._rebootModalHTML(GATE, RB, { mode: "choose", defaults: { ...DEFAULTS, policy: { required: true, recipients: { to: { addresses: ["board@example.com"] }, cc: null, bcc: null } } } });
@@ -344,7 +344,7 @@ describe("the reboot dialog's Reason field (rule 115(d))", () => {
     expect(box.checked).toBe(true);
     expect(box.disabled).toBe(true);
     expect((div.querySelector("#rb-notify-fields") as HTMLElement).style.display).toBe("");
-    expect(div.querySelector("[data-notify-policy]")!.textContent).toMatch(/requires an email for every reboot and firmware upgrade and always adds To: board@example\.com/);
+    expect(div.querySelector("[data-notify-policy]")).toBeNull();
     const off = document.createElement("div");
     off.innerHTML = g._rebootModalHTML(GATE, RB, { mode: "choose", defaults: { ...DEFAULTS, policy: { required: false, recipients: null } } });
     expect((off.querySelector("#rb-notify") as HTMLInputElement).disabled).toBe(false);
