@@ -181,6 +181,53 @@ reservations (IPv4 by rule 11). The agent install resolves its target through
 IPv6-only device is polled; it is not yet placed under an IPAM gate or matched by
 LLDP on its IPv6.
 
+### 128(e) — off means no AAAA query either (2026-12-11)
+
+The operator's statement: "if IPv6 is disabled in Server Settings → Web Server
+then Polaris should never do any AAAA lookups for any assets ever or during any
+discoveries." Clause (b) stopped IPv6 being collected and stored, but Polaris
+still ASKED for it on every name it touched:
+
+- `dnsService.createResolver().lookup` — the rule 11(b) integration DNS pass,
+  forward lookup, the vCenter host and workload host resolution, the Test DNS
+  Lookup card — fell back to `resolve6` on ENODATA, and DoH / DoT asked AAAA
+  after an empty A.
+- Every outbound connection to a NAME. Measured on Node 24.22: global fetch,
+  userland undici (with or without a dispatcher), node:https and net.connect
+  all call `dns.lookup(host, { all: true, hints: 0 })` — family 0, no
+  AI_ADDRCONFIG — so getaddrinfo sends A and AAAA for every FortiManager,
+  vCenter, AD, Entra, WinRM, SSH and SNMP host given by name, and for every
+  explicit `dns.lookup` (burst-ping name resolution, path checks, workload
+  sync's system fallback, DNS server names).
+- `ping <name>` (presence verification, a status probe on a directory host
+  with only a DNS name) resolves both families inside the binary.
+
+**Why one process-wide hook rather than `family: 4` at each site.** There are
+some twenty transports across six libraries; several (ldapts, ssh2, the pg
+driver) take no lookup option on every call path, and the next integration
+would silently miss it. Every one of them ends in `dns.lookup`, so
+`utils/dnsFamilyGate.ts` wraps that function (and `dns.promises.lookup`, then
+`syncBuiltinESMExports` so named ESM imports see it) and reads the switch per
+call. An explicit family-6 lookup is refused with ENOTFOUND and sends nothing —
+answering it with IPv4 would hand a udp6 socket an address it cannot use.
+
+**Rejected:** `dns.setDefaultResultOrder("ipv4first")` (orders answers, still
+queries AAAA); `net.setDefaultAutoSelectFamily(false)` (connection racing, not
+resolution); a custom `lookup` on each agent (misses globals and libraries).
+
+**Not reached, gated at the source instead:** the c-ares `dns.Resolver`, DoH and
+DoT are Polaris's own queries (dnsService checks `ipv6Enabled()`), and a spawned
+tool that resolves for itself (`icmpPing.pingFamilyArgs` adds `-4`; fping and the
+path-check tracer are only ever handed addresses). PTR lookups are unaffected —
+with IPv6 off no IPv6 address is stored to reverse.
+
+**The boot window.** Until a process's first settings read lands, host detection
+answers (as `current()` always has). `installIpv6DnsGate` waits up to 5 s for that
+read before the app loads, so only the DB connection that read opens can precede
+it — and on a host with no routable IPv6, detection already says off. The setup
+wizard (no database yet) is not gated. The Polaris Agent runs on monitored hosts
+and resolves there; it is outside this clause.
+
 ### Rule 128 — the invariant as stated in full
 
 See `invariants-30-43.md` § 128.
