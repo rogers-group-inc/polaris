@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { BASH } from "./_bash.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -83,12 +84,12 @@ describe("Windows staging", () => {
   });
 });
 
-const bash = spawnSync("bash", ["-c", "command -v sha256sum || command -v shasum"], { encoding: "utf8" });
+const bash = spawnSync(BASH, ["-c", "command -v sha256sum || command -v shasum"], { encoding: "utf8" });
 const haveBash = bash.status === 0;
 
 describe.skipIf(!haveBash)("STAGED_SCRIPT_PRELUDE under bash", () => {
   const run = (dir: string, sha: string) =>
-    spawnSync("bash", ["-c", `set -euo pipefail\n${STAGED_SCRIPT_PRELUDE}\nverify_sha256 "\${STAGE_DIR}/agent.bin" "$2"\necho VERIFIED`, "install.sh", dir, sha], { encoding: "utf8" });
+    spawnSync(BASH, ["-c", `set -euo pipefail\n${STAGED_SCRIPT_PRELUDE}\nverify_sha256 "\${STAGE_DIR}/agent.bin" "$2"\necho VERIFIED`, "install.sh", dir, sha], { encoding: "utf8" });
 
   it("accepts the binary whose digest matches and refuses one that does not", () => {
     const dir = mkdtempSync(join(tmpdir(), "polaris-stage-"));
