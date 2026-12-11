@@ -10,6 +10,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
+import { BASH } from "./_bash.js";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -24,7 +25,7 @@ import { parsePendingRootHelpers, ROOT_HELPERS_PENDING_FILE } from "../../src/se
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
-const hasBash = spawnSync("bash", ["-c", "true"]).status === 0;
+const hasBash = spawnSync(BASH, ["-c", "true"]).status === 0;
 const SUM = "a".repeat(64);
 
 describe("parsePendingRootHelpers", () => {
@@ -104,7 +105,7 @@ echo "pending_after_apply=$([[ -f "$PENDING_FILE" ]] && echo yes || echo no)"
 rm -rf "$T"
 `;
   it("holds a changed helper in sync mode and installs it only on --apply-helpers", () => {
-    const r = spawnSync("bash", ["-c", harness, "_", script], { encoding: "utf8" });
+    const r = spawnSync(BASH, ["-c", harness, "_", script], { encoding: "utf8" });
     expect(r.stderr).toBe("");
     expect(r.stdout.trim().split(/\r?\n/)).toEqual([
       "unchanged=clear",
