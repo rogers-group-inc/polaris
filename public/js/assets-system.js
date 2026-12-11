@@ -2444,6 +2444,25 @@ function _poolLayoutsHTML(rows, details) {
   '</div>';
 }
 
+/** The Storage table's per-row switch — the Interfaces table's button
+ *  (_ifaceMonToggleHTML) keyed by mount path: reads Monitored or Unmonitored
+ *  and flips on click. */
+var _STORAGE_MON_TITLE_ON = "Polled every minute with full history — click to stop";
+var _STORAGE_MON_TITLE_OFF = "Kept for 24 h only — click to poll every minute and keep full history";
+function _storageMonToggleHTML(mount, on, canEdit) {
+  return '<button type="button" class="iface-mon-toggle asset-storage-toggle' + (on ? ' is-on' : '') + '"' +
+    ' data-mount="' + escapeHtml(mount) + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
+    (canEdit ? '' : ' disabled') +
+    ' title="' + (on ? _STORAGE_MON_TITLE_ON : _STORAGE_MON_TITLE_OFF) + '">' +
+    (on ? 'Monitored' : 'Unmonitored') + '</button>';
+}
+function _storageMonSet(btn, on) {
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+  btn.classList.toggle("is-on", on);
+  btn.textContent = on ? "Monitored" : "Unmonitored";
+  btn.title = on ? _STORAGE_MON_TITLE_ON : _STORAGE_MON_TITLE_OFF;
+}
+
 function _renderStorageTable(container, si, asset) {
   if (!container) return;
   var rows = (si && si.storage) || [];
@@ -2490,16 +2509,12 @@ function _renderStorageTable(container, si, asset) {
   var dash = '<span style="color:var(--color-text-tertiary)">—</span>';
   var body = rows.map(function (s) {
     var pct = (s.totalBytes && s.usedBytes != null && s.totalBytes > 0) ? ((s.usedBytes / s.totalBytes) * 100) : null;
-    var checked = monitored.has(s.mountPath) ? ' checked' : '';
-    var disabled = canEdit ? '' : ' disabled';
-    var checkbox =
-      '<input type="checkbox" class="asset-storage-toggle" data-mount="' + escapeHtml(s.mountPath) + '"' + checked + disabled +
-      ' title="Poll this mountpoint every minute (response-time cadence)">';
+    var toggle = _storageMonToggleHTML(s.mountPath, monitored.has(s.mountPath), canEdit);
     var d = details[s.mountPath] || null;
     var nameCell = '<a href="#" class="asset-storage-link" data-mount="' + escapeHtml(s.mountPath) + '" style="color:var(--color-accent);text-decoration:none">' + escapeHtml(s.mountPath) + '</a>' +
       (d && d.accessible === false ? ' <span style="color:var(--color-danger,#ef5350);font-size:0.8em">(inaccessible)</span>' : '');
     return '<tr>' +
-      '<td style="text-align:center;width:1%">' + checkbox + '</td>' +
+      '<td>' + toggle + '</td>' +
       '<td class="mono">' + nameCell + '</td>' +
       extraCols.map(function (c) { var v = d ? c.cell(d) : null; return '<td>' + (v != null ? v : dash) + '</td>'; }).join("") +
       '<td>' + (s.usedBytes  != null ? _fmtBytes(s.usedBytes)  : '—') + '</td>' +
@@ -2508,10 +2523,10 @@ function _renderStorageTable(container, si, asset) {
     '</tr>';
   }).join("");
   container.innerHTML =
-    '<p class="hint" style="margin:0 0 0.4rem 0;font-size:0.76rem">The <strong>Poll&nbsp;1m</strong> column selects volumes for fast-cadence polling and <strong>full-history retention</strong>. Unselected volumes are kept for 24&nbsp;h only.</p>' +
+    '<p class="hint" style="margin:0 0 0.4rem 0;font-size:0.76rem">A <strong>Monitored</strong> volume is polled every minute and keeps <strong>full history</strong>; click its button to switch it between Monitored and Unmonitored. Unmonitored volumes are kept for 24&nbsp;h only.</p>' +
     '<div class="table-wrapper"><table class="data-table" style="font-size:0.82rem"><thead><tr>' +
-      '<th title="Pin this mountpoint for fast-cadence polling + full-history retention (unselected volumes are kept 24h)" style="width:32px" data-col-id="poll" data-col-required="true">' +
-        '<input type="checkbox" id="storage-poll-all" title="Select / de-select all volumes for fast-cadence polling"' + (canEdit ? '' : ' disabled') + '>' +
+      '<th title="Monitored volumes are polled every minute and keep full history. Unmonitored volumes are kept for 24 h only." style="width:112px" data-col-id="poll" data-col-required="true" data-col-no-resize="true">' +
+        '<button type="button" class="iface-mon-toggle iface-mon-all" id="storage-poll-all" title="Switch every volume between Monitored and Unmonitored"' + (canEdit ? '' : ' disabled') + '>Monitor all</button>' +
       '</th>' +
       '<th data-col-id="mount" data-col-required="true">Mount</th>' +
       extraCols.map(function (c) { return '<th data-col-id="' + c.id + '">' + c.label + '</th>'; }).join("") +
@@ -2526,61 +2541,65 @@ function _renderStorageTable(container, si, asset) {
     });
   }
 
-  // Header select-all checkbox — same pattern as the interfaces table:
-  // mirrors the aggregate Poll 1m state (indeterminate = some pinned) and
-  // writes the whole monitoredStorage set in one PUT.
-  var storageAllCb = container.querySelector("#storage-poll-all");
-  function syncStorageAllCb() {
-    if (!storageAllCb) return;
-    var boxes = container.querySelectorAll(".asset-storage-toggle");
+  // Header button — same pattern as the interfaces table: offers "Monitor
+  // all" until every row reads Monitored, then "Unmonitor all", and writes
+  // the whole monitoredStorage set in one PUT.
+  var storageAllBtn = container.querySelector("#storage-poll-all");
+  function syncStorageAllBtn() {
+    if (!storageAllBtn) return;
+    var btns = container.querySelectorAll(".asset-storage-toggle");
     var on = 0;
-    boxes.forEach(function (b) { if (b.checked) on++; });
-    storageAllCb.checked = boxes.length > 0 && on === boxes.length;
-    storageAllCb.indeterminate = on > 0 && on < boxes.length;
+    btns.forEach(function (b) { if (_ifaceMonIsOn(b)) on++; });
+    var allOn = btns.length > 0 && on === btns.length;
+    storageAllBtn.textContent = allOn ? "Unmonitor all" : "Monitor all";
+    storageAllBtn.setAttribute("data-next", allOn ? "off" : "on");
+    if (canEdit) storageAllBtn.disabled = btns.length === 0;
   }
-  syncStorageAllCb();
-  if (canEdit && asset && storageAllCb) {
-    storageAllCb.addEventListener("change", async function () {
-      var on = storageAllCb.checked;
-      var boxes = container.querySelectorAll(".asset-storage-toggle");
+  syncStorageAllBtn();
+  if (canEdit && asset && storageAllBtn) {
+    storageAllBtn.addEventListener("click", async function () {
+      var on = storageAllBtn.getAttribute("data-next") !== "off";
+      var btns = container.querySelectorAll(".asset-storage-toggle");
       var next = new Set();
-      if (on) boxes.forEach(function (b) { next.add(b.getAttribute("data-mount")); });
-      storageAllCb.disabled = true;
+      if (on) btns.forEach(function (b) { next.add(b.getAttribute("data-mount")); });
+      storageAllBtn.disabled = true;
       try {
         await api.assets.update(asset.id, { monitoredStorage: Array.from(next) });
         monitored = next;
         if (si) si.monitoredStorage = Array.from(next);
         if (asset) asset.monitoredStorage = Array.from(next);
-        boxes.forEach(function (b) { b.checked = on; });
-        showToast(on ? "Fast-polling every volume" : "Stopped fast-polling all volumes");
+        btns.forEach(function (b) { _storageMonSet(b, on); });
+        showToast(on ? "Monitoring every volume" : "Stopped monitoring all volumes");
       } catch (err) {
         showToast(err.message || "Failed to update", "error");
       } finally {
-        storageAllCb.disabled = false;
-        syncStorageAllCb();
+        storageAllBtn.disabled = false;
+        syncStorageAllBtn();
       }
     });
   }
 
   if (canEdit && asset) {
-    container.querySelectorAll(".asset-storage-toggle").forEach(function (cb) {
-      cb.addEventListener("change", async function () {
-        var mount = cb.getAttribute("data-mount");
+    container.querySelectorAll(".asset-storage-toggle").forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        if (btn.disabled) return;
+        var mount = btn.getAttribute("data-mount");
+        var on = !_ifaceMonIsOn(btn);
         var current = new Set(monitored);
-        if (cb.checked) current.add(mount); else current.delete(mount);
-        cb.disabled = true;
+        if (on) current.add(mount); else current.delete(mount);
+        btn.disabled = true;
         try {
           await api.assets.update(asset.id, { monitoredStorage: Array.from(current) });
           monitored = current;
           if (si) si.monitoredStorage = Array.from(current);
           if (asset) asset.monitoredStorage = Array.from(current);
-          showToast(cb.checked ? ("Polling " + mount + " every minute") : ("Stopped fast-polling " + mount));
+          _storageMonSet(btn, on);
+          showToast(on ? ("Monitoring " + mount + " every minute") : ("Stopped monitoring " + mount));
         } catch (err) {
-          cb.checked = !cb.checked;
           showToast(err.message || "Failed to update", "error");
         } finally {
-          cb.disabled = false;
-          syncStorageAllCb();
+          btn.disabled = false;
+          syncStorageAllBtn();
         }
       });
     });

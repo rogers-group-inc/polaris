@@ -967,6 +967,12 @@ header button reads **Monitor all** (or **Unmonitor all** once every listed row
 is monitored) and switches every listed row, members and VLAN sub-interfaces
 included. Rows hidden by a filter keep their setting.
 
+**The Storage table works the same way.** Each volume has its own
+**Monitored** / **Unmonitored** button: a monitored volume is polled every
+minute and keeps its full history, an unmonitored one is kept for 24 hours only.
+The header button reads **Monitor all** (or **Unmonitor all** once every volume
+is monitored) and switches every volume.
+
 **Clear the filters in one click.** Each table in the asset panel that has
 column filters (Interfaces, IPsec, Software, Services and Events) has a
 **Clear Filters** button at its top right, as does the Path Monitor results window.
