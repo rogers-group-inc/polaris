@@ -973,6 +973,14 @@ minute and keeps its full history, an unmonitored one is kept for 24 hours only.
 The header button reads **Monitor all** (or **Unmonitor all** once every volume
 is monitored) and switches every volume.
 
+**Open a row by double-clicking it.** In the Interfaces, Storage and Hardware
+Sensors tables, double-click anywhere on a row to open that interface, volume
+or sensor, just as clicking its name does. Right-click anywhere on the row for
+its menu: **Open**, plus **Monitor** or **Unmonitor** on an interface or a
+volume (the same switch as the row's button; greyed out without permission to
+edit assets). An interface whose address sits in a Polaris network also offers
+**Open network**. These tables have no row selection.
+
 **Clear the filters in one click.** Each table in the asset panel that has
 column filters (Interfaces, IPsec, Software, Services and Events) has a
 **Clear Filters** button at its top right, as does the Path Monitor results window.

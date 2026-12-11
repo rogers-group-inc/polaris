@@ -67,6 +67,7 @@ const FN_NAMES = [
   "_wireInterfacesTable",
   "_ifaceIpForLookup",
   "_openInterfaceOrNetwork",
+  "_rowMonToggleMenuItem",
 ];
 
 /** A FortiSwitch-ish device: PoE ports, an aggregate + member, VLAN, tunnels. */
@@ -769,7 +770,7 @@ describe("interface name → interface or network", () => {
     await settle();
     expect(g.api.assets.ipContext).toHaveBeenCalledWith("10.0.0.5");
     expect(openedIface).toBeNull();                       // a menu, not the panel
-    expect(menuLabels()).toEqual(["Open interface", "Open network"]);
+    expect(menuLabels()).toEqual(["Open interface", "Open network", "Monitor"]);
     expect(menuCalls[0].anchor).toBe(rowFor("port1").querySelector(".asset-iface-link"));
     // Opened where the pointer was, not under the name.
     expect(menuCalls[0].opts.menuAt).toEqual({ x: 40, y: 50 });
@@ -784,7 +785,7 @@ describe("interface name → interface or network", () => {
     ipContextResult = { ip: "10.0.0.5", subnet: null };
     clickName("port1");
     await settle();
-    expect(menuLabels()).toEqual(["Open interface"]);
+    expect(menuLabels()).toEqual(["Open interface", "Monitor"]);
   });
 
   it("never looks up an interface with no address", async () => {
@@ -793,7 +794,7 @@ describe("interface name → interface or network", () => {
     clickName("port2");
     await settle();
     expect(g.api.assets.ipContext).not.toHaveBeenCalled();
-    expect(menuLabels()).toEqual(["Open interface"]);
+    expect(menuLabels()).toEqual(["Open interface", "Unmonitor"]);
   });
 
   it("never looks up for a viewer who cannot read networks", async () => {
@@ -802,7 +803,26 @@ describe("interface name → interface or network", () => {
     clickName("port1");
     await settle();
     expect(g.api.assets.ipContext).not.toHaveBeenCalled();
-    expect(menuLabels()).toEqual(["Open interface"]);
+    expect(menuLabels()).toEqual(["Open interface", "Monitor"]);
+  });
+
+  it("marks every interface row for the row-wide double click and right click", () => {
+    expect(rowFor("port1").hasAttribute("data-row-menu-row")).toBe(true);
+    expect(rowFor("port2").hasAttribute("data-row-menu-row")).toBe(true);
+  });
+
+  it("the menu's Monitor / Unmonitor presses the row's own switch", async () => {
+    canReadNetworks = false;
+    clickName("port1");
+    await settle();
+    pick("Monitor");
+    await settle();
+    expect(putCalls.at(-1)!.monitoredInterfaces).toContain("port1");
+    expect(rowFor("port1").querySelector(".asset-iface-toggle")!.textContent).toBe("Monitored");
+    menuCalls.length = 0;
+    clickName("port1");
+    await settle();
+    expect(menuLabels()).toEqual(["Open interface", "Unmonitor"]);
   });
 
   it("opens the interface when the lookup fails, or lands after the table re-rendered", async () => {

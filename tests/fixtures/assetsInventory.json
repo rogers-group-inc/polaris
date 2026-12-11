@@ -887,7 +887,8 @@
     "_monsetOpPolicySectionHTML",
     "_monsetWireOpPolicy",
     "_storageMonSet",
-    "_storageMonToggleHTML"
+    "_storageMonToggleHTML",
+    "_rowMonToggleMenuItem"
   ],
   "vars": [
     "ASSET_HISTORY_MAX",
