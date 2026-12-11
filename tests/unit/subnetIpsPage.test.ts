@@ -50,7 +50,8 @@ describe("getSubnetIps page reads", () => {
     expect(where.ipAddress.in).toHaveLength(256);
     expect(prisma.asset.findMany).toHaveBeenCalledTimes(1);
     expect(out.ips).toHaveLength(256);
-    expect(out.ips.find((i: { address: string }) => i.address === "10.0.0.5").reservation.id).toBe("r-10.0.0.5");
+    const five = (out.ips as Array<{ address: string; reservation: { id: string } | null }>).find((i) => i.address === "10.0.0.5");
+    expect(five?.reservation?.id).toBe("r-10.0.0.5");
   });
 
   it("a /18 page reads reservations by subnet and keeps only the page's", async () => {
@@ -68,12 +69,13 @@ describe("getSubnetIps page reads", () => {
     expect(where).toEqual({ subnetId: "s1" });
     // 16 384 addresses in slices of 4 096 — four asset queries, none over the limit.
     expect(prisma.asset.findMany).toHaveBeenCalledTimes(4);
-    for (const call of prisma.asset.findMany.mock.calls) {
+    const assetCalls = prisma.asset.findMany.mock.calls as unknown as Array<[{ where: { ipAddress: { in: string[] } } }]>;
+    for (const call of assetCalls) {
       expect(call[0].where.ipAddress.in.length).toBeLessThanOrEqual(4096);
     }
     expect(out.ips).toHaveLength(16384);
-    const withRes = out.ips.filter((i: { reservation: unknown }) => i.reservation);
-    expect(withRes.map((i: { address: string }) => i.address)).toEqual(["10.0.0.5", "10.0.63.254"]);
-    expect(withRes[0].reservation.id).toBe("r-10.0.0.5");
+    const withRes = (out.ips as Array<{ address: string; reservation: { id: string } | null }>).filter((i) => i.reservation);
+    expect(withRes.map((i) => i.address)).toEqual(["10.0.0.5", "10.0.63.254"]);
+    expect(withRes[0]?.reservation?.id).toBe("r-10.0.0.5");
   });
 });
