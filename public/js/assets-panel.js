@@ -2283,7 +2283,7 @@ function _managementAccessButtonsHTML(asset) {
         '<button data-rdp="uri">Open rdp:// link</button>' +
         '<button data-rdp="copy">Copy mstsc command</button>' +
         '<div class="dropdown-divider"></div>' +
-        '<button data-rdp="setuser">Set default RDP user&hellip;</button>' +
+        '<button data-rdp="setuser">Set default RDP user</button>' +
       '</div>' +
     '</span>';
   }
@@ -2300,7 +2300,7 @@ function _managementAccessButtonsHTML(asset) {
         '<button data-ssh="uri">Open ssh:// link</button>' +
         '<button data-ssh="copy">Copy ssh command</button>' +
         '<div class="dropdown-divider"></div>' +
-        '<button data-ssh="setuser">Set default SSH user&hellip;</button>' +
+        '<button data-ssh="setuser">Set default SSH user</button>' +
       '</div>' +
     '</span>';
   }

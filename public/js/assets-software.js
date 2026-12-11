@@ -1123,7 +1123,7 @@ async function openProcessDetailPanel(asset, name, cfg, procRow, isPinned) {
     });
   });
   // Drag-select on either chart applies the selection as a custom window
-  // (no Custom… button on this bar — the preset highlights just clear).
+  // (no Custom button on this bar — the preset highlights just clear).
   ["proc-cpu-chart", "proc-mem-chart"].forEach(function (cid) {
     _wireChartDragSelect(document.getElementById(cid), function (fromIso, toIso) {
       _applyCustomRangeSelection({ btnClass: "proc-range-btn" }, fromIso, toIso);

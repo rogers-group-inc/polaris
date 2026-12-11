@@ -919,7 +919,7 @@
       btn = document.createElement("button");
       btn.type = "button";
       btn.className = "dashboard-widget-action widget-header-menu-btn widget-header-export";
-      btn.title = "Export CSV…";
+      btn.title = "Export CSV";
       btn.setAttribute("aria-label", "Export CSV");
       // The download line-icon Server Settings' backup buttons draw, at the
       // 18px the edit-mode gear uses — the ⤓ text glyph it replaced rendered
@@ -1561,7 +1561,7 @@
     el.insertAdjacentHTML("beforeend",
       '<label class="widget-config-label">' + escapeHtml(spec.label) + '</label>' +
       '<div class="widget-filter-field" data-filter="' + escapeHtml(spec.key) + '" role="button" tabindex="0" ' +
-        'title="' + escapeHtml("Choose " + spec.label.toLowerCase() + "…") + '"></div>');
+        'title="' + escapeHtml("Choose " + spec.label.toLowerCase()) + '"></div>');
     var box = el.querySelector('.widget-filter-field[data-filter="' + spec.key + '"]');
     function repaint() {
       var v = spec.render();
@@ -1574,7 +1574,7 @@
       } else {
         box.innerHTML = '<span class="widget-filter-all">' + escapeHtml(v.text || "") + '</span>';
       }
-      box.insertAdjacentHTML("beforeend", '<span class="widget-filter-edit" aria-hidden="true">Edit…</span>');
+      box.insertAdjacentHTML("beforeend", '<span class="widget-filter-edit" aria-hidden="true">Edit</span>');
     }
     box.addEventListener("click", function (e) {
       var x = e.target.closest && e.target.closest(".tag-chip-delete");

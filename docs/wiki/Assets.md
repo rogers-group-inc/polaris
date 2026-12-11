@@ -1197,7 +1197,7 @@ agent over a stored SSH or WinRM credential
 ([Polaris Agent](Polaris-Agent#installing)). Deploying needs
 `agentDeploy:write`; at `assets:read` the card still shows what is installed,
 without the buttons. Its **Reboots** row says whether Polaris may reboot the
-host, with **Enable…** / **Disable** ([Polaris Agent](Polaris-Agent#reboots)).
+host, with **Enable** / **Disable** ([Polaris Agent](Polaris-Agent#reboots)).
 
 #### Reboot
 
@@ -1468,7 +1468,7 @@ an upgrade started by hand. A device has at most one scheduled upgrade at a
 time.
 
 While it is waiting the card shows the version, the time (in your clock, with
-"in N h"), who gets the results and who booked it, with **Change…** (a new
+"in N h"), who gets the results and who booked it, with **Change** (a new
 time, new recipients, or the other offered image) and **Cancel scheduled
 upgrade** (nothing is sent to the device and no email goes out). Once it has
 started it can no longer be changed or cancelled.
@@ -1798,7 +1798,7 @@ polls it as often as the asset's **hardware-sensor** interval (60 seconds by
 default), whatever the asset's CPU/memory polling is set to. A UPS can
 poll its battery widgets without a CPU/memory stream. Turning a switch on or
 off needs `assets:write` and is recorded in the asset's Events. To switch a
-widget on for many devices at once, use the widget's **Devices…** button on
+widget on for many devices at once, use the widget's **Devices** button on
 its manufacturer profile (see [Monitoring](Monitoring)).
 
 Polling uses the first SNMP credential on the asset, in this order: the custom

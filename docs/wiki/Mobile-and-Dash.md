@@ -377,7 +377,7 @@ Repository's image, or one the Repository has no image for, shows no mark.
 **The Uptime row reboots the device.** Under *General*, **Uptime** shows how long
 the device has been up and when it last started (frozen while the device is
 down). On a FortiGate, FortiSwitch, FortiAP or Polaris Agent host that Polaris is
-allowed to reboot, the row carries **Reboot…** ([Assets → Reboot](Assets#reboot),
+allowed to reboot, the row carries **Reboot** ([Assets → Reboot](Assets#reboot),
 [rule 115](Business-Rules#rule-115)). It opens a confirm sheet naming the device,
 how the reboot will be sent and what signs it, and says what goes down with it;
 **Reboot** stays greyed out until **I understand this device will go down** is
@@ -386,7 +386,7 @@ the result. The same sheet has **Schedule for later** and **Email notifications*
 as for a firmware upgrade, and a pending reboot shows in the row with **Change**
 and **Cancel**.
 When the device can't be rebooted right now but can be booked (an agent host
-that is offline, say), the row offers **Schedule reboot…** and says why. When
+that is offline, say), the row offers **Schedule reboot** and says why. When
 reboots are not enabled for the device, the row says nothing about rebooting;
 the desktop's [Reboot](Assets#reboot) control says what is missing. Pressing it
 needs **Read-Write on Assets**, and without that the row shows no button. A

@@ -230,7 +230,7 @@ function _sflRenderMenu(list, error) {
   // always the base of the tab the operator is actually looking at.
   var base = _sflActiveBase();
   var html =
-    '<button type="button" data-sfl-act="save">Save current filters&hellip;</button>' +
+    '<button type="button" data-sfl-act="save">Save current filters</button>' +
     (base
       ? '<button type="button" data-sfl-act="reset" title="' +
           escapeHtml(_sflDescribeState(base.state)) + '">Reset to base filter &ldquo;' +

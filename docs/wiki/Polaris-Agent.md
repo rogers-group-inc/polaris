@@ -66,7 +66,7 @@ Polaris can reboot a host through its agent from the asset's
 [Reboot](Assets#reboot) button, now or on a schedule — but only a host that
 opted in ([rule 115](Business-Rules#rule-115)). Off by default. Turn it on
 with **Allow Polaris to reboot this host** in the install modal (or *these
-hosts* in the bulk Deploy Agent modal), or later with **Enable…** on the
+hosts* in the bulk Deploy Agent modal), or later with **Enable** on the
 **Reboots** row of the agent card; **Disable** turns it off. Both need
 `agentDeploy:write`, and both sign in with the agent's stored install
 credential to change the host itself:
@@ -712,7 +712,9 @@ an explicit credentialId on the request
   connecting to it would only sit out a timeout while the reachable hosts
   wait. Nothing about the agent changes — it stays out of date, so the next
   fan-out picks it up once the host is back, or you can use the host's own
-  **Upgrade** button, which is never skipped. Each one writes an info-level
+  **Upgrade** button, which is never skipped. (That button appears only when
+  there is a newer built agent for the host's platform; on a current agent it
+  is not shown.) Each one writes an info-level
   `agent.upgrade_deferred` Event (deliberately not `agent.upgrade_skipped`, so
   an automation watching for stranded hosts does not page about one that is
   simply off), and the toast says how many were skipped. A device that is not

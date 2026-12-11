@@ -119,7 +119,7 @@ through `assetMergeService.mergeAssets`, the same engine the asset page's Merge 
 the duplicate-IP card use, at `assetMerge:write` (its own key from 2026-11-03; `assets:fullwrite` before) because it deletes a row (rule 40's
 level, for the same reason).
 
-Whichever door the merge comes through, the card closes with it. *Review & merge...*
+Whichever door the merge comes through, the card closes with it. *Review & merge*
 opens the asset Merge modal, which merges through `POST /assets/:id/merge` rather than
 the conflict verb, and for a while that left the card on the queue — still listing the
 record that had just been deleted — until the next sweep auto-resolved it. An operator

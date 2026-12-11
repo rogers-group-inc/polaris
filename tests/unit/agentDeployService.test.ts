@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const m = vi.hoisted(() => ({
-  getCredential: vi.fn(), revokeBearer: vi.fn(), startInstall: vi.fn(), startUninstall: vi.fn(),
+  getCredential: vi.fn(), revokeBearer: vi.fn(), startInstall: vi.fn(), startUninstall: vi.fn(), agentUpgradeAvailable: vi.fn(),
 }));
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 vi.mock("../../src/services/eventLogService.js", (orig) => import("./_eventLogStub.js").then((s) => s.withEventLogStubs(orig)));
@@ -17,7 +17,7 @@ import { eventLog, resetEventLogStub } from "./_eventLogStub.js";
 beforeEach(() => resetEventLogStub());
 vi.mock("../../src/services/credentialService.js", () => ({ getCredential: m.getCredential }));
 vi.mock("../../src/services/agentTokenService.js", () => ({ revokeBearer: m.revokeBearer }));
-vi.mock("../../src/services/agentInstallService.js", () => ({ startInstall: m.startInstall, startUninstall: m.startUninstall }));
+vi.mock("../../src/services/agentInstallService.js", () => ({ startInstall: m.startInstall, startUninstall: m.startUninstall, agentUpgradeAvailable: m.agentUpgradeAvailable }));
 
 import { getAgentCard, kickoffAgentInstall, retryAgentInstall, removeAgent } from "../../src/services/agentDeployService.js";
 import { prisma } from "../../src/db.js";
@@ -49,6 +49,13 @@ describe("getAgentCard", () => {
     expect(card).not.toHaveProperty("bearerHash");
     expect(card).not.toHaveProperty("enrollmentTokenHash");
     expect(card).not.toHaveProperty("enrollmentTokenPrefix");
+  });
+  it("carries upgradeAvailable from the install service", async () => {
+    db.agentFindUnique.mockResolvedValue({ id: "ag", installStatus: "active", agentVersion: "0.29.3", reportedCapEff: null });
+    m.agentUpgradeAvailable.mockResolvedValue(false);
+    expect(await getAgentCard("a")).toMatchObject({ upgradeAvailable: false });
+    m.agentUpgradeAvailable.mockResolvedValue(true);
+    expect(await getAgentCard("a")).toMatchObject({ upgradeAvailable: true });
   });
 });
 

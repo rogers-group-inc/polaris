@@ -1515,7 +1515,7 @@ function _assetsUpdateBulkBar() {
   if (window.PolarisFirmwareGroup) window.PolarisFirmwareGroup.syncButton();
 
   // Merge is pairwise — show only when exactly two assets are selected, and
-  // only to admins (same gate as the Sources-tab "Merge asset..." button).
+  // only to admins (same gate as the Sources-tab "Merge asset" button).
   var bMerge = document.getElementById("assets-bulk-merge-btn");
   if (bMerge) bMerge.style.display = count === 2 && canMergeAssets() ? "" : "none";
 

@@ -644,7 +644,7 @@ function genericApiJsonHTML() {
       '<button type="button" class="btn btn-secondary btn-sm" id="f-gaJsonRefresh" title="Rebuild the JSON from the other tabs">Refresh from form</button>' +
       '<button type="button" class="btn btn-secondary btn-sm" id="f-gaJsonCopy">Copy</button>' +
       '<button type="button" class="btn btn-secondary btn-sm" id="f-gaJsonExport">Export file</button>' +
-      '<button type="button" class="btn btn-secondary btn-sm" id="f-gaJsonImport">Import file…</button>' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="f-gaJsonImport">Import file</button>' +
       '<button type="button" class="btn btn-primary btn-sm" id="f-gaJsonApply" title="Fill the other tabs from the JSON below">Apply to form</button>' +
       '<input type="file" id="f-gaJsonFile" accept=".json,application/json" style="display:none">' +
     '</div>' +

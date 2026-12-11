@@ -146,7 +146,7 @@ same scheduling thing on the mobile page as well". So:
   into "Schedule upgrade to …". A `blocked` device's card shows the same verb, and its dialog
   opens with the box ticked and LOCKED (mode `schedule-only`) — the gates refuse a flash now,
   and a booking re-takes them when due. A device with a pending booking gets no box (the dialog
-  points at the booking); the booking's **Change…** reopens the same dialog in mode `change`.
+  points at the booking); the booking's **Change** reopens the same dialog in mode `change`.
 - **Phone:** the OS row's confirm sheet (`fwConfirmBodyHtml`) gets the same box with the same
   three modes, a `blocked` device now shows the Upgrade verb too, and a pending booking sits in
   the row with Change / Cancel. Same routes, same rung (`assets:write`), primary image only.

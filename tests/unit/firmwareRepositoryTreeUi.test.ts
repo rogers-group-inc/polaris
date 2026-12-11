@@ -389,15 +389,15 @@ describe("gating on the firmware key", () => {
     // The facts are still all there to read.
     expect(Array.from(node(root, "Fortinet", "switch", "FortiSwitch S108FF").querySelectorAll(".fw-images tbody tr"))).toHaveLength(2);
   });
-  it("at write: every verb, and 'Change login…' where a binding is set here", () => {
+  it("at write: every verb, and 'Change login' where a binding is set here", () => {
     level = "write";
     sb.PolarisFirmwareTab._setState({ expanded: { [sb.PolarisFirmwareTab.nodeKey("Fortinet", "switch", "FortiSwitch S108FF")]: true } });
     const root = renderCard();
     expect(root.querySelector(".fw-upload-btn")).not.toBeNull();
     expect(root.querySelector(".fw-image-del")).not.toBeNull();
     expect(root.querySelector(".fw-model-purge")).not.toBeNull();
-    expect(text(node(root, "Fortinet").querySelector(".fw-binding-edit"))).toBe("Change login…");
-    expect(text(node(root, "Fortinet", "switch").querySelector(".fw-binding-edit"))).toBe("Set login…");
+    expect(text(node(root, "Fortinet").querySelector(".fw-binding-edit"))).toBe("Change login");
+    expect(text(node(root, "Fortinet", "switch").querySelector(".fw-binding-edit"))).toBe("Set login");
   });
   it("the Repository tab is visible on firmware=read alone, never via isAdmin", () => {
     admin = false; level = "read";

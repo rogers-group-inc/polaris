@@ -390,7 +390,7 @@ async function deleteMibUI(id, name) {
 // ─── MIB Browse modal ─────────────────────────────────────────────────────
 //
 // Two-pane modal: left = collapsible sections (Tables, Scalars / Other);
-// right = selected object detail + "Walk on asset…" pivot. Walk results
+// right = selected object detail + "Walk on asset" pivot. Walk results
 // render scalars as a flat list and tables as a 2D table with column
 // headers from the MIB and rows keyed by the SMI INDEX. Symbolic + decoded
 // values (INTEGER enums → up(1), TimeTicks → human duration) come from
@@ -494,7 +494,7 @@ function renderMibBrowseModal() {
     });
   });
 
-  // Wire "Walk on asset…" if visible
+  // Wire "Walk on asset" if visible
   var walkBtn = document.getElementById("btn-mib-walk-open");
   if (walkBtn) walkBtn.addEventListener("click", _mibBrowseOpenWalk);
 }
@@ -603,7 +603,7 @@ function _mibBrowseScalarDetail(sym) {
 
   var canWalk = sym.fullOid && (sym.access === "read-only" || sym.access === "read-write" || sym.access === "read-create");
   var walkBtn = canWalk
-    ? '<button class="btn btn-primary" id="btn-mib-walk-open" style="margin-top:1rem">Walk on asset…</button>'
+    ? '<button class="btn btn-primary" id="btn-mib-walk-open" style="margin-top:1rem">Walk on asset</button>'
     : '<p style="font-size:0.78rem;color:var(--color-text-tertiary);margin-top:1rem">' +
         (sym.fullOid ? 'Not a readable object — only read-only / read-write / read-create symbols can be walked.' : 'Cannot walk — OID is unresolved.') +
       '</p>';
@@ -641,7 +641,7 @@ function _mibBrowseTableDetail(table, st) {
   var walkBtn = "";
   if (firstReadable) {
     walkBtn =
-      '<button class="btn btn-primary" id="btn-mib-walk-open" data-target="' + escapeHtml(firstReadable.name) + '" style="margin-top:1rem">Walk this table on asset…</button>' +
+      '<button class="btn btn-primary" id="btn-mib-walk-open" data-target="' + escapeHtml(firstReadable.name) + '" style="margin-top:1rem">Walk this table on asset</button>' +
       '<p style="font-size:0.78rem;color:var(--color-text-tertiary);margin:0.5rem 0 0">Walks <b>' + escapeHtml(firstReadable.name) + '</b> as the table entry — results are grouped into a 2D table by the SMI <code>INDEX</code>.</p>';
   } else {
     walkBtn = '<p style="font-size:0.78rem;color:var(--color-text-tertiary);margin-top:1rem">No readable columns — table cannot be walked.</p>';

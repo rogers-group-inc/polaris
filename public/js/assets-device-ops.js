@@ -158,7 +158,7 @@ function assetAgentSubpanelHTML(a, agent) {
       // Deploying is `assets=fullwrite` (canDeployAgent) — a notch above the
       // rest of this page. Withhold the button rather than let the click 403.
       (canDeployAgent()
-        ? '<button type="button" class="btn btn-primary" id="btn-agent-install" data-asset-id="' + escapeHtml(a.id) + '">Install Agent…</button>'
+        ? '<button type="button" class="btn btn-primary" id="btn-agent-install" data-asset-id="' + escapeHtml(a.id) + '">Install Agent</button>'
         : '<p class="hint" style="margin:0">Deploying the agent needs Full Read-Write on Assets — ask an administrator.</p>');
   } else {
     // Row exists — show the diagnostic strip + action buttons relevant to
@@ -214,14 +214,14 @@ function assetAgentSubpanelHTML(a, agent) {
 
     var actions = '';
     if (agent.installStatus === "active") {
-      // Upgrade is always shown on active agents. If the agent is already
-      // at manifest.currentVersion the route 409s with a clear message;
-      // we'd need a separate /inventory fetch to gate this client-side
-      // and the round-trip isn't worth it for a button operators rarely
-      // click on a current agent.
+      // Upgrade is drawn only when the server says there is something to
+      // push (GET /assets/:id/agent's upgradeAvailable: a built manifest with
+      // a binary for this platform at a version the agent is not running).
       actions =
-        '<button type="button" class="btn btn-secondary" id="btn-agent-upgrade" data-managed-agent-id="' + escapeHtml(agent.id) + '" data-asset-id="' + escapeHtml(a.id) + '">Upgrade…</button>' +
-        ' <button type="button" class="btn btn-secondary" id="btn-agent-uninstall" data-managed-agent-id="' + escapeHtml(agent.id) + '" data-asset-id="' + escapeHtml(a.id) + '">Uninstall</button>';
+        (agent.upgradeAvailable === true
+          ? '<button type="button" class="btn btn-secondary" id="btn-agent-upgrade" data-managed-agent-id="' + escapeHtml(agent.id) + '" data-asset-id="' + escapeHtml(a.id) + '">Upgrade</button> '
+          : '') +
+        '<button type="button" class="btn btn-secondary" id="btn-agent-uninstall" data-managed-agent-id="' + escapeHtml(agent.id) + '" data-asset-id="' + escapeHtml(a.id) + '">Uninstall</button>';
     } else if (agent.installStatus === "failed") {
       // Retry uses the credential + os/arch stored on the row, so the
       // operator doesn't have to re-pick them in a modal. When the row
@@ -229,7 +229,7 @@ function assetAgentSubpanelHTML(a, agent) {
       // fall back to the full install modal so they can choose a new one.
       var retryId = agent.installCredentialId ? "btn-agent-install-retry" : "btn-agent-install";
       actions =
-        '<button type="button" class="btn btn-primary" id="' + retryId + '" data-managed-agent-id="' + escapeHtml(agent.id) + '" data-asset-id="' + escapeHtml(a.id) + '">Retry Install…</button>' +
+        '<button type="button" class="btn btn-primary" id="' + retryId + '" data-managed-agent-id="' + escapeHtml(agent.id) + '" data-asset-id="' + escapeHtml(a.id) + '">Retry Install</button>' +
         ' <button type="button" class="btn btn-secondary" id="btn-agent-force-remove" data-managed-agent-id="' + escapeHtml(agent.id) + '" data-asset-id="' + escapeHtml(a.id) + '">Force Remove</button>';
     } else if (agent.installStatus === "upgrade_failed") {
       actions =
@@ -581,7 +581,7 @@ function assetFirmwarePanelHTML(a, fw) {
     // when it fires (rule 93), so the dialog opens with "Schedule for later"
     // ticked and locked.
     if (canFlash && fw.image && !fw.schedule) {
-      body += '<div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem"><button type="button" class="btn btn-secondary" id="btn-fw-upgrade">Upgrade firmware to ' + escapeHtml(fw.image.versionLabel) + '…</button></div>';
+      body += '<div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem"><button type="button" class="btn btn-secondary" id="btn-fw-upgrade">Upgrade firmware to ' + escapeHtml(fw.image.versionLabel) + '</button></div>';
     }
   } else if (fw.state === "available" && fw.image) {
     badge = _fwBadge("Upgrade available", "var(--color-accent)");
@@ -596,7 +596,7 @@ function assetFirmwarePanelHTML(a, fw) {
         (fw.cluster ? '<div style="grid-column:1 / -1;color:var(--color-text-secondary)">HA cluster (' + escapeHtml(fw.cluster.mode) + '): upgrades every member — ' + escapeHtml(_fwClusterMembersText(fw.cluster)) + '</div>' : '') +
       '</div>' +
       (canFlash
-        ? '<div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem"><button type="button" class="btn btn-primary" id="btn-fw-upgrade">Upgrade firmware to ' + escapeHtml(fw.image.versionLabel) + '…</button></div>'
+        ? '<div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem"><button type="button" class="btn btn-primary" id="btn-fw-upgrade">Upgrade firmware to ' + escapeHtml(fw.image.versionLabel) + '</button></div>'
         : '<p class="hint" style="margin:0">Starting an upgrade needs Read-Write on Assets — ask an administrator.</p>');
   }
   if (!fw.error && fw.schedule) body += _fwScheduleHTML(fw.schedule, canFlash);
@@ -909,7 +909,7 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
 
 // ─── Scheduled upgrades (business rule 93) ───────────────────────────────────
 // A flash booked for later is made in the upgrade dialog itself ("Schedule for
-// later"); the card shows the pending booking with Change… (the same dialog in
+// later"); the card shows the pending booking with Change (the same dialog in
 // "change" mode) and Cancel. Every gate is re-taken when the booking fires.
 
 /** "YYYY-MM-DDTHH:MM" in the browser's zone — a datetime-local input's value. */
@@ -936,7 +936,7 @@ function _fwScheduleHTML(sched, canFlash) {
       : '') +
     (canFlash
       ? '<div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.45rem">' +
-          '<button type="button" class="btn btn-sm btn-secondary" id="btn-fw-schedule-edit">Change…</button>' +
+          '<button type="button" class="btn btn-sm btn-secondary" id="btn-fw-schedule-edit">Change</button>' +
           '<button type="button" class="btn btn-sm btn-danger" id="btn-fw-schedule-cancel">Cancel scheduled upgrade</button>' +
         '</div>'
       : '') +
@@ -1021,7 +1021,7 @@ async function _openRebootRunLogModal(assetId, runId) {
 /**
  * A reboot or firmware item clicked on the operations calendar (Events →
  * Calendar, ops-calendar.js) opens THIS asset's own dialog for it: a booking
- * still pending opens the Reboot… / firmware dialog in change mode (move it,
+ * still pending opens the Reboot / firmware dialog in change mode (move it,
  * change recipients, cancel), a run opens its log, and anything else — a
  * cancelled, missed or refused booking — leaves the operator on the System
  * tab, where the asset's reboot and firmware state is. `ob` is
@@ -1790,7 +1790,7 @@ function _agentRebootRowHTML(agent) {
   var toggleable = agent.installStatus === "active" || agent.installStatus === "enrolling" || agent.installStatus === "upgrade_failed";
   var btn = (toggleable && typeof canDeployAgent === "function" && canDeployAgent())
     ? ' <button type="button" class="btn btn-sm btn-secondary" id="btn-agent-reboot-toggle" data-enable="' + (agent.rebootEnabled ? "0" : "1") + '" style="margin-left:0.4rem;padding:1px 8px">' +
-        (agent.rebootEnabled ? "Disable" : "Enable…") + '</button>'
+        (agent.rebootEnabled ? "Disable" : "Enable") + '</button>'
     : '';
   return '<div>Reboots: <strong' + (color ? ' style="color:' + color + '"' : '') + '>' + escapeHtml(label) + '</strong>' + btn + '</div>';
 }

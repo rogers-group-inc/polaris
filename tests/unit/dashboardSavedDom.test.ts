@@ -8,7 +8,7 @@
  * renders two different menus off one list, and that the wallboard half never
  * offers a way to write:
  *
- *   signed in  — "Save this dashboard…" + My/Shared sections, load = new TAB
+ *   signed in  — "Save this dashboard" + My/Shared sections, load = new TAB
  *                (a copy), delete only where permitted.
  *   wallboard  — Published section (+ "Unlink this tab" on a linked tab),
  *                load = LINK the active tab, and NO save/delete anywhere.

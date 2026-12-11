@@ -5419,7 +5419,7 @@
 
   // ─── Uptime + Reboot (business rule 115) ────────────────────────────────
   // General's Uptime row carries the Reboot verb — the desktop Status row's
-  // Reboot… button, cut down to a phone: the server decides what may reboot
+  // Reboot button, cut down to a phone: the server decides what may reboot
   // the device (a credential's or integration's Allow reboots, an agent
   // host's opt-in); this row shows the button when it may and nothing when it
   // may not (no reason line — the desktop says why not). Reboot now or
@@ -5493,11 +5493,11 @@
       // right now (blocked, agent offline) keeps its one line, since it
       // explains why the button only books.
       if (canAct && (rb.available || schedulable)) {
-        out += '<button class="btn btn-tonal" id="asset-reboot-btn" style="margin-top:6px;">' + (rb.available ? "Reboot…" : "Schedule reboot…") + '</button>';
+        out += '<button class="btn btn-tonal" id="asset-reboot-btn" style="margin-top:6px;">' + (rb.available ? "Reboot" : "Schedule reboot") + '</button>';
         if (!rb.available) out += '<div class="muted" style="font-size:12px;margin-top:4px;">' + escapeHtml(rb.reason || "Not right now.") + ' It can be scheduled for later.</div>';
       }
     } else {
-      if (canAct && rb.available) out += '<button class="btn btn-tonal" id="asset-reboot-btn" style="margin-top:6px;">Reboot now…</button>';
+      if (canAct && rb.available) out += '<button class="btn btn-tonal" id="asset-reboot-btn" style="margin-top:6px;">Reboot now</button>';
       out += rbScheduleLineHtml(rb.schedule);
     }
     return out;

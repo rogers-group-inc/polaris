@@ -272,7 +272,7 @@ certificate over 1 MB is refused at the edge with a 413 before Polaris sees it.
 
 ### Device logins
 
-**Set login…** on a manufacturer, a device type or a model binds an HTTP
+**Set login** on a manufacturer, a device type or a model binds an HTTP
 credential in *Device admin login (form)* mode there. The most specific level
 wins: a model's own login beats the device type's, which beats the
 manufacturer's, and every node says which one applies to it and where it came

@@ -1858,7 +1858,7 @@ function openEventAssetTrigger(trigger) {
           'data-asset-id="' + escapeHtml(members[0].assetId || "") + '" ' +
           'data-other-id="' + escapeHtml(members[1].assetId || "") + '" ' +
           'title="Compare the two records field by field, then merge — nothing is deleted until you confirm">' +
-          'Review &amp; merge...</button>';
+          'Review &amp; merge</button>';
     }
 
     var actions = isResolved
@@ -2014,7 +2014,7 @@ function openEventAssetTrigger(trigger) {
           'data-asset-id="' + escapeHtml(members[0].assetId || "") + '" ' +
           'data-other-id="' + escapeHtml(members[1].assetId || "") + '" ' +
           'title="Compare the two records field by field, then merge — nothing is deleted until you confirm">' +
-          'Review &amp; merge...</button>';
+          'Review &amp; merge</button>';
     }
 
     var actions = isResolved

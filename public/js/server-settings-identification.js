@@ -987,7 +987,7 @@ function deviceTypesCardHTML() {
     '</p>' +
     '<div style="display:flex;gap:8px;margin-bottom:1rem;flex-wrap:wrap">' +
       '<button class="btn btn-primary" id="btn-add-device-type">+ Add Type</button>' +
-      '<button class="btn btn-secondary" id="btn-dt-apply-rules">Apply rules to existing “Other” assets…</button>' +
+      '<button class="btn btn-secondary" id="btn-dt-apply-rules">Apply rules to existing “Other” assets</button>' +
     '</div>';
 
   if (!types.length) {
