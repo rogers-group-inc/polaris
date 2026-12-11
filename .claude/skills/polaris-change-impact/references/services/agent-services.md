@@ -485,6 +485,29 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 ---
 
+## services/agentCertPinService.ts
+
+**What it owns:** The fleet's server-cert pin sets on `ManagedAgent`: staging a pin before a cert rotation, retiring one after, the per-pin tally the swap waits on, and the list of agents a swap would strand. Moved 2026-12-11 out of inline Prisma in `routes/serverSettings.ts` so the manual Rotate modal and the automatic ACME rollover run the same code.
+
+**Public API:** `getCertPinSummary()` → `{totalActiveAgents, reportingAgents, pins:[{pin, canonical, staged, reported}]}`, `stageCertPin(pin, actor)`, `retireCertPin(pin, actor, {rollover?: {liveAt, livePin}})`, `listAgentsMissingPin(pin, limit=500)`.
+
+**Cross-service deps:** `prisma.managedAgent`, `utils/chunk.chunkArray`, `eventLogService.logEvent` (`agent.cert_pin_staged_bulk`, `agent.cert_pin_retired_bulk`, `agent.cert_change_missed`), `agentCommandWake.publishConfigRefresh`.
+
+**Used by:** `routes/serverSettings.ts` (`/agents/cert-pins/summary`, `/bulk-add`, `/bulk-remove`).
+
+**Invariants:**
+- **Stored is not applied.** `serverCertFingerprint` + `additionalServerCertFingerprints` are what the server wants the agent to trust; `reportedCertPins` (heartbeat `certPins`, agent ≥0.32.1) is what it does. Anything that decides a swap is safe counts `reported`, never `staged`. An agent with `reportedCertPinsAt = null` is a non-reporter (older binary), not an agent with no pins.
+- **Never leave an agent with zero pins.** Retiring an agent's last pin is skipped (`lastPinSkipped`) — it could never connect again.
+- **The nudge is cross-process.** `publishConfigRefresh` (pg_notify) reaches whichever web process holds the agent's socket; the route's old in-process `refreshConfig` missed every agent attached to another node on an HA install. An agent offline at staging is covered by `agentChannelService.attach` re-sending `refresh-config` while a pin is staged.
+- **The missed-change mark is automatic-rollover only.** `retireCertPin` with `rollover` marks active agents not seen since `liveAt` whose reported set lacks `livePin` — one SELECT + one `updateMany`, no loop. A heartbeat clears it (routes/agents.ts), so a pre-0.32.1 agent that held the pin but could not report it un-marks itself on connect. The manual flow records no go-live time and marks nobody.
+- Writes are chunked `$transaction`s of 200 (2,000 agents = 10 round trips), never an await per agent.
+
+**When changing this:**
+- The heartbeat `certPins` field (`HeartbeatSchema` in routes/agents.ts) and `agent/internal/transport/client.go` `CertPins` are one wire contract; an agent change bumps `agent/VERSION`.
+- Pinned by `tests/unit/agentCertPinService.test.ts`, `tests/unit/agentsHeartbeatCertPins.test.ts`, `tests/integration/agent-cert-pins.test.ts`.
+
+---
+
 ## services/agentChannelService.ts
 
 **What it owns:** In-memory `managedAgentId → WebSocket` registry for live agents: attach/detach lifecycle, heartbeat ping/pong, config-refresh frames, command-dispatch wake frames, AND the cross-process command-wake LISTENer.

@@ -5,7 +5,6 @@
 
 import { intQuery } from "../../utils/queryParams.js";
 import { ensurePrivateDir } from "../../utils/privateFiles.js";
-import { chunkArray } from "../../utils/chunk.js";
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
 import { z } from "zod";
@@ -2606,104 +2605,32 @@ const CertPinBulkRemoveSchema = z.object({
 });
 
 /**
- * Fleet-wide pin usage summary. Returns one entry per distinct pin observed
- * across all active ManagedAgents with separate counts for "canonical" (first
- * in the agent's pin list) and "staged" (in additionalServerCertFingerprints).
- * Drives the Maintenance card's rotation pane — the UI uses these numbers to
- * tell operators when it's safe to retire an old pin (no agent has it as its
- * only canonical with no staged replacement).
+ * Fleet-wide pin usage: one entry per distinct pin across active agents, with
+ * how many hold it as canonical, staged, and — from agent 0.32.1 — REPORTED
+ * (the agent says it applied it). Drives the Rotate modal's uptake check.
+ * Logic in agentCertPinService.
  */
 router.get("/agents/cert-pins/summary", async (_req, res, next) => {
   try {
-    const { prisma } = await import("../../db.js");
-    const rows = await prisma.managedAgent.findMany({
-      where:  { installStatus: "active" },
-      select: {
-        serverCertFingerprint:            true,
-        additionalServerCertFingerprints: true,
-      },
-    });
-    const tally = new Map<string, { canonical: number; staged: number }>();
-    for (const r of rows) {
-      const canon = r.serverCertFingerprint.toLowerCase();
-      const entry = tally.get(canon) ?? { canonical: 0, staged: 0 };
-      entry.canonical += 1;
-      tally.set(canon, entry);
-      for (const p of r.additionalServerCertFingerprints) {
-        const key = p.toLowerCase();
-        const e = tally.get(key) ?? { canonical: 0, staged: 0 };
-        e.staged += 1;
-        tally.set(key, e);
-      }
-    }
-    res.json({
-      totalActiveAgents: rows.length,
-      pins: Array.from(tally.entries()).map(([pin, counts]) => ({ pin, ...counts })),
-    });
+    const { getCertPinSummary } = await import("../../services/agentCertPinService.js");
+    res.json(await getCertPinSummary());
   } catch (err) { next(err); }
 });
 
 /**
  * Stage a new pin across every active agent. Idempotent — agents that
- * already have the pin (canonical or staged) are skipped. Sends a
- * refresh-config WS frame to every connected agent so the pin set takes
- * effect within seconds (and restart via os.Exit so the service manager cycles
- * them with the new pin). An agent offline now gets it when it reconnects:
- * agentChannelService.attach re-pushes refresh-config while a pin is staged,
- * and agent 0.32.0+ also applies the set on its heartbeat config refresh.
+ * already have the pin (canonical or staged) are skipped. Connected agents
+ * are nudged to apply it within seconds (and restart via os.Exit so the service
+ * manager cycles them with the new pin). An agent offline now gets it when it
+ * reconnects: agentChannelService.attach re-pushes refresh-config while a pin
+ * is staged, and agent 0.32.0+ also applies the set on its heartbeat config
+ * refresh. Logic in agentCertPinService.stageCertPin.
  */
 router.post("/agents/cert-pins/bulk-add", requirePermission("serverSettingsSystem", "write"), async (req, res, next) => {
   try {
     const body = CertPinBulkAddSchema.parse(req.body);
-    const pin = body.pin.toLowerCase();
-    const { prisma } = await import("../../db.js");
-    const { logEvent } = await import("./events.js");
-    const { refreshConfig } = await import("../../services/agentChannelService.js");
-    const actor = req.session?.username || "unknown";
-
-    const rows = await prisma.managedAgent.findMany({
-      where:  { installStatus: "active" },
-      select: {
-        id:                               true,
-        serverCertFingerprint:            true,
-        additionalServerCertFingerprints: true,
-      },
-    });
-
-    // Compute the target set first, then write in batched transactions —
-    // a sequential await-per-agent loop is 2,000 serial round-trips inside
-    // one HTTP request at fleet scale (CLAUDE.md scale-check convention).
-    const toAdd = rows.filter((r) => {
-      const union = [r.serverCertFingerprint.toLowerCase(), ...r.additionalServerCertFingerprints.map((p) => p.toLowerCase())];
-      return !union.includes(pin);
-    });
-    const alreadyPresent = rows.length - toAdd.length;
-    const WRITE_CHUNK = 200;
-    for (const chunk of chunkArray(toAdd, WRITE_CHUNK)) {
-      await prisma.$transaction(
-        chunk.map((r) =>
-          prisma.managedAgent.update({
-            where: { id: r.id },
-            data:  { additionalServerCertFingerprints: { push: pin } },
-          }),
-        ),
-      );
-    }
-    const added = toAdd.length;
-    // Fire-and-forget WS push so online agents apply within seconds.
-    for (const r of toAdd) {
-      try { refreshConfig(r.id); } catch { /* offline — picks up next poll */ }
-    }
-
-    await logEvent({
-      action:       "agent.cert_pin_staged_bulk",
-      level:        "info",
-      actor,
-      resourceType: "polaris-agent",
-      message:      `Staged cert pin on ${added} agent(s) (${alreadyPresent} already had it)`,
-      details:      { pin, added, alreadyPresent, totalActive: rows.length },
-    });
-    res.json({ pin, added, alreadyPresent, totalActive: rows.length });
+    const { stageCertPin } = await import("../../services/agentCertPinService.js");
+    res.json(await stageCertPin(body.pin, req.session?.username || "unknown"));
   } catch (err) { next(err); }
 });
 
@@ -2712,73 +2639,14 @@ router.post("/agents/cert-pins/bulk-add", requirePermission("serverSettingsSyste
  * one, the first staged pin gets promoted to canonical (otherwise the
  * agent would lose its only trust anchor). When the pin would be the
  * LAST trusted pin on an agent, that agent is left untouched and the
- * response carries `agentsWithLastPinSkipped: N` — the operator must
- * stage a replacement first.
+ * response carries `lastPinSkipped: N` — the operator must stage a
+ * replacement first. Logic in agentCertPinService.retireCertPin.
  */
 router.post("/agents/cert-pins/bulk-remove", requirePermission("serverSettingsSystem", "write"), async (req, res, next) => {
   try {
     const body = CertPinBulkRemoveSchema.parse(req.body);
-    const pin = body.pin.toLowerCase();
-    const { prisma } = await import("../../db.js");
-    const { logEvent } = await import("./events.js");
-    const { refreshConfig } = await import("../../services/agentChannelService.js");
-    const actor = req.session?.username || "unknown";
-
-    const rows = await prisma.managedAgent.findMany({
-      where:  { installStatus: "active" },
-      select: {
-        id:                               true,
-        serverCertFingerprint:            true,
-        additionalServerCertFingerprints: true,
-      },
-    });
-
-    // Same batched-write shape as bulk-add: classify every agent first,
-    // then flush per-agent updates in chunked transactions.
-    let notPresent = 0;
-    let lastPinSkipped = 0;
-    const toUpdate: Array<{ id: string; remaining: string[] }> = [];
-    for (const r of rows) {
-      const union = [r.serverCertFingerprint, ...r.additionalServerCertFingerprints];
-      const remaining = union.filter((p) => p.toLowerCase() !== pin);
-      if (remaining.length === union.length) {
-        notPresent += 1;
-        continue;
-      }
-      if (remaining.length === 0) {
-        lastPinSkipped += 1;
-        continue;
-      }
-      toUpdate.push({ id: r.id, remaining });
-    }
-    const WRITE_CHUNK = 200;
-    for (const chunk of chunkArray(toUpdate, WRITE_CHUNK)) {
-      await prisma.$transaction(
-        chunk.map((u) =>
-          prisma.managedAgent.update({
-            where: { id: u.id },
-            data: {
-              serverCertFingerprint:            u.remaining[0],
-              additionalServerCertFingerprints: u.remaining.slice(1),
-            },
-          }),
-        ),
-      );
-    }
-    const removed = toUpdate.length;
-    for (const u of toUpdate) {
-      try { refreshConfig(u.id); } catch { /* offline */ }
-    }
-
-    await logEvent({
-      action:       "agent.cert_pin_retired_bulk",
-      level:        "info",
-      actor,
-      resourceType: "polaris-agent",
-      message:      `Retired cert pin from ${removed} agent(s) (${lastPinSkipped} skipped: would have been last pin)`,
-      details:      { pin, removed, notPresent, lastPinSkipped, totalActive: rows.length },
-    });
-    res.json({ pin, removed, notPresent, lastPinSkipped, totalActive: rows.length });
+    const { retireCertPin } = await import("../../services/agentCertPinService.js");
+    res.json(await retireCertPin(body.pin, req.session?.username || "unknown"));
   } catch (err) { next(err); }
 });
 
