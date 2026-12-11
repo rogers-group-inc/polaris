@@ -5151,6 +5151,8 @@
       btn.disabled = true;
       if (choice.schedule) {
         var body = { scheduledFor: choice.schedule.scheduledFor, notify: choice.schedule.notify };
+        // A change always sends the note (blank clears it); a new booking only when there is one.
+        if (existing || choice.schedule.note) body.note = choice.schedule.note || null;
         var call = existing
           ? api.assets.updateFirmwareSchedule(asset.id, existing.id, body)
           : api.assets.scheduleFirmwareUpgrade(asset.id, Object.assign({ imageId: fw.image.id }, body));
@@ -5166,6 +5168,7 @@
       }
       var startBody = { imageId: fw.image.id };
       if (choice.notify) startBody.notify = choice.notify;
+      if (choice.note) startBody.note = choice.note;
       api.assets.startFirmwareUpgrade(asset.id, startBody).then(function (res) {
         if (_openId !== asset.id) return;
         PolarisTabs.showSnackbar(startBody.notify ? "Upgrade started — notifications are on" : "Upgrade started");
@@ -5211,7 +5214,7 @@
   function opNotifyEditor(prefix, defaults, existing) {
     var RP = window.PolarisRecipientPicker;
     if (!RP || !RP.notifyEditor) return null;
-    return RP.notifyEditor({ prefix: prefix, defaults: defaults || {}, spec: existing ? RP.bookingNotifySpec(existing) : null, withBook: false });
+    return RP.notifyEditor({ prefix: prefix, defaults: defaults || {}, spec: existing ? RP.bookingNotifySpec(existing) : null, withBook: false, lockPolicy: true });
   }
 
   function fwConfirmBodyHtml(asset, fw, opts) {
@@ -5269,6 +5272,9 @@
         : 'The device reboots and is unreachable for a few minutes. ')
       + 'Polaris holds its alerts, and the alerts of everything behind it, while it works. Do not power-cycle it while it is flashing.</p>'
       + schedule
+      // The operator's optional note (rule 93) — saved on the device's Events.
+      + '<label style="display:block;font-size:13px;margin:12px 0 4px;" for="fw-note">Notes <span style="color:var(--md-on-surface-variant);">(optional)</span></label>'
+      + '<input type="text" id="fw-note" class="input" style="width:100%;" maxlength="500" value="' + escapeHtml((existing && existing.note) || "") + '">'
       + '<div style="display:flex;gap:12px;justify-content:flex-end;margin-top:16px;">'
       + '  <button id="fw-confirm-cancel" class="btn btn-outlined">Cancel</button>'
       + '  <button id="fw-confirm-ok" class="btn btn-filled">' + (existing ? "Save" : (mode === "schedule-only" ? "Schedule" : "Upgrade")) + '</button>'
@@ -5327,14 +5333,18 @@
       if (whenEl) whenEl.addEventListener("input", sync);
       scrim.addEventListener("click", function () { closeFirmwareConfirm(false); });
       sheet.querySelector("#fw-confirm-cancel").addEventListener("click", function () { closeFirmwareConfirm(false); });
+      var noteEl = sheet.querySelector("#fw-note");
       ok.addEventListener("click", function () {
+        var note = noteEl ? noteEl.value.trim() : "";
         if (!scheduling()) {
-          closeFirmwareConfirm(emailing() && fwEditor ? { now: true, notify: fwEditor.read(notifyFields) } : { now: true });
+          var nowChoice = emailing() && fwEditor ? { now: true, notify: fwEditor.read(notifyFields) } : { now: true };
+          if (note) nowChoice.note = note;
+          closeFirmwareConfirm(nowChoice);
           return;
         }
         var when = new Date(whenEl.value); // datetime-local parses as the phone's local time
         if (isNaN(when.getTime())) { PolarisTabs.showSnackbar("Pick a date and time", { error: true }); return; }
-        closeFirmwareConfirm({ schedule: { scheduledFor: when.toISOString(), notify: fwEditor.read(notifyFields) } });
+        closeFirmwareConfirm({ schedule: { scheduledFor: when.toISOString(), notify: fwEditor.read(notifyFields), note: note || null } });
       });
       PolarisTabs.attachSwipeToDismiss(sheet, function () { closeFirmwareConfirm(false); });
       sync();

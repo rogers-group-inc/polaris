@@ -258,3 +258,18 @@ remembered list over as typed addresses).
   reads the spec's device-free addresses, and no longer writes the memory.
 
 Pinned by `tests/unit/operationNotifyService.test.ts`, the picker cases in `tests/unit/assetFirmwarePanelDom.test.ts`, `tests/unit/mobileFirmwareUpgrade.test.ts`, and the spec case in `tests/integration/firmwareSchedule.test.ts`.
+
+### 2026-12-11 — an optional note
+
+Asked by the owner: "add an optional notes field that will be saved in the event log for this
+upgrade". The upgrade dialog (desktop `_fwApprovalModalHTML`, phone `fwConfirmBodyHtml`) has a
+**Notes (optional)** line under the recipients. It is `note` on `FirmwareUpgradeRun` and
+`FirmwareUpgradeSchedule` (migration `20261211120000_firmware_upgrade_note`), sent on a start,
+a booking and a change (a change always sends it, so a blank clears it). The service folds it to
+one line ≤ 500 (`utils/operationNote.ts`, the reboot note's shape, rule 115(d)) before anything
+else, appends `Note: …` to the `firmware.upgrade_started` / `upgrade_scheduled` /
+`upgrade_rescheduled` Event messages and carries it in their details; the job hands a booking's
+note to the run it fires. Deliberately not emailed — the request was the event log, and the
+reboot note's "Reason" line in its email answers a different question (why the device went
+down). Pinned by `tests/unit/operationNote.test.ts`, `firmwareScheduleService.test.ts` and
+`firmwareUpgradeGates.test.ts`.

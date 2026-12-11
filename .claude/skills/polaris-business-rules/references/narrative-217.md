@@ -76,3 +76,23 @@ sends); union (everyone on a two-channel send receives two copies).
 The same day the switches were relabelled "Require Reboot Reason" and "Require Email
 Notification for Reboot and Firmware Upgrades" and their explanatory text removed, at the owner's
 request; the wiki carries the explanation.
+
+### 2026-12-11 — the list is shown, locked, in the dialogs
+
+The owner set the policy, opened an upgrade dialog, and found the box locked on but filled with
+addresses they had typed the night before — nothing showed the Always notify list, and every pill
+could be removed. Asked for: the list "in the To field or CC or BCC field … locked and not
+removable, make it gray and remove the X from the pill", while the operator can still add.
+
+`notifyEditor({ lockPolicy: true })` (the single-device reboot and upgrade dialogs, desktop and
+phone) renders the policy's To / Cc / Bcc first in each box as `.tag-chip.na-locked` — grey, no
+×, not draggable, skipped by Backspace and by `pillsOf`, so `read()` returns only the operator's
+own pills; an own pill the list already holds is dropped rather than shown twice; `ready()` is
+true with only locked pills in the To. The server adds the list at each send as before
+(`targetFor`), so nothing new is stored for it. Because the dialog may now send an empty To,
+`prepareNotify` falls back to the policy when the operator's own To reaches nobody and the list
+reaches someone: the booking stores the policy's To (as resolved now; a Cc-only list's readers
+move to the To), the operator's own Cc / Bcc, and the policy's Delivery when it names one
+(the operator added nobody, so this is the list's email). Not locked: the Repository's split
+booking dialog (it already shows the list read-only and refuses its members) and the settings
+modal's own editor. The dialogs' explanatory text under the recipients was removed the same day.

@@ -263,7 +263,7 @@ describe("createSchedule", () => {
     h.checkSchedulable.mockResolvedValue({ approved: { id: "img-9", versionLabel: "7.6.9", role: "backup" }, fromVersion: null, warnings: ["w1"] });
     const out = await createSchedule(base);
     const data = stubbed(sched.create).mock.calls[0][0].data;
-    expect(data).toEqual({ assetId: "a-1", imageId: "img-9", toVersion: "7.6.9", scheduledFor: LATER, notifyEmails: ["ops@example.com"], notifyChannelIds: [], createdBy: "alice" });
+    expect(data).toEqual({ assetId: "a-1", imageId: "img-9", toVersion: "7.6.9", scheduledFor: LATER, notifyEmails: ["ops@example.com"], notifyChannelIds: [], note: null, createdBy: "alice" });
     expect(data).not.toHaveProperty("notifyRecipients");
     expect(out.warnings).toEqual(["w1"]);
     expect(out.id).toBe("sch-new");
@@ -276,6 +276,19 @@ describe("createSchedule", () => {
     expect(ev).toMatchObject({ action: "firmware.upgrade_scheduled", resourceType: "asset", resourceId: "a-1", resourceName: "sw-core", actor: "alice", level: "info" });
     expect(ev.message).toBe(`Firmware upgrade scheduled for ${LATER.toISOString()}: 7.4.3 build0542 → 7.6.8 build1164 (primary image); results to ops@example.com`);
     expect(ev.details).toMatchObject({ scheduleId: "sch-new", imageId: "img-1", notifyRecipients: null, notifyChannelIds: [], warnings: [] });
+  });
+
+  it("stores the operator's note folded to one line and names it in the Event (rule 93)", async () => {
+    await createSchedule({ ...base, note: "  CHG-1234\nvendor advisory " });
+    expect(stubbed(sched.create).mock.calls[0][0].data.note).toBe("CHG-1234 vendor advisory");
+    const ev = eventLog.logEvent.mock.calls[0][0];
+    expect(ev.message).toMatch(/\. Note: CHG-1234 vendor advisory$/);
+    expect(ev.details).toMatchObject({ note: "CHG-1234 vendor advisory" });
+  });
+
+  it("refuses an over-long note (400) before anything is written", async () => {
+    await expectStatus(createSchedule({ ...base, note: "x".repeat(501) }), 400, /upgrade note is 501 characters/);
+    expect(sched.create).not.toHaveBeenCalled();
   });
 
   it("an unknown current version reads 'unknown'; a hostname-less asset is named by its IP", async () => {
@@ -412,6 +425,19 @@ describe("updateSchedule", () => {
     expect(h.sendEmail).toHaveBeenCalledTimes(1);
     expect(h.sendEmail.mock.calls[0][0]).toEqual({ to: ["new@example.com"], cc: [], bcc: [], channelIds: [] });
     expect(h.sendEmail.mock.calls[0][1].outcome).toBe("scheduled");
+  });
+
+  it("a note change is named in the Event, and a blank one clears it (rule 93)", async () => {
+    stubbed(sched.findUnique).mockResolvedValueOnce(row()).mockResolvedValueOnce(row({ note: "CHG-1" }));
+    await updateSchedule({ ...upd, note: "CHG-1" });
+    expect(stubbed(sched.updateMany).mock.calls[0][0].data).toEqual({ updatedBy: "bob", note: "CHG-1" });
+    const ev = eventLog.logEvent.mock.calls[0][0];
+    expect(ev.message).toContain("note: CHG-1");
+    expect(ev.details).toMatchObject({ before: { note: null }, after: { note: "CHG-1" } });
+    stubbed(sched.findUnique).mockResolvedValueOnce(row({ note: "CHG-1" })).mockResolvedValueOnce(row());
+    await updateSchedule({ ...upd, note: "  " });
+    expect(stubbed(sched.updateMany).mock.calls[1][0].data.note).toBeNull();
+    expect(eventLog.logEvent.mock.calls[1][0].message).toContain("note cleared");
   });
 
   it("a channel change is named 'email channels'", async () => {
