@@ -126,6 +126,9 @@ the asset's IP and any pin on it are cleared, so a replacement device can take
 the address without a duplicate-IP conflict. The address stays on the asset's
 IP history and is recorded in an `asset.ip_released` event. Discovery does not
 put an address back while the asset stays decommissioned; reactivating it does.
+Its DHCP reservations are released too, and removed from the FortiGate
+([rule 40(n)](Business-Rules#rule-40)). Reactivating the asset does not
+restore them; reserve the address again if it needs one.
 
 `quarantined` parks the flag so releasing a quarantine restores status *and*
 monitoring together; otherwise releasing would hand the device back to the

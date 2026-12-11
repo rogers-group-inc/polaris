@@ -335,7 +335,7 @@ an alert**.
 
 ### Rule 40
 **Two assets on one address is a conflict; one asset on a stale address is not.**
-Thirteen lettered clauses, (a) to (m) — see [Conflict resolution](Conflict-Resolution#duplicate-ip--the-long-one).
+Fourteen lettered clauses, (a) to (n) — see [Conflict resolution](Conflict-Resolution#duplicate-ip--the-long-one).
 
 **(k) A decommissioned asset holds no address.** Setting an asset to
 *Decommissioned* — by hand, in bulk, or by an integration's decommission sweep —
@@ -354,8 +354,7 @@ out, its integration was deleted, or you retired it — those rows are released
 and each release is recorded as an event. A live FortiGate with the same name
 keeps them. Anything already stranded is cleared within six hours by the
 reservation clean-up job. A server's or workstation's own DHCP reservations
-are not released by decommissioning: they live on the gate, and removing them
-is left to you.
+are covered by (n).
 
 **(m) An Interface address nothing vouches for becomes yours to release.** If
 a FortiGate is deleted from Polaris, or an address is taken off one of a live
@@ -366,6 +365,17 @@ again, the row goes back to **Interface** on its own. A gate whose interfaces
 could not be read this run is left alone. Changing an integration's interface
 or DHCP filters can turn rows Active the same way; they return when the filter
 does.
+
+**(n) A decommissioned asset gives back its DHCP reservations.** When an
+asset is decommissioned — by you, by the inactivity job, by deleting its
+integration, or by a directory sweep — its DHCP reservations are released and
+removed from the FortiGate, and any lease it holds is revoked. A reservation is
+matched by its MAC address, and it is kept if any asset that is not
+decommissioned also carries that MAC. FortiSwitches, FortiAPs and FortiGates
+follow their own rules above. A reservation Polaris cannot remove from the gate
+(one it learned from the gate while DHCP Push is off) is left for you to delete
+there. Leases are left to expire. Most paths act at once; the rest are caught
+by the clean-up job within six hours.
 
 The short version: only network-present assets, only current claims, two
 **devices** not two rows, one card per address, two verbs instead of accept, and

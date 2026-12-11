@@ -34,7 +34,7 @@
 - The client predicates in `ip-panel.js` / `mobile/subnet-detail.js` must stay in lockstep with `isSupersedableByCreate`; a Reserve button the server would 409 is worse than no button.
 
 - Both delete routes must release BEFORE `prisma.asset.delete`. The release resolves the reservation from the asset's `ipAddress`, which is unreadable once the row is gone.
-- Release call sites filter to `switch`/`access_point` themselves. The helper's ownership predicate would also match a Polaris-pushed reservation on a server, and a status change or delete on an ordinary host must not quietly unpush an operator's binding.
+- Release call sites filter to `switch`/`access_point` themselves. The helper's ownership predicate would also match a Polaris-pushed reservation on a server, and a DELETE of an ordinary host must not quietly unpush an operator's binding. A DECOMMISSION of one does release its DHCP reservations, through a separate MAC-keyed path (business rule 40(n), `releaseDhcpReservationsOfDecommissionedAssets`).
 - "No longer discovered" is NOT a release trigger. An offline AP stays in its controller's CMDB roster, and business rule 16 already establishes that roster absence is config truth rather than reachability — the release hangs off the existing decommission decision so one bad FMG query can't strip a fleet's worth of bindings.
 - The orphan reconcile releases a PUSHED row only on an explicitly decommissioned device. "No asset found" is a transient discovery state as often as it is a real orphan, and acting on it would write to a live gate.
 

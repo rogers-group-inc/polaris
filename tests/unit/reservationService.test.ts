@@ -56,6 +56,8 @@ import {
   reconcileOrphanedInfraReservations,
   releaseInfraReservationsForAssets,
   releaseInterfaceIpsOfRetiredGates,
+  releaseDhcpReservationsOfDecommissionedAssets,
+  reservationsOfDecommissionedAssets,
   nextAvailableReservation,
 } from "../../src/services/reservationService.js";
 
@@ -566,6 +568,81 @@ describe("releaseInfraReservationsForAssets after the decommissioning write", ()
 });
 
 // ─── rule 40(l): a retired gate's interface addresses ─────────────────────
+
+describe("reservationsOfDecommissionedAssets (business rule 40(n))", () => {
+  const res = (id: string, mac: string | null, extra: Partial<{ sourceType: string; pushStatus: string | null; pinned: boolean; writeback: boolean }> = {}) => ({
+    id, macAddress: mac, sourceType: "dhcp_reservation", pushStatus: null, pinned: false, writeback: true, ...extra,
+  });
+  const own = (mac: string, assetId: string, status = "decommissioned", assetType = "server") => ({ mac, assetId, status, assetType });
+
+  it("takes a DHCP reservation whose every MAC owner is decommissioned", () => {
+    expect(reservationsOfDecommissionedAssets([res("r1", "aa:bb:cc:00:00:01")], [own("AA:BB:CC:00:00:01", "a1")])).toEqual(["r1"]);
+  });
+
+  it("keeps a row a live asset also lists, an unowned row, and the all-zero MAC", () => {
+    const rows = [res("shared", "AA:BB:CC:00:00:02"), res("nobody", "AA:BB:CC:00:00:03"), res("zero", "00:00:00:00:00:00")];
+    const owners = [own("AA:BB:CC:00:00:02", "a1"), own("AA:BB:CC:00:00:02", "a2", "active"), own("00:00:00:00:00:00", "a3")];
+    expect(reservationsOfDecommissionedAssets(rows, owners)).toEqual([]);
+  });
+
+  it("leaves Fortinet infrastructure, leases and plain manual rows alone", () => {
+    const rows = [
+      res("infra", "AA:BB:CC:00:00:04"),
+      res("lease", "AA:BB:CC:00:00:05", { sourceType: "dhcp_lease" }),
+      res("manual", "AA:BB:CC:00:00:05", { sourceType: "manual" }),
+      res("pushed", "AA:BB:CC:00:00:05", { sourceType: "manual", pushStatus: "synced", pinned: true }),
+    ];
+    const owners = [own("AA:BB:CC:00:00:04", "sw", "decommissioned", "switch"), own("AA:BB:CC:00:00:05", "a1")];
+    expect(reservationsOfDecommissionedAssets(rows, owners)).toEqual(["pushed"]);
+  });
+
+  it("keeps a row the gate holds when Polaris cannot remove it there (no push ids, writeback off)", () => {
+    const rows = [
+      res("learned", "AA:BB:CC:00:00:06", { writeback: false }),
+      res("queued", "AA:BB:CC:00:00:06", { sourceType: "manual", pushStatus: "pending", writeback: false }),
+      res("pinned", "AA:BB:CC:00:00:06", { pinned: true, writeback: false }),
+    ];
+    expect(reservationsOfDecommissionedAssets(rows, [own("AA:BB:CC:00:00:06", "a1")])).toEqual(["queued", "pinned"]);
+  });
+
+  it("with a scope, takes only rows an owner in it holds", () => {
+    const rows = [res("mine", "AA:BB:CC:00:00:07"), res("other", "AA:BB:CC:00:00:08")];
+    const owners = [own("AA:BB:CC:00:00:07", "a1"), own("AA:BB:CC:00:00:08", "a2")];
+    expect(reservationsOfDecommissionedAssets(rows, owners, new Set(["a1"]))).toEqual(["mine"]);
+  });
+});
+
+describe("releaseDhcpReservationsOfDecommissionedAssets (business rule 40(n))", () => {
+  it("releases the decommissioned asset's queued reservation and records why", async () => {
+    stubbed(prisma.reservation.findMany).mockResolvedValue([
+      { id: "r1", macAddress: "AA:BB:CC:00:00:01", sourceType: "manual", pushStatus: "pending", ipAddress: "10.0.0.9",
+        pushedToId: null, pushedScopeId: null, pushedEntryId: null, subnet: { discoveredBy: null } },
+    ]);
+    stubbed(prisma.assetMacAddress.findMany).mockResolvedValue([]);
+    stubbed(prisma.asset.findMany).mockResolvedValue([
+      { id: "a1", macAddress: "AA:BB:CC:00:00:01", status: "decommissioned", assetType: "workstation" },
+    ]);
+    stubbed(prisma.reservation.findUnique).mockResolvedValue({
+      id: "r1", status: "active", pushStatus: "pending", ipAddress: "10.0.0.9", macAddress: "AA:BB:CC:00:00:01",
+      hostname: "pc-1", sourceType: "manual", subnetId: "s1", pushedTo: null, pushedScopeId: null, pushedEntryId: null,
+      subnet: { cidr: "10.0.0.0/24", fortigateDevice: null, integration: null },
+    });
+    stubbed(prisma.reservation.update).mockResolvedValue({ id: "r1", status: "released" });
+
+    const out = await releaseDhcpReservationsOfDecommissionedAssets({ assetIds: ["a1"], reason: "decommissioned by operator", actor: "op" });
+    expect(out).toEqual({ released: 1, deferred: 0, skipped: 0, failed: 0 });
+    expect(prisma.reservation.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "r1" } }));
+    const summary = eventLog.logEvent.mock.calls.map((c) => c[0]).find((e) => e.action === "reservation.decommission.released");
+    expect(summary).toMatchObject({ actor: "op", details: { released: 1, reason: "decommissioned by operator", ips: ["10.0.0.9"] } });
+  });
+
+  it("does nothing for an empty scope and never throws", async () => {
+    expect(await releaseDhcpReservationsOfDecommissionedAssets({ assetIds: [], reason: "x" })).toMatchObject({ released: 0 });
+    expect(prisma.reservation.findMany).not.toHaveBeenCalled();
+    stubbed(prisma.reservation.findMany).mockRejectedValue(new Error("db down"));
+    expect(await releaseDhcpReservationsOfDecommissionedAssets({ reason: "x" })).toMatchObject({ released: 0, failed: 0 });
+  });
+});
 
 describe("releaseInterfaceIpsOfRetiredGates", () => {
   const row = (id: string, ip: string, hostname: string) => ({ id, ipAddress: ip, hostname, subnetId: "s1" });
