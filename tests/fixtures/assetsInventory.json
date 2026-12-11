@@ -886,7 +886,9 @@
     "_opPolicyNote",
     "_monsetOpPolicyEditor",
     "_monsetOpPolicySectionHTML",
-    "_monsetWireOpPolicy"
+    "_monsetWireOpPolicy",
+    "_storageMonSet",
+    "_storageMonToggleHTML"
   ],
   "vars": [
     "ASSET_HISTORY_MAX",
@@ -1073,6 +1075,8 @@
     "CMIB_MAX_TABLE_WIDGETS",
     "CMIB_MAX_TABLES",
     "_monsetOpPolicy",
-    "_monsetActiveTab"
+    "_monsetActiveTab",
+    "_STORAGE_MON_TITLE_OFF",
+    "_STORAGE_MON_TITLE_ON"
   ]
 }

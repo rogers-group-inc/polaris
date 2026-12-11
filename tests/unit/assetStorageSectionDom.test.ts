@@ -63,8 +63,10 @@ function varSrc(name: string): string {
 const FN_NAMES = [
   "_storageStreamDelivers", "_streamSwitchedOff", "_showSystemSection", "_renderStorageTable", "_storageDetailsFor", "_storageHealthCell", "_setStorageDetailsFromVirtualization",
   "_poolLayoutsHTML", "_poolMemberUnhealthy", "_poolScanText", "_isWorkloadPlatform",
+  "_storageMonToggleHTML", "_storageMonSet", "_ifaceMonIsOn",
 ];
 const SRC = varSrc("_STORAGE_DELIVERING_METHODS") + "\n" +
+  varSrc("_STORAGE_MON_TITLE_ON") + "\n" + varSrc("_STORAGE_MON_TITLE_OFF") + "\n" +
   varSrc("_assetStorageDetails") + "\n" +
   FN_NAMES.map(fnSrc).join("\n") + "\n" +
   "globalThis._STORAGE_DELIVERING_METHODS = _STORAGE_DELIVERING_METHODS;\n" +
@@ -182,6 +184,62 @@ describe("_renderStorageTable empty states", () => {
   });
 });
 
+describe("the Monitored / Unmonitored buttons", () => {
+  function renderWith(monitoredStorage: string[]) {
+    withStreams({ storage: "snmp" });
+    document.body.innerHTML = '<div data-shot-section="storage" id="sec"><div id="storage"></div></div>';
+    const el = document.getElementById("storage")!;
+    const rows = [{ mountPath: "/", usedBytes: 1, totalBytes: 2 }, { mountPath: "/data", usedBytes: 1, totalBytes: 2 }];
+    g._renderStorageTable(el, { storage: rows, monitoredStorage }, { id: "A1", assetType: "server" });
+    return el;
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it("draws a button per volume instead of a checkbox", () => {
+    const el = renderWith(["/"]);
+    expect(el.querySelector('input[type="checkbox"]')).toBeNull();
+    const btns = Array.from(el.querySelectorAll(".asset-storage-toggle")) as HTMLButtonElement[];
+    expect(btns.map((b) => b.textContent)).toEqual(["Monitored", "Unmonitored"]);
+    expect(btns.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+    expect(el.querySelector("#storage-poll-all")!.textContent).toBe("Monitor all");
+  });
+
+  it("a row button writes monitoredStorage and flips its label", async () => {
+    const calls: any[] = [];
+    g.api = { assets: { update: async (id: string, patch: any) => { calls.push([id, patch]); } } };
+    g.showToast = () => {};
+    const el = renderWith(["/"]);
+    (el.querySelectorAll(".asset-storage-toggle")[1] as HTMLButtonElement).click();
+    await tick();
+    expect(calls).toEqual([["A1", { monitoredStorage: ["/", "/data"] }]]);
+    expect(el.querySelectorAll(".asset-storage-toggle")[1].textContent).toBe("Monitored");
+    expect(el.querySelector("#storage-poll-all")!.textContent).toBe("Unmonitor all");
+  });
+
+  it("the header button monitors every volume, then unmonitors them", async () => {
+    const calls: any[] = [];
+    g.api = { assets: { update: async (id: string, patch: any) => { calls.push(patch); } } };
+    g.showToast = () => {};
+    const el = renderWith([]);
+    const all = el.querySelector("#storage-poll-all") as HTMLButtonElement;
+    all.click();
+    await tick();
+    expect(calls[0]).toEqual({ monitoredStorage: ["/", "/data"] });
+    expect(all.textContent).toBe("Unmonitor all");
+    all.click();
+    await tick();
+    expect(calls[1]).toEqual({ monitoredStorage: [] });
+    expect(Array.from(el.querySelectorAll(".asset-storage-toggle")).map((b) => b.textContent)).toEqual(["Unmonitored", "Unmonitored"]);
+  });
+
+  it("is read-only without asset write access", () => {
+    g.canManageAssets = () => false;
+    const el = renderWith(["/"]);
+    expect((el.querySelector("#storage-poll-all") as HTMLButtonElement).disabled).toBe(true);
+    expect(Array.from(el.querySelectorAll(".asset-storage-toggle")).every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+  });
+});
+
 describe("a hypervisor's volumes", () => {
   const headers = (el: HTMLElement) => Array.from(el.querySelectorAll("th")).map((t) => t.textContent);
 
@@ -192,7 +250,7 @@ describe("a hypervisor's volumes", () => {
       datastores: [{ name: "ds-1", dsType: "VMFS", backingLabel: "array-A", provisionedBytes: "900", accessible: false }],
     });
     const el = render([{ mountPath: "ds-1", usedBytes: 400, totalBytes: 1000 }], { id: "H1", assetType: "hypervisor" });
-    expect(headers(el)).toEqual(["", "Mount", "Type", "Backing", "Provisioned", "Used", "Total", "Used %"]);
+    expect(headers(el)).toEqual(["Monitor all", "Mount", "Type", "Backing", "Provisioned", "Used", "Total", "Used %"]);
     expect(el.textContent).toContain("VMFS");
     expect(el.textContent).toContain("array-A");
     expect(el.textContent).toContain("(inaccessible)");
@@ -204,7 +262,7 @@ describe("a hypervisor's volumes", () => {
       virtualization: { role: "host", platform: "truenas", pools: [{ name: "tank", kind: "zfs", health: "DEGRADED" }] },
     });
     const el = render([{ mountPath: "tank", usedBytes: 1, totalBytes: 2 }], { id: "H2", assetType: "hypervisor" });
-    expect(headers(el)).toEqual(["", "Mount", "Type", "Health", "Used", "Total", "Used %"]);
+    expect(headers(el)).toEqual(["Monitor all", "Mount", "Type", "Health", "Used", "Total", "Used %"]);
     expect(el.textContent).toContain("DEGRADED");
   });
 
@@ -257,6 +315,6 @@ describe("a hypervisor's volumes", () => {
     withStreams({ storage: "vcenter" });
     g._setStorageDetailsFromVirtualization("H1", { virtualization: { role: "host" }, datastores: [{ name: "ds-1", dsType: "VMFS" }] });
     const el = render([{ mountPath: "ds-1", usedBytes: 1, totalBytes: 2 }], { id: "OTHER", assetType: "hypervisor" });
-    expect(headers(el)).toEqual(["", "Mount", "Used", "Total", "Used %"]);
+    expect(headers(el)).toEqual(["Monitor all", "Mount", "Used", "Total", "Used %"]);
   });
 });
