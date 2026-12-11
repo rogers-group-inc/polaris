@@ -896,7 +896,8 @@ function openRotateCertModal() {
         '<div style="color:#4ade80">✓ Staged on ' + escapeHtml(String(result.added)) +
         ' agent(s); ' + escapeHtml(String(result.alreadyPresent)) + ' already had the pin. ' +
         'Total active: ' + escapeHtml(String(result.totalActive)) + '. ' +
-        'Agents apply the new pin within seconds via WS push (offline agents pick it up on next /config poll). ' +
+        'Connected agents apply the new pin within seconds; an offline agent gets it within about a minute of reconnecting. ' +
+        'An agent still offline when you swap the cert must be reinstalled. ' +
         'Verify uptake at <a href="#" id="rotate-summary-link">cert-pins summary</a> or just wait ~30s, ' +
         'then click <strong>Swap cert</strong>.</div>',
       );

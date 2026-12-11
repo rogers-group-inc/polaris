@@ -2647,8 +2647,10 @@ router.get("/agents/cert-pins/summary", async (_req, res, next) => {
  * Stage a new pin across every active agent. Idempotent — agents that
  * already have the pin (canonical or staged) are skipped. Sends a
  * refresh-config WS frame to every connected agent so the pin set takes
- * effect within seconds; offline agents pick it up on next /config poll
- * (and restart via os.Exit so systemd cycles them with the new pin).
+ * effect within seconds (and restart via os.Exit so the service manager cycles
+ * them with the new pin). An agent offline now gets it when it reconnects:
+ * agentChannelService.attach re-pushes refresh-config while a pin is staged,
+ * and agent 0.32.0+ also applies the set on its heartbeat config refresh.
  */
 router.post("/agents/cert-pins/bulk-add", requirePermission("serverSettingsSystem", "write"), async (req, res, next) => {
   try {

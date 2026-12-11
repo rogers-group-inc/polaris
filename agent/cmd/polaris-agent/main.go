@@ -408,7 +408,13 @@ func applyServerStreams(resp *transport.ConfigResponse) {
 // refreshConfig fetches /config (using the cached ETag for a 304 short-circuit)
 // and applies any change. Best-effort — a failure just means we keep the
 // current config until the next refresh.
-func refreshConfig(client *transport.Client) {
+//
+// It applies the cert pin set too. Until 0.32.0 only the WS refresh-config
+// handler did, and the server sends that frame once, when the pin is staged,
+// to the agents connected at that moment — so an agent offline then fetched
+// the new set here on its next heartbeat and never applied it, and was
+// stranded when the server cert rotated.
+func refreshConfig(cfg *config.Config, client *transport.Client) {
 	resp, err := client.FetchConfig(loadConfigETag())
 	if err != nil {
 		if verbose {
@@ -420,6 +426,29 @@ func refreshConfig(client *transport.Client) {
 		return // 304 — unchanged
 	}
 	applyServerStreams(resp)
+	applyServerPins(cfg, resp, "config refresh")
+}
+
+// applyServerPins saves the server's cert pin set when it differs from the one
+// on disk, then exits cleanly so the service manager restarts the agent with
+// the new set live: every TLS client (REST, WS) was built from the old set at
+// start-up. The reconnect after the restart trusts both the old and the new
+// server cert, which is what lets the agent ride through a rotation. An
+// unchanged set is a no-op, so the server can push refresh-config as often as
+// it likes without restarting anyone.
+func applyServerPins(cfg *config.Config, resp *transport.ConfigResponse, source string) {
+	if resp == nil || len(resp.CertFingerprints) == 0 {
+		return
+	}
+	if !cfg.SetPins(resp.CertFingerprints) {
+		return
+	}
+	if err := cfg.Save(); err != nil {
+		log.Printf("%s: failed to save updated pin set: %v", source, err)
+		return
+	}
+	log.Printf("%s: pin set updated (%d pins) — exiting for service restart", source, len(resp.CertFingerprints))
+	os.Exit(0)
 }
 
 func main() {
@@ -593,7 +622,7 @@ func heartbeatLoop(ctx context.Context, cfg *config.Config, client *transport.Cl
 	// downstream of it, so delaying it would delay the whole agent's first
 	// useful tick rather than spreading anything out.
 	_, _ = client.Heartbeat()
-	refreshConfig(client)
+	refreshConfig(cfg, client)
 
 	// The recurring half takes its phase like everything else. Sharing the
 	// 300 s cadence with systemInfo, processInventory and serviceInventory is
@@ -605,7 +634,7 @@ func heartbeatLoop(ctx context.Context, cfg *config.Config, client *transport.Cl
 			return
 		}
 		if hb != nil && hb.ConfigETag != "" && hb.ConfigETag != loadConfigETag() {
-			refreshConfig(client)
+			refreshConfig(cfg, client)
 		}
 	})
 }
@@ -1273,24 +1302,10 @@ func wsLoop(ctx context.Context, cfg *config.Config, client *transport.Client) {
 			// eventLog stream or its filter) live without waiting for the
 			// next heartbeat.
 			applyServerStreams(resp)
-			// Phase 2 dual-pin: if the server's pin set differs from what we
-			// have on disk, save the new pin set and exit cleanly so systemd
-			// cycles us with the updated agent.conf live. The reconnect
-			// post-restart establishes new TLS with the updated pin set,
-			// which is what lets the agent survive a cert rotation initiated
-			// by the operator AFTER the staging push. See cross-cutting/
-			// polaris-agent → "Cert pin rotation" in the polaris-agent skill (cross-cutting-polaris-agent.md).
-			if resp != nil && len(resp.CertFingerprints) > 0 {
-				if cfg.SetPins(resp.CertFingerprints) {
-					if err := cfg.Save(); err != nil {
-						log.Printf("ws: refresh-config: failed to save updated pin set: %v", err)
-						return nil
-					}
-					log.Printf("ws: refresh-config: pin set updated (%d pins) — exiting for systemd restart",
-						len(resp.CertFingerprints))
-					os.Exit(0)
-				}
-			}
+			// Phase 2 dual-pin: a changed pin set is saved and the agent
+			// restarts with it live (applyServerPins). See polaris-agent →
+			// cert-pinning-rotation.md.
+			applyServerPins(cfg, resp, "ws: refresh-config")
 			return nil
 		case "collect-service-log":
 			// An operator pressed Refresh on a monitored unit's log panel:
