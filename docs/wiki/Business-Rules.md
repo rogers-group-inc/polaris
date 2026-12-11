@@ -4431,6 +4431,21 @@ it, no other account can be made `admin`. To separate a shared role, clone it,
 mint the tokens again on the copy, update the callers, then revoke the old
 tokens. See [Users, Roles and Permissions](Users-Roles-and-Permissions#api-tokens).
 
+### Rule 221
+
+**A firmware upgrade that failed or could not be verified is checked again every
+day until the device runs the target version.** Once a day Polaris compares the
+version the device reports with the version the upgrade aimed for. If they
+match, the upgrade is marked succeeded. Polaris stops checking when a later
+upgrade has been run on the device, or when the device's primary image in the
+Repository is no longer the target version (higher or lower). Every check
+writes a line in the upgrade's log, so **View log** shows when it was checked
+and what the device reported. A row still being checked says "re-checked daily"
+in the Recent Upgrades table. Right-click a row and choose **Add notes** to add
+a note about the upgrade to the device's own Notes (asset details → General),
+under a line naming the upgrade, you and the time. See
+[Server Settings](Server-Settings#recent-upgrades).
+
 ### Rule 219
 
 **Raw monitoring data is stored in one-day pieces and compressed once it is a day
