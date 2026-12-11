@@ -141,11 +141,15 @@
       // scroll. A plain flex row rather than .filter-bar: that is the
       // page-level sticky bar and reads as a slab inside a slide-over.
       headerHTML:
-          '<div id="tls-pins-filters" style="display:flex;gap:6px;margin-top:0.6rem">' +
+          // width:auto on both: the global input/select rule sets width:100%,
+          // which a flex item takes as its basis, so the select claimed the
+          // whole row, crushed the field to a sliver and overran the
+          // header's right padding.
+          '<div id="tls-pins-filters" style="display:flex;gap:8px;margin-top:0.6rem;min-width:0">' +
             '<input type="text" data-pin-filter="q" placeholder="Filter by IP, hostname, thumbprint, subject or key type" ' +
               'aria-label="Filter pinned identities" autocomplete="off" spellcheck="false" ' +
-              'style="flex:1 1 auto;min-width:0;padding:0.3rem 0.55rem;font-size:0.8rem">' +
-            '<select data-pin-filter="kind" aria-label="Kind of pin" style="flex:0 0 auto;padding:0.3rem 0.55rem;font-size:0.8rem">' +
+              'style="flex:1 1 0;width:auto;min-width:8rem;padding:0.3rem 0.55rem;font-size:0.8rem">' +
+            '<select data-pin-filter="kind" aria-label="Kind of pin" style="flex:0 0 auto;width:auto;max-width:14rem;padding:0.3rem 0.55rem;font-size:0.8rem">' +
               '<option value="">All kinds</option>' +
               '<option value="tls">TLS certificates</option>' +
               '<option value="ssh">SSH host keys</option>' +
