@@ -129,7 +129,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - `src/jobs/startScheduledFirmwareUpgrades.ts` — `runDueSchedules` every 60 s (web/all role).
 - Reader of its rows, not a caller: `src/services/operationsCalendarService.ts` reads `FirmwareUpgradeSchedule` by `scheduledFor` range for the Events page's Calendar tab — a new booking status needs a colour there (`public/js/ops-calendar.js → statusClass()`).
 - `src/services/firmwareUpgradeService.ts` — `notifyScheduledRunFinished`, lazily, from the runner's `.finally` and from `failOrphanedFirmwareRuns`.
-- `public/js/assets.js` — the Firmware card: the upgrade dialog's "Schedule for later" box, and Change… / Cancel scheduled upgrade, through the routes.
+- `public/js/assets.js` — the Firmware card: the upgrade dialog's "Schedule for later" box, and Change / Cancel scheduled upgrade, through the routes.
 - `public/js/mobile/asset-detail.js` — the same on the phone's OS row: the confirm sheet's "Schedule for later" box, Change / Cancel.
 
 **Invariants:**

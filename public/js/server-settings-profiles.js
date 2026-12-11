@@ -67,7 +67,7 @@ function manufacturerProfilesCardHTML() {
       '<div class="aw-suggest" id="mfg-profile-add-suggest"></div>' +
     '</span>' +
     '<button class="btn btn-primary" id="btn-add-mfg-profile">+ Add Manufacturer</button>' +
-    '<button class="btn btn-secondary" id="btn-import-mfg-profile" title="Import a profile exported from Polaris, choosing which parts to bring in">Import…</button>' +
+    '<button class="btn btn-secondary" id="btn-import-mfg-profile" title="Import a profile exported from Polaris, choosing which parts to bring in">Import</button>' +
     '<input type="file" id="f-import-mfg-profile" accept=".json,application/json" style="display:none">' +
   '</div>';
 
@@ -377,7 +377,7 @@ function renderWidgetCard(profileId, w, manufacturer) {
       '<span style="flex:1"></span>' +
       // Which assets poll this widget (business rule 130). Needs assets write
       // on top of the profile key, like the server route.
-      (permAtLeast("assets", "write") ? '<button class="btn btn-sm mfg-widget-devices" title="Choose which devices poll this widget">Devices…</button> ' : '') +
+      (permAtLeast("assets", "write") ? '<button class="btn btn-sm mfg-widget-devices" title="Choose which devices poll this widget">Devices</button> ' : '') +
       '<button class="btn btn-sm mfg-widget-edit">Edit</button>' +
       ' <button class="btn btn-sm btn-danger mfg-widget-del">Del</button>' +
     '</div>' +
@@ -3329,7 +3329,7 @@ async function saveNewWidget(scope) {
 // Lists the assets a widget applies to (its profile's manufacturer + optional
 // model pattern) with a checkbox each. Opened right after a widget is created
 // (nothing is checked — a new widget polls nothing until chosen here or on an
-// asset's Manufacturer Profile tab) and from the widget card's Devices… button (current
+// asset's Manufacturer Profile tab) and from the widget card's Devices button (current
 // state pre-checked). Saves only the difference.
 async function openWidgetDevicesModal(profileId, widget, isNew) {
   var title = (isNew ? "Enable " : "Devices for ") + '"' + widget.name + '"';
@@ -3353,7 +3353,7 @@ async function openWidgetDevicesModal(profileId, widget, isNew) {
   if (!rows.length) {
     body.innerHTML = '<p style="margin:0">No assets match this widget yet' +
       (widget.modelPattern ? ' (manufacturer + model pattern <code>' + escapeHtml(widget.modelPattern) + '</code>)' : '') +
-      '. It can be switched on later from an asset\'s Manufacturer Profile tab or this card\'s Devices… button.</p>';
+      '. It can be switched on later from an asset\'s Manufacturer Profile tab or this card\'s Devices button.</p>';
     return;
   }
 

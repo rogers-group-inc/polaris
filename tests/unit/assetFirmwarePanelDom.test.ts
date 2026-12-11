@@ -124,7 +124,7 @@ describe("the states, in the server's words", () => {
     expect(text(r)).toContain("Current: 7.4.3 build0542");
     expect(text(r)).toContain("Available: 7.6.8 build1164 (S108FF)");
     expect(text(r)).toContain("Login: FSW admin (manufacturer binding)");
-    expect(text(r.querySelector("#btn-fw-upgrade"))).toBe("Upgrade firmware to 7.6.8 build1164…");
+    expect(text(r.querySelector("#btn-fw-upgrade"))).toBe("Upgrade firmware to 7.6.8 build1164");
     expect(r.querySelector("#btn-fw-history")).not.toBeNull();
   });
   it("available at assets:read: the facts, the hint, no verb", () => {
@@ -256,7 +256,7 @@ describe("scheduled upgrades: one Upgrade button, a Schedule for later box in it
 
   it("the card offers ONE verb — Upgrade — and no separate Schedule button", () => {
     const el = render(asset(), fw());
-    expect(text(el.querySelector("#btn-fw-upgrade"))).toBe("Upgrade firmware to 7.6.8 build1164…");
+    expect(text(el.querySelector("#btn-fw-upgrade"))).toBe("Upgrade firmware to 7.6.8 build1164");
     expect(el.querySelector("#btn-fw-schedule")).toBeNull();
     expect(el.querySelectorAll("button.btn-primary, button.btn-secondary").length).toBe(1);
     expect(el.querySelector("#asset-fw-schedule")).toBeNull();
@@ -332,7 +332,7 @@ describe("scheduled upgrades: one Upgrade button, a Schedule for later box in it
   it("blocked right now: the same Upgrade verb, and the dialog opens with scheduling ticked and locked", () => {
     const blocked = fw({ state: "blocked", available: false, reason: "7.6.8 build1164 is available, but the device is down.", blockers: ["the device is down — an upgrade needs a device that is answering"] });
     const el = render(asset(), blocked);
-    expect(text(el.querySelector("#btn-fw-upgrade"))).toBe("Upgrade firmware to 7.6.8 build1164…");
+    expect(text(el.querySelector("#btn-fw-upgrade"))).toBe("Upgrade firmware to 7.6.8 build1164");
     expect(el.querySelector("#btn-fw-schedule")).toBeNull();
     const host = dialog(blocked, { mode: "schedule-only" });
     const box = host.querySelector("#fw-approve-schedule") as HTMLInputElement;
@@ -356,7 +356,7 @@ describe("scheduled upgrades: one Upgrade button, a Schedule for later box in it
     expect(text(host)).toContain("is already scheduled for");
   });
 
-  it("Change… opens the dialog straight on the schedule fields, pre-filled from the booking", () => {
+  it("Change opens the dialog straight on the schedule fields, pre-filled from the booking", () => {
     const b = booking({ scheduledFor: "2030-01-02T08:30:00Z" });
     const host = dialog(fw({ schedule: b }), { mode: "change", existing: b, defaults: DEFAULTS });
     expect(host.querySelector("#fw-approve-schedule")).toBeNull();
@@ -366,7 +366,7 @@ describe("scheduled upgrades: one Upgrade button, a Schedule for later box in it
     expect((host.querySelector("#fw-approve-notify") as HTMLInputElement).disabled).toBe(true);
   });
 
-  it("Change… on a booking made with the picker shows its spec and its channels", () => {
+  it("Change on a booking made with the picker shows its spec and its channels", () => {
     const b = booking({
       notifyRecipients: { to: { recipientDeviceRegion: true, addresses: ["ops@example.com"] }, cc: null, bcc: { addresses: ["audit@example.com"] } },
       notifyChannelIds: ["ch-m365"],

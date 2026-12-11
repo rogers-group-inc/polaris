@@ -434,7 +434,7 @@ function _wireSdwanTab(a, rules, links) {
     });
   });
   // Drag-select on any Performance SLA chart applies the selection as a
-  // custom window across all three (no Custom… button on this bar — the
+  // custom window across all three (no Custom button on this bar — the
   // preset highlights just clear).
   ["sdwan-latency-chart", "sdwan-jitter-chart", "sdwan-loss-chart"].forEach(function (cid) {
     _wireChartDragSelect(document.getElementById(cid), function (fromIso, toIso) {

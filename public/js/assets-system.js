@@ -107,7 +107,7 @@ function assetSystemViewHTML(a) {
       { value: "24h", label: "24h" },
       { value: "7d",  label: "7d" },
       { value: "30d", label: "30d" },
-      { value: "custom", label: "Custom…", id: "btn-asset-system-custom" },
+      { value: "custom", label: "Custom", id: "btn-asset-system-custom" },
     ], "assetSystem", "1h");
   // CPU/Memory and Temperatures dispatch on their own streams now — operators
   // can run CPU/mem over REST while temperature scrapes over SNMP (the
@@ -174,7 +174,7 @@ function assetSystemViewHTML(a) {
         { value: "24h", label: "24h" },
         { value: "7d",  label: "7d" },
         { value: "30d", label: "30d" },
-        { value: "custom", label: "Custom…", id: "btn-asset-sessions-custom" },
+        { value: "custom", label: "Custom", id: "btn-asset-sessions-custom" },
       ], "assetSessions", "1h")
     : "";
   return (

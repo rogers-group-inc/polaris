@@ -74,7 +74,7 @@ async function openStorageDetailPanel(asset, focusMountPath, storage) {
     { value: "24h", label: "24h" },
     { value: "7d",  label: "7d" },
     { value: "30d", label: "30d" },
-    { value: "custom", label: "Custom…", id: "btn-storage-custom" },
+    { value: "custom", label: "Custom", id: "btn-storage-custom" },
   ], "assetStorage", "24h");
   var storageCustomPanel =
     '<div id="storage-custom-panel" style="display:none;align-items:center;gap:6px;margin:0.5rem 0;padding:0.5rem;background:var(--color-bg-primary);border:1px solid var(--color-border);border-radius:6px;font-size:0.85rem">' +
@@ -1385,7 +1385,7 @@ function _openScreenshotOptions(asset, output) {
     var isCustom = typeof cur !== "string";
     var opts = RANGES.map(function (r) {
       return '<option value="' + r + '"' + (!isCustom && cur === r ? " selected" : "") + '>' + r + '</option>';
-    }).join("") + '<option value="custom"' + (isCustom ? " selected" : "") + '>Custom…</option>';
+    }).join("") + '<option value="custom"' + (isCustom ? " selected" : "") + '>Custom</option>';
     var fromVal = isCustom ? _toLocalDatetimeInput(new Date(cur.from)) : "";
     var toVal   = isCustom ? _toLocalDatetimeInput(new Date(cur.to))   : "";
     return '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +

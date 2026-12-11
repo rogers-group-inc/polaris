@@ -847,7 +847,7 @@ function _assetSourcesTabHTML(sources, assetId, sightings, ipHistory, discoverin
   var mergeToolbar = canMergeAssets()
     ? '<div style="display:flex;justify-content:flex-end;margin-bottom:0.75rem">' +
         '<button class="btn btn-sm btn-secondary" onclick="openAssetMergeFromAssetsPage(' + jsArg(assetId) + ')" ' +
-        'title="Merge a duplicate asset into this one (combines discovery sources; the inverse of Split)">Merge asset...</button>' +
+        'title="Merge a duplicate asset into this one (combines discovery sources; the inverse of Split)">Merge asset</button>' +
       '</div>'
     : '';
   if (sources.length === 0 && sightings.length === 0 && ipHistory.length === 0) {

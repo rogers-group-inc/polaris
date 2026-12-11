@@ -203,7 +203,7 @@ profile and travel with its export file.
 ## Sharing a profile
 
 **Export** on a profile's header downloads it as a file another install can
-**Import…**. The file names its MIBs but does not contain them, and holds no
+**Import**. The file names its MIBs but does not contain them, and holds no
 passwords or per-device switches. The import lists each item, says what it would
 add or replace, and names any MIB to upload first. **View Code** shows the same
 JSON for editing in place.

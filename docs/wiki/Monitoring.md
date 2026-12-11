@@ -204,7 +204,7 @@ per-type and per-model rows, custom widgets and Manufacturer Profile tab layout.
   per-device settings, so it is safe to share.
 - **Copy** copies exactly what is shown.
 
-**Import…** (beside **+ Add Manufacturer**) reads such a file and lists
+**Import** (beside **+ Add Manufacturer**) reads such a file and lists
 everything in it with a checkbox. Each item says whether it would add something
 new or **replace** what is already there. A MIB the file needs that isn't
 uploaded here is named at the top. Widgets that need it can't be imported until
@@ -219,7 +219,7 @@ profile covers, including through **Also applies when**, narrowed by the
 widget's model pattern if it has one) with a
 checkbox each. Tick the devices to start polling it on and press **Enable**,
 or **Skip for now**. Until then the widget shows on those devices' Manufacturer
-tab but collects nothing. The widget's **Devices…** button reopens the same
+tab but collects nothing. The widget's **Devices** button reopens the same
 list later, with the current choices ticked; unticking a device stops polling
 it and keeps what was already collected. Both need `assets:write` as well as
 the Manufacturer Profiles permission. A switched-on widget polls on each
