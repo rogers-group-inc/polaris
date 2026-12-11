@@ -18,8 +18,10 @@ class FakeChild extends EventEmitter {
 
 const cp = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: cp.spawn }));
+const gate = vi.hoisted(() => ({ v4Only: false }));
+vi.mock("../../src/utils/dnsFamilyGate.js", () => ({ ipv4OnlyLookups: () => gate.v4Only }));
 
-import { pingHost, burstPingHost, parsePingSummary } from "../../src/utils/icmpPing.js";
+import { pingHost, burstPingHost, parsePingSummary, pingFamilyArgs } from "../../src/utils/icmpPing.js";
 
 const realPlatform = process.platform;
 function setPlatform(p: NodeJS.Platform) {
@@ -35,6 +37,32 @@ beforeEach(() => {
 afterEach(() => {
   setPlatform(realPlatform);
   vi.useRealTimers();
+  gate.v4Only = false;
+});
+
+describe("pingFamilyArgs — rule 128(e)", () => {
+  it("adds -4 for a NAME only while IPv6 is off, never for an address", () => {
+    gate.v4Only = true;
+    expect(pingFamilyArgs("srv01.corp.example")).toEqual(["-4"]);
+    expect(pingFamilyArgs("10.1.2.3")).toEqual([]);
+    expect(pingFamilyArgs("2001:db8::1")).toEqual([]);
+    gate.v4Only = false;
+    expect(pingFamilyArgs("srv01.corp.example")).toEqual([]);
+  });
+
+  it("puts -4 ahead of the argv on both POSIX and Windows", async () => {
+    gate.v4Only = true;
+    setPlatform("linux");
+    const p1 = pingHost("srv01", 1000);
+    expect(cp.spawn.mock.calls[0][1]).toEqual(["-4", "-c", "1", "-W", "1", "srv01"]);
+    child.emit("close", 0);
+    await p1;
+    setPlatform("win32");
+    const p2 = burstPingHost("srv01", { count: 3, intervalMs: 200, timeoutMs: 700 });
+    expect(cp.spawn.mock.calls[1][1]).toEqual(["-4", "-n", "3", "-w", "700", "srv01"]);
+    child.emit("close", 0);
+    await p2;
+  });
 });
 
 describe("pingHost", () => {

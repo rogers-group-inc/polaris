@@ -74,6 +74,10 @@ checkNodeVersionAtBoot(NODE_MINIMUM_MAJOR, (msg) => {
 
   // Back-fill the marker on already-configured installs.
   markSetupComplete();
+  // Before the app loads: while IPv6 is switched off, no lookup in this
+  // process asks for an AAAA record (business rule 128(e)).
+  const { installIpv6DnsGate } = await import("./services/ipv6GateService.js");
+  await installIpv6DnsGate();
   const { startApp } = await import("./app.js");
   startApp();
 })();
