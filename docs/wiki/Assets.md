@@ -249,7 +249,8 @@ dashboard row still opens the Assets page in a new tab.
 The tables work the same way everywhere: Assets, Users (users, roles and group
 mappings), Automations, IPAM (blocks and networks), Path Monitor (the check list
 and a check's Results), saved Discoveries, and on an asset's details the ARP
-Table, IPsec Tunnels & peers, Alerts and This Asset's Automations.
+Table, IPsec Tunnels & peers, Alerts, This Asset's Automations and the System
+tab's Interfaces, Storage and Hardware Sensors.
 
 - **Click a row** to select it (Ctrl+click adds or removes a row, Shift+click
   or a drag selects a range).
@@ -979,7 +980,8 @@ or sensor, just as clicking its name does. Right-click anywhere on the row for
 its menu: **Open**, plus **Monitor** or **Unmonitor** on an interface or a
 volume (the same switch as the row's button; greyed out without permission to
 edit assets). An interface whose address sits in a Polaris network also offers
-**Open network**. These tables have no row selection.
+**Open network**. Clicking a row selects it, as in the other tables (see
+[the row menu](#the-row-menu)).
 
 **Clear the filters in one click.** Each table in the asset panel that has
 column filters (Interfaces, IPsec, Software, Services and Events) has a
