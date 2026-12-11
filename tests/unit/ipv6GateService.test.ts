@@ -49,6 +49,12 @@ vi.mock("node:dgram", async (orig) => {
   };
 });
 
+vi.mock("../../src/utils/dnsFamilyGate.js", async (orig) => {
+  const real = await orig<typeof import("../../src/utils/dnsFamilyGate.js")>();
+  // Record the predicate instead of patching node:dns for the whole file.
+  let pred: () => boolean = () => false;
+  return { ...real, installDnsFamilyGate: vi.fn((p: () => boolean) => { pred = p; }), ipv4OnlyLookups: () => pred() };
+});
 vi.mock("../../src/utils/logger.js", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 vi.mock("../../src/services/eventLogService.js", (orig) =>
@@ -64,8 +70,10 @@ import {
   initializeIpv6Setting,
   setIpv6Enabled,
   hasIpv6Route,
+  installIpv6DnsGate,
   _resetIpv6GateForTests,
 } from "../../src/services/ipv6GateService.js";
+import { ipv4OnlyLookups } from "../../src/utils/dnsFamilyGate.js";
 
 const nic = (address: string, family: "IPv4" | "IPv6", internal = false) =>
   ({ address, family, internal, netmask: "", mac: "00:00:00:00:00:00", cidr: null, scopeid: 0 });
@@ -100,6 +108,31 @@ beforeEach(async () => {
 });
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("installIpv6DnsGate — rule 128(e)", () => {
+  it("makes lookups IPv4-only exactly while the stored switch is off, read live", async () => {
+    h.ifaces = V6_HOST; // host detection alone would say on
+    stored({ enabled: false, setBy: "operator", installHostAddresses: [] });
+    await installIpv6DnsGate();
+    expect(ipv4OnlyLookups()).toBe(true); // the stored decision was waited for
+
+    stored({ enabled: true, setBy: "operator", installHostAddresses: [] });
+    advance(31_000);
+    await getIpv6Status();
+    expect(ipv4OnlyLookups()).toBe(false);
+  });
+
+  it("does not wait past waitMs for a settings read that hangs; host detection answers meanwhile", async () => {
+    h.ifaces = V4_HOST;
+    let release!: () => void;
+    const slow = new Promise<null>((r) => { release = () => r(null); });
+    stubbed(prisma.setting.findUnique).mockReturnValue(slow);
+    await installIpv6DnsGate(5);
+    expect(ipv4OnlyLookups()).toBe(true);
+    release(); // let the read settle so it does not leak into the next test
+    await flush();
+  });
 });
 
 describe("hasIpv6Route", () => {

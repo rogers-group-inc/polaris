@@ -12,6 +12,11 @@
  * All resolvers return PtrRecord[] so callers can cache results with TTL.
  * Standard mode cannot retrieve TTL from Node's built-in API and returns
  * ttl: null — callers should apply a sensible default (e.g. 3600s).
+ *
+ * A forward lookup asks AAAA only while IPv6 is on (business rule 128(e)):
+ * with it off, every mode asks A alone and a name with no A record has no
+ * answer. The system-resolver lookups (server-name resolution here, and
+ * everything else in the process) are gated by utils/dnsFamilyGate.ts.
  */
 
 import dns from "node:dns/promises";
@@ -19,6 +24,7 @@ import https from "node:https";
 import tls from "node:tls";
 import { prisma } from "../db.js";
 import { canonicalIp, ipToPtrName, isValidIpAddress } from "../utils/cidr.js";
+import { ipv6Enabled } from "./ipv6GateService.js";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -183,7 +189,8 @@ export async function createResolver(settings: DnsSettings): Promise<ResolverLik
         // timeout or refused server would just time out again, and a
         // non-existent name (ENOTFOUND) has no AAAA either — asking anyway
         // doubled the wall-clock of every dead name in the rule 11(b) pass.
-        if (err?.code !== "ENODATA") throw err;
+        // And never while IPv6 is off (rule 128(e)): no A record = no answer.
+        if (err?.code !== "ENODATA" || !ipv6Enabled()) throw err;
         const addrs = await resolver.resolve6(hostname);
         return addrs.map((a) => ({ address: a, family: 6 as const }));
       }
@@ -309,7 +316,9 @@ async function dohReverse(ip: string, dohUrl: string, verifyTls: boolean): Promi
 async function dohLookup(hostname: string, dohUrl: string, verifyTls: boolean): Promise<ARecord[]> {
   const sep = dohUrl.includes("?") ? "&" : "?";
   const results: ARecord[] = [];
-  for (const [type, typeNum, family] of [["A", 1, 4], ["AAAA", 28, 6]] as [string, number, 4 | 6][]) {
+  // AAAA only while IPv6 is on (rule 128(e)).
+  const types = ([["A", 1, 4], ["AAAA", 28, 6]] as [string, number, 4 | 6][]).filter(([, , f]) => f === 4 || ipv6Enabled());
+  for (const [type, typeNum, family] of types) {
     try {
       const url = `${dohUrl}${sep}ct=application/dns-json&name=${encodeURIComponent(hostname)}&type=${type}`;
       const data = await dohFetchJson(url, verifyTls);
@@ -354,12 +363,14 @@ async function dotReverse(ip: string, servers: string[], verifyTls: boolean): Pr
 }
 
 async function dotLookup(hostname: string, servers: string[], verifyTls: boolean): Promise<ARecord[]> {
-  // Try A (type 1) first, then AAAA (type 28). Like the standard resolver's
+  // Try A (type 1) first, then AAAA (type 28) — AAAA only while IPv6 is on
+  // (rule 128(e)). Like the standard resolver's
   // lookup, an unreachable resolver is an error, not "no such name": when no
   // server answered at all, the last error is thrown.
   let lastErr: Error | null = null;
   let answered = false;
-  for (const [qtype, family] of [[1, 4], [28, 6]] as [number, 4 | 6][]) {
+  const qtypes = ([[1, 4], [28, 6]] as [number, 4 | 6][]).filter(([, f]) => f === 4 || ipv6Enabled());
+  for (const [qtype, family] of qtypes) {
     let nxdomain = false;
     for (const server of servers) {
       try {

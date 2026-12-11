@@ -8,6 +8,18 @@
 
 import { spawn, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
+import { isIP } from "node:net";
+import { ipv4OnlyLookups } from "./dnsFamilyGate.js";
+
+/**
+ * `-4` when `ping` would resolve a NAME while IPv6 is switched off: the binary
+ * resolves on its own (getaddrinfo, both families) and the process-wide
+ * dnsFamilyGate cannot reach it (business rule 128(e)). An address needs no
+ * flag. iputils, busybox and Windows `ping` all take `-4`. Exported for tests.
+ */
+export function pingFamilyArgs(host: string): string[] {
+  return isIP(host) === 0 && ipv4OnlyLookups() ? ["-4"] : [];
+}
 
 export interface IcmpPingResult {
   success: boolean;
@@ -19,8 +31,8 @@ export async function pingHost(host: string, timeoutMs: number): Promise<IcmpPin
   return await new Promise<IcmpPingResult>((resolve) => {
     const isWindows = process.platform === "win32";
     const args = isWindows
-      ? ["-n", "1", "-w", String(timeoutMs), host]
-      : ["-c", "1", "-W", String(Math.ceil(timeoutMs / 1000)), host];
+      ? [...pingFamilyArgs(host), "-n", "1", "-w", String(timeoutMs), host]
+      : [...pingFamilyArgs(host), "-c", "1", "-W", String(Math.ceil(timeoutMs / 1000)), host];
     // A synchronous spawn throw is the same failure as the "error" event: on
     // Debian `ping` is cap_net_raw=ep, so a process without CAP_NET_RAW cannot
     // execve it and Node throws EPERM from the spawn call. Report it the way an
@@ -137,8 +149,8 @@ export async function burstPingHost(
   const { count, intervalMs, timeoutMs } = opts;
   const isWindows = process.platform === "win32";
   const args = isWindows
-    ? ["-n", String(count), "-w", String(timeoutMs), host]
-    : ["-c", String(count), "-i", String(Math.max(0.2, intervalMs / 1000)),
+    ? [...pingFamilyArgs(host), "-n", String(count), "-w", String(timeoutMs), host]
+    : [...pingFamilyArgs(host), "-c", String(count), "-i", String(Math.max(0.2, intervalMs / 1000)),
        "-W", String(Math.ceil(timeoutMs / 1000)), "-q", host];
   // Wall-clock ceiling: the pacing between packets, plus one timeout for the
   // last one, plus slack for spawn. Windows paces at a fixed ~1s regardless of
