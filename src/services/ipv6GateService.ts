@@ -30,6 +30,10 @@
  * answers are synchronous cached booleans, refreshed in the background at
  * most every REFRESH_MS. Each process role keeps its own cache; a change
  * reaches every role within REFRESH_MS + the store's TTL.
+ *
+ * Off also means no AAAA query (rule 128(e)): `installIpv6DnsGate` makes every
+ * system-resolver lookup in the process IPv4-only while off, and dnsService's
+ * own resolvers (c-ares, DoH, DoT) skip their AAAA step.
  */
 
 import { networkInterfaces } from "node:os";
@@ -38,6 +42,7 @@ import { createSettingStore } from "./settingsStore.js";
 import { logEvent } from "./eventLogService.js";
 import { isIpamIpv6Address } from "../utils/cidr.js";
 import { logger } from "../utils/logger.js";
+import { installDnsFamilyGate } from "../utils/dnsFamilyGate.js";
 
 export interface Ipv6Config {
   /** The switch. null = not decided yet (no row): host detection answers. */
@@ -265,6 +270,24 @@ export async function setIpv6Enabled(enabled: boolean, actor: string): Promise<I
     details: { enabled, previous: before.enabled, dialable: after.dialable, hasRoute: after.hasRoute, hostAddresses: after.hostAddresses },
   });
   return after;
+}
+
+/**
+ * While IPv6 is off, no AAAA query leaves this process (rule 128(e)): every
+ * system-resolver lookup asks for IPv4 only (utils/dnsFamilyGate.ts). Called
+ * once per process from src/index.ts, before the app loads, and waits (at
+ * most `waitMs`) for the stored decision so the app's first lookups already
+ * follow it. Until that read lands, host detection answers — the same
+ * fallback as `current()`; on a host with no routable IPv6 that is already off.
+ */
+export async function installIpv6DnsGate(waitMs = 5_000): Promise<void> {
+  installDnsFamilyGate(() => !ipv6Enabled());
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    getIpv6Status().catch(() => undefined),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, waitMs); }),
+  ]);
+  if (timer) clearTimeout(timer);
 }
 
 /** Tests only: forget the cache. */

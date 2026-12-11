@@ -20,6 +20,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { BASH } from "./_bash.js";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -27,7 +28,7 @@ import { join } from "node:path";
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8").replace(/\r\n/g, "\n");
 const INSTALLERS = ["deploy/setup-ubuntu.sh", "deploy/setup-ubuntu-nodb.sh", "deploy/setup-rhel.sh", "deploy/setup-rhel-nodb.sh"];
 const ALL = [...INSTALLERS, "deploy/update-linux.sh", "deploy/migrate-to-nginx.sh", "deploy/scripts/polaris-update-sync.sh", "deploy/scripts/polaris-nginx-apply.sh"];
-const haveBash = spawnSync("bash", ["-c", "true"]).status === 0;
+const haveBash = spawnSync(BASH, ["-c", "true"]).status === 0;
 
 describe.each(INSTALLERS)("%s", (file) => {
   const src = read(file);
@@ -105,7 +106,7 @@ describe.skipIf(!haveBash).each([...INSTALLERS, "deploy/ha/setup-rhel-ha.sh"])("
   const src = read(file);
   const fn = src.match(/^node_ok\(\) \{\n[\s\S]*?\n\}\n/m)?.[0];
   const ok = (v: string) =>
-    spawnSync("bash", ["-c", `${fn}\nnode() { echo "$V"; }\nnode_ok`], { encoding: "utf8", env: { ...process.env, V: v } }).status === 0;
+    spawnSync(BASH, ["-c", `${fn}\nnode() { echo "$V"; }\nnode_ok`], { encoding: "utf8", env: { ...process.env, V: v } }).status === 0;
 
   it("is defined", () => expect(fn).toBeTruthy());
   it.each(["v24.0.0", "v25.1.0", "v22.12.0", "v22.19.1"])("accepts %s", (v) => expect(ok(v)).toBe(true));
@@ -130,7 +131,7 @@ describe("update-linux.sh and migrate-to-nginx.sh", () => {
 
 describe.skipIf(!haveBash)("every script parses", () => {
   it.each(ALL)("%s", (file) => {
-    const r = spawnSync("bash", ["-n", join(process.cwd(), file).replace(/\\/g, "/")], { encoding: "utf8" });
+    const r = spawnSync(BASH, ["-n", join(process.cwd(), file).replace(/\\/g, "/")], { encoding: "utf8" });
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
   });
@@ -139,14 +140,14 @@ describe.skipIf(!haveBash)("every script parses", () => {
 describe.skipIf(!haveBash)("polaris-update-sync options", () => {
   const script = join(process.cwd(), "deploy", "scripts", "polaris-update-sync.sh").replace(/\\/g, "/");
   it("accepts --install, and refuses it without root", () => {
-    const r = spawnSync("bash", [script, "--install"], { encoding: "utf8" });
+    const r = spawnSync(BASH, [script, "--install"], { encoding: "utf8" });
     // On a dev box this is not root: refused before touching anything.
     if (process.getuid?.() === 0) return;
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/--install must run as root/);
   });
   it("rejects an unknown option with the usage line", () => {
-    const r = spawnSync("bash", [script, "--bogus"], { encoding: "utf8" });
+    const r = spawnSync(BASH, [script, "--bogus"], { encoding: "utf8" });
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/--install \[--ha\] \[--yes\]/);
   });

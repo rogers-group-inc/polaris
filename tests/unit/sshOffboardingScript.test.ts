@@ -20,6 +20,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { BASH } from "./_bash.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,7 +47,7 @@ const OLD = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRETIREDKEYxxxxxxxxxxxxxxxxxxxx
 const OLDER = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOLDERKEYxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx polaris-agent-deploy";
 const base = { publicKey: CUR, username: "polaris-agent", accountMode: "create" as const, polarisServerIp: "10.0.0.5" };
 
-const hasBash = spawnSync("bash", ["--version"], { stdio: "ignore" }).status === 0;
+const hasBash = spawnSync(BASH, ["--version"], { stdio: "ignore" }).status === 0;
 
 describe("assertValidRetiredKeys", () => {
   it("drops the current key and duplicates, comparing on the key body", () => {
@@ -183,7 +184,7 @@ describe("rule 166: the Linux offboarding script", () => {
       shapes.forEach((script, i) => {
         const f = join(dir, `s${i}.sh`);
         writeFileSync(f, script + "\n");
-        expect(() => execFileSync("bash", ["-n", f], { stdio: "pipe" })).not.toThrow();
+        expect(() => execFileSync(BASH, ["-n", f], { stdio: "pipe" })).not.toThrow();
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -201,7 +202,7 @@ describe.runIf(hasBash)("polaris_strip_keys, executed", { timeout: 30_000 }, () 
       writeFileSync(file, lines.join("\n") + (trailingNewline ? "\n" : ""));
       const script = join(dir, "run.sh");
       writeFileSync(script, `set -uo pipefail\n${POLARIS_SH_HELPERS}\n${POLARIS_SH_STRIP_HELPER}\npolaris_strip_keys "$@"\n`);
-      const out = execFileSync("bash", [script, file.replace(/\\/g, "/"), ...keys], { encoding: "utf8" }).trim();
+      const out = execFileSync(BASH, [script, file.replace(/\\/g, "/"), ...keys], { encoding: "utf8" }).trim();
       return { removed: Number(out), after: readFileSync(file, "utf8"), leftovers: existsSync(file) };
     } finally {
       rmSync(dir, { recursive: true, force: true });

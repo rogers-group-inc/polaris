@@ -16,7 +16,8 @@
  *     connect / non-JSON / timeout errors, a failed record type skipped;
  *   - DoT: the TCP wire query, length-prefixed response reassembly across
  *     chunks, compression pointers, TTLs, server fallthrough, port parsing,
- *     A then AAAA, verifyTls, the 5 s timeout destroying the socket.
+ *     A then AAAA, verifyTls, the 5 s timeout destroying the socket;
+ *   - rule 128(e): with IPv6 switched off no mode asks AAAA.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -31,6 +32,7 @@ const h = vi.hoisted(() => ({
   resolve6: vi.fn(),
   httpsGet: vi.fn(),
   tlsConnect: vi.fn(),
+  ipv6: true,
 }));
 
 vi.mock("node:dns/promises", () => {
@@ -47,6 +49,7 @@ vi.mock("node:dns/promises", () => {
 vi.mock("node:https", () => ({ default: { get: h.httpsGet }, get: h.httpsGet }));
 vi.mock("node:tls", () => ({ default: { connect: h.tlsConnect }, connect: h.tlsConnect }));
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
+vi.mock("../../src/services/ipv6GateService.js", () => ({ ipv6Enabled: () => h.ipv6 }));
 
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
@@ -160,7 +163,8 @@ function installHttps() {
 
 beforeEach(() => {
   resetDbStub();
-  for (const f of Object.values(h)) f.mockReset();
+  for (const f of Object.values(h)) if (typeof f === "function") f.mockReset();
+  h.ipv6 = true;
   tlsQueue = []; tlsWrites = []; sockets = []; httpsQueue = []; httpsReqs = [];
   installTls();
   installHttps();
@@ -263,6 +267,15 @@ describe("createResolver — standard", () => {
       h.resolve4.mockRejectedValue(dnsErr(code));
       await expect(r.lookup("nas.lan")).rejects.toMatchObject({ code });
     }
+    expect(h.resolve6).not.toHaveBeenCalled();
+  });
+
+  it("lookup never asks AAAA while IPv6 is off: a name with no A record has no answer (rule 128(e))", async () => {
+    h.ipv6 = false;
+    h.resolve4.mockRejectedValue(dnsErr("ENODATA"));
+    h.resolve6.mockResolvedValue(["2001:db8::5"]);
+    const r = await createResolver(settings());
+    await expect(r.lookup("nas.lan")).rejects.toMatchObject({ code: "ENODATA" });
     expect(h.resolve6).not.toHaveBeenCalled();
   });
 
@@ -374,6 +387,14 @@ describe("createResolver — DoH", () => {
     expect(await r.lookup("nas.lan")).toEqual([{ address: "10.0.0.5", family: 4 }, { address: "2001:db8::5", family: 6 }]);
     expect(httpsReqs.map((x) => x.url.split("&type=")[1])).toEqual(["A", "AAAA"]);
     expect(httpsReqs[0].url).toContain("name=nas.lan");
+  });
+
+  it("lookup asks A only while IPv6 is off (rule 128(e))", async () => {
+    h.ipv6 = false;
+    httpsQueue.push({ body: JSON.stringify({ Answer: [{ type: 1, data: "10.0.0.5" }] }) });
+    const r = await doh();
+    expect(await r.lookup("nas.lan")).toEqual([{ address: "10.0.0.5", family: 4 }]);
+    expect(httpsReqs.map((x) => x.url.split("&type=")[1])).toEqual(["A"]);
   });
 
   it("lookup skips a record type that errors instead of failing", async () => {
@@ -516,6 +537,15 @@ describe("createResolver — DoT", () => {
     // Was a bug until 2026-11-16: groups were written uncompressed ("2001:db8:0:0:0:0:0:5").
     expect(out[0].address).toBe("2001:db8::5");
     expect(decodeQuery(tlsWrites[1]).qtype).toBe(28);
+  });
+
+  it("lookup does not fall back to AAAA while IPv6 is off (rule 128(e))", async () => {
+    h.ipv6 = false;
+    tlsQueue.push({ chunks: [lenPrefixed(dnsResponse("nas.lan", 1, []))] });
+    const r = await dot(["1.1.1.1"]);
+    expect(await r.lookup("nas.lan")).toEqual([]);
+    expect(h.tlsConnect).toHaveBeenCalledTimes(1);
+    expect(decodeQuery(tlsWrites[0]).qtype).toBe(1);
   });
 
   it("lookup throws the last error when no server answers A, without asking AAAA", async () => {

@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { BASH } from "./_bash.js";
 import { spawnSync } from "node:child_process";
 import { installerScript, uninstallerScript, upgradeScript } from "../../src/services/agentInstallService.js";
 
@@ -20,7 +21,7 @@ const scripts: Array<[string, string]> = [
   ["darwin upgrade", upgradeScript("darwin").toString("utf8")],
 ];
 
-const haveBash = spawnSync("bash", ["-c", "true"]).status === 0;
+const haveBash = spawnSync(BASH, ["-c", "true"]).status === 0;
 
 describe("staged agent scripts", () => {
   it.each(scripts)("%s names no fixed /tmp path", (_name, body) => {
@@ -39,7 +40,7 @@ describe("staged agent scripts", () => {
   );
 
   it.skipIf(!haveBash).each(scripts)("%s parses under bash -n", (_name, body) => {
-    const r = spawnSync("bash", ["-n"], { input: body, encoding: "utf8" });
+    const r = spawnSync(BASH, ["-n"], { input: body, encoding: "utf8" });
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
   });
