@@ -329,4 +329,40 @@ describe("the calendar", () => {
     await mount();
     expect(doc().getElementById("maint-cal-note")!.textContent).toMatch(/some are omitted/);
   });
+
+  it("no longer labels the bar with the server's time zone", async () => {
+    await mount();
+    const hint = doc().querySelector(".maint-cal-hint")!.textContent!;
+    expect(hint).not.toMatch(/server local time/i);
+    expect(hint).toMatch(/^Click a day/);
+  });
+
+  // Rule 141 (h): All / Mine. Mine asks the server for mine=1, is remembered
+  // per browser, and an account with no tags is told why Mine is empty.
+  it("toggles between All and Mine, asking the server for mine and remembering it", async () => {
+    const asked: boolean[] = [];
+    g.api = { calendar: { get: (_f: string, _t: string, o?: { mine?: boolean }) => { asked.push(!!(o && o.mine)); return Promise.resolve(response); } } };
+    await mount();
+    const btn = (s: string) => doc().querySelector(`#maint-cal-scope [data-scope="${s}"]`)!;
+    expect(btn("all").getAttribute("aria-pressed")).toBe("true");
+    expect(asked).toEqual([false]);
+
+    response = { ...maintOnly([]), mine: true, callerHasTags: false };
+    click(btn("mine"));
+    await vi.waitFor(() => expect(asked).toEqual([false, true]));
+    expect(btn("mine").getAttribute("aria-pressed")).toBe("true");
+    expect(btn("mine").className).toContain("btn-primary");
+    expect(g.localStorage.getItem("polaris.opsCalScope")).toBe("mine");
+    await vi.waitFor(() => expect(doc().getElementById("maint-cal-note")!.textContent).toMatch(/no tags, so Mine shows nothing/));
+
+    // Clicking the pressed half again asks nothing.
+    click(btn("mine"));
+    expect(asked).toHaveLength(2);
+
+    // Back to All (and leave the module's state as the other tests expect it).
+    response = maintOnly([]);
+    click(btn("all"));
+    await vi.waitFor(() => expect(asked).toEqual([false, true, false]));
+    expect(g.localStorage.getItem("polaris.opsCalScope")).toBe("all");
+  });
 });

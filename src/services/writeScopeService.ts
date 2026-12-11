@@ -147,6 +147,30 @@ export function carriesCallerTag(caller: CallerTags, recTags: readonly string[] 
   return false;
 }
 
+/** Pure: does the caller have any tag at all (either dimension)? */
+export function callerHasTags(caller: CallerTags): boolean {
+  return caller.regions.size > 0 || caller.tags.size > 0;
+}
+
+/**
+ * Rule 141 (h): the ids of the ASSETS and NETWORKS that carry one of the
+ * caller's tags — what "My entries" on the Events log and the Calendar reads.
+ * One narrow read per table over the tagged rows only (`tags` not empty,
+ * `select { id, tags }`), then the same per-dimension comparison as the write
+ * scope. A caller with no tags reads nothing.
+ */
+export async function recordsCarryingCallerTag(caller: CallerTags): Promise<{ assetIds: string[]; subnetIds: string[] }> {
+  if (!callerHasTags(caller)) return { assetIds: [], subnetIds: [] };
+  const [assets, subnets] = await Promise.all([
+    prisma.asset.findMany({ where: { tags: { isEmpty: false } }, select: { id: true, tags: true } }),
+    prisma.subnet.findMany({ where: { tags: { isEmpty: false } }, select: { id: true, tags: true } }),
+  ]);
+  return {
+    assetIds: assets.filter((a) => carriesCallerTag(caller, a.tags)).map((a) => a.id),
+    subnetIds: subnets.filter((s) => carriesCallerTag(caller, s.tags)).map((s) => s.id),
+  };
+}
+
 /**
  * 403 unless the record is in scope. `verb` reads as "you can only <verb>",
  * e.g. "edit assets", "acknowledge alerts". The message names both halves of

@@ -339,6 +339,7 @@ import {
   pathCheckIdsInMaintenance,
   getPathCheckMaintenanceStates,
   dropPathCheckFromSchedules,
+  scheduleIdsTargetingAny,
 } from "../../src/services/maintenanceScheduleService.js";
 import { publishConfigRefresh } from "../../src/services/agentCommandWake.js";
 import { resolveMatchingAssetIds } from "../../src/services/tagAssignmentService.js";
@@ -1287,5 +1288,29 @@ describe("path-check maintenance (business rule 135)", () => {
 
     expect(h.db.schedules.map((s) => s.id)).toEqual(["both"]);
     expect((h.db.schedules[0] as any).pathCheckIds).toEqual(["c2"]);
+  });
+});
+
+// Rule 141 (h): the Calendar's "My entries" keeps a window that targets a
+// device carrying one of the caller's tags.
+describe("scheduleIdsTargetingAny", () => {
+  it("matches an explicit device without resolving its criteria, else a criteria match", async () => {
+    const crit = { version: 1, match: "all", rules: [{ field: "tag", op: "eq", value: "core" }] };
+    h.db.schedules = [
+      schedule("explicit", DAILY, { assetIds: ["a1"], criteria: crit }),
+      schedule("by-criteria", DAILY, { criteria: crit }),
+      schedule("neither", DAILY, { assetIds: ["a9"] }),
+    ] as any;
+    vi.mocked(resolveMatchingAssetIds).mockClear();
+    vi.mocked(resolveMatchingAssetIds).mockResolvedValue(new Set(["a2"]));
+    const out = await scheduleIdsTargetingAny(["explicit", "by-criteria", "neither", "by-criteria"], new Set(["a1", "a2"]));
+    expect([...out].sort()).toEqual(["by-criteria", "explicit"]);
+    // Only the window the explicit list missed (and that HAS a criteria) is resolved.
+    expect(vi.mocked(resolveMatchingAssetIds)).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads nothing when there is nothing to match", async () => {
+    expect((await scheduleIdsTargetingAny([], new Set(["a1"]))).size).toBe(0);
+    expect((await scheduleIdsTargetingAny(["s1"], new Set())).size).toBe(0);
   });
 });

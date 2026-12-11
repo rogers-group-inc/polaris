@@ -40,9 +40,11 @@ vi.mock("../../src/db.js", () => ({
 }));
 vi.mock("../../src/services/maintenanceScheduleService.js", () => ({
   listOccurrences: vi.fn(async () => h.occurrences),
+  scheduleIdsTargetingAny: vi.fn(async (_ids: string[], assetIds: ReadonlySet<string>) =>
+    new Set(assetIds.has("a-mine") ? ["s-mine"] : [])),
 }));
 
-import { listCalendar, mergeDeviceItems, calendarRange, groupItem, MAX_DEVICE_ITEMS } from "../../src/services/operationsCalendarService.js";
+import { listCalendar, mergeDeviceItems, calendarRange, groupItem, narrowCalendarToAssets, MAX_DEVICE_ITEMS } from "../../src/services/operationsCalendarService.js";
 import { AppError } from "../../src/utils/errors.js";
 
 const local = (y: number, mo: number, d: number, hh: number, mm: number) => new Date(y, mo - 1, d, hh, mm, 0, 0);
@@ -163,3 +165,42 @@ describe("listCalendar", () => {
     expect(res.truncated).toBe(true);
   });
 });
+
+// Rule 141 (h): the Calendar's "My entries".
+describe("narrowing to the caller's tagged devices", () => {
+  const dev = (kind: "reboot" | "firmware", assetId: string) => ({
+    kind, id: "run:" + assetId, assetId, assetName: assetId, start: "2026-08-02T01:00", end: "2026-08-02T01:15",
+    booked: false, scheduleId: null, runId: assetId, status: "succeeded", by: "x", toVersion: null, error: null,
+  });
+  const occ = (scheduleId: string) => ({ scheduleId, name: scheduleId, enabled: true, kind: "oneshot" as const, adhoc: false, target: "assets" as const, start: "2026-08-02T01:00", end: "2026-08-02T02:00" });
+
+  it("keeps device items on a tagged device and windows that target one; a kind not shown stays null", () => {
+    const res = narrowCalendarToAssets(
+      { from: "2026-08-01", to: "2026-08-31", maintenance: [occ("s-mine"), occ("s-other")], reboot: [dev("reboot", "a-mine"), dev("reboot", "a2")], firmware: null, truncated: false },
+      new Set(["a-mine"]),
+      new Set(["s-mine"]),
+    );
+    expect(res.maintenance!.map((o) => o.scheduleId)).toEqual(["s-mine"]);
+    expect(res.reboot!.map((i) => i.assetId)).toEqual(["a-mine"]);
+    expect(res.firmware).toBeNull();
+  });
+
+  it("listCalendar narrows only when asked, resolving the windows' targets once", async () => {
+    h.occurrences = { occurrences: [occ("s-mine"), occ("s-other")], truncated: false };
+    h.rebootRuns = [
+      { id: "r1", assetId: "a-mine", status: "succeeded", startedBy: "x", startedAt: local(2026, 8, 2, 1, 0), finishedAt: null, error: null, asset },
+      { id: "r2", assetId: "a2", status: "succeeded", startedBy: "x", startedAt: local(2026, 8, 2, 1, 0), finishedAt: null, error: null, asset },
+    ];
+    const kinds = new Set(["maintenance", "reboot"] as const);
+    const all = await listCalendar({ from: "2026-08-01", to: "2026-08-31", kinds, now: NOW });
+    expect(all.maintenance).toHaveLength(2);
+    expect(all.reboot).toHaveLength(2);
+    const mine = await listCalendar({ from: "2026-08-01", to: "2026-08-31", kinds, now: NOW, onlyAssetIds: new Set(["a-mine"]) });
+    expect(mine.maintenance!.map((o) => o.scheduleId)).toEqual(["s-mine"]);
+    expect(mine.reboot!.map((i) => i.assetId)).toEqual(["a-mine"]);
+    const none = await listCalendar({ from: "2026-08-01", to: "2026-08-31", kinds, now: NOW, onlyAssetIds: new Set() });
+    expect(none.maintenance).toEqual([]);
+    expect(none.reboot).toEqual([]);
+  });
+});
+

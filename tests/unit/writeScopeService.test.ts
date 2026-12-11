@@ -13,7 +13,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const findUnique = vi.fn();
-vi.mock("../../src/db.js", () => ({ prisma: { user: { findUnique: (...a: unknown[]) => findUnique(...a) } } }));
+const assetFindMany = vi.fn();
+const subnetFindMany = vi.fn();
+vi.mock("../../src/db.js", () => ({
+  prisma: {
+    user: { findUnique: (...a: unknown[]) => findUnique(...a) },
+    asset: { findMany: (...a: unknown[]) => assetFindMany(...a) },
+    subnet: { findMany: (...a: unknown[]) => subnetFindMany(...a) },
+  },
+}));
 vi.mock("../../src/services/regionScopeService.js", () => ({
   resolveTagScopesForUser: vi.fn(async (u: { regionTags: string[]; otherTags: string[] }) => ({
     regionTags: { user: u.regionTags, group: [], effective: u.regionTags },
@@ -30,6 +38,8 @@ import {
   reservationScopeRecord,
   resolveCallerTags,
   carriesCallerTag,
+  callerHasTags,
+  recordsCarryingCallerTag,
   type WriteScope,
 } from "../../src/services/writeScopeService.js";
 
@@ -192,5 +202,37 @@ describe("resolveCallerTags / carriesCallerTag — rule 141 (g): what 'tagged on
     expect(carriesCallerTag(caller, ["region:core"])).toBe(false);
     expect(carriesCallerTag(caller, null)).toBe(false);
     expect(carriesCallerTag({ regions: new Set(), tags: new Set() }, ["core"])).toBe(false);
+  });
+});
+
+describe("recordsCarryingCallerTag — rule 141 (h): the Events log's and Calendar's My entries", () => {
+  it("says whether the caller has any tag", () => {
+    expect(callerHasTags({ regions: new Set(), tags: new Set() })).toBe(false);
+    expect(callerHasTags({ regions: new Set(["atlanta"]), tags: new Set() })).toBe(true);
+    expect(callerHasTags({ regions: new Set(), tags: new Set(["core"]) })).toBe(true);
+  });
+
+  it("returns the tagged assets and networks carrying a caller tag, reading only tagged rows", async () => {
+    assetFindMany.mockResolvedValue([
+      { id: "a1", tags: ["region:Atlanta"] },
+      { id: "a2", tags: ["atlanta"] },          // an other-tag "atlanta" is not the region
+      { id: "a3", tags: ["Core", "x"] },
+    ]);
+    subnetFindMany.mockResolvedValue([
+      { id: "n1", tags: ["region:atlanta"] },
+      { id: "n2", tags: ["edge"] },
+    ]);
+    const out = await recordsCarryingCallerTag({ regions: new Set(["atlanta"]), tags: new Set(["core"]) });
+    expect(out).toEqual({ assetIds: ["a1", "a3"], subnetIds: ["n1"] });
+    expect(assetFindMany.mock.calls[0][0]).toEqual({ where: { tags: { isEmpty: false } }, select: { id: true, tags: true } });
+    expect(subnetFindMany.mock.calls[0][0]).toEqual({ where: { tags: { isEmpty: false } }, select: { id: true, tags: true } });
+  });
+
+  it("a caller with no tags reads nothing at all", async () => {
+    assetFindMany.mockClear();
+    subnetFindMany.mockClear();
+    expect(await recordsCarryingCallerTag({ regions: new Set(), tags: new Set() })).toEqual({ assetIds: [], subnetIds: [] });
+    expect(assetFindMany).not.toHaveBeenCalled();
+    expect(subnetFindMany).not.toHaveBeenCalled();
   });
 });

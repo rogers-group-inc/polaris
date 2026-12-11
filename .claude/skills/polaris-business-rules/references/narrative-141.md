@@ -42,6 +42,29 @@ Each rule records the decision *and the incident or constraint that forced it*. 
 > half, and the Conflict Queue widget (whose five rows follow the same scope) cannot disagree.
 > A bearer token has no account to keep it on and always counts all. Under mine, the rule
 > 41(a) chassis-swap fold never applies — a swap names no asset.
+>
+> **141(h), 2026-12-11 — Mine on the Events log and the Calendar.** The owner asked: "add a
+> button to toggle between all calendar entries and my calendar entries. my entries be based
+> on the tags assigned to that user account. do the same for the events tab as well."
+> Decisions, carried over from (g) unless named: (1) *my* means about a record carrying one
+> of the account's tags, compared per dimension and read whatever the grant; ownership and
+> "I was the actor" do not count, because the ask names tags alone. (2) An EVENT is mine when
+> `Event.assetId` is such an asset, or when it is filed on a NETWORK (`resourceType=subnet`)
+> carrying one — networks carry tags and the log files many rows on them, where conflicts
+> had no such case. (3) A CALENDAR item is mine when it is a reboot / firmware item on such an
+> asset (a group upgrade by its FortiGate; each member's own flash is its own item), or a
+> maintenance occurrence whose schedule targets one — an explicit device, else its criteria
+> resolved at read time, only for the windows the explicit list missed, five at a time.
+> A path-check window names no device and is never mine. (4) Server-side (`mine=1`), never
+> in the browser: the log is paged over a 300k-row table, and the calendar would otherwise
+> need every window's targets. Nothing tagged matches nothing (`id IN ()`), never everything.
+> (5) A **button pair** (All | Mine, the calendar's Day / Week / Month look), because the ask
+> said button; (g)'s select stays. (6) The choice is per BROWSER — the Events log keeps it in
+> its saved prefs, the calendar in `polaris.opsCalScope` — because nothing counts by it, which
+> was the only reason (g) moved to the account. Clear Filters leaves it. The "All filtered
+> results" export follows it (and now the Device filter too, which it had dropped). The same
+> change removed "Server local time" from the calendar bar's hint at the owner's request; the
+> times are still server-local, and the wiki still says so.
 
 **What prompted it (2026-11-03).** The owner asked whether resolving a DHCP
 duplicate-reservation conflict had RBAC, and whether it could be regional: "could we say
