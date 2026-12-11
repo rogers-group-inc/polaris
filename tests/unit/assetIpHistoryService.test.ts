@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { prepareIpHistoryEntries } from "../../src/services/assetIpHistoryService.js";
+import { prepareIpHistoryEntries, pickReleasedAddresses } from "../../src/services/assetIpHistoryService.js";
 
 describe("prepareIpHistoryEntries", () => {
   it("returns an empty array for no entries", () => {
@@ -71,5 +71,33 @@ describe("prepareIpHistoryEntries", () => {
       { ip: "203.0.113.6", source: "monitor-system-info" },
       { ip: "203.0.113.7", source: "monitor-system-info" },
     ]);
+  });
+});
+
+describe("pickReleasedAddresses (business rule 40(k) read-back)", () => {
+  const t = (iso: string) => new Date(iso);
+
+  it("takes the newest asset.ip_released Event per asset, whatever the input order", () => {
+    const out = pickReleasedAddresses(
+      [
+        { assetId: "a", timestamp: t("2026-11-01T00:00:00Z"), details: { previousIpAddress: "10.0.0.1" } },
+        { assetId: "a", timestamp: t("2026-12-01T00:00:00Z"), details: { previousIpAddress: " 10.0.0.2 " } },
+        { assetId: "a", timestamp: t("2026-10-01T00:00:00Z"), details: { previousIpAddress: "10.0.0.3" } },
+      ],
+      [{ assetId: "a", ip: "10.9.9.9", lastSeen: t("2026-12-10T00:00:00Z") }],
+    );
+    expect(out.get("a")).toBe("10.0.0.2");
+  });
+
+  it("falls back to the most recently seen history address when no usable Event exists", () => {
+    const out = pickReleasedAddresses(
+      [{ assetId: "b", timestamp: t("2026-12-01T00:00:00Z"), details: { previousIpAddress: "" } }, { assetId: null, timestamp: t("2026-12-01T00:00:00Z"), details: {} }],
+      [
+        { assetId: "b", ip: "10.1.0.1", lastSeen: t("2026-11-01T00:00:00Z") },
+        { assetId: "b", ip: "10.1.0.2", lastSeen: t("2026-12-01T00:00:00Z") },
+      ],
+    );
+    expect(out.get("b")).toBe("10.1.0.2");
+    expect(out.size).toBe(1);
   });
 });

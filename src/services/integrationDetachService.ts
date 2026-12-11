@@ -40,7 +40,11 @@ import { isAzureTag } from "../utils/tagNormalize.js";
 import { logEvent, logEventsBatch } from "./eventLogService.js";
 import { syncAzureTagRegistry } from "./tagAssignmentService.js";
 import { releaseAssetsForDecommission } from "./maintenanceScheduleService.js";
-import { releaseInfraReservationsForAssets } from "./reservationService.js";
+import {
+  releaseDhcpReservationsOfDecommissionedAssets,
+  releaseInfraReservationsForAssets,
+  releaseInterfaceIpsOfRetiredGates,
+} from "./reservationService.js";
 import { recomputeDependencyTree } from "./dependencyTreeService.js";
 
 const ID_CHUNK = 500;
@@ -278,6 +282,14 @@ export async function detachIntegration(
         details: { reason: "integration-deleted", integrationId: id, integrationName: name },
       };
     }));
+    // Rule 40(l): a gate retired with its integration takes its interface
+    // addresses with it. Never throws.
+    if (sole.some((a) => a.assetType === "firewall")) {
+      await releaseInterfaceIpsOfRetiredGates({ reason, actor });
+    }
+    // Rule 40(n): the decommissioned assets give back their DHCP reservations.
+    // Never throws.
+    await releaseDhcpReservationsOfDecommissionedAssets({ assetIds: ids, reason, actor });
   }
 
   // The registry row for an azure: tag no asset carries any more goes too, and

@@ -409,6 +409,115 @@ primary-IPv6 job would re-pick it, and it has never raised this conflict. Migrat
 `20261102120000_decommissioned_assets_release_ip` applied the rule to rows decommissioned
 before it, with the same history-first, event, then clear order.
 
+**The release it broke (found 2026-12-11).** Giving a decommissioned managed switch's or AP's
+reservations back (`releaseInfraReservationsForAssets`, since 2026-08) read the asset's
+`ipAddress`, and four of its five callers run after the decommissioning write. From the day
+(k) landed that address was already null, so every one of those releases quietly found
+nothing; the 6-hourly orphan reconcile, which matched devices by `ipAddress` too, then saw a
+retired switch's pushed row as "no device here" and, by design, left it. The fix reads the
+address back from what (k) itself records — the `asset.ip_released` Event, else the newest
+history row — rather than reordering five callers, because the next decommission path would
+make the same mistake.
+
+### Rule 40(l) — a retired FortiGate's interface addresses go with it
+
+An operator saw decommissioned gates still shown as **Interface** in their networks.
+Discovery writes an `interface_ip` row for every address configured on a gate's own
+interfaces and has never released one: a gate is the authority on its own interfaces, and a
+gate that leaves the roster is never read again. The release route refuses the row type
+(it is device configuration), so nothing could clear them, and an address the replacement
+device should take stayed claimed.
+
+The row names its gate by `hostname`, which discovery sets to the same device name it stamps
+into the gate's `fortinetTopology.deviceName` — the gate's own key, not a name a client typed
+(rules 91, 102(b)). So the release keys on that, with the FortiOS hostname as the second
+spelling. It acts only when every firewall answering to the name is decommissioned:
+
+- **A live gate with the same name keeps the row.** A replacement chassis under the old name,
+  or a second integration's gate, still owns it, and its next read is the authority.
+- **No gate answering keeps the row.** That is the weak "no device here" signal the orphan
+  reconcile also refuses to act on for anything it cannot cheaply undo; a deleted gate's rows
+  are not released for that reason — 40(m) hands them to the operator instead.
+- **No device I/O.** An interface address is never pushed, so the release is a status flip
+  in Polaris with one Event per row. If the gate returns, discovery re-creates the rows.
+
+Other reservations of a decommissioned asset are not released by this clause. When it shipped
+that was deliberate: a server's or endpoint's DHCP reservation lives on a gate, and releasing it
+would delete gate configuration on the strength of a status change. The operator reversed that
+the same day, and 40(n) now releases them.
+
+### Rule 40(m) — an Interface row nothing vouches for becomes the operator's
+
+Same day, the operator: "if a gate is deleted or an interface removed, then change the
+reservation to Active so that the user can release it. right now if status Interface is on
+then the user cannot release the IP at ALL". 40(l) covered only a gate that was
+decommissioned. A gate deleted outright, and an address taken off one of a live gate's
+interfaces, both left an `interface_ip` row that discovery never wrote again and the release
+route refused — an address nobody could free.
+
+Releasing those rows automatically was rejected. "No firewall answers to this name" is also
+what a renamed gate, a half-synced inventory or a filter change looks like, and an interface
+read can come back short. So the row is not released but **unlocked**: it becomes an ordinary
+`manual` row, which the IP panel shows as Active and the normal release route accepts, so a
+person decides. It carries `createdBy = system:interface-orphaned` so that discovery can tell
+it apart from a reservation an operator typed, and takes it back — `sourceType` restored, no
+conflict card — the next time a gate reports the address. That makes every false positive
+self-healing.
+
+Two guards keep the signal honest:
+
+- **Interface removed** is judged only for a gate whose interface table was actually read this
+  run. The management address is added to `interfaceIps` even when that read failed, so a
+  read is proved by at least one non-management entry. An IPv6 row is judged only when the
+  gate reported some IPv6 this run, because IPv6 collection can be off.
+- **Gate deleted** is skipped while the inventory holds no firewall at all, which is what a
+  fresh restore or a broken read looks like, not a fleet of deleted gates.
+
+A decommissioned gate still goes through 40(l): its rows are released, not unlocked. Changing
+the integration's interface or DHCP filters can also turn rows Active, because the gate no
+longer reports them. That is accepted: the rows return to Interface when the filter does.
+Who may release an unlocked row follows the write scope (rule 141(e)). Its creator is a
+system string, so a Read-Write user reaches it only through tags, and Full Read-Write reaches
+all of them.
+
+### Rule 40(n) — a decommissioned asset gives back its DHCP reservations
+
+Asked whether decommissioning should also release a server's or workstation's DHCP
+reservations, the operator answered on 2026-12-11: "yes, decommissiong an asset should release
+its DHCP reservation". This reverses the line 40(l) drew. A decommissioned device holds no
+address (40(k)), so a reservation on the gate that still binds its MAC to an address only keeps
+that address from the device that replaces it.
+
+The release goes through `releaseReservation`, the operator's own verb. The entry is deleted on
+the gate (by the pinned ids, or by address when DHCP writeback is on), any lease is revoked,
+and the address is detached from the asset (102(b)). Each row writes its own
+`reservation.released` Event, and each call writes one `reservation.decommission.released`
+summary that says why.
+
+The reservation is matched by MAC, never by address or hostname (102(b)). That needs a guard
+on each side:
+
+- **Every asset listing the MAC must be decommissioned.** A MAC that a live asset also lists
+  is that asset's reservation. This happens when a NIC moves into a new chassis, or a VM's
+  MAC is reused.
+- **Fortinet infrastructure is left out.** Switch, AP and gate rows belong to rule 23 and
+  40(l), and to their own release path.
+- **A row Polaris cannot remove from the gate is left alone.** That is a learned
+  `dhcp_reservation`, or a `synced` row with no push ids, when writeback is off. Releasing it
+  only in Polaris would let the next read re-create it, every pass. This also covers a row
+  pushed by an integration that has since been deleted (rule 160 leaves those on the device).
+  The operator removes these on the gate.
+
+Leases are not released: they expire by themselves.
+
+The immediate triggers are the three decommission paths that already released infra rows: the
+operator's status change, the stale-asset job and an integration delete. Every other writer of
+`decommissioned` (directory and workload sweeps, a maintenance window ending in decommission)
+is covered by the 6-hourly `reconcileInfraReservations` backfill. A per-call cap of 100,
+four at a time, keeps a sweep that retires a whole site from hitting its gates all at once.
+Deleting an asset does not use this path. After the delete the MAC owner is gone, and the
+reservation no longer names anybody.
+
 ---
 
 <a id="rule-41"></a>

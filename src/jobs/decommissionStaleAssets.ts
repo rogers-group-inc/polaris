@@ -20,7 +20,11 @@ import { prisma } from "../db.js";
 import { logger } from "../utils/logger.js";
 import { getAssetDecommissionSettings } from "../services/eventArchiveService.js";
 import { logEventsBatch } from "../services/eventLogService.js";
-import { releaseInfraReservationsForAssets } from "../services/reservationService.js";
+import {
+  releaseDhcpReservationsOfDecommissionedAssets,
+  releaseInfraReservationsForAssets,
+  releaseInterfaceIpsOfRetiredGates,
+} from "../services/reservationService.js";
 import { defineJob } from "./_defineJob.js";
 
 const INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -75,6 +79,19 @@ defineJob({
     .map((a) => a.id);
   if (infraIds.length > 0) {
     await releaseInfraReservationsForAssets(infraIds, {
+      reason: `auto-decommissioned after ${inactivityMonths} month(s) of inactivity`,
+      actor: "system",
+    });
+  }
+  // Rule 40(n): every other aged-out asset gives back its DHCP reservations.
+  await releaseDhcpReservationsOfDecommissionedAssets({
+    assetIds: ids,
+    reason: `auto-decommissioned after ${inactivityMonths} month(s) of inactivity`,
+    actor: "system",
+  });
+  // Rule 40(l): a FortiGate aged out takes its interface addresses with it.
+  if (stale.some((a) => a.assetType === "firewall")) {
+    await releaseInterfaceIpsOfRetiredGates({
       reason: `auto-decommissioned after ${inactivityMonths} month(s) of inactivity`,
       actor: "system",
     });

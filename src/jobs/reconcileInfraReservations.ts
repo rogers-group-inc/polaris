@@ -2,7 +2,10 @@
  * src/jobs/reconcileInfraReservations.ts
  *
  * Scheduled safety net: releases reservations held by managed FortiSwitches /
- * FortiAPs whose device is decommissioned or no longer present.
+ * FortiAPs whose device is decommissioned or no longer present, and the
+ * interface addresses of decommissioned FortiGates (business rule 40(l)), unlocks
+ * the Interface rows of deleted gates (40(m)), and releases the DHCP reservations
+ * of decommissioned assets (40(n)).
  *
  * The lifecycle hooks (Phase 2a controller cascade, Phase 2b stale-infra sweep,
  * the asset DELETE routes, the operator status change, and the auto-decommission
@@ -21,7 +24,11 @@
  * Import this module from src/app.ts to activate it.
  */
 
-import { reconcileOrphanedInfraReservations } from "../services/reservationService.js";
+import {
+  reconcileOrphanedInfraReservations,
+  releaseDhcpReservationsOfDecommissionedAssets,
+  releaseInterfaceIpsOfRetiredGates,
+} from "../services/reservationService.js";
 import { logger } from "../utils/logger.js";
 import { defineJob } from "./_defineJob.js";
 
@@ -39,6 +46,20 @@ defineJob({
     const result = await reconcileOrphanedInfraReservations();
     if (result.released > 0 || result.failed > 0) {
       logger.info(result, "Reconciled orphaned managed-device reservations");
+    }
+    // Rule 40(l): interface addresses of decommissioned FortiGates — including
+    // every one stranded before the decommission paths released them. Never
+    // throws; logs its own count.
+    await releaseInterfaceIpsOfRetiredGates({ reason: "reconcile: the gate is decommissioned" });
+    // Rule 40(n): DHCP reservations of decommissioned assets — the backfill
+    // for every decommission path that does not release them itself (directory
+    // and workload sweeps, maintenance-ended decommissions). Never throws.
+    const dhcp = await releaseDhcpReservationsOfDecommissionedAssets({
+      reason: "reconcile: the asset is decommissioned",
+      actor: "system",
+    });
+    if (dhcp.released > 0 || dhcp.failed > 0) {
+      logger.info(dhcp, "Released DHCP reservations of decommissioned assets");
     }
   },
 });
