@@ -191,6 +191,17 @@ describe("startFirmwareUpgrade — the gates, in order", () => {
     expect(h.engineRun).toHaveBeenCalledTimes(1);
   });
 
+  it("the operator's note (rule 93) lands in the kickoff Event, folded; a bad one is a 400 before anything starts", async () => {
+    await startFirmwareUpgrade({ assetId: "asset-1", imageId: "img-primary", actor: "tester", note: "CHG-77\r\nper TAC" });
+    const ev = eventLog.logEvent.mock.calls.map((c) => c[0] as { action: string; message: string; details: Record<string, unknown> })
+      .find((e) => e.action === "firmware.upgrade_started")!;
+    expect(ev.message).toMatch(/\. Note: CHG-77 per TAC$/);
+    expect(ev.details.note).toBe("CHG-77 per TAC");
+    await flushRunner();
+    await expect(startFirmwareUpgrade({ assetId: "asset-1", imageId: "img-primary", actor: "tester", note: "x".repeat(501) }))
+      .rejects.toMatchObject({ httpStatus: 400 });
+  });
+
   it("takes the hold BEFORE the runner is scheduled", async () => {
     let heldBeforeReturn = false;
     h.openMaintenanceHold.mockImplementation(async () => { heldBeforeReturn = true; return true; });

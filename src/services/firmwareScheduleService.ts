@@ -41,6 +41,7 @@
 
 import { prisma } from "../db.js";
 import { AppError } from "../utils/errors.js";
+import { normalizeOperationNote } from "../utils/operationNote.js";
 import { logger } from "../utils/logger.js";
 import { logEvent } from "./eventLogService.js";
 import { checkSchedulableUpgrade, startFirmwareUpgrade, FirmwareRunConflictError } from "./firmwareUpgradeService.js";
@@ -77,6 +78,8 @@ export interface ScheduleSummary {
   notifyRecipients: unknown;
   /** The email channels it goes out on; empty = the oldest enabled one. */
   notifyChannelIds: string[];
+  /** The operator's optional note (rule 93); null = none. Optional on the type so older fixtures still fit. */
+  note?: string | null;
   status: string;
   runId: string | null;
   error: string | null;
@@ -96,7 +99,7 @@ type ScheduleRow = ScheduleSummary;
 function summarize(r: ScheduleRow): ScheduleSummary {
   return {
     id: r.id, assetId: r.assetId, imageId: r.imageId, toVersion: r.toVersion, scheduledFor: r.scheduledFor,
-    notifyEmails: r.notifyEmails, notifyRecipients: r.notifyRecipients ?? null, notifyChannelIds: r.notifyChannelIds ?? [], status: r.status, runId: r.runId, error: r.error, createdBy: r.createdBy,
+    notifyEmails: r.notifyEmails, notifyRecipients: r.notifyRecipients ?? null, notifyChannelIds: r.notifyChannelIds ?? [], note: r.note ?? null, status: r.status, runId: r.runId, error: r.error, createdBy: r.createdBy,
     createdAt: r.createdAt, updatedBy: r.updatedBy, updatedAt: r.updatedAt, cancelledBy: r.cancelledBy,
     cancelledAt: r.cancelledAt, firedAt: r.firedAt, notifiedAt: r.notifiedAt, notifyError: r.notifyError,
   };
@@ -177,6 +180,8 @@ export interface CreateScheduleInput {
   notifyEmails?: string[];
   /** The dialog's picker spec + email channels (operationNotifyService). */
   notify?: NotifySpec;
+  /** The operator's optional note (rule 93, 2026-12-11): in the Event, and handed to the run. */
+  note?: string | null;
   actor: string;
   now?: Date;
 }
@@ -192,6 +197,7 @@ async function recipientsFrom(assetId: string, notify: NotifySpec | undefined, e
 
 export async function createSchedule(input: CreateScheduleInput): Promise<ScheduleSummary & { warnings: string[] }> {
   assertSchedulableTime(input.scheduledFor, input.now);
+  const note = normalizeOperationNote(input.note, "upgrade note");
   const who = await recipientsFrom(input.assetId, input.notify, input.notifyEmails);
   const recipients = who.notifyEmails;
   await assertNotInGroup(input.assetId);
@@ -210,6 +216,7 @@ export async function createSchedule(input: CreateScheduleInput): Promise<Schedu
         notifyEmails: recipients,
         ...(who.notifyRecipients ? { notifyRecipients: who.notifyRecipients } : {}),
         notifyChannelIds: who.notifyChannelIds ?? [],
+        note,
         createdBy: input.actor,
       },
     });
@@ -225,8 +232,8 @@ export async function createSchedule(input: CreateScheduleInput): Promise<Schedu
     resourceName: name.label,
     actor: input.actor,
     level: "info",
-    message: `Firmware upgrade scheduled for ${input.scheduledFor.toISOString()}: ${fromVersion ?? "unknown"} → ${approved.versionLabel} (${approved.role} image); results to ${recipients.join(", ")}`,
-    details: { scheduleId: row.id, imageId: approved.id, toVersion: approved.versionLabel, scheduledFor: input.scheduledFor.toISOString(), notifyEmails: recipients, notifyRecipients: who.notifyRecipients ?? null, notifyChannelIds: who.notifyChannelIds ?? [], warnings },
+    message: `Firmware upgrade scheduled for ${input.scheduledFor.toISOString()}: ${fromVersion ?? "unknown"} → ${approved.versionLabel} (${approved.role} image); results to ${recipients.join(", ")}${note ? `. Note: ${note}` : ""}`,
+    details: { scheduleId: row.id, imageId: approved.id, toVersion: approved.versionLabel, scheduledFor: input.scheduledFor.toISOString(), notifyEmails: recipients, notifyRecipients: who.notifyRecipients ?? null, notifyChannelIds: who.notifyChannelIds ?? [], warnings, note },
   });
   // Off the request path: an SMTP round trip per recipient is not the booker's wait.
   void notifyBooking(row, "scheduled", null, warnings, fromVersion);
@@ -284,6 +291,8 @@ export interface UpdateScheduleInput {
   /** The dialog's picker spec + email channels; replaces `notifyEmails` when given. */
   notify?: NotifySpec;
   imageId?: string;
+  /** The note: absent = unchanged, null / blank = cleared (rule 93). */
+  note?: string | null;
   actor: string;
   now?: Date;
 }
@@ -292,7 +301,8 @@ export async function updateSchedule(input: UpdateScheduleInput): Promise<Schedu
   const current = await getOwnSchedule(input.assetId, input.scheduleId);
   if (current.status !== "pending") throw new AppError(409, `This upgrade is already ${current.status} and can no longer be changed`);
   await assertNotInGroup(input.assetId);
-  const data: { scheduledFor?: Date; notifyEmails?: string[]; notifyRecipients?: object; notifyChannelIds?: string[]; imageId?: string; toVersion?: string; updatedBy: string } = { updatedBy: input.actor };
+  const data: { scheduledFor?: Date; notifyEmails?: string[]; notifyRecipients?: object; notifyChannelIds?: string[]; imageId?: string; toVersion?: string; note?: string | null; updatedBy: string } = { updatedBy: input.actor };
+  if (input.note !== undefined) data.note = normalizeOperationNote(input.note, "upgrade note");
   let warnings: string[] = [];
   if (input.scheduledFor) {
     assertSchedulableTime(input.scheduledFor, input.now);
@@ -314,6 +324,7 @@ export async function updateSchedule(input: UpdateScheduleInput): Promise<Schedu
   if (data.toVersion && data.toVersion !== current.toVersion) changes.push(`image ${current.toVersion} → ${data.toVersion}`);
   if (data.notifyEmails && data.notifyEmails.join(",") !== current.notifyEmails.join(",")) changes.push(`recipients ${data.notifyEmails.join(", ")}`);
   if (data.notifyChannelIds && data.notifyChannelIds.join(",") !== current.notifyChannelIds.join(",")) changes.push("email channels");
+  if (data.note !== undefined && data.note !== current.note) changes.push(data.note ? `note: ${data.note}` : "note cleared");
   const name = await assetName(input.assetId);
   await logEvent({
     action: "firmware.upgrade_rescheduled",
@@ -323,7 +334,7 @@ export async function updateSchedule(input: UpdateScheduleInput): Promise<Schedu
     actor: input.actor,
     level: "info",
     message: `Scheduled firmware upgrade to ${row.toVersion} changed${changes.length ? `: ${changes.join("; ")}` : " (no differences)"}`,
-    details: { scheduleId: row.id, before: { scheduledFor: current.scheduledFor.toISOString(), toVersion: current.toVersion, notifyEmails: current.notifyEmails }, after: { scheduledFor: row.scheduledFor.toISOString(), toVersion: row.toVersion, notifyEmails: row.notifyEmails } },
+    details: { scheduleId: row.id, before: { scheduledFor: current.scheduledFor.toISOString(), toVersion: current.toVersion, notifyEmails: current.notifyEmails, note: current.note ?? null }, after: { scheduledFor: row.scheduledFor.toISOString(), toVersion: row.toVersion, notifyEmails: row.notifyEmails, note: row.note ?? null } },
   });
   // A new time or image is news to everyone on it; a new address alone hears
   // only that it is booked.
@@ -447,7 +458,7 @@ export async function runDueSchedules(now: Date = new Date()): Promise<DueRunRes
     where: { status: "pending", scheduledFor: { lte: now } },
     orderBy: { scheduledFor: "asc" },
     take: DUE_BATCH,
-    select: { id: true, assetId: true, imageId: true, toVersion: true, scheduledFor: true, createdBy: true, error: true, notifyEmails: true, notifyRecipients: true, notifyChannelIds: true },
+    select: { id: true, assetId: true, imageId: true, toVersion: true, scheduledFor: true, createdBy: true, error: true, notifyEmails: true, notifyRecipients: true, notifyChannelIds: true, note: true },
   });
   return fireDueBookings(due, now, {
     noun: "upgrade",
@@ -455,7 +466,7 @@ export async function runDueSchedules(now: Date = new Date()): Promise<DueRunRes
     start: async (s) => {
       if (!s.imageId) throw new AppError(409, `The approved image (${s.toVersion}) was deleted from the Repository`);
       // The booking's recipients ride on the run: it emails them "started".
-      await startFirmwareUpgrade({ assetId: s.assetId, imageId: s.imageId, actor: s.createdBy, scheduleId: s.id, notifyEmails: s.notifyEmails, notifyRecipients: (s.notifyRecipients as object | null) ?? null, notifyChannelIds: s.notifyChannelIds });
+      await startFirmwareUpgrade({ assetId: s.assetId, imageId: s.imageId, actor: s.createdBy, scheduleId: s.id, notifyEmails: s.notifyEmails, notifyRecipients: (s.notifyRecipients as object | null) ?? null, notifyChannelIds: s.notifyChannelIds, note: s.note });
     },
     clearWait: async (id) => { await prisma.firmwareUpgradeSchedule.update({ where: { id }, data: { error: null } }).catch(() => undefined); },
     isConflict: (err) => err instanceof FirmwareRunConflictError,

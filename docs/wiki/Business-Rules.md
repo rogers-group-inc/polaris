@@ -1847,7 +1847,9 @@ account. An upgrade started now can email the same way, when **Email
 notifications** is ticked: once when it starts and once when it finishes. Who
 is emailed is chosen as in an automation (To / Cc / Bcc, with roles, regions
 and the device's own recipients, worked out when each email is sent), on the
-email channels you pick — never push or chat.
+email channels you pick — never push or chat. An optional **Notes** line is
+saved with the upgrade on the asset's Events (booked, changed, started); it is
+not emailed.
 
 See [Assets → Firmware](Assets#firmware).
 
@@ -4460,8 +4462,9 @@ compression into account once a table has compressed its first chunk.
 who always hears.** The Assets page **Settings → Reboots & Firmware Upgrades**
 section (an administrator's setting) has a switch and an optional **Always notify**
 To / Cc / Bcc list. While the switch is on, a reboot or upgrade started now must email
-someone (the dialogs lock **Email notifications** on; over the API, no recipients means
-the list's, or a refusal), and a reboot an automation books sends its scheduled and
+someone (the dialogs lock **Email notifications** on and show the list in the To / Cc /
+Bcc boxes as grey pills that cannot be removed — the operator adds around them; over the
+API, no recipients means the list's, or a refusal), and a reboot an automation books sends its scheduled and
 started emails too. The list is added to every reboot and firmware upgrade email,
 worked out when each one is sent, each address once; a group upgrade's summary
 goes to it as well. The list's **Delivery** picks the email channel it is sent

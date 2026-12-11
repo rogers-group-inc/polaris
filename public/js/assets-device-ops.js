@@ -724,7 +724,13 @@ function _fwApprovalModalHTML(a, fw, opts) {
       '</dl>' +
     '</div>' +
     imagePart +
-    schedulePart;
+    schedulePart +
+    // The operator's optional note (rule 93) — saved on the device's Events
+    // for this upgrade, now or booked; a change pre-fills the booking's.
+    '<div class="form-group" style="margin:0.75rem 0 0">' +
+      '<label for="fw-note">Notes <span style="color:var(--color-text-tertiary);font-weight:normal">(optional)</span></label>' +
+      '<input type="text" id="fw-note" maxlength="500" value="' + escapeHtml((existing && existing.note) || "") + '">' +
+    '</div>';
 }
 
 /**
@@ -766,6 +772,7 @@ function _fwNotifyEditor(defaults, existing) {
     defaults: defaults || {},
     spec: existing ? PolarisRecipientPicker.bookingNotifySpec(existing) : null,
     withBook: !!(window.PolarisAddressBook && typeof permAtLeast === "function" && permAtLeast("contacts", "read")),
+    lockPolicy: true,
   });
 }
 
@@ -819,6 +826,8 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
   var whenEl = document.getElementById("fw-sched-when");
   var notify = document.getElementById("fw-approve-notify");
   var notifyFields = document.getElementById("fw-notify-fields");
+  var noteEl = document.getElementById("fw-note");
+  function fwNote() { return noteEl ? noteEl.value.trim() : ""; }
   var editor = _fwNotifyEditor(defaults, existing);
   if (editor && notifyFields) editor.wire(notifyFields, function () { sync(); });
   // Changing a booking pre-selects the image it was approved with, and that
@@ -872,6 +881,8 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
       var when = new Date(whenEl.value); // datetime-local parses as the browser's local time
       if (isNaN(when.getTime())) { showToast("Pick a date and time", "error"); return; }
       var body = { scheduledFor: when.toISOString(), notify: editor.read(notifyFields) };
+      // A change sends the note always (blank clears it); a new booking only when there is one.
+      if (existing || fwNote()) body.note = fwNote() || null;
       if (sel && (!existing || sel.imageId !== existing.imageId)) body.imageId = sel.imageId;
       call = existing ? api.assets.updateFirmwareSchedule(a.id, existing.id, body) : api.assets.scheduleFirmwareUpgrade(a.id, body);
       done = existing ? "Scheduled upgrade changed" : "Upgrade scheduled for " + formatDateTime(when);
@@ -879,6 +890,7 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
       if (!sel) return;
       var startBody = { imageId: sel.imageId };
       if (emailing() && editor) startBody.notify = editor.read(notifyFields);
+      if (fwNote()) startBody.note = fwNote();
       call = api.assets.startFirmwareUpgrade(a.id, startBody);
       done = startBody.notify ? "Upgrade started — notifications are on" : "Upgrade started";
     }
@@ -1529,6 +1541,7 @@ function _rebootNotifyEditor(defaults, existing) {
     defaults: defaults || {},
     spec: existing ? PolarisRecipientPicker.bookingNotifySpec(existing) : null,
     withBook: !!(window.PolarisAddressBook && typeof permAtLeast === "function" && permAtLeast("contacts", "read")),
+    lockPolicy: true,
   });
 }
 

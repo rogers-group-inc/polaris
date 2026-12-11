@@ -36,6 +36,7 @@
 import { stat } from "node:fs/promises";
 import { prisma } from "../db.js";
 import { AppError } from "../utils/errors.js";
+import { normalizeOperationNote } from "../utils/operationNote.js";
 import { logger } from "../utils/logger.js";
 import { UNMONITORABLE_STATUSES } from "../utils/assetInvariants.js";
 import { platformFromSerial, formatFirmwareVersion } from "../utils/firmwareVersion.js";
@@ -453,6 +454,12 @@ export interface StartUpgradeInput {
    */
   notifyRecipients?: object | null;
   notifyChannelIds?: string[];
+  /**
+   * The operator's optional note (rule 93, 2026-12-11) — the dialog's Notes, or
+   * the booking's when the job fires it. Normalized here; lands in the
+   * firmware.upgrade_started Event.
+   */
+  note?: string | null;
   /** Tests: a fake device and short clocks. */
   overrides?: { scheme?: "https" | "http"; port?: number; timeouts?: Partial<FirmwareEngineTimeouts> };
 }
@@ -563,6 +570,8 @@ export async function recordFirmwareCredentialUse(assetId: string, actor: Creden
 }
 
 export async function startFirmwareUpgrade(input: StartUpgradeInput): Promise<RunSummary> {
+  // First, so a bad note is a 400 before anything is looked up or flashed.
+  const note = normalizeOperationNote(input.note, "upgrade note");
   const a = await prisma.asset.findUnique({ where: { id: input.assetId }, select: ASSET_SELECT }) as AssetRow | null;
   if (!a) throw new AppError(404, "Asset not found");
 
@@ -617,6 +626,7 @@ export async function startFirmwareUpgrade(input: StartUpgradeInput): Promise<Ru
         notifyEmails: input.notifyEmails ?? [],
         ...(input.notifyRecipients ? { notifyRecipients: input.notifyRecipients } : {}),
         notifyChannelIds: input.notifyChannelIds ?? [],
+        note,
       },
     });
   } catch (err: any) {
@@ -641,8 +651,9 @@ export async function startFirmwareUpgrade(input: StartUpgradeInput): Promise<Ru
     actor: input.actor,
     level: "info",
     message: `${input.groupMemberId ? "Group firmware upgrade" : input.scheduleId ? "Scheduled firmware upgrade" : "Firmware upgrade"} started: ${a.osVersion ?? "unknown"} → ${approved.versionLabel} (${approved.role} image for ${approved.model}) via ${engine.label}, signing in with "${cred.credentialName}" (${cred.scope} binding)`
-      + (cluster ? `. HA cluster (${cluster.mode}): every member reboots — ${cluster.members.map((m) => m.hostname ?? m.serial).join(", ")}` : ""),
-    details: { runId: run.id, imageId: approved.id, platform, fromVersion: a.osVersion, toVersion: approved.versionLabel, engine: engine.kind, credentialId: cred.credentialId, credentialScope: cred.scope, imageRole: approved.role, scheduleId: input.scheduleId ?? null, groupMemberId: input.groupMemberId ?? null, cluster: cluster ?? null },
+      + (cluster ? `. HA cluster (${cluster.mode}): every member reboots — ${cluster.members.map((m) => m.hostname ?? m.serial).join(", ")}` : "")
+      + (note ? `. Note: ${note}` : ""),
+    details: { runId: run.id, imageId: approved.id, platform, fromVersion: a.osVersion, toVersion: approved.versionLabel, engine: engine.kind, credentialId: cred.credentialId, credentialScope: cred.scope, imageRole: approved.role, scheduleId: input.scheduleId ?? null, groupMemberId: input.groupMemberId ?? null, cluster: cluster ?? null, note },
   });
 
   // Best-effort, like takeAgentHold: a hold failure must never be the reason a
