@@ -58,8 +58,11 @@ Each rule records the decision *and the incident or constraint that forced it*. 
 > A path-check window names no device and is never mine. (4) Server-side (`mine=1`), never
 > in the browser: the log is paged over a 300k-row table, and the calendar would otherwise
 > need every window's targets. Nothing tagged matches nothing (`id IN ()`), never everything.
-> (5) A **button pair** (All | Mine, the calendar's Day / Week / Month look), because the ask
-> said button; (g)'s select stays. (6) The choice is per BROWSER — the Events log keeps it in
+> (5) First shipped as a button pair (All | Mine), because the ask said button; the same day
+> the owner asked: "change the All Mine buttons to a drop down that says All Tags and My Tags"
+> — so it is a `<select>` reading **All Tags** / **My Tags** on both tabs, the shape (g)'s
+> My conflicts / All conflicts already had (values stay `all` / `mine`, so saved choices carry
+> over). (6) The choice is per BROWSER — the Events log keeps it in
 > its saved prefs, the calendar in `polaris.opsCalScope` — because nothing counts by it, which
 > was the only reason (g) moved to the account. Clear Filters leaves it. The "All filtered
 > results" export follows it (and now the Device filter too, which it had dropped). The same

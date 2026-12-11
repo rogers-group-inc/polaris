@@ -3336,13 +3336,13 @@ in it. The choice belongs to your account, and with **My conflicts** the
 Alerts badge, the sidebar's Events dot and the Conflict Queue widget count
 only those conflicts. What you may resolve is decided exactly as above.
 
-**Depot on the Events log and the Calendar is the same kind of view.** Each has
-an **All** / **Depot** button pair. On the log, **Depot** shows the events about
-a device, or filed on a network, that carries one of your tags. On the
-calendar it shows the reboots and firmware upgrades of such a device and the
+**My Tags on the Events log and the Calendar is the same kind of view.** Each
+has an **All Tags** / **My Tags** drop-down. On the log, **My Tags** shows the
+events about a device, or filed on a network, that carries one of your tags. On
+the calendar it shows the reboots and firmware upgrades of such a device and the
 maintenance windows that cover one (a path-check window covers no device, so it
 is never in it). Only tags count — not what you created or did — and with no
-tags on your account **Depot** is empty and says so. The choice is kept in this
+tags on your account **My Tags** is empty and says so. The choice is kept in this
 browser and changes nothing anyone may do.
 
 ### Rule 142
