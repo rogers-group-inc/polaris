@@ -7609,8 +7609,39 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
    slide-in's doubled left margin so headers/rows align with the slide-over
    header/footer. slideover-body itself stays at padding:0 globally. */
 .ip-panel-content {
-  padding-left: 2.5rem;
+  padding: 0.75rem 1.25rem 0.75rem 2.5rem;
 }
+/* The address table is the size of the slide-over, as on the asset Events
+   tab: while it is showing the panel body does not scroll; the range line and
+   the two pager rows keep their height and the table wrapper
+   (.table-wrapper-panel-sticky — sticky thead, overflow:auto) takes the rest
+   and scrolls. Pure CSS, so it follows the window and the panel's width drag
+   with no sizer. Before the shell renders ("Loading...") the body scrolls as
+   usual. */
+#ip-panel-body:has(> .ip-panel-content) {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+#ip-panel-body > .ip-panel-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#ip-panel-range, #ip-panel-pager-top, #ip-panel-pager { flex: none; }
+.ip-panel-table-wrap { flex: 1; min-height: 0; }
+/* The range line a network wider than one fetch (a /17 or wider) shows. */
+.ip-panel-range {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 0.78rem;
+  color: var(--color-text-secondary);
+}
+.ip-panel-range > span { flex: 1 1 auto; }
 
 /* Role permissions slide-over content padding — matches `.asset-panel-content`
    so the matrix table headers / rows align with the slide-over's own header

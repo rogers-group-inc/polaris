@@ -3,22 +3,34 @@
  */
 
 var _ipPanelSubnetId = null;
+// The server "range": how many addresses one fetch loads. The table sorts,
+// filters and pages all of them in the browser, so a network up to a /18 is
+// one fetch; a wider one is walked range by range (_renderIpPanelRange).
 var _ipPanelPage = 1;
-var _ipPanelPageSize = 256;
+var _ipPanelPageSize = 16384;
 var _ipPanelData = null;
 var _ipPanelDirty = false;
-var _panelSelected = new Set();
 var _ipPanelLayout = null;
+// Rows per list page (the "N / page" selector), persisted per user.
+var _IP_PANEL_PAGE_SIZES = [25, 50, 100, 250, 500];
+var _ipPanelListPageSize = 50;
 
+// One per-user blob: column layout, rows per page, and the TableSF sort +
+// filters — restored before the first render so the table paints as left.
 function _saveIpPanelPrefs() {
   if (!_ipPanelLayout) return;
-  PolarisPrefs.save("ip-panel", currentUsername, { layout: _ipPanelLayout.getPrefs() });
+  PolarisPrefs.save("ip-panel", currentUsername, Object.assign(
+    { layout: _ipPanelLayout.getPrefs(), pageSize: _ipPanelListPageSize },
+    _ipPanelSF ? _ipPanelSF.getPrefs() : {}
+  ));
 }
 
 function _restoreIpPanelPrefs() {
-  if (!_ipPanelLayout) return;
   var p = PolarisPrefs.load("ip-panel", currentUsername);
-  if (p && p.layout) _ipPanelLayout.setPrefs(p.layout);
+  if (!p) return;
+  if (_IP_PANEL_PAGE_SIZES.indexOf(p.pageSize) >= 0) _ipPanelListPageSize = p.pageSize;
+  if (_ipPanelSF) _ipPanelSF.setPrefs(p);
+  if (_ipPanelLayout && p.layout) _ipPanelLayout.setPrefs(p.layout);
 }
 // When set, _renderIpList scrolls to and highlights the row whose IP matches.
 // Cleared after a single render so subsequent page navigations don't keep
@@ -57,7 +69,6 @@ function openIpPanel(subnetId, opts) {
   _ensurePanelDOM();
   _ipPanelSubnetId = subnetId;
   _ipPanelDirty = false;
-  _panelSelected.clear();
   // Optional focus: when an IP is supplied, jump to the page that contains
   // it so the subsequent render can scroll the row into view. Falls back to
   // page 1 for IPv6 (panel only lists existing reservations) or unparseable
@@ -177,7 +188,6 @@ function _renderPanelHeader(data) {
   if (data.ipv6) meta += '<span style="color:var(--color-warning);font-size:0.75rem">IPv6 — showing reservations only</span>';
 
   var headerBtns = '<span style="margin-left:auto;display:flex;gap:6px">' +
-    (canReserveIps() && !data.ipv6 ? '<button class="btn btn-sm btn-danger" id="ip-panel-free-selected-btn" disabled>Release Selected</button>' : '') +
     '<div class="btn-dropdown-wrap">' +
       '<button class="btn btn-glyph btn-glyph-download btn-sm btn-secondary" id="ip-panel-export-btn" title="Export">Export</button>' +
       '<div class="btn-dropdown-menu" id="ip-panel-export-menu">' +
@@ -227,9 +237,6 @@ function _renderPanelHeader(data) {
       _openRefreshConfirmModal(s);
     });
   }
-  var freeBtn = document.getElementById("ip-panel-free-selected-btn");
-  if (freeBtn) freeBtn.addEventListener("click", _bulkReleaseFromPanel);
-
   var exportBtn = document.getElementById("ip-panel-export-btn");
   var exportMenu = document.getElementById("ip-panel-export-menu");
   if (exportBtn && exportMenu) {
@@ -494,423 +501,517 @@ function _ipAllocationPresentation(r, active, ctx) {
   return none;
 }
 
+// ─── The address table ──────────────────────────────────────────────────────
+//
+// The network's addresses (up to _ipPanelPageSize at once — one server
+// "range"; only a network bigger than a /18 has more than one) are all in the
+// browser, so TableSF sorts and filters every one of them and the list is paged
+// client-side with renderPageControls, the Assets list's pager: Clear Filters
+// and rows-per-page above the table, page navigation below it, the body
+// scrolling under a frozen header between the two, the gear at the table's
+// corner. Rows take the standard gestures (polaris-ui-canon →
+// canon-tables-lists.md § Row context menu): click selects, click the address
+// opens (Edit, else Reserve), double click opens, right click selects and shows
+// the menu — over the selection when several rows are picked. The verbs that
+// were an Actions column of buttons, and the Release Selected button, live in
+// that menu.
+
+var _ipPanelSF = null;
+var _ipPanelRows = [];        // row models for the loaded range
+var _ipPanelRowByIp = null;   // address → row model
+var _ipPanelListPage = 1;
+var _ipPanelPushEligible = false;
+
+// One row of the table: the comparable fields TableSF reads, named for the
+// columns' data-col-id so saved widths and order carry over, plus the record.
+function _ipPanelRowModel(ip, pushEligible) {
+  var isSpecial = ip.type === "network" || ip.type === "broadcast";
+  var r = ip.reservation;
+  // A released reservation means the IP has been freed — treat it as available.
+  if (r && r.status === "released") r = null;
+  var pres = _ipStatusPresentation(r, {
+    isSpecial: isSpecial,
+    specialType: ip.type,
+    pushEligible: pushEligible,
+  });
+  var linkName = ip.assetId ? ((r && r.hostname) || ip.assetHostname || "") : "";
+  var mac = (r && r.macAddress) || (r && r.notes ? (r.notes.match(/MAC:\s*([\w:]+)/) || [])[1] : null) || "";
+  return {
+    ip: ip.address,
+    hostname: ip.assetId ? (linkName || "Asset") : ((r && r.hostname) || ""),
+    mac: mac,
+    owner: r ? (r.owner || "") : "",
+    expiry: _leaseExpiryOf(r),
+    status: pres.label,
+    src: ip,
+    r: r,
+    pres: pres,
+    isSpecial: isSpecial,
+  };
+}
+
+/**
+ * What can be done to one address: which Reserve (if any), and whether
+ * Release / Edit / Retry apply. The ladder the Actions column used to draw its
+ * buttons from, unchanged — the menu and the multi-row Release both read it, so
+ * the two cannot disagree about a row.
+ *
+ * Edit / Release / Retry are a RESERVATIONS-permission decision:
+ * canEditReservation() (reservations=fullwrite edits anyone's row, =write only
+ * rows in the caller's write scope) — not canManageNetworks().
+ */
+function _ipRowVerbs(m) {
+  var v = { reserve: null, release: false, edit: false, retry: false, isLeaseRow: false };
+  if (m.isSpecial) return v;
+  var r = m.r;
+  var canEditThis = !!r && canEditReservation(r);
+  var canReserve = canReserveIps();
+  var active = !!(r && r.status === "active");
+  // Lease rows say "Revoke" (the FortiGate forgets the current lease but the
+  // same client can re-acquire it); everything else says "Release".
+  v.isLeaseRow = active && (r.sourceType === "dhcp_lease" || r.owner === "dhcp-lease");
+  if (active && (r.sourceType === "dhcp_reservation" || r.owner === "dhcp-reservation")) {
+    // Already a DHCP reservation on the device — no Reserve. Tested before the
+    // lease branch, as the status pill is, so a stale owner="dhcp-lease"
+    // placeholder on a dhcp_reservation row can't trip it.
+    v.release = v.edit = canEditThis;
+  } else if (v.isLeaseRow || (active && r.sourceType === "observed")) {
+    // An observed IPv6 sighting (business rule 125) is claimable exactly like
+    // a lease — createReservation supersedes it server-side.
+    v.reserve = canReserve ? "lease" : null;
+    v.release = v.edit = canEditThis;
+  } else if (active && r.sourceType === "vip") {
+    // A VIP is device config: no Release and no Edit. Reserve is offered
+    // (business rule 76) — the claim carries the VIP snapshot forward.
+    v.reserve = canReserve ? "lease" : null;
+  } else if (active && (r.sourceType === "interface_ip" || r.sourceType === "virtual_server")) {
+    // The device's own interface address, or a virtual server's (rule 218,
+    // written and released by its widget): reported, nothing more.
+  } else if (active && r.sourceType === "dns_resolved") {
+    // A system placeholder; Reserve promotes it. No Release — the row would
+    // reappear on the next reconcile while the asset still holds the IP.
+    v.reserve = canReserve ? "dns" : null;
+    v.edit = canEditThis;
+  } else if (_isLeaseBackedInfra(r)) {
+    // Reserve reuses the lease take-over path. No Release, for the
+    // dns_resolved reason: discovery re-creates the managed device's row.
+    v.reserve = canReserve ? "lease" : null;
+    v.edit = canEditThis;
+  } else if (active) {
+    // Retry for queued rows: pending (still trying) and failed_permanent ("I
+    // fixed the gate-side collision, push it now").
+    v.retry = canEditThis && (r.pushStatus === "pending" || r.pushStatus === "failed_permanent");
+    v.release = v.edit = canEditThis;
+  } else if (r && r.status === "expired") {
+    v.reserve = canReserve ? "plain" : null;
+    v.edit = canEditThis;
+  } else if (!r) {
+    v.reserve = canReserve ? "plain" : null;
+  }
+  return v;
+}
+
+function _reserveFromRow(m, kind) {
+  var r = m.r;
+  if (kind === "lease") {
+    _openLeaseReserveModal(_ipPanelSubnetId, m.ip, r.id, m.mac, (r && r.hostname) || "");
+  } else if (kind === "dns") {
+    _openReserveModal(_ipPanelSubnetId, m.ip, { hostname: (r && r.hostname) || "", mac: m.mac });
+  } else {
+    _openReserveModal(_ipPanelSubnetId, m.ip);
+  }
+}
+
+function _openAssetFromIpRow(aid) {
+  if (typeof PolarisPanels !== "undefined" && PolarisPanels.openAsset) { PolarisPanels.openAsset(aid); return; }
+  window.location.href = "/assets.html#view=asset:" + encodeURIComponent(aid);
+}
+
+function _copyFromIpPanel(value) {
+  copyTextToClipboard(value).then(function (ok) {
+    showToast(ok ? "Copied " + value : "Copy failed", ok ? "success" : "error");
+  });
+}
+
+/**
+ * One row's menu. The open verb is primary — what a click on the address and a
+ * double click on the row do: Edit where the caller may edit the reservation,
+ * else Reserve, else Open asset; a row with none of them (a network /
+ * broadcast address, an interface address) shows the menu on either click.
+ */
+function _ipRowMenuItems(m) {
+  var v = _ipRowVerbs(m);
+  var r = m.r;
+  var items = [];
+  if (v.edit) {
+    items.push({ label: "Edit", primary: true, onSelect: function () { _openEditReservationModal(r.id); } });
+  }
+  if (v.reserve) {
+    items.push({
+      label: "Reserve",
+      title: _ipPanelPushEligible ? "Reserve on the FortiGate" : "Reserve in Polaris",
+      primary: !v.edit,
+      onSelect: function () { _reserveFromRow(m, v.reserve); },
+    });
+  }
+  if (v.retry) {
+    items.push({ label: "Retry push", title: "Retry the push to the FortiGate now", onSelect: function () { _retryPushFromPanel(r.id); } });
+  }
+  if (m.src.assetId) {
+    items.push({
+      label: "Open asset",
+      primary: !v.edit && !v.reserve,
+      onSelect: function () { _openAssetFromIpRow(m.src.assetId); },
+    });
+  }
+  if (items.length) items.push({ separator: true });
+  items.push({ label: "Copy IP address", onSelect: function () { _copyFromIpPanel(m.ip); } });
+  if (m.mac) items.push({ label: "Copy MAC address", onSelect: function () { _copyFromIpPanel(m.mac); } });
+  if (r && r.hostname) items.push({ label: "Copy hostname", onSelect: function () { _copyFromIpPanel(r.hostname); } });
+  if (v.release) {
+    items.push({ separator: true });
+    items.push({
+      label: v.isLeaseRow ? "Revoke lease" : "Release reservation",
+      danger: true,
+      onSelect: function () { _confirmReleaseFromPanel(r.id); },
+    });
+  }
+  return items;
+}
+
+/** The menu over a selection of several rows (a right click on one of them). */
+function _ipBulkMenuItems(models) {
+  var releasable = models.filter(function (m) { return _ipRowVerbs(m).release; });
+  var skipped = models.length - releasable.length;
+  var items = [{ heading: models.length + " selected" }];
+  items.push({
+    label: "Copy IP addresses",
+    onSelect: function () {
+      var text = models.map(function (m) { return m.ip; }).join("\n");
+      copyTextToClipboard(text).then(function (ok) {
+        showToast(ok ? "Copied " + models.length + " addresses" : "Copy failed", ok ? "success" : "error");
+      });
+    },
+  });
+  items.push({ separator: true });
+  items.push({
+    label: releasable.length ? "Release (" + releasable.length + ")" : "Release",
+    danger: releasable.length > 0,
+    disabled: releasable.length === 0,
+    title: releasable.length === 0
+      ? "None of the selected addresses holds a reservation you can release"
+      : skipped > 0
+        ? skipped + " of the selected addresses will be left alone: nothing to release there, or not yours to release"
+        : "",
+    onSelect: function () { _bulkReleaseFromPanel(releasable.map(function (m) { return m.r.id; })); },
+  });
+  items.push({ separator: true });
+  items.push({ label: "Clear selection", onSelect: _ipPanelClearSelection });
+  return items;
+}
+
+function _ipPanelSelectedModels() {
+  var tbody = document.getElementById("ip-panel-tbody");
+  if (!tbody || !_ipPanelRowByIp) return [];
+  return Array.prototype.map.call(tbody.querySelectorAll(".panel-row-cb:checked"), function (cb) {
+    return _ipPanelRowByIp.get(cb.getAttribute("data-ip"));
+  }).filter(Boolean);
+}
+
+function _ipPanelClearSelection() {
+  var tbody = document.getElementById("ip-panel-tbody");
+  if (!tbody) return;
+  tbody.querySelectorAll(".panel-row-cb:checked").forEach(function (cb) { cb.checked = false; });
+  syncSelectedRows(tbody);
+}
+
 function _renderIpList(data) {
   var body = document.getElementById("ip-panel-body");
+  _ipPanelPushEligible = !!(data.subnet && data.subnet.pushEligible);
+  _ipPanelRows = data.ips.map(function (ip) { return _ipPanelRowModel(ip, _ipPanelPushEligible); });
+  _ipPanelRowByIp = new Map();
+  _ipPanelRows.forEach(function (m) { _ipPanelRowByIp.set(m.ip, m); });
 
-  if (data.ips.length === 0) {
-    body.innerHTML = '<p class="empty-state">No IPs to display</p>';
-    return;
+  // The shell (header, filters, pager slots) is built once per panel open, so
+  // a re-fetch after a Reserve / Edit / Release keeps the operator's scroll
+  // position, page and filter inputs; openIpPanel's "Loading..." clears it.
+  if (!document.getElementById("ip-panel-tbody")) _buildIpPanelShell(body);
+  _renderIpPanelRange(data);
+
+  // The Status filter's choices are the labels this range actually shows, plus
+  // any the stored filter names, so a filter picked on another network is kept
+  // (and matches nothing here) rather than silently dropped.
+  var labels = {};
+  _ipPanelRows.forEach(function (m) { labels[m.status] = true; });
+  var stored = _ipPanelSF._filters.status;
+  if (Array.isArray(stored)) stored.forEach(function (s) { labels[s] = true; });
+  _ipPanelSF.setColumnOptions("status", Object.keys(labels).sort());
+
+  // Focus (a deep link to one address): land on the list page that holds it.
+  var focusIp = _ipPanelFocusIp;
+  _ipPanelFocusIp = null;
+  if (focusIp) {
+    var idx = _ipPanelSF.apply(_ipPanelRows).findIndex(function (m) { return m.ip === focusIp; });
+    if (idx >= 0) _ipPanelListPage = Math.floor(idx / _ipPanelListPageSize) + 1;
   }
-
-  var pushEligible = !!(data.subnet && data.subnet.pushEligible);
-  var reserveBtnClass = pushEligible ? "btn-success" : "btn-primary";
-
-  var hasReleasable = data.ips.some(function (ip) {
-    return !ip.type && ip.reservation && ip.reservation.status === "active" && canEditReservation(ip.reservation);
-  });
-
-  var html = '<div class="ip-panel-content"><table class="ip-table" data-sf-table-id="ip-panel"><thead><tr>' +
-    '<th class="cb-col">' + (hasReleasable ? '<input type="checkbox" id="panel-select-all" title="Select all active">' : '') + '</th>' +
-    '<th data-col-id="__dot" style="width:36px"></th>' +
-    '<th data-col-id="ip">IP Address</th>' +
-    '<th data-col-id="hostname">Hostname</th>' +
-    '<th data-col-id="mac">MAC Address</th>' +
-    '<th data-col-id="owner">Owner</th>' +
-    '<th data-col-id="expiry">Lease Expiry</th>' +
-    '<th data-col-id="status">Status</th>' +
-    '<th data-col-id="actions" style="width:140px">Actions</th>' +
-    '</tr></thead><tbody>';
-
-  data.ips.forEach(function (ip) {
-    var isSpecial = ip.type === "network" || ip.type === "broadcast";
-    var r = ip.reservation;
-    // A released reservation means the IP has been freed — treat it as available.
-    if (r && r.status === "released") r = null;
-    var rowClass = isSpecial ? ' class="ip-row-special"' : '';
-
-    var _pres = _ipStatusPresentation(r, {
-      isSpecial: isSpecial,
-      specialType: ip.type,
-      pushEligible: pushEligible,
-    });
-    var dotClass = _pres.dotClass;
-    var statusLabel = _pres.label;
-    var statusTooltip = _pres.tooltip;
-
-    // A row linked to an asset renders its hostname as the link to that asset
-    // (there is no separate View Asset button) — the reservation's hostname,
-    // else the asset's own, so a linked row with no reservation hostname still
-    // has something to click. Any other hostname / MAC is click-to-copy: a
-    // .copy-on-click span carrying the raw value in data-copy. The delegated
-    // handler at the bottom of _renderIpPanel reads data-copy on the closest
-    // ancestor and copies to clipboard via navigator.clipboard, with a toast
-    // confirm. Plain dashes ("-") stay non-clickable.
-    var hostnameText;
-    var linkName = ip.assetId ? ((r && r.hostname) || ip.assetHostname || "") : "";
-    if (ip.assetId) {
-      hostnameText = '<a href="/assets.html#view=asset:' + encodeURIComponent(ip.assetId) + '" class="ip-asset-link" data-aid="' + escapeHtml(ip.assetId) + '" title="Open asset details">' +
-        (linkName ? escapeHtml(linkName) : "Asset") + '</a>';
-    } else if (r && r.hostname) {
-      hostnameText = '<span class="copy-on-click" data-copy="' + escapeHtml(r.hostname) + '" title="Click to copy">' + escapeHtml(r.hostname) + '</span>';
-    } else if (r) {
-      hostnameText = "-";
-    } else {
-      hostnameText = '<span style="color:var(--color-text-tertiary)">-</span>';
-    }
-    var vipBadge = "";
-    if (r && r.vipInfo) {
-      var vi = r.vipInfo;
-      var vipKind = vi.isVirtualServer ? "Virtual server" : "VIP";
-      var vipTip = vipKind + ": " + escapeHtml(vi.name || "") + " (" + escapeHtml(vi.role || "") + ") on " + escapeHtml(vi.device || "") + " — ext: " + escapeHtml(vi.extip || "");
-      vipBadge = ' <span class="vip-badge" title="' + vipTip + '">' + (vi.isVirtualServer ? "VS" : "VIP") + '</span>';
-    }
-    var hostname = hostnameText + vipBadge;
-    var macRaw = (r && r.macAddress) || (r && r.notes ? (r.notes.match(/MAC:\s*([\w:]+)/) || [])[1] : null) || null;
-    var macDisplay = macRaw
-      ? '<span class="mono copy-on-click" data-copy="' + escapeHtml(macRaw) + '" style="font-size:0.75rem" title="Click to copy">' + escapeHtml(macRaw) + '</span>'
-      : '<span style="color:var(--color-text-tertiary)">-</span>';
-    var ownerDisplay = !r
-      ? '<span style="color:var(--color-text-tertiary)">-</span>'
-      : escapeHtml(r.owner || "-");
-    var owner = ownerDisplay;
-
-    var actions = "";
-    // Edit/Free/Retry visibility is a RESERVATIONS-permission decision:
-    // reservations=fullwrite edits anyone's row, reservations=write edits only
-    // own (createdBy). Use the shared canEditReservation() helper — NOT
-    // canManageNetworks() (that's subnets=fullwrite and has nothing to do with
-    // reservation rights).
-    var canEditThis = canEditReservation(r);
-    // Action column order is fixed: Reserve → Free → Edit. (The asset is
-    // opened from the hostname link, not from a button here.)
-    // Each row only renders the buttons that apply to its state; any
-    // unavailable button is skipped, but the visible buttons stay in that
-    // sequence so the column scans cleanly down the table.
-    var editBtn = canEditThis && r ? '<button class="btn btn-sm btn-secondary ip-edit-btn" data-rid="' + r.id + '" title="Edit">Edit</button>' : '';
-    // Retry-now button for queued rows. Both pending (still trying) and
-    // failed_permanent (operator-action-required) get it — failed_permanent
-    // covers the "I fixed the gate-side collision, push it now" path.
-    var canRetry = canEditThis && r && (r.pushStatus === "pending" || r.pushStatus === "failed_permanent");
-    var retryBtn = canRetry ? '<button class="btn btn-sm btn-secondary ip-retry-btn" data-rid="' + r.id + '" title="Retry push to FortiGate now">Retry</button>' : '';
-    // Lease rows say "Revoke" (the FortiGate forgets the current lease but
-    // the same client can re-acquire it); everything else says "Release"
-    // (the reservation is given up).
-    var isLeaseRow = r && r.status === "active" && (r.sourceType === "dhcp_lease" || r.owner === "dhcp-lease");
-    var freeLabel = isLeaseRow ? "Revoke" : "Release";
-    var freeTitle = isLeaseRow ? "Revoke Lease" : "Release Reservation";
-    var freeBtn = canEditThis && r ? '<button class="btn btn-sm btn-danger ip-release-btn" data-rid="' + r.id + '" title="' + freeTitle + '">' + freeLabel + '</button>' : '';
-    var reserveTitle = pushEligible ? "Reserve on Gate" : "Reserve in Polaris";
-    if (isSpecial) {
-      actions = "";
-    } else if (r && r.status === "active" && (r.sourceType === "dhcp_reservation" || r.owner === "dhcp-reservation")) {
-      // Already a DHCP reservation on the device — no Reserve button.
-      // Precedence matches the status-pill logic above so a stale
-      // owner="dhcp-lease" placeholder on a dhcp_reservation row can't trip
-      // the lease branch below.
-      actions = freeBtn + editBtn;
-    } else if (isLeaseRow || (r && r.status === "active" && r.sourceType === "observed")) {
-      // An observed IPv6 sighting (business rule 125) is claimable exactly
-      // like a lease — createReservation supersedes it server-side.
-      var reserveBtn = canReserveIps()
-        ? '<button class="btn btn-sm ' + reserveBtnClass + ' ip-lease-reserve-btn" data-ip="' + escapeHtml(ip.address) + '" data-rid="' + escapeHtml(r.id) + '" data-mac="' + escapeHtml(macRaw || "") + '" data-hostname="' + escapeHtml(r.hostname || "") + '" title="' + reserveTitle + '">Reserve</button>'
-        : '';
-      actions = reserveBtn + freeBtn + editBtn;
-    } else if (r && r.status === "active" && r.sourceType === "vip") {
-      // A VIP is device config, so there is still no Release and no Edit here
-      // — Polaris did not grant the address and the metadata would claim an
-      // ownership it does not have. Reserve, though, is offered (business rule
-      // 76): a VIP says what happens to traffic for an address, not that the
-      // address is unavailable, and the mapped / realserver addresses behind a
-      // VIP are ordinary hosts that want a DHCP reservation. The claim carries
-      // the VIP snapshot forward, so the row keeps reporting its VIP.
-      var vipReserveBtn = canReserveIps()
-        ? '<button class="btn btn-sm ' + reserveBtnClass + ' ip-lease-reserve-btn" data-ip="' + escapeHtml(ip.address) + '" data-rid="' + escapeHtml(r.id) + '" data-mac="' + escapeHtml(macRaw || "") + '" data-hostname="' + escapeHtml(r.hostname || "") + '" title="' + reserveTitle + '">Reserve</button>'
-        : '';
-      actions = vipReserveBtn;
-    } else if (r && r.status === "active" && (r.sourceType === "interface_ip" || r.sourceType === "virtual_server")) {
-      // A virtual server's address (rule 218) is written and released by its
-      // widget's pass, so it takes the interface address's empty actions.
-      // An address configured on the router/firewall's own interface. Unlike a
-      // VIP this one genuinely cannot be handed to anything else, so Polaris
-      // reports it and nothing more. The hostname link to the asset stays,
-      // because knowing WHICH device holds the address is the whole question
-      // an operator has when they land on one of these rows.
-      actions = "";
-    } else if (r && r.status === "active" && r.sourceType === "dns_resolved") {
-      // DNS-resolved is a system-created placeholder for assets whose IP falls
-      // inside a known subnet. Reserve promotes it to a real manual reservation;
-      // createReservation calls releaseDnsResolvedAt() server-side so the
-      // unique-on-active constraint stays satisfied. No Release button — the
-      // row will reappear on the next reconcile while the asset still holds the IP.
-      var dnsReserveBtn = canReserveIps()
-        ? '<button class="btn btn-sm ' + reserveBtnClass + ' ip-dns-reserve-btn" data-ip="' + escapeHtml(ip.address) + '" data-mac="' + escapeHtml(macRaw || "") + '" data-hostname="' + escapeHtml(r.hostname || "") + '" title="' + reserveTitle + '">Reserve</button>'
-        : '';
-      actions = dnsReserveBtn + editBtn;
-    } else if (_isLeaseBackedInfra(r)) {
-      // Reserve reuses the lease take-over button — same server path, which
-      // releases this row and creates the operator's claim in its place.
-      // No Release, for the dns_resolved reason: discovery re-creates the row
-      // for the managed device on the next cycle, so the action would look like
-      // it failed. Edit remains for hostname/owner/notes metadata.
-      var infraReserveBtn = canReserveIps()
-        ? '<button class="btn btn-sm ' + reserveBtnClass + ' ip-lease-reserve-btn" data-ip="' + escapeHtml(ip.address) + '" data-rid="' + escapeHtml(r.id) + '" data-mac="' + escapeHtml(macRaw || "") + '" data-hostname="' + escapeHtml(r.hostname || "") + '" title="' + reserveTitle + '">Reserve</button>'
-        : '';
-      actions = infraReserveBtn + editBtn;
-    } else if (r && r.status === "active") {
-      actions = retryBtn + freeBtn + editBtn;
-    } else if (r && r.status === "expired") {
-      var expiredReserveBtn = canReserveIps()
-        ? '<button class="btn btn-sm ' + reserveBtnClass + ' ip-reserve-btn" data-ip="' + escapeHtml(ip.address) + '" title="' + reserveTitle + '">Reserve</button>'
-        : '';
-      actions = expiredReserveBtn + editBtn;
-    } else if (!r && canReserveIps()) {
-      actions = '<button class="btn btn-sm ' + reserveBtnClass + ' ip-reserve-btn" data-ip="' + escapeHtml(ip.address) + '" title="' + reserveTitle + '">Reserve</button>';
-    } else {
-      actions = "";
-    }
-
-    // The warning triangle marks a row whose STATE wants attention, and the
-    // presentation function decides which those are — it is not simply "has a
-    // tooltip". Composing the VIP into the pill gave rows an explanatory
-    // tooltip that never had one ("VIP / Reserved" describes a healthy,
-    // deliberate reservation), and hanging a ⚠ off every one of them would
-    // have turned the feature into a page full of apparent problems.
-    var statusHtml = statusTooltip
-      ? '<span class="' + (_pres.warn ? 'conflict-label' : 'status-note') + '" title="' + escapeHtml(statusTooltip) + '">' + statusLabel +
-        (_pres.warn ? ' <span class="conflict-icon">&#9888;</span>' : '') + '</span>'
-      : statusLabel;
-
-    var leaseExpiryAt = _leaseExpiryOf(r);
-    var leaseExpiry = leaseExpiryAt
-      ? '<span style="font-size:0.75rem">' + escapeHtml(formatDate(leaseExpiryAt)) + '</span>'
-      : '<span style="color:var(--color-text-tertiary)">-</span>';
-
-    var canRelease = !isSpecial && r && r.status === "active" && canEditReservation(r);
-    var cbChecked = canRelease && _panelSelected.has(r.id) ? ' checked' : '';
-    var cbCell = canRelease
-      ? '<td class="cb-col"><input type="checkbox" class="panel-row-cb"' + cbChecked + ' data-rid="' + r.id + '"></td>'
-      : '<td class="cb-col"></td>';
-
-    html += '<tr' + rowClass + ' data-ip="' + escapeHtml(ip.address) + '">' +
-      cbCell +
-      '<td style="text-align:center"><span class="ip-status-dot ' + dotClass + '"></span></td>' +
-      '<td class="mono" style="font-size:0.8rem"><span class="copy-on-click" data-copy="' + escapeHtml(ip.address) + '" title="Click to copy">' + escapeHtml(ip.address) + '</span></td>' +
-      '<td>' + hostname + '</td>' +
-      '<td>' + macDisplay + '</td>' +
-      '<td>' + owner + '</td>' +
-      '<td>' + leaseExpiry + '</td>' +
-      '<td style="font-size:0.78rem">' + statusHtml + '</td>' +
-      '<td class="actions">' + actions + '</td>' +
-      '</tr>';
-  });
-
-  html += '</tbody></table>';
-
-  // Pagination
-  var totalPages = Math.max(1, Math.ceil(data.totalIps / data.pageSize));
-  if (totalPages > 1) {
-    html += '<div class="slideover-pagination">' +
-      '<button class="btn btn-sm btn-secondary" id="ip-pg-prev"' + (_ipPanelPage <= 1 ? ' disabled' : '') + '>&laquo;</button>' +
-      '<span style="font-size:0.8rem;color:var(--color-text-secondary)">Page ' + _ipPanelPage + ' of ' + totalPages + '</span>' +
-      '<button class="btn btn-sm btn-secondary" id="ip-pg-next"' + (_ipPanelPage >= totalPages ? ' disabled' : '') + '>&raquo;</button>' +
-      '</div>';
-  }
-
-  html += '</div>'; // close .ip-panel-content
-
-  body.innerHTML = html;
-
-  // Wire column resize (per-user persisted widths)
-  var table = body.querySelector(".ip-table");
-  if (table && typeof setupColumnLayout === "function") {
-    _ipPanelLayout = setupColumnLayout(table, { onChange: _saveIpPanelPrefs });
-    _restoreIpPanelPrefs();
-  }
-
-  // Wire up bulk selection
-  var panelSelectAll = document.getElementById("panel-select-all");
-  if (panelSelectAll) {
-    panelSelectAll.addEventListener("change", function () {
-      var cbs = body.querySelectorAll(".panel-row-cb");
-      var chk = this.checked;
-      cbs.forEach(function (cb) {
-        cb.checked = chk;
-        if (chk) _panelSelected.add(cb.getAttribute("data-rid"));
-        else _panelSelected.delete(cb.getAttribute("data-rid"));
-      });
-      // Script-assigned .checked fires no change event, so sync explicitly.
-      syncSelectedRows(body);
-      _panelUpdateBulkBar();
-    });
-  }
-  body.addEventListener("change", function (e) {
-    var cb = e.target;
-    if (!cb.classList.contains("panel-row-cb")) return;
-    var rid = cb.getAttribute("data-rid");
-    if (cb.checked) _panelSelected.add(rid);
-    else _panelSelected.delete(rid);
-    _panelUpdateSelectAll();
-    _panelUpdateBulkBar();
-  });
-  _panelUpdateBulkBar();
-  _panelUpdateSelectAll();
-
-  // Wire up pagination
-  var prevBtn = document.getElementById("ip-pg-prev");
-  var nextBtn = document.getElementById("ip-pg-next");
-  if (prevBtn) prevBtn.addEventListener("click", function () { _ipPanelPage--; _panelSelected.clear(); _fetchIpPage(); });
-  if (nextBtn) nextBtn.addEventListener("click", function () { _ipPanelPage++; _panelSelected.clear(); _fetchIpPage(); });
-
-  // Wire up action buttons
-  body.querySelectorAll(".ip-edit-btn").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      _openEditReservationModal(btn.getAttribute("data-rid"));
-    });
-  });
-  body.querySelectorAll(".ip-release-btn").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      _confirmReleaseFromPanel(btn.getAttribute("data-rid"));
-    });
-  });
-  body.querySelectorAll(".ip-reserve-btn").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      _openReserveModal(_ipPanelSubnetId, btn.getAttribute("data-ip"));
-    });
-  });
-  body.querySelectorAll(".ip-lease-reserve-btn").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      _openLeaseReserveModal(
-        _ipPanelSubnetId,
-        btn.getAttribute("data-ip"),
-        btn.getAttribute("data-rid"),
-        btn.getAttribute("data-mac"),
-        btn.getAttribute("data-hostname")
-      );
-    });
-  });
-  body.querySelectorAll(".ip-dns-reserve-btn").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      _openReserveModal(_ipPanelSubnetId, btn.getAttribute("data-ip"), {
-        hostname: btn.getAttribute("data-hostname"),
-        mac: btn.getAttribute("data-mac"),
-      });
-    });
-  });
-  body.querySelectorAll(".ip-retry-btn").forEach(function (btn) {
-    btn.addEventListener("click", async function () {
-      var rid = btn.getAttribute("data-rid");
-      btn.disabled = true;
-      btn.textContent = "Retrying…";
-      try {
-        var result = await api.reservations.retryPush(rid);
-        var outcome = result && result.outcome;
-        var msg;
-        if (outcome === "synced") msg = "Pushed to FortiGate";
-        else if (outcome === "transient") msg = "FortiGate still unreachable — kept queued";
-        else if (outcome === "permanent") msg = "Push hit a permanent error — see reservation for details";
-        else if (outcome === "superseded") msg = "Another row already has this IP — release this one to free the queue";
-        else if (outcome === "cancelled") msg = "Subnet config changed — queue cleared, reservation kept as manual";
-        else msg = "Retry: " + (outcome || "no change");
-        showToast(msg, outcome === "synced" ? "success" : outcome === "transient" ? "info" : "error");
-        _ipPanelDirty = true;
-        _fetchIpPage();
-      } catch (err) {
-        showToast(err.message, "error");
-        btn.disabled = false;
-        btn.textContent = "Retry";
-      }
-    });
-  });
-  // The hostname link opens the asset details slide-over, in place over this
-  // panel — PolarisPanels loads assets.js on demand on a page that doesn't
-  // carry it. A modified click (Ctrl / Shift / middle) keeps the href and
-  // opens the asset page in a new tab.
-  body.querySelectorAll(".ip-asset-link").forEach(function (link) {
-    link.addEventListener("click", function (e) {
-      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-      e.preventDefault();
-      var aid = link.getAttribute("data-aid");
-      if (typeof PolarisPanels !== "undefined" && PolarisPanels.openAsset) { PolarisPanels.openAsset(aid); return; }
-      window.location.href = '/assets.html#view=asset:' + encodeURIComponent(aid);
-    });
-  });
-
-  // Click-to-copy delegate for IP / hostname / MAC cells. Uses event delegation
-  // so newly-rendered pages don't need fresh wiring beyond this single listener.
-  // The #ip-panel-body element persists across renders (only its innerHTML is
-  // replaced), so this MUST bind exactly once — otherwise every re-render (incl.
-  // discovery auto-refresh) stacks another listener and one click fires N toasts.
-  if (!body._copyDelegateBound) {
-    body._copyDelegateBound = true;
-    body.addEventListener("click", function (e) {
-      var target = e.target && e.target.closest ? e.target.closest(".copy-on-click") : null;
-      if (!target || !body.contains(target)) return;
-      var value = target.getAttribute("data-copy");
-      if (!value) return;
-      e.stopPropagation();
-      var notify = function (ok) {
-        if (typeof window.showToast === "function") {
-          window.showToast(ok ? ("Copied " + value) : "Copy failed", ok ? "success" : "error");
-        }
-      };
-      // Shared robust copy (api.js) — clipboard API with legacy fallback.
-      copyTextToClipboard(value).then(notify);
-    });
-  }
-
-  // Scroll-to-row on focus IP. Cleared after one render so paginating away
-  // doesn't snap back to the original IP.
-  if (_ipPanelFocusIp) {
-    // Escape backslashes before quotes — quote-only escaping lets a
-    // trailing backslash break out of the attribute selector string.
-    var target = body.querySelector('tr[data-ip="' + _ipPanelFocusIp.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"]');
+  _renderIpRows();
+  if (focusIp) {
+    var tbody = document.getElementById("ip-panel-tbody");
+    // Escape backslashes before quotes — quote-only escaping lets a trailing
+    // backslash break out of the attribute selector string.
+    var target = tbody && tbody.querySelector('tr[data-ip="' + focusIp.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"]');
     if (target) {
       target.classList.add("row-panel-active");
       target.scrollIntoView({ block: "center", behavior: "auto" });
     }
-    _ipPanelFocusIp = null;
   }
 }
 
-function _panelUpdateSelectAll() {
-  var body = document.getElementById("ip-panel-body");
-  if (!body) return;
-  // See syncSelectedRows in app.js — pairs the bar's count with the rows.
-  syncSelectedRows(body);
-  var allCbs = body.querySelectorAll(".panel-row-cb");
-  var checked = Array.from(allCbs).filter(function (cb) { return cb.checked; }).length;
-  var sa = document.getElementById("panel-select-all");
-  if (!sa) return;
-  sa.checked = allCbs.length > 0 && checked === allCbs.length;
-  sa.indeterminate = checked > 0 && checked < allCbs.length;
+function _buildIpPanelShell(body) {
+  _ipPanelListPage = 1;
+  body.innerHTML =
+    '<div class="ip-panel-content">' +
+      '<div id="ip-panel-range"></div>' +
+      '<div id="ip-panel-pager-top"></div>' +
+      '<div class="table-wrapper table-wrapper-panel-sticky ip-panel-table-wrap">' +
+        '<table class="ip-table" data-sf-table-id="ip-panel"><thead><tr>' +
+          '<th class="cb-col"></th>' +
+          '<th data-col-id="__dot" data-col-no-resize="true" style="width:36px"></th>' +
+          '<th data-col-id="ip" data-sf-key="ip" data-sf-type="ip" data-col-required="true">IP Address</th>' +
+          '<th data-col-id="hostname" data-sf-key="hostname">Hostname</th>' +
+          '<th data-col-id="mac" data-sf-key="mac">MAC Address</th>' +
+          '<th data-col-id="owner" data-sf-key="owner">Owner</th>' +
+          '<th data-col-id="expiry" data-sf-key="expiry" data-sf-type="date">Lease Expiry</th>' +
+          '<th data-col-id="status" data-sf-key="status" data-sf-options="">Status</th>' +
+        '</tr></thead><tbody id="ip-panel-tbody"></tbody></table>' +
+      '</div>' +
+      '<div id="ip-panel-pager"></div>' +
+    '</div>';
+
+  // TableSF first, then the layout — TableSF rewrites each th's innerHTML and
+  // would wipe the resize handles (canon-tables-lists.md § Table column layout).
+  _ipPanelSF = new TableSF("ip-panel-tbody", function () {
+    _ipPanelListPage = 1;
+    _renderIpRows();
+    _saveIpPanelPrefs();
+  });
+  _ipPanelLayout = setupColumnLayout(body.querySelector(".ip-table"), { onChange: _saveIpPanelPrefs });
+  _restoreIpPanelPrefs();
+  _wireIpPanelTable(document.getElementById("ip-panel-tbody"));
+  _wireIpPanelCopy(body);
 }
 
-function _panelUpdateBulkBar() {
-  var btn = document.getElementById("ip-panel-free-selected-btn");
-  if (!btn) return;
-  var count = _panelSelected.size;
-  btn.disabled = count === 0;
-  btn.textContent = count > 0 ? "Release Selected (" + count + ")" : "Release Selected";
+// One delegated listener per gesture on the tbody, bound with the shell (a
+// fresh tbody per panel open) — never per row per paint.
+function _wireIpPanelTable(tbody) {
+  tbody.addEventListener("change", function (e) {
+    if (e.target && e.target.classList && e.target.classList.contains("panel-row-cb")) syncSelectedRows(tbody);
+  });
+  tbody.addEventListener("click", function (e) {
+    // The hostname link opens the asset details slide-over in place over this
+    // panel (PolarisPanels loads assets.js on demand). A modified click (Ctrl /
+    // Shift / middle) keeps the href and opens the asset page in a new tab.
+    var link = e.target.closest(".ip-asset-link");
+    if (link && tbody.contains(link)) {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      _openAssetFromIpRow(link.getAttribute("data-aid"));
+      return;
+    }
+    var trigger = e.target.closest(".ip-row-menu");
+    if (!trigger || !tbody.contains(trigger)) return;
+    e.preventDefault();
+    var m = _ipPanelRowByIp && _ipPanelRowByIp.get(trigger.getAttribute("data-ip"));
+    if (!m) return;
+    // A right click on one of SEVERAL selected rows acts on the selection;
+    // anywhere else it is this row's menu (the right click has already made a
+    // lone unselected row the whole selection).
+    if (rowMenuGesture()) {
+      var picked = _ipPanelSelectedModels();
+      if (picked.length > 1 && picked.indexOf(m) >= 0) {
+        showRowMenu(trigger, _ipBulkMenuItems(picked), { label: "Actions for " + picked.length + " selected addresses" });
+        return;
+      }
+    }
+    showRowMenu(trigger, _ipRowMenuItems(m), { label: "Actions for " + m.ip });
+  });
 }
 
-async function _bulkReleaseFromPanel() {
-  var ids = Array.from(_panelSelected);
-  if (!ids.length) return;
+// Only a network bigger than one range (a /17 or wider) gets this line: the
+// table holds one range at a time, and sorting and filtering apply to it.
+function _renderIpPanelRange(data) {
+  var host = document.getElementById("ip-panel-range");
+  if (!host) return;
+  var ranges = data.ipv6 ? 1 : Math.max(1, Math.ceil(data.totalIps / data.pageSize));
+  if (ranges <= 1 || !data.ips.length) { host.innerHTML = ""; host.className = ""; return; }
+  host.className = "ip-panel-range";
+  host.innerHTML =
+    '<span>Showing ' + escapeHtml(data.ips[0].address) + ' – ' + escapeHtml(data.ips[data.ips.length - 1].address) +
+      ' (range ' + _ipPanelPage + ' of ' + ranges + ', ' + data.ips.length + ' of ' + data.totalIps + ' addresses). Sorting and filters apply to this range.</span>' +
+    '<button type="button" class="btn btn-sm btn-secondary" id="ip-range-prev"' + (_ipPanelPage <= 1 ? ' disabled' : '') + '>&laquo; Previous range</button>' +
+    '<button type="button" class="btn btn-sm btn-secondary" id="ip-range-next"' + (_ipPanelPage >= ranges ? ' disabled' : '') + '>Next range &raquo;</button>';
+  host.querySelector("#ip-range-prev").addEventListener("click", function () { _ipPanelPage--; _ipPanelListPage = 1; _fetchIpPage(); });
+  host.querySelector("#ip-range-next").addEventListener("click", function () { _ipPanelPage++; _ipPanelListPage = 1; _fetchIpPage(); });
+}
+
+function _renderIpRows() {
+  var tbody = document.getElementById("ip-panel-tbody");
+  if (!tbody || !_ipPanelSF) return;
+  var rows = _ipPanelSF.apply(_ipPanelRows);
+  var total = rows.length;
+  var pages = Math.max(1, Math.ceil(total / _ipPanelListPageSize));
+  if (_ipPanelListPage > pages) _ipPanelListPage = pages;
+  if (_ipPanelListPage < 1) _ipPanelListPage = 1;
+  var start = (_ipPanelListPage - 1) * _ipPanelListPageSize;
+  var slice = rows.slice(start, start + _ipPanelListPageSize);
+  tbody.innerHTML = slice.length
+    ? slice.map(_ipRowHtml).join("")
+    : '<tr><td colspan="8" class="empty-state">' +
+        (_ipPanelRows.length ? "No addresses match the filters" : "No IPs to display") + '</td></tr>';
+  syncSelectedRows(tbody);
+
+  renderPageControls("ip-panel-pager", total, _ipPanelListPageSize, _ipPanelListPage, function (p) {
+    _ipPanelListPage = p;
+    _renderIpRows();
+    _ipPanelScrollTop();
+  }, function (size) {
+    _ipPanelListPageSize = size;
+    _ipPanelListPage = 1;
+    _renderIpRows();
+    _ipPanelScrollTop();
+    _saveIpPanelPrefs();
+  }, {
+    topNav: false,
+    itemLabel: "addresses",
+    pageSizes: _IP_PANEL_PAGE_SIZES,
+    actionButtons: [{
+      label: "Clear Filters",
+      title: "Clear every column filter on this list",
+      onClick: function () {
+        if (!_ipPanelSF) return;
+        _ipPanelSF.clearFilters();
+        _ipPanelListPage = 1;
+        _renderIpRows();
+        _saveIpPanelPrefs();
+      },
+    }],
+  });
+}
+
+function _ipPanelScrollTop() {
+  var wrap = document.querySelector("#ip-panel-body .ip-panel-table-wrap");
+  if (wrap) wrap.scrollTop = 0;
+}
+
+function _ipRowHtml(m) {
+  var r = m.r;
+  var ip = m.src;
+  var pres = m.pres;
+
+  // A row linked to an asset renders its hostname as the link to that asset;
+  // any other hostname / MAC is click-to-copy (.copy-on-click + data-copy, the
+  // delegated handler in _wireIpPanelCopy). Plain dashes stay inert.
+  var hostnameText;
+  if (ip.assetId) {
+    hostnameText = '<a href="/assets.html#view=asset:' + encodeURIComponent(ip.assetId) + '" class="ip-asset-link" data-aid="' + escapeHtml(ip.assetId) + '" title="Open asset details">' +
+      escapeHtml(m.hostname) + '</a>';
+  } else if (r && r.hostname) {
+    hostnameText = '<span class="copy-on-click" data-copy="' + escapeHtml(r.hostname) + '" title="Click to copy">' + escapeHtml(r.hostname) + '</span>';
+  } else if (r) {
+    hostnameText = "-";
+  } else {
+    hostnameText = '<span style="color:var(--color-text-tertiary)">-</span>';
+  }
+  var vipBadge = "";
+  if (r && r.vipInfo) {
+    var vi = r.vipInfo;
+    var vipKind = vi.isVirtualServer ? "Virtual server" : "VIP";
+    var vipTip = vipKind + ": " + escapeHtml(vi.name || "") + " (" + escapeHtml(vi.role || "") + ") on " + escapeHtml(vi.device || "") + " — ext: " + escapeHtml(vi.extip || "");
+    vipBadge = ' <span class="vip-badge" title="' + vipTip + '">' + (vi.isVirtualServer ? "VS" : "VIP") + '</span>';
+  }
+  var macDisplay = m.mac
+    ? '<span class="mono copy-on-click" data-copy="' + escapeHtml(m.mac) + '" style="font-size:0.75rem" title="Click to copy">' + escapeHtml(m.mac) + '</span>'
+    : '<span style="color:var(--color-text-tertiary)">-</span>';
+  var ownerDisplay = !r
+    ? '<span style="color:var(--color-text-tertiary)">-</span>'
+    : escapeHtml(r.owner || "-");
+
+  // The warning triangle marks a row whose STATE wants attention — the
+  // presentation function decides which those are; an explanatory tooltip
+  // alone ("VIP / Reserved") gets the help cursor and no ⚠ (business rule 77).
+  var statusHtml = pres.tooltip
+    ? '<span class="' + (pres.warn ? 'conflict-label' : 'status-note') + '" title="' + escapeHtml(pres.tooltip) + '">' + pres.label +
+      (pres.warn ? ' <span class="conflict-icon">&#9888;</span>' : '') + '</span>'
+    : pres.label;
+
+  var leaseExpiry = m.expiry
+    ? '<span style="font-size:0.75rem">' + escapeHtml(formatDate(m.expiry)) + '</span>'
+    : '<span style="color:var(--color-text-tertiary)">-</span>';
+
+  var addr = escapeHtml(m.ip);
+  return '<tr data-row-menu-row' + (m.isSpecial ? ' class="ip-row-special"' : '') + ' data-ip="' + addr + '">' +
+    '<td class="cb-col"><input type="checkbox" class="panel-row-cb" data-ip="' + addr + '"></td>' +
+    '<td style="text-align:center"><span class="ip-status-dot ' + pres.dotClass + '"></span></td>' +
+    '<td class="mono" style="font-size:0.8rem"><button type="button" class="row-menu-trigger ip-row-menu" data-ip="' + addr + '"' +
+      ' aria-haspopup="menu" aria-expanded="false" title="Click to open, right-click for actions">' + addr + '</button></td>' +
+    '<td>' + hostnameText + vipBadge + '</td>' +
+    '<td>' + macDisplay + '</td>' +
+    '<td>' + ownerDisplay + '</td>' +
+    '<td>' + leaseExpiry + '</td>' +
+    '<td style="font-size:0.78rem">' + statusHtml + '</td>' +
+    '</tr>';
+}
+
+async function _retryPushFromPanel(rid) {
+  try {
+    var result = await api.reservations.retryPush(rid);
+    var outcome = result && result.outcome;
+    var msg;
+    if (outcome === "synced") msg = "Pushed to FortiGate";
+    else if (outcome === "transient") msg = "FortiGate still unreachable — kept queued";
+    else if (outcome === "permanent") msg = "Push hit a permanent error — see reservation for details";
+    else if (outcome === "superseded") msg = "Another row already has this IP — release this one to free the queue";
+    else if (outcome === "cancelled") msg = "Subnet config changed — queue cleared, reservation kept as manual";
+    else msg = "Retry: " + (outcome || "no change");
+    showToast(msg, outcome === "synced" ? "success" : outcome === "transient" ? "info" : "error");
+    _ipPanelDirty = true;
+    _fetchIpPage();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function _bulkReleaseFromPanel(ids) {
+  if (!ids || !ids.length) return;
   var ok = await showConfirm("Release " + ids.length + " reservation" + (ids.length !== 1 ? "s" : "") + "? This will release those IPs.");
   if (!ok) return;
-  var btn = document.getElementById("ip-panel-free-selected-btn");
-  if (btn) btn.disabled = true;
   var failed = 0;
+  // One at a time: each release may push a delete to the FortiGate, and the
+  // gate's API is the bottleneck, not this loop.
   for (var i = 0; i < ids.length; i++) {
     try { await api.reservations.release(ids[i]); }
     catch (e) { failed++; }
   }
-  _panelSelected.clear();
-  if (btn) btn.disabled = false;
   _ipPanelDirty = true;
   if (failed > 0) showToast(failed + " release(s) failed", "error");
   else showToast("Freed " + ids.length + " reservation" + (ids.length !== 1 ? "s" : ""));
   _fetchIpPage();
+}
+
+// Click-to-copy for the hostname / MAC cells. #ip-panel-body persists across
+// renders (only its innerHTML is replaced), so this MUST bind exactly once —
+// otherwise every re-render stacks another listener and one click fires N toasts.
+function _wireIpPanelCopy(body) {
+  if (body._copyDelegateBound) return;
+  body._copyDelegateBound = true;
+  body.addEventListener("click", function (e) {
+    var target = e.target && e.target.closest ? e.target.closest(".copy-on-click") : null;
+    if (!target || !body.contains(target)) return;
+    var value = target.getAttribute("data-copy");
+    if (!value) return;
+    e.stopPropagation();
+    _copyFromIpPanel(value);
+  });
 }
 
 function _renderPanelFooter(data) {
@@ -928,7 +1029,7 @@ function _renderPanelFooter(data) {
   var totalHosts = Math.max(0, data.totalIps - 2); // exclude network + broadcast
   var pct = totalHosts > 0 ? Math.round((reserved / totalHosts) * 100) : 0;
   var totalPages = Math.ceil(data.totalIps / data.pageSize);
-  var pageNote = totalPages > 1 ? ' (this page)' : '';
+  var pageNote = totalPages > 1 ? ' (this range)' : '';
 
   footer.innerHTML =
     '<span>' + reserved + ' of ' + totalHosts + ' IPs reserved' + pageNote + '</span>' +
