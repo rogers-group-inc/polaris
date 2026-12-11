@@ -833,36 +833,6 @@ function policyLocksNotify(defaults) {
   return !!(defaults && defaults.policy && defaults.policy.required);
 }
 
-/**
- * Who the policy always adds, as one line of names ("" when it adds nobody or
- * is off) — "To: …; Cc: …; Bcc: …", labelled from the dialog's own catalogue.
- * Pure.
- */
-function policyRecipientsText(defaults) {
-  if (!policyLocksNotify(defaults)) return "";
-  var rec = defaults.policy.recipients;
-  if (!rec) return "";
-  var catalog = defaults.catalog || {};
-  var users = defaults.users || [];
-  var maxLevel = catalog.regionLevels && typeof catalog.regionLevels.maxLevel === "number" ? catalog.regionLevels.maxLevel : 1;
-  var parts = [];
-  [["To", rec.to], ["Cc", rec.cc], ["Bcc", rec.bcc]].forEach(function (f) {
-    if (!f[1]) return;
-    var labels = recipientsToPills(f[1], users, catalog.roles, maxLevel).map(function (p) { return p.label || p.value; });
-    if (labels.length) parts.push(f[0] + ": " + labels.join(", "));
-  });
-  return parts.join("; ");
-}
-
-/** The note shown under a locked box while the policy is on ("" when off). Pure. */
-function policyNoteHTML(defaults) {
-  if (!policyLocksNotify(defaults)) return "";
-  var esc = typeof escapeHtml === "function" ? escapeHtml : function (x) { return String(x == null ? "" : x); };
-  var who = policyRecipientsText(defaults);
-  return '<p class="hint" data-notify-policy style="margin:0.35rem 0 0">This install requires an email for every reboot and firmware upgrade' +
-    (who ? ' and always adds ' + esc(who) : '') + '.</p>';
-}
-
 /** A booking as the editor shows it: its picker spec, else its plain To list. */
 function bookingNotifySpec(b) {
   if (!b) return null;
@@ -885,7 +855,5 @@ if (typeof window !== "undefined") {
     notifyEditor: notifyEditor,
     bookingNotifySpec: bookingNotifySpec,
     policyLocksNotify: policyLocksNotify,
-    policyRecipientsText: policyRecipientsText,
-    policyNoteHTML: policyNoteHTML,
   };
 }

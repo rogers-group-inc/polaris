@@ -747,15 +747,9 @@ function _fwScheduleFieldsHTML(fw, existing) {
     '</div>';
 }
 
-var _FW_NOTIFY_HINT_NOW = "Emailed when the upgrade starts and when it finishes — succeeded or failed. Roles, regions and the device’s own recipients are worked out when each email is sent.";
-var _FW_NOTIFY_HINT_SCHEDULED = "Emailed when it is scheduled, when it starts and when it finishes — succeeded or failed — or if it cannot be started. A scheduled upgrade always emails someone. Roles, regions and the device’s own recipients are worked out when each email is sent.";
-
 /** Rule 217: the install's policy locks "Email notifications" on (recipient-picker.js). */
 function _opPolicyLocks(defaults) {
   return !!(window.PolarisRecipientPicker && PolarisRecipientPicker.policyLocksNotify && PolarisRecipientPicker.policyLocksNotify(defaults));
-}
-function _opPolicyNote(defaults) {
-  return window.PolarisRecipientPicker && PolarisRecipientPicker.policyNoteHTML ? PolarisRecipientPicker.policyNoteHTML(defaults) : "";
 }
 
 /**
@@ -791,8 +785,6 @@ function _fwNotifyHTML(defaults, locked, existing) {
       '</label>' +
       '<div id="fw-notify-fields" style="margin-top:0.6rem' + (locked ? '' : ';display:none') + '">' +
         (ed ? ed.html() : '') +
-        '<p class="hint" id="fw-notify-hint" style="margin:0.35rem 0 0">' + escapeHtml(locked ? _FW_NOTIFY_HINT_SCHEDULED : _FW_NOTIFY_HINT_NOW) + '</p>' +
-        _opPolicyNote(defaults) +
       '</div>' +
     '</div>';
 }
@@ -827,7 +819,6 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
   var whenEl = document.getElementById("fw-sched-when");
   var notify = document.getElementById("fw-approve-notify");
   var notifyFields = document.getElementById("fw-notify-fields");
-  var notifyHint = document.getElementById("fw-notify-hint");
   var editor = _fwNotifyEditor(defaults, existing);
   if (editor && notifyFields) editor.wire(notifyFields, function () { sync(); });
   // Changing a booking pre-selects the image it was approved with, and that
@@ -853,7 +844,6 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
       notify.checked = scheduling() || policyOn || notifyChoice;
     }
     if (notifyFields) notifyFields.style.display = emailing() ? "" : "none";
-    if (notifyHint && notify) notifyHint.textContent = scheduling() ? _FW_NOTIFY_HINT_SCHEDULED : _FW_NOTIFY_HINT_NOW;
     var imageOk = !fw.image || !!(ack && ack.checked && sel);
     var emailsOk = !emailing() || !!(editor && notifyFields && editor.ready(notifyFields));
     var version = sel ? sel.version : (existing ? existing.toVersion : "");
@@ -1531,9 +1521,6 @@ function _rebootScheduleFieldsHTML(existing, defaults, warn) {
     '</div>';
 }
 
-var _RB_NOTIFY_HINT_NOW = "Emailed when the reboot is sent and when the device is back — or did not come back. Roles, regions and the device’s own recipients are worked out when each email is sent.";
-var _RB_NOTIFY_HINT_SCHEDULED = "Emailed when it is scheduled, when it starts and when it finishes — succeeded or failed — or if it cannot be started. A scheduled reboot always emails someone. Roles, regions and the device’s own recipients are worked out when each email is sent.";
-
 /** The reboot dialog's notify editor — the firmware dialog's, prefixed "rb" (see `_fwNotifyEditor`). */
 function _rebootNotifyEditor(defaults, existing) {
   if (!window.PolarisRecipientPicker || !PolarisRecipientPicker.notifyEditor) return null;
@@ -1560,8 +1547,6 @@ function _rebootNotifyHTML(defaults, locked, existing) {
       '</label>' +
       '<div id="rb-notify-fields" style="margin-top:0.6rem' + (locked ? '' : ';display:none') + '">' +
         (ed ? ed.html() : '') +
-        '<p class="hint" id="rb-notify-hint" style="margin:0.35rem 0 0">' + escapeHtml(locked ? _RB_NOTIFY_HINT_SCHEDULED : _RB_NOTIFY_HINT_NOW) + '</p>' +
-        _opPolicyNote(defaults) +
       '</div>' +
     '</div>';
 }
@@ -1666,7 +1651,6 @@ async function _openRebootModal(a, rb, existing) {
   var btn = document.getElementById("btn-rb-go");
   var notify = document.getElementById("rb-notify");
   var notifyFields = document.getElementById("rb-notify-fields");
-  var notifyHint = document.getElementById("rb-notify-hint");
   var editor = _rebootNotifyEditor(defaults, existing);
   if (editor && notifyFields) editor.wire(notifyFields, function () { sync(); });
   function scheduling() { return mode === "change" || !!(later && later.checked); }
@@ -1684,7 +1668,6 @@ async function _openRebootModal(a, rb, existing) {
       notify.checked = scheduling() || policyOn || notifyChoice;
     }
     if (notifyFields) notifyFields.style.display = emailing() ? "" : "none";
-    if (notifyHint && notify) notifyHint.textContent = scheduling() ? _RB_NOTIFY_HINT_SCHEDULED : _RB_NOTIFY_HINT_NOW;
     var acked = (mode === "change" || !!(ack && ack.checked)) && (!rb.noteRequired || noteValue() !== "");
     var emailsOk = !emailing() || !!(editor && notifyFields && editor.ready(notifyFields));
     if (scheduling()) {
