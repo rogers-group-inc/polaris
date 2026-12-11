@@ -18,12 +18,13 @@ import { resetDbStub, stubbed } from "./_dbStub.js";
 const m = vi.hoisted(() => ({
   releaseForDecommission: vi.fn(),
   releaseInfra: vi.fn(),
+  releaseInterfaceIps: vi.fn(async () => 0),
 }));
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 vi.mock("../../src/services/eventLogService.js", (orig) =>
   import("./_eventLogStub.js").then((s) => s.withEventLogStubs(orig)));
 vi.mock("../../src/services/maintenanceScheduleService.js", () => ({ releaseAssetsForDecommission: m.releaseForDecommission }));
-vi.mock("../../src/services/reservationService.js", () => ({ releaseInfraReservationsForAssets: m.releaseInfra }));
+vi.mock("../../src/services/reservationService.js", () => ({ releaseInfraReservationsForAssets: m.releaseInfra, releaseInterfaceIpsOfRetiredGates: m.releaseInterfaceIps }));
 vi.mock("../../src/services/assetSourceAbsenceService.js", () => ({ markAssetSourcesMissing: vi.fn(async () => 0) }));
 
 import { eventLog, resetEventLogStub } from "./_eventLogStub.js";
@@ -45,6 +46,7 @@ beforeEach(() => {
   resetEventLogStub();
   m.releaseForDecommission.mockReset().mockResolvedValue(undefined);
   m.releaseInfra.mockReset().mockResolvedValue({ released: 0, deferred: 0 });
+  m.releaseInterfaceIps.mockReset().mockResolvedValue(0);
   db.updateMany.mockResolvedValue({ count: 1 });
 });
 
@@ -236,6 +238,8 @@ describe("decommissionStaleFirewalls — controller cascade", () => {
       data: { status: "decommissioned", statusChangedAt: new Date(NOW), statusChangedBy: "FortiManager" },
     });
     expect(m.releaseInfra).toHaveBeenCalledWith(["sw1", "ap1"], { reason: "controller FortiGate decommissioned", actor: "discovery" });
+    // Rule 40(l): the gone gates' own interface addresses go too.
+    expect(m.releaseInterfaceIps).toHaveBeenCalledWith({ reason: expect.stringContaining("no longer configured in"), actor: "discovery" });
     expect(run.decommissionedSwitches).toEqual(["sw1-host"]);
     expect(run.decommissionedAps).toEqual(["ap1-SN"]);
     expect(idxRows.map((r) => r.status)).toEqual(["decommissioned", "decommissioned"]);

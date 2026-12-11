@@ -26,7 +26,7 @@ vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 vi.mock("../../src/services/eventLogService.js", (orig) => import("./_eventLogStub.js").then((s) => s.withEventLogStubs(orig)));
 vi.mock("../../src/services/tagAssignmentService.js", () => ({ syncAzureTagRegistry: h.syncAzureTagRegistry }));
 vi.mock("../../src/services/maintenanceScheduleService.js", () => ({ releaseAssetsForDecommission: h.releaseAssetsForDecommission }));
-vi.mock("../../src/services/reservationService.js", () => ({ releaseInfraReservationsForAssets: h.releaseInfraReservationsForAssets }));
+vi.mock("../../src/services/reservationService.js", () => ({ releaseInfraReservationsForAssets: h.releaseInfraReservationsForAssets, releaseInterfaceIpsOfRetiredGates: vi.fn(async () => 0) }));
 vi.mock("../../src/services/dependencyTreeService.js", () => ({ recomputeDependencyTree: h.recomputeDependencyTree }));
 vi.mock("../../src/utils/logger.js", () => ({ logger: { info: vi.fn(), warn: h.warn, error: vi.fn(), debug: vi.fn() } }));
 

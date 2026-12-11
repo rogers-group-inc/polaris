@@ -2,7 +2,8 @@
  * src/jobs/reconcileInfraReservations.ts
  *
  * Scheduled safety net: releases reservations held by managed FortiSwitches /
- * FortiAPs whose device is decommissioned or no longer present.
+ * FortiAPs whose device is decommissioned or no longer present, and the
+ * interface addresses of decommissioned FortiGates (business rule 40(l)).
  *
  * The lifecycle hooks (Phase 2a controller cascade, Phase 2b stale-infra sweep,
  * the asset DELETE routes, the operator status change, and the auto-decommission
@@ -21,7 +22,7 @@
  * Import this module from src/app.ts to activate it.
  */
 
-import { reconcileOrphanedInfraReservations } from "../services/reservationService.js";
+import { reconcileOrphanedInfraReservations, releaseInterfaceIpsOfRetiredGates } from "../services/reservationService.js";
 import { logger } from "../utils/logger.js";
 import { defineJob } from "./_defineJob.js";
 
@@ -40,5 +41,9 @@ defineJob({
     if (result.released > 0 || result.failed > 0) {
       logger.info(result, "Reconciled orphaned managed-device reservations");
     }
+    // Rule 40(l): interface addresses of decommissioned FortiGates — including
+    // every one stranded before the decommission paths released them. Never
+    // throws; logs its own count.
+    await releaseInterfaceIpsOfRetiredGates({ reason: "reconcile: the gate is decommissioned" });
   },
 });

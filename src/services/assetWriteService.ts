@@ -37,7 +37,7 @@ import { dropDecommissionedPathCheckSources } from "./pathCheckService.js";
 import { isAllZeroMac } from "../utils/mac.js";
 import { resolveServiceMapPins } from "../utils/serviceMapPins.js";
 import { operatorReleaseAsset } from "./maintenanceScheduleService.js";
-import { releaseInfraReservationsForAssets } from "./reservationService.js";
+import { releaseInfraReservationsForAssets, releaseInterfaceIpsOfRetiredGates } from "./reservationService.js";
 import { recordOperatorPinChanges, type OperatorPinChange } from "./appMapDiscoveryService.js";
 import { type PollingMethod, type Stream, assetSourceKindFromIntegrationType, isMethodValidForStream, isPollingMethodCompatible, isWorkloadPollingMethod, pollingMethodLabel } from "../utils/pollingCompatibility.js";
 import { workloadPlatformLabel, workloadSourceKindsFor } from "../utils/workloadSources.js";
@@ -735,6 +735,15 @@ async function applyAssetUpdateSideEffects(
       reason: "decommissioned by operator",
       actor,
     });
+  }
+  // Rule 40(l): a FortiGate the operator retires takes its interface
+  // addresses with it (only when no live gate answers to the same name).
+  if (
+    input.status === "decommissioned" &&
+    existing.status !== "decommissioned" &&
+    asset.assetType === "firewall"
+  ) {
+    await releaseInterfaceIpsOfRetiredGates({ reason: "decommissioned by operator", actor });
   }
   // Business rule 123: an agent host's pinned SSH host key / WinRM certificate
   // is archived while it is decommissioned and reinstated when it returns. The

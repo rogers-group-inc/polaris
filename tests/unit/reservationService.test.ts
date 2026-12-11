@@ -54,6 +54,8 @@ import {
   retryReservationNow,
   triggerRetryAfterStatusChange,
   reconcileOrphanedInfraReservations,
+  releaseInfraReservationsForAssets,
+  releaseInterfaceIpsOfRetiredGates,
   nextAvailableReservation,
 } from "../../src/services/reservationService.js";
 
@@ -489,12 +491,14 @@ describe("reconcileOrphanedInfraReservations", () => {
       infra("decom", "10.0.0.4"),
       infra("otherGate", "10.0.0.5"),
     ]);
-    stubbed(prisma.asset.findMany).mockResolvedValue([
-      { id: "a1", ipAddress: "10.0.0.1", status: "active", discoveredByIntegrationId: "int1" },
-      { id: "a4", ipAddress: "10.0.0.4", status: "decommissioned", discoveredByIntegrationId: "int1" },
-      // Same RFC1918 address behind a different integration: not a match.
-      { id: "a5", ipAddress: "10.0.0.5", status: "active", discoveredByIntegrationId: "int2" },
-    ]);
+    stubbed(prisma.asset.findMany)
+      .mockResolvedValueOnce([
+        { id: "a1", ipAddress: "10.0.0.1", status: "active", discoveredByIntegrationId: "int1" },
+        { id: "a4", ipAddress: "10.0.0.4", status: "decommissioned", discoveredByIntegrationId: "int1" },
+        // Same RFC1918 address behind a different integration: not a match.
+        { id: "a5", ipAddress: "10.0.0.5", status: "active", discoveredByIntegrationId: "int2" },
+      ])
+      .mockResolvedValueOnce([]); // no decommissioned switch / AP without an address
     // releaseReservation is this module's own: let it fail at its lookup so
     // the test sees exactly which rows were sent to it.
     stubbed(prisma.reservation.findUnique).mockResolvedValue(null);
@@ -512,6 +516,97 @@ describe("reconcileOrphanedInfraReservations", () => {
     const r = await reconcileOrphanedInfraReservations({ limit: 2 });
     expect(r).toMatchObject({ deferred: 1, failed: 2 });
     expect(eventLog.logEvent.mock.calls[0][0].message).toContain("1 deferred to the next pass");
+  });
+
+  it("matches a decommissioned switch by the address its decommission released (rule 40(k)), so its PUSHED row goes too", async () => {
+    stubbed(prisma.reservation.findMany).mockResolvedValue([
+      infra("pushedOfRetired", "10.0.0.7", "int1"),
+      infra("pushedNobody", "10.0.0.8", "int1"),
+    ]);
+    stubbed(prisma.asset.findMany)
+      .mockResolvedValueOnce([]) // nothing live holds either address
+      .mockResolvedValueOnce([
+        { id: "sw7", status: "decommissioned", discoveredByIntegrationId: "int1" },
+        { id: "swElsewhere", status: "decommissioned", discoveredByIntegrationId: "int1" },
+      ]);
+    stubbed(prisma.event.findMany).mockResolvedValue([
+      { assetId: "sw7", timestamp: new Date("2026-11-20T00:00:00Z"), details: { previousIpAddress: "10.0.0.7" } },
+      { assetId: "swElsewhere", timestamp: new Date("2026-11-20T00:00:00Z"), details: { previousIpAddress: "10.9.9.9" } },
+    ]);
+    stubbed(prisma.assetIpHistory.findMany).mockResolvedValue([]);
+    stubbed(prisma.reservation.findUnique).mockResolvedValue(null);
+    const r = await reconcileOrphanedInfraReservations();
+    // The retired switch's pushed row is sent to release; the pushed row no
+    // device answers for is still only skipped (the weak signal).
+    expect(stubbed(prisma.reservation.findUnique).mock.calls.map((c) => c[0].where.id)).toEqual(["pushedOfRetired"]);
+    expect(r).toMatchObject({ skipped: 1, failed: 1 });
+  });
+});
+
+// ─── release on decommission (rule 40(k) regression) ──────────────────────
+
+describe("releaseInfraReservationsForAssets after the decommissioning write", () => {
+  it("resolves a decommissioned asset with no ipAddress through the address its decommission released", async () => {
+    stubbed(prisma.asset.findMany).mockResolvedValue([
+      { id: "sw1", hostname: "SW1", ipAddress: null, macAddress: null, status: "decommissioned", discoveredByIntegrationId: "int1", fortinetTopology: null },
+    ]);
+    stubbed(prisma.event.findMany).mockResolvedValue([
+      { assetId: "sw1", timestamp: new Date("2026-12-01T00:00:00Z"), details: { previousIpAddress: "10.1.1.5" } },
+    ]);
+    stubbed(prisma.assetIpHistory.findMany).mockResolvedValue([]);
+    stubbed(prisma.reservation.findMany).mockResolvedValue([
+      { id: "res1", ipAddress: "10.1.1.5", sourceType: "fortiswitch", macAddress: null, hostname: "SW1", pushedToId: null, dhcpBinding: null, subnet: { discoveredBy: "int1", fortigateDevice: null } },
+    ]);
+    stubbed(prisma.reservation.findUnique).mockResolvedValue(null);
+    const r = await releaseInfraReservationsForAssets(["sw1"], { reason: "test" });
+    expect(stubbed(prisma.reservation.findMany).mock.calls[0][0].where.ipAddress).toEqual({ in: ["10.1.1.5"] });
+    expect(stubbed(prisma.reservation.findUnique).mock.calls.map((c) => c[0].where.id)).toEqual(["res1"]);
+    expect(r.failed + r.released).toBe(1);
+  });
+});
+
+// ─── rule 40(l): a retired gate's interface addresses ─────────────────────
+
+describe("releaseInterfaceIpsOfRetiredGates", () => {
+  const row = (id: string, ip: string, hostname: string) => ({ id, ipAddress: ip, hostname, subnetId: "s1" });
+
+  it("releases only rows whose every answering gate is decommissioned, closes their conflicts, and audits each", async () => {
+    stubbed(prisma.reservation.findMany).mockResolvedValue([
+      row("gone", "10.0.0.1", "FW-OLD"),
+      row("live", "10.0.0.2", "FW-LIVE"),
+      row("unknown", "10.0.0.3", "FW-NOBODY"),
+      row("renamed", "10.0.0.4", "fw-replaced"),
+    ]);
+    stubbed(prisma.asset.findMany).mockResolvedValue([
+      { hostname: "fw-old.example", status: "decommissioned", fortinetTopology: { deviceName: "FW-OLD" } },
+      { hostname: "FW-LIVE", status: "active", fortinetTopology: null },
+      // A replacement chassis answering to the same name keeps the row.
+      { hostname: "x", status: "decommissioned", fortinetTopology: { deviceName: "FW-REPLACED" } },
+      { hostname: "y", status: "active", fortinetTopology: { deviceName: "fw-replaced" } },
+    ]);
+    stubbed(prisma.$executeRaw).mockResolvedValue(0);
+    stubbed(prisma.conflict.updateMany).mockResolvedValue({ count: 0 });
+    stubbed(prisma.reservation.updateMany).mockResolvedValue({ count: 1 });
+
+    expect(await releaseInterfaceIpsOfRetiredGates({ reason: "test", actor: "op" })).toBe(1);
+    expect(stubbed(prisma.reservation.updateMany).mock.calls[0][0]).toEqual({
+      where: { id: { in: ["gone"] }, status: "active", sourceType: "interface_ip" },
+      data: { status: "released" },
+    });
+    expect(stubbed(prisma.conflict.updateMany).mock.calls[0][0].where).toEqual({ reservationId: { in: ["gone"] }, status: "pending" });
+    // The historical released row at the address is cleared first (unique index).
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    const events = eventLog.logEventsBatch.mock.calls[0][0];
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ action: "reservation.interface_ip.released", resourceId: "gone", actor: "op" });
+  });
+
+  it("is a no-op with no interface rows, and never throws", async () => {
+    stubbed(prisma.reservation.findMany).mockResolvedValue([]);
+    expect(await releaseInterfaceIpsOfRetiredGates({ reason: "t" })).toBe(0);
+    expect(prisma.asset.findMany).not.toHaveBeenCalled();
+    stubbed(prisma.reservation.findMany).mockRejectedValue(new Error("db down"));
+    expect(await releaseInterfaceIpsOfRetiredGates({ reason: "t" })).toBe(0);
   });
 });
 

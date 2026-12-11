@@ -11,7 +11,7 @@ import type { AssetIndex } from "../discoveryEngine.js";
 import { prisma } from "../../../db.js";
 import { logEvent } from "../../eventLogService.js";
 import { releaseAssetsForDecommission } from "../../maintenanceScheduleService.js";
-import { releaseInfraReservationsForAssets } from "../../reservationService.js";
+import { releaseInfraReservationsForAssets, releaseInterfaceIpsOfRetiredGates } from "../../reservationService.js";
 import { markAssetSourcesMissing } from "../../assetSourceAbsenceService.js";
 import { readFirewallDeviceName } from "../../../utils/fortinetParentKey.js";
 import { isUsableSerial } from "../../../utils/serialNumber.js";
@@ -352,13 +352,19 @@ export async function decommissionStaleFirewalls(input: {
         const row = assetIdx.findById(id);
         if (row) row.status = "decommissioned";
       }
-      // Give back the addresses. Runs BEFORE the status flip would matter but
-      // AFTER it for ordering safety: the helper reads asset ipAddress only,
-      // so a decommissioned row is still resolvable. Never throws.
+      // Give back the addresses. Runs after the status flip, which cleared
+      // each row's ipAddress (rule 40(k)); the helper resolves a
+      // decommissioned row through the address that flip released. Never
+      // throws.
       await releaseInfraReservationsForAssets(cascadeIds, {
         reason: "controller FortiGate decommissioned",
         actor,
       });
     }
+    // Rule 40(l): the gates' own interface addresses go with them. Never throws.
+    await releaseInterfaceIpsOfRetiredGates({
+      reason: `no longer configured in "${integrationName}"`,
+      actor,
+    });
   }
 }

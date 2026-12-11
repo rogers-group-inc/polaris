@@ -335,7 +335,7 @@ an alert**.
 
 ### Rule 40
 **Two assets on one address is a conflict; one asset on a stale address is not.**
-Eleven lettered clauses, (a) to (k) — see [Conflict resolution](Conflict-Resolution#duplicate-ip--the-long-one).
+Twelve lettered clauses, (a) to (l) — see [Conflict resolution](Conflict-Resolution#duplicate-ip--the-long-one).
 
 **(k) A decommissioned asset holds no address.** Setting an asset to
 *Decommissioned* — by hand, in bulk, or by an integration's decommission sweep —
@@ -344,7 +344,18 @@ address without a conflict. The address stays on the asset's **IP history**,
 and an `asset.ip_released` event records it. While the asset stays
 decommissioned, discovery cannot put an address back on it; reactivating it
 lets the next discovery (or you) set one again. Only the IPv4 address is
-released.
+released. Decommissioning a managed FortiSwitch or FortiAP also gives its
+reservations back.
+
+**(l) A decommissioned FortiGate's interface addresses go with it.** The
+addresses configured on a FortiGate's own interfaces show as **Interface** in
+IP management. When the gate is decommissioned — it left FortiManager, aged
+out, its integration was deleted, or you retired it — those rows are released
+and each release is recorded as an event. A live FortiGate with the same name
+keeps them. Anything already stranded is cleared within six hours by the
+reservation clean-up job. A server's or workstation's own DHCP reservations
+are not released by decommissioning: they live on the gate, and removing them
+is left to you.
 
 The short version: only network-present assets, only current claims, two
 **devices** not two rows, one card per address, two verbs instead of accept, and

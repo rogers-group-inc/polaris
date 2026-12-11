@@ -10,6 +10,7 @@ import {
   isLeaseBackedInfraRow,
   shouldReleaseInfraReservation,
   classifyOrphanInfraRow,
+  interfaceRowsOfRetiredGates,
 } from "../utils/infraDhcpBinding.js";
 import { mapSettledWithConcurrency } from "../utils/concurrency.js";
 import { selectAvailableIps } from "../utils/ipAllocation.js";
@@ -25,7 +26,9 @@ import {
   assertReservationDescriptionFits,
   type PushReservationResult,
 } from "./reservationPushService.js";
-import { logEvent, buildChanges } from "./eventLogService.js";
+import { logEvent, logEventsBatch, buildChanges } from "./eventLogService.js";
+import { releasedAddressesOf } from "./assetIpHistoryService.js";
+import { readFirewallDeviceName } from "../utils/fortinetParentKey.js";
 import { isAllZeroMac } from "../utils/mac.js";
 import { releaseDnsResolvedAt } from "./dnsResolvedReservationService.js";
 import { detachReleasedAddress } from "./assetAddressService.js";
@@ -1260,13 +1263,25 @@ async function releaseInfraReservationsForAssetsInner(
   const out: InfraReservationReleaseResult = { released: 0, deferred: 0, skipped: 0, failed: 0 };
   if (assetIds.length === 0) return out;
 
-  const assets = await prisma.asset.findMany({
-    where: { id: { in: assetIds }, ipAddress: { not: null } },
+  // Every caller but one runs AFTER the write that decommissions, and business
+  // rule 40(k) clears `ipAddress` on that very write — so a decommissioned row
+  // is resolved through the address its decommission released
+  // (`releasedAddressesOf`). Reading `ipAddress: { not: null }` alone, as this
+  // did until 2026-12-11, made every post-write release a silent no-op from
+  // the day 40(k) landed.
+  const rows = await prisma.asset.findMany({
+    where: { id: { in: assetIds } },
     select: {
-      id: true, hostname: true, ipAddress: true, macAddress: true,
+      id: true, hostname: true, ipAddress: true, macAddress: true, status: true,
       discoveredByIntegrationId: true, fortinetTopology: true,
     },
   });
+  const released = await releasedAddressesOf(
+    rows.filter((a) => !a.ipAddress && a.status === "decommissioned").map((a) => a.id),
+  );
+  const assets = rows
+    .map((a) => ({ ...a, ipAddress: a.ipAddress ?? released.get(a.id) ?? null }))
+    .filter((a): a is typeof a & { ipAddress: string } => !!a.ipAddress);
   if (assets.length === 0) return out;
 
   const ips = Array.from(new Set(assets.map((a) => a.ipAddress!).filter(Boolean)));
@@ -1398,10 +1413,28 @@ export async function reconcileOrphanedInfraReservations(
   const ips = Array.from(new Set(rows.map((r) => r.ipAddress).filter((ip): ip is string => !!ip)));
   if (ips.length === 0) return out;
 
-  const assets = await prisma.asset.findMany({
-    where: { ipAddress: { in: ips }, assetType: { in: ["switch", "access_point"] } },
-    select: { id: true, ipAddress: true, status: true, discoveredByIntegrationId: true },
-  });
+  const [live, retired] = await Promise.all([
+    prisma.asset.findMany({
+      where: { ipAddress: { in: ips }, assetType: { in: ["switch", "access_point"] } },
+      select: { id: true, ipAddress: true, status: true, discoveredByIntegrationId: true },
+    }),
+    // A decommissioned switch / AP has no `ipAddress` (rule 40(k)), so it is
+    // matched by the address its decommission released. Without this its
+    // pushed row read as "no device here" — the weak signal, never acted on
+    // for a pushed row — and stayed claimed for good.
+    prisma.asset.findMany({
+      where: { ipAddress: null, status: "decommissioned", assetType: { in: ["switch", "access_point"] } },
+      select: { id: true, status: true, discoveredByIntegrationId: true },
+    }),
+  ]);
+  const ipSet = new Set(ips);
+  const retiredAt = retired.length ? await releasedAddressesOf(retired.map((a) => a.id)) : new Map<string, string>();
+  const assets: Array<{ id: string; ipAddress: string | null; status: string; discoveredByIntegrationId: string | null }> = [
+    ...live,
+    ...retired
+      .map((a) => ({ ...a, ipAddress: retiredAt.get(a.id) ?? null }))
+      .filter((a) => !!a.ipAddress && ipSet.has(a.ipAddress)),
+  ];
   const assetsByIp = new Map<string, typeof assets>();
   for (const a of assets) {
     if (!a.ipAddress) continue;
@@ -1468,6 +1501,104 @@ export async function reconcileOrphanedInfraReservations(
     });
   }
   return out;
+}
+
+/** Rows per updateMany / Event batch in releaseInterfaceIpsOfRetiredGates. */
+const INTERFACE_RELEASE_CHUNK = 1000;
+
+/**
+ * Business rule 40(l): a decommissioned FortiGate's interface addresses go
+ * with it. Discovery writes an `interface_ip` row for every address configured
+ * on a gate's own interfaces and never releases one — the gate's next read is
+ * the authority, and a gate that left the roster is never read again — and the
+ * release route refuses the row type (it is device configuration). So without
+ * this pass a retired gate's addresses sat "Interface" in its networks for good.
+ *
+ * Local only: an interface address is never pushed, so the release is a status
+ * change plus one `reservation.interface_ip.released` Event per row, and the
+ * row's pending conflicts are closed. Which rows go is
+ * `interfaceRowsOfRetiredGates`: every firewall answering to the row's device
+ * name decommissioned, at least one of them. Scale: one read of the active
+ * interface rows and one of the firewalls (identity columns only), then
+ * batched writes; no device I/O, so no cap. Idempotent. Called from the
+ * decommission paths that can retire a gate and from the 6-hourly
+ * reconcileInfraReservations job, which is also the backfill for rows stranded
+ * before this existed. Never throws.
+ */
+export async function releaseInterfaceIpsOfRetiredGates(
+  opts: { reason: string; actor?: string | null },
+): Promise<number> {
+  try {
+    const rows = await prisma.reservation.findMany({
+      where: { status: "active", sourceType: "interface_ip" },
+      select: { id: true, ipAddress: true, hostname: true, subnetId: true },
+    });
+    if (rows.length === 0) return 0;
+    const firewalls = await prisma.asset.findMany({
+      where: { assetType: "firewall" },
+      select: { hostname: true, status: true, fortinetTopology: true },
+    });
+    const gone = interfaceRowsOfRetiredGates(
+      rows,
+      firewalls.map((f) => ({
+        hostname: f.hostname,
+        deviceName: readFirewallDeviceName(f.fortinetTopology),
+        status: f.status,
+      })),
+    );
+    if (gone.length === 0) return 0;
+
+    const actor = opts.actor ?? "system:infra-reservation-reconcile";
+    let released = 0;
+    for (let i = 0; i < gone.length; i += INTERFACE_RELEASE_CHUNK) {
+      const chunk = gone.slice(i, i + INTERFACE_RELEASE_CHUNK);
+      const ids = chunk.map((r) => r.id);
+      const count = await prisma.$transaction(async (tx) => {
+        // @@unique([subnetId, ipAddress, status]) allows ONE `released` row per
+        // address, so a prior release at the same address collides with the
+        // flip — and one P2002 would abort the whole chunk (the same trap that
+        // wedged expireStaleReservations in prod). Drop those historical rows
+        // first; they carry nothing the audit log does not.
+        await tx.$executeRaw`
+          DELETE FROM "reservations" AS stale
+          USING "reservations" AS releasing
+          WHERE stale.status::text = 'released'
+            AND releasing.id = ANY(${ids}::text[])
+            AND releasing.status::text = 'active'
+            AND stale."subnetId" = releasing."subnetId"
+            AND stale."ipAddress" = releasing."ipAddress"
+        `;
+        await tx.conflict.updateMany({
+          where: { reservationId: { in: ids }, status: "pending" },
+          data: { status: "rejected", resolvedBy: "auto", resolvedAt: new Date() },
+        });
+        const res = await tx.reservation.updateMany({
+          // Re-checked in the write: a row discovery re-claimed or released
+          // since the read is left alone.
+          where: { id: { in: ids }, status: "active", sourceType: "interface_ip" },
+          data: { status: "released" },
+        });
+        return res.count;
+      });
+      released += count;
+      await logEventsBatch(chunk.map((r) => ({
+        action: "reservation.interface_ip.released",
+        resourceType: "reservation",
+        resourceId: r.id,
+        resourceName: r.ipAddress || "",
+        actor,
+        message: `Interface address ${r.ipAddress || "(none)"} released — its FortiGate "${r.hostname}" is decommissioned (${opts.reason})`,
+        details: { reservationId: r.id, ipAddress: r.ipAddress, subnetId: r.subnetId, fortigateDevice: r.hostname, reason: opts.reason },
+      })));
+    }
+    if (released > 0) {
+      logger.info({ released, reason: opts.reason }, "Released interface addresses of decommissioned FortiGates");
+    }
+    return released;
+  } catch (err) {
+    logger.warn({ err, reason: opts.reason }, "releaseInterfaceIpsOfRetiredGates failed; the reconcile job will retry");
+    return 0;
+  }
 }
 
 // ─── Next Available IP ────────────────────────────────────────────────────────

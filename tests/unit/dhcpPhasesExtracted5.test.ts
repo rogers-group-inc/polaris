@@ -20,6 +20,7 @@ const db = {
 const m = vi.hoisted(() => ({
   releaseForDecommission: vi.fn(),
   releaseInfra: vi.fn(),
+  releaseInterfaceIps: vi.fn(async () => 0),
   project: vi.fn(),
 }));
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
@@ -27,7 +28,7 @@ vi.mock("../../src/services/eventLogService.js", (orig) => import("./_eventLogSt
 import { eventLog, resetEventLogStub } from "./_eventLogStub.js";
 beforeEach(() => resetEventLogStub());
 vi.mock("../../src/services/maintenanceScheduleService.js", () => ({ releaseAssetsForDecommission: m.releaseForDecommission }));
-vi.mock("../../src/services/reservationService.js", () => ({ releaseInfraReservationsForAssets: m.releaseInfra }));
+vi.mock("../../src/services/reservationService.js", () => ({ releaseInfraReservationsForAssets: m.releaseInfra, releaseInterfaceIpsOfRetiredGates: m.releaseInterfaceIps }));
 vi.mock("../../src/services/assetSourceAbsenceService.js", () => ({ markAssetSourcesMissing: vi.fn(async () => 0) }));
 vi.mock("../../src/utils/assetProjection.js", () => ({ projectAssetFromSources: m.project }));
 
