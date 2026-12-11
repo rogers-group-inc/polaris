@@ -6164,6 +6164,21 @@ model ManagedAgent {
   // "Cert pin rotation" in polaris-agent -> cross-cutting-polaris-agent.md.
   additionalServerCertFingerprints String[] @default([])
 
+  // The pin set the agent SAYS it trusts, from its heartbeat (`certPins`,
+  // agent ≥0.32.1; empty + null At for older binaries, which never report).
+  // The pins above are what the server has STORED for the agent; these prove
+  // the agent applied them — the only honest "has the new pin" count before a
+  // cert swap (agentCertPinService.getCertPinSummary).
+  reportedCertPins   String[]  @default([])
+  reportedCertPinsAt DateTime?
+
+  // Set when an automatic certificate rollover retired the old pin while this
+  // agent had not connected since the new certificate went live and had not
+  // reported the new pin: it can no longer complete a TLS handshake and must
+  // be reinstalled. Cleared by any heartbeat (which proves it can connect) and
+  // by a reinstall (which re-pins it).
+  missedCertChangeAt DateTime?
+
   // Business rule 123: while the asset is DECOMMISSIONED, the host's server
   // identities Polaris pinned (SshHostKey + TlsCertPin rows on the asset's
   // addresses) are moved off the live tables and kept here, so an address

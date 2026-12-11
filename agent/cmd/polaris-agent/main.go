@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -506,6 +507,10 @@ func runAgent(ctx context.Context, confPath string) {
 	// rule 115): the server offers a reboot only to a host that reports it
 	// will perform one, and proves one happened by the boot time moving.
 	client.RebootInfo = func() (bool, uint64) { return reboot.Capable(), reboot.BootTime() }
+	// The pin set this process trusts, reported on every heartbeat so the
+	// server can count who really holds a new pin before a cert swap. A pin
+	// change restarts the process (applyServerPins), so read it once.
+	client.CertPins = strings.Join(cfg.Pins(), ",")
 
 	// Latch verbose lifecycle logging from agent.conf. Diagnostic only —
 	// off by default; an operator sets `verbose = true` to trace the

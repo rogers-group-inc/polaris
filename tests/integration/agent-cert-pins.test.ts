@@ -78,7 +78,9 @@ d("Agent cert-pin rotation routes", () => {
     expect(resp.status).toBe(200);
     expect(resp.body.totalActiveAgents).toBe(3);
     expect(resp.body.pins).toHaveLength(1);
-    expect(resp.body.pins[0]).toEqual({ pin: CANON, canonical: 3, staged: 0 });
+    // reported: 0 — the seeded agents never heartbeated a pin set.
+    expect(resp.body.pins[0]).toEqual({ pin: CANON, canonical: 3, staged: 0, reported: 0 });
+    expect(resp.body.reportingAgents).toBe(0);
   });
 
   it("POST /bulk-add stages a new pin on every active agent", async () => {
@@ -104,7 +106,7 @@ d("Agent cert-pin rotation routes", () => {
     const sumResp = await agent.get("/api/v1/server-settings/agents/cert-pins/summary");
     expect(sumResp.body.pins).toHaveLength(2);
     const stagedEntry = sumResp.body.pins.find((p: any) => p.pin === STAGED);
-    expect(stagedEntry).toEqual({ pin: STAGED, canonical: 0, staged: 3 });
+    expect(stagedEntry).toEqual({ pin: STAGED, canonical: 0, staged: 3, reported: 0 });
   });
 
   it("POST /bulk-add is idempotent when the pin is already present", async () => {
