@@ -1,0 +1,29 @@
+# Business rule 222 — full narrative
+
+<a id="rule-222"></a>
+
+## Rule 222 — A renewed HTTPS certificate reaches agents as a pin first and goes live at a fixed time: the Rollover Threshold before the live certificate expires
+
+**Why (2026-12-11, owner).** The Web Server card could only rotate the certificate by hand, in a four-step flow: stage the pin, swap, wait, retire. Certificate lifetimes are heading to about 45 days (CA/Browser Forum, around 2028), so a hand flow every six weeks will eventually be missed. The owner asked for automatic renewal. Production sits behind a NetScaler that terminates TLS for agents and renews the public wildcard itself; the owner's scripts copy the renewed certificate to Polaris at 14 days before expiry and bind it on the NetScaler's virtual servers at 7 days. Polaris therefore takes certificates from a watched folder first; ACME issuance comes later and feeds the same engine.
+
+**Two thresholds, both counted in days before the LIVE certificate expires.**
+- **Renewal Threshold** (default 14, range 2–60): by then a new certificate is expected. ACME orders here. For the folder source, if nothing has arrived by then, one warning Event is raised (`cert_renewal.overdue`) per live certificate.
+- **Rollover Threshold** (default 7, range 1–59, below the renewal threshold; recommended at half of it): the new certificate goes live. The days between the two thresholds are the agents' window to pick up the new pin.
+
+**The rollover is fixed, never early.** Agents pin the exact leaf. Behind a load balancer that terminates TLS, the balancer binds the new certificate on its own clock at that same threshold, so an early swap on the Polaris side buys nothing. It would also cut the window for an agent that is offline today and back tomorrow. Owner decision 2026-12-11: no "wait for agents" or "keep the old pin" settings.
+
+**The schedule.** `certRotationService` (`certRenewal` job, every web node, 5 min):
+1. **Arrival** (cert.pem + key.pem in the watched folder; default `<state>/data/cert-import`). The pair is validated, and the new certificate must expire later than the live one and cover every name the live one serves (a wildcard covers one label). Its pin is staged on every agent (`stageCertPin`, which nudges connected agents and, with agent 0.32.0, reaches offline ones on their next config fetch), and the rollover is scheduled. If it arrives after the Rollover Threshold, it goes live at once, with a warning. A pending certificate that never went live is replaced, and its pin is retired.
+2. **Rollover** at the scheduled time. The new certificate becomes `current`, and every web node installs it (the wrapper's `rotate-cert`, or an atomic write of a writable certificate directory on container installs).
+3. **Old certificate expiry.** The old pin is retired with `retireCertPin(..., {rollover})`. Any active agent not seen since the rollover that never reported the new pin is marked `missedCertChangeAt` and must be reinstalled (owner decision 2026-12-11: no key reuse, no SPKI pinning).
+
+**The database is the source of truth.** The pending and current certificates, with their keys sealed by secretBox, live in the `certRenewalState` Setting. A standby that takes over, or a node added later, installs the same certificate. State transitions run under advisory lock 0x504c5256, once per install.
+
+**The folder.**
+- A file younger than 2 minutes that fails to parse is assumed mid-copy and left alone.
+- A settled file that fails validation is rejected: the cert is renamed `rejected-<time>-cert.pem`, the key is deleted, and an Event is raised.
+- Accepted and duplicate files are deleted.
+- If a new certificate arrives while the previous change is still finishing (between rollover and old-cert expiry), it is left in place and taken once that change finishes.
+- `status.json` beside the files reports the phase, the pending certificate's rollover time and how many agents have reported its pin, for the script that delivers the certificate and binds it on the balancer. It holds no key material.
+
+**A manual upload hands control back.** While the engine is on, `POST /cert/rotate` is refused (409) unless it carries `disableAutomatic: true`. A successful upload switches the source off and clears the engine's certificates, so its next tick cannot install its own certificate over the upload.

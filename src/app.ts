@@ -1461,6 +1461,11 @@ async function startBackgroundJobs(cfg: RoleConfig): Promise<void> {
     // self-start pattern so the discovery worker handler can be injected).
     startDiscoveryScheduler();
   }
+
+  // Rule 222: automatic certificate rotation. Every web node — each has its
+  // own nginx certificate to install; the schedule itself advances once per
+  // install under an advisory lock.
+  if (cfg.runsHttp) await importJob("./jobs/certRenewal.js");
 }
 
 export { app };

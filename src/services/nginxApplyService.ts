@@ -26,7 +26,9 @@
  *     cert and the wrapper exit code + journalctl tail surface the failure.
  */
 
-import { readFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { accessSync, constants as fsConstants } from "node:fs";
+import { dirname } from "node:path";
 import {
   createHash,
   createPrivateKey,
@@ -48,7 +50,7 @@ import {
   proxyConfigRowExists,
 } from "./proxyConfigService.js";
 import { invalidateCache as invalidateCertInfoCache, getServerCertFingerprint } from "./certInfo.js";
-import { isProxyMode } from "../utils/proxyMode.js";
+import { isProxyMode, proxyCertPath } from "../utils/proxyMode.js";
 import { deriveNginxServerName, derivePolarisPort } from "../utils/publicUrl.js";
 import { resolveDashPort } from "../utils/dashConfig.js";
 import { logger } from "../utils/logger.js";
@@ -146,6 +148,50 @@ export async function rotateCertAndKey(certPem: string, keyPem: string): Promise
   const x509 = new X509Certificate(certPem);
   const fingerprint = `sha256:${createHash("sha256").update(x509.raw).digest("hex")}`;
   return { ok: true, fingerprint, wrapperOutput: result.output };
+}
+
+/**
+ * How this node can replace the certificate nginx serves, or null when it
+ * cannot: the privileged wrapper (RHEL / Ubuntu systemd installs), or a
+ * writable directory holding cert.pem + key.pem (container installs, where
+ * nginx watches the directory and reloads itself).
+ */
+export function serverCertInstallMethod(): "wrapper" | "directory" | null {
+  if (isWrapperAvailable()) return "wrapper";
+  const certPath = proxyCertPath();
+  if (!certPath) return null;
+  try {
+    accessSync(dirname(certPath), fsConstants.W_OK);
+    return "directory";
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Install a certificate + key on this node by whichever method it has.
+ * Directory installs write <name>.new beside each file and rename it into
+ * place, key first, so nginx never pairs a new cert with the old key for
+ * longer than one rename.
+ */
+export async function installServerCert(certPem: string, keyPem: string): Promise<CertRotateResult & { method: "wrapper" | "directory" }> {
+  const method = serverCertInstallMethod();
+  if (method === "wrapper") return { ...(await rotateCertAndKey(certPem, keyPem)), method };
+  if (method === null) {
+    throw new AppError(503, "This node cannot install a certificate: no polaris-nginx-apply wrapper and the certificate directory is not writable");
+  }
+  validateCertKeyPair(certPem, keyPem);
+  const certPath = proxyCertPath()!;
+  const keyPath = certPath.replace(/cert\.pem$/, "key.pem");
+  if (keyPath === certPath) throw new AppError(500, `Cannot derive the key path from ${certPath} (expected …/cert.pem)`);
+  await writeFile(`${keyPath}.new`, keyPem, { mode: 0o600 });
+  await writeFile(`${certPath}.new`, certPem, { mode: 0o644 });
+  await rename(`${keyPath}.new`, keyPath);
+  await rename(`${certPath}.new`, certPath);
+  invalidateCertInfoCache();
+  const x509 = new X509Certificate(certPem);
+  const fingerprint = `sha256:${createHash("sha256").update(x509.raw).digest("hex")}`;
+  return { ok: true, fingerprint, wrapperOutput: "", method };
 }
 
 /**
