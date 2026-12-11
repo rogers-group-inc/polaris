@@ -203,6 +203,44 @@ export function shouldReleaseInfraReservation(
 }
 
 /**
+ * Which `interface_ip` rows belong to a FortiGate that is gone (business rule
+ * 40(l)). Discovery writes such a row with `hostname` = the gate's device
+ * name, the same string it stamps into the gate's `fortinetTopology.deviceName`
+ * — so this is the gate's own key, not a guess from a name a client typed
+ * (rules 91, 102(b)). A gate answers to its device name and its FortiOS
+ * hostname, case-blind.
+ *
+ * A row is released only when at least one firewall answers to its name and
+ * EVERY firewall that does is decommissioned. A live gate with the name (a
+ * replacement chassis, a second integration's gate) keeps the row; so does a
+ * name no firewall answers to — that is the weak "no device here" signal, and
+ * the gate's next discovery is the authority on its own interfaces.
+ */
+export function interfaceRowsOfRetiredGates<R extends { hostname: string | null }>(
+  rows: readonly R[],
+  gates: ReadonlyArray<{ hostname: string | null; deviceName: string | null; status: string }>,
+): R[] {
+  const statusesByName = new Map<string, string[]>();
+  for (const g of gates) {
+    const names = new Set(
+      [g.deviceName, g.hostname]
+        .map((n) => (typeof n === "string" ? n.trim().toLowerCase() : ""))
+        .filter((n) => n),
+    );
+    for (const n of names) {
+      const list = statusesByName.get(n) ?? [];
+      list.push(g.status);
+      statusesByName.set(n, list);
+    }
+  }
+  return rows.filter((r) => {
+    const name = typeof r.hostname === "string" ? r.hostname.trim().toLowerCase() : "";
+    const statuses = name ? statusesByName.get(name) : undefined;
+    return !!statuses && statuses.length > 0 && statuses.every((s) => s === "decommissioned");
+  });
+}
+
+/**
  * What the orphan reconcile should do with an infra row, given the managed
  * devices (if any) currently holding its address within the same integration.
  *

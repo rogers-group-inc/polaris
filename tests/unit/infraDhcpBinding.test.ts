@@ -22,6 +22,7 @@
 import { describe, it, expect } from "vitest";
 import {
   classifyOrphanInfraRow,
+  interfaceRowsOfRetiredGates,
   decideInfraDhcpBinding,
   isInfraSourceType,
   isLeaseBackedInfraRow,
@@ -287,5 +288,27 @@ describe("classifyOrphanInfraRow", () => {
     // FortiGate on the strength of that; a decommissioned asset is the only
     // evidence strong enough for a device write.
     expect(classifyOrphanInfraRow({ pushedToId: "int-1" }, [])).toBe("skip");
+  });
+});
+
+describe("interfaceRowsOfRetiredGates (business rule 40(l))", () => {
+  const gate = (status: string, deviceName: string | null, hostname: string | null = null) => ({ status, deviceName, hostname });
+
+  it("takes a row only when every firewall answering to its name is decommissioned", () => {
+    const rows = [{ hostname: "FW-A" }, { hostname: "FW-B" }, { hostname: "FW-C" }, { hostname: null }];
+    const out = interfaceRowsOfRetiredGates(rows, [
+      gate("decommissioned", "fw-a"),
+      gate("decommissioned", "FW-B"),
+      gate("active", null, "fw-b"),
+    ]);
+    expect(out).toEqual([{ hostname: "FW-A" }]);
+  });
+
+  it("keeps a name no firewall answers to, the weak no-device signal", () => {
+    expect(interfaceRowsOfRetiredGates([{ hostname: "ghost" }], [gate("decommissioned", "other")])).toEqual([]);
+  });
+
+  it("matches the FortiOS hostname as well as the device name", () => {
+    expect(interfaceRowsOfRetiredGates([{ hostname: "edge-1" }], [gate("decommissioned", "EDGE1-FMG", "Edge-1")])).toHaveLength(1);
   });
 });
