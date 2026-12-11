@@ -233,15 +233,34 @@ describe("asset count → device list → asset details", () => {
   });
 });
 
-describe("Recent Upgrades → asset details", () => {
-  it("a run's device name opens that asset's slide-in", async () => {
-    const { doc, opened } = await boot({ runs: [
-      { id: "r1", assetId: "a1", asset: { hostname: "SW-1" }, fromVersion: "7.4.3", toVersion: "7.6.8", status: "succeeded", stage: null, startedBy: "admin", startedAt: "2026-12-01T00:00:00Z", error: null },
-    ] });
+describe("Recent Upgrades → row gestures", () => {
+  const run = { id: "r1", assetId: "a1", asset: { hostname: "SW-1" }, fromVersion: "7.4.3", toVersion: "7.6.8", status: "succeeded", stage: null, startedBy: "admin", startedAt: "2026-12-01T00:00:00Z", error: null };
+
+  it("marks the row for the standard gestures and has no View log button", async () => {
+    const { doc } = await boot({ runs: [run] });
     expect(doc.body.textContent).toContain("Recent Upgrades");
-    const link = doc.querySelector(".fw-run-asset[data-asset-id=\"a1\"]") as HTMLElement;
-    expect(link.textContent).toBe("SW-1");
-    link.click();
+    const row = doc.querySelector("tr[data-row-menu-row][data-run-id=\"r1\"]") as HTMLElement;
+    expect(row).not.toBeNull();
+    expect((row.querySelector(".row-menu-trigger.fw-run-open") as HTMLElement).textContent).toBe("SW-1");
+    expect(doc.querySelector(".fw-run-view")).toBeNull();
+  });
+
+  it("a plain click on the name views the log; a right click shows only View log then Open asset", async () => {
+    const { doc, menus, gesture, opened } = await boot({ runs: [run] });
+    const name = doc.querySelector(".fw-run-open") as HTMLElement;
+    gesture.at = { x: 5, y: 5 };
+    name.click();
+    gesture.at = null;
+    const items = menus[menus.length - 1];
+    expect(items.map((i) => i.label)).toEqual(["View log", "Open asset"]);
+    expect(items[0].primary).toBe(true);
+    items[1].onSelect!();
     expect(opened).toEqual(["a1"]);
+  });
+
+  it("drops Open asset for a run with no asset", async () => {
+    const { tab } = await boot();
+    const items = (tab as unknown as { runRowMenuItems: (r: unknown, may: boolean) => MenuItem[] }).runRowMenuItems({ id: "r2", assetId: null }, true);
+    expect(items.map((i) => i.label)).toEqual(["View log"]);
   });
 });

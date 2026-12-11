@@ -346,10 +346,12 @@ started or scheduled, refused (with **Try again**), or left out.
 
 ### Recent Upgrades
 
-Every flash, fleet-wide, with its result and a **View log** that shows the
-run's transcript — sign-in, upload, the switch's erase / write / verify
-progress, reboot, verification. That transcript is what to read when a run
-ends *unverified* or *failed*. Click a device's name to open its asset details.
+Every flash, fleet-wide, with its result. Click a row to select it; click the
+device's name or double-click the row to view the run's log — sign-in, upload,
+the switch's erase / write / verify progress, reboot, verification. That
+transcript is what to read when a run ends *unverified* or *failed*.
+Right-click a row for **View log** and **Open asset**, which opens the
+device's asset details.
 
 **Before the first fleet use, bench-test one switch and one access point on
 hardware you can afford to lose, with a console cable attached.** The upgrade
