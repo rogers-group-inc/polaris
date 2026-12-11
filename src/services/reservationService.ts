@@ -31,7 +31,7 @@ import {
 import { logEvent, logEventsBatch, buildChanges } from "./eventLogService.js";
 import { releasedAddressesOf } from "./assetIpHistoryService.js";
 import { readFirewallDeviceName } from "../utils/fortinetParentKey.js";
-import { isAllZeroMac } from "../utils/mac.js";
+import { isAllZeroMac, normalizeMacOrNull } from "../utils/mac.js";
 import { releaseDnsResolvedAt } from "./dnsResolvedReservationService.js";
 import { detachReleasedAddress } from "./assetAddressService.js";
 
@@ -1372,6 +1372,189 @@ async function releaseInfraReservationsForAssetsInner(
     });
   }
   return out;
+}
+
+// ─── A decommissioned asset's DHCP reservations (business rule 40(n)) ────────
+
+/** One active reservation, as the decommission release judges it. */
+export interface DecommissionReservationRow {
+  id: string;
+  macAddress: string | null;
+  sourceType: string;
+  pushStatus: string | null;
+  /** Polaris pushed it and holds the scope + entry ids to delete it by. */
+  pinned: boolean;
+  /** The subnet's integration has DHCP writeback (pushReservations) on. */
+  writeback: boolean;
+}
+
+/** An asset listing a MAC (its own `macAddress` or an `AssetMacAddress` row). */
+export interface DecommissionMacOwner {
+  mac: string;
+  assetId: string;
+  status: string;
+  assetType: string;
+}
+
+const DECOM_INFRA_TYPES = new Set(["firewall", "switch", "access_point"]);
+
+/**
+ * Which DHCP reservations belong to decommissioned assets (business rule
+ * 40(n)). Pure. A row qualifies when:
+ *   - it is a DHCP reservation: learned from the gate (`dhcp_reservation`) or
+ *     a Polaris row with a push state;
+ *   - its MAC (never the all-zero one, rule 97) is listed by at least one
+ *     asset, and EVERY asset listing it is decommissioned — a live asset
+ *     carrying the MAC owns the reservation (rule 102(b));
+ *   - no owner is Fortinet infrastructure (those rows are rule 23's and go
+ *     through `releaseInfraReservationsForAssets` / rule 40(l));
+ *   - with `scope`, an owner is in it;
+ *   - the release can reach the gate: a row the gate may hold (`dhcp_reservation`,
+ *     or `synced`) needs push pointers or writeback, otherwise the next read
+ *     would re-create it — it is left for the operator to remove on the gate.
+ */
+export function reservationsOfDecommissionedAssets(
+  rows: readonly DecommissionReservationRow[],
+  owners: readonly DecommissionMacOwner[],
+  scope?: ReadonlySet<string>,
+): string[] {
+  const byMac = new Map<string, Map<string, DecommissionMacOwner>>();
+  for (const o of owners) {
+    const mac = normalizeMacOrNull(o.mac);
+    if (!mac) continue;
+    const m = byMac.get(mac) ?? new Map<string, DecommissionMacOwner>();
+    m.set(o.assetId, o);
+    byMac.set(mac, m);
+  }
+  const out: string[] = [];
+  for (const r of rows) {
+    if (r.sourceType !== "dhcp_reservation" && r.pushStatus == null) continue;
+    const mac = normalizeMacOrNull(r.macAddress);
+    if (!mac || isAllZeroMac(mac)) continue;
+    const list = Array.from(byMac.get(mac)?.values() ?? []);
+    if (list.length === 0) continue;
+    if (list.some((o) => o.status !== "decommissioned" || DECOM_INFRA_TYPES.has(o.assetType))) continue;
+    if (scope && !list.some((o) => scope.has(o.assetId))) continue;
+    const mayBeOnGate = r.sourceType === "dhcp_reservation" || r.pushStatus === "synced";
+    if (mayBeOnGate && !r.pinned && !r.writeback) continue;
+    out.push(r.id);
+  }
+  return out;
+}
+
+const DECOM_RELEASE_CEILING = 100;
+
+/**
+ * Release the DHCP reservations of decommissioned assets (business rule
+ * 40(n)) through `releaseReservation`, so each one is deleted on its gate
+ * (pinned ids, or by address when writeback is on), its lease revoked and the
+ * address detached (rule 102(b)). Reservation-driven: one read of the active
+ * DHCP reservations, one of the assets listing their MACs, chunked. `assetIds`
+ * narrows it to the assets just decommissioned; without it, it is the
+ * backfill (every 6 h, `reconcileInfraReservations`) that covers every other
+ * decommission path. Capped per call (device I/O, 4 at a time), the rest
+ * deferred to the next pass; idempotent. Never throws.
+ */
+export async function releaseDhcpReservationsOfDecommissionedAssets(
+  opts: { assetIds?: string[]; reason: string; actor?: string | null; limit?: number },
+): Promise<InfraReservationReleaseResult> {
+  const out: InfraReservationReleaseResult = { released: 0, deferred: 0, skipped: 0, failed: 0 };
+  try {
+    if (opts.assetIds && opts.assetIds.length === 0) return out;
+    const rows = await prisma.reservation.findMany({
+      where: {
+        status: "active",
+        macAddress: { not: null },
+        OR: [{ sourceType: "dhcp_reservation" }, { pushStatus: { not: null } }],
+      },
+      select: {
+        id: true, macAddress: true, sourceType: true, pushStatus: true, ipAddress: true,
+        pushedToId: true, pushedScopeId: true, pushedEntryId: true,
+        subnet: { select: { discoveredBy: true } },
+      },
+    });
+    if (rows.length === 0) return out;
+
+    const macs = Array.from(new Set(
+      rows.map((r) => normalizeMacOrNull(r.macAddress)).filter((m): m is string => !!m && !isAllZeroMac(m)),
+    ));
+    if (macs.length === 0) return out;
+
+    const owners: DecommissionMacOwner[] = [];
+    for (let i = 0; i < macs.length; i += INTERFACE_RELEASE_CHUNK) {
+      const chunk = macs.slice(i, i + INTERFACE_RELEASE_CHUNK);
+      const [listed, primary] = await Promise.all([
+        prisma.assetMacAddress.findMany({
+          where: { mac: { in: chunk }, macEnd: null },
+          select: { mac: true, asset: { select: { id: true, status: true, assetType: true } } },
+        }),
+        prisma.asset.findMany({
+          where: { macAddress: { in: chunk } },
+          select: { id: true, macAddress: true, status: true, assetType: true },
+        }),
+      ]);
+      for (const l of listed) owners.push({ mac: l.mac, assetId: l.asset.id, status: l.asset.status, assetType: l.asset.assetType });
+      for (const a of primary) owners.push({ mac: a.macAddress!, assetId: a.id, status: a.status, assetType: a.assetType });
+    }
+
+    const integrationIds = Array.from(new Set(rows.map((r) => r.subnet.discoveredBy).filter((x): x is string => !!x)));
+    const integrations = integrationIds.length > 0
+      ? await prisma.integration.findMany({ where: { id: { in: integrationIds } }, select: { id: true, config: true } })
+      : [];
+    const writeback = new Set(integrations
+      .filter((i) => (i.config as { pushReservations?: boolean } | null)?.pushReservations === true)
+      .map((i) => i.id));
+
+    const ids = reservationsOfDecommissionedAssets(
+      rows.map((r) => ({
+        id: r.id,
+        macAddress: r.macAddress,
+        sourceType: r.sourceType,
+        pushStatus: r.pushStatus,
+        pinned: !!(r.pushedToId && r.pushedScopeId !== null && r.pushedEntryId !== null),
+        writeback: !!r.subnet.discoveredBy && writeback.has(r.subnet.discoveredBy),
+      })),
+      owners,
+      opts.assetIds ? new Set(opts.assetIds) : undefined,
+    );
+    if (ids.length === 0) return out;
+
+    const batch = ids.slice(0, opts.limit ?? DECOM_RELEASE_CEILING);
+    out.deferred = ids.length - batch.length;
+    const results = await mapSettledWithConcurrency(batch, 4, async (id) =>
+      releaseReservation(id, opts.actor ?? undefined),
+    );
+    results.forEach((r, i) => {
+      if (r.status === "fulfilled") { out.released++; return; }
+      out.failed++;
+      logger.warn({ reservationId: batch[i], reason: opts.reason, err: (r as PromiseRejectedResult).reason },
+        "releaseDhcpReservationsOfDecommissionedAssets: release failed");
+    });
+
+    if (out.released > 0 || out.failed > 0) {
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      void logEvent({
+        action: "reservation.decommission.released",
+        resourceType: "reservation",
+        actor: opts.actor ?? undefined,
+        level: out.failed > 0 ? "warning" : "info",
+        message: `Released ${out.released} DHCP reservation(s) of decommissioned asset(s) — ${opts.reason}`
+          + (out.failed > 0 ? `; ${out.failed} failed` : "")
+          + (out.deferred > 0 ? `; ${out.deferred} deferred to the next pass` : ""),
+        details: {
+          reason: opts.reason,
+          released: out.released,
+          failed: out.failed,
+          deferred: out.deferred,
+          ips: batch.slice(0, 25).map((id) => byId.get(id)?.ipAddress ?? null),
+        },
+      });
+    }
+    return out;
+  } catch (err) {
+    logger.warn({ err, reason: opts.reason }, "releaseDhcpReservationsOfDecommissionedAssets failed; the 6-hourly reconcile will retry");
+    return out;
+  }
 }
 
 /**

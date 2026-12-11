@@ -441,10 +441,10 @@ spelling. It acts only when every firewall answering to the name is decommission
 - **No device I/O.** An interface address is never pushed, so the release is a status flip
   in Polaris with one Event per row. If the gate returns, discovery re-creates the rows.
 
-Other reservations of a decommissioned asset are NOT released by this clause. A server's or
-endpoint's DHCP reservation is pushed to a gate, and releasing it would delete gate
-configuration on the strength of a status change (often an automatic sweep); only the managed
-switch / AP rows (`releaseInfraReservationsForAssets`) and these interface rows go.
+Other reservations of a decommissioned asset are not released by this clause. When it shipped
+that was deliberate: a server's or endpoint's DHCP reservation lives on a gate, and releasing it
+would delete gate configuration on the strength of a status change. The operator reversed that
+the same day, and 40(n) now releases them.
 
 ### Rule 40(m) — an Interface row nothing vouches for becomes the operator's
 
@@ -479,6 +479,44 @@ longer reports them. That is accepted: the rows return to Interface when the fil
 Who may release an unlocked row follows the write scope (rule 141(e)). Its creator is a
 system string, so a Read-Write user reaches it only through tags, and Full Read-Write reaches
 all of them.
+
+### Rule 40(n) — a decommissioned asset gives back its DHCP reservations
+
+Asked whether decommissioning should also release a server's or workstation's DHCP
+reservations, the operator answered on 2026-12-11: "yes, decommissiong an asset should release
+its DHCP reservation". This reverses the line 40(l) drew. A decommissioned device holds no
+address (40(k)), so a reservation on the gate that still binds its MAC to an address only keeps
+that address from the device that replaces it.
+
+The release goes through `releaseReservation`, the operator's own verb. The entry is deleted on
+the gate (by the pinned ids, or by address when DHCP writeback is on), any lease is revoked,
+and the address is detached from the asset (102(b)). Each row writes its own
+`reservation.released` Event, and each call writes one `reservation.decommission.released`
+summary that says why.
+
+The reservation is matched by MAC, never by address or hostname (102(b)). That needs a guard
+on each side:
+
+- **Every asset listing the MAC must be decommissioned.** A MAC that a live asset also lists
+  is that asset's reservation. This happens when a NIC moves into a new chassis, or a VM's
+  MAC is reused.
+- **Fortinet infrastructure is left out.** Switch, AP and gate rows belong to rule 23 and
+  40(l), and to their own release path.
+- **A row Polaris cannot remove from the gate is left alone.** That is a learned
+  `dhcp_reservation`, or a `synced` row with no push ids, when writeback is off. Releasing it
+  only in Polaris would let the next read re-create it, every pass. This also covers a row
+  pushed by an integration that has since been deleted (rule 160 leaves those on the device).
+  The operator removes these on the gate.
+
+Leases are not released: they expire by themselves.
+
+The immediate triggers are the three decommission paths that already released infra rows: the
+operator's status change, the stale-asset job and an integration delete. Every other writer of
+`decommissioned` (directory and workload sweeps, a maintenance window ending in decommission)
+is covered by the 6-hourly `reconcileInfraReservations` backfill. A per-call cap of 100,
+four at a time, keeps a sweep that retires a whole site from hitting its gates all at once.
+Deleting an asset does not use this path. After the delete the MAC owner is gone, and the
+reservation no longer names anybody.
 
 ---
 
