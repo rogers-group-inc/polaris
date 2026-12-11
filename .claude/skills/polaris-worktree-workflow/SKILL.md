@@ -91,20 +91,24 @@ checkout, not your worktree — `cd` back before the next git command, or use `g
 
 ## Shell notes
 
-The first three rows are ENFORCED by `scripts/refuse-risky-heredoc.mjs`, a PreToolUse Bash hook
-(registered like `require-worklock.mjs`, in the main checkout's `.claude/settings.local.json`):
-it refuses a heredoc that is a python/node program, a file-writing heredoc with a backslash or
-non-ASCII in it, and a heredoc appended to a repo file. The notes alone did not stop them (~12
-error-log entries in the four days after they were written), and the mangling is the Bash
-TOOL's — a quoted `<<'EOF'` loses backslashes too — so no quoting gets past it.
+The heredoc rows are enforced by `scripts/refuse-risky-heredoc.mjs`, a PreToolUse Bash hook
+**registered in the main checkout's `.claude/settings.local.json`** beside `require-worklock.mjs`
+(personal settings on purpose: the committed `settings.json` would force this workflow on every
+contributor). It refuses a heredoc that is a python/node program, a file-writing heredoc with a
+backslash or non-ASCII in it, a heredoc appended to a repo file, and an interpreter left waiting
+on stdin (`python -`, bare `python`) — that last one hangs the call to the 120 s timeout. The
+mangling is the Bash TOOL's (a quoted `<<'EOF'` loses backslashes too), so no quoting gets past
+it. Until 2026-12-11 the hook was written and tested but registered nowhere, and ~60 more
+heredoc entries piled up; `worktree-start.mjs` now warns when either hook is missing.
 
 | Trap | Do instead |
 |---|---|
-| `cat >> f <<'EOF'` to append source | **Edit** (anchor on the last block) — no CRLF / escaping surprises |
-| a Python/Node edit script over CRLF files (`public/js/*`) | normalise `\r\n` before matching, or use Edit, which matches either |
+| `cat >> f <<'EOF'` to append source | **Edit** (anchor on the last block) — no escaping surprises |
+| a working copy that is still CRLF (`git ls-files --eol` shows `w/crlf`) | it predates `* text=auto eol=lf` (2026-12-11): on a CLEAN tree, `git rm -rq --cached . && git reset -q --hard`. Never `git checkout-index -f -a` with edits pending — it overwrites them |
 | non-ASCII (`—`, `→`) or backslashes through a Git Bash heredoc | **Write** the script to the scratchpad, run `python <script> <args>`; `PYTHONIOENCODING=utf-8` when it prints non-ASCII |
 | a commit message with `->` / quotes / backticks | **Write** it to the scratchpad, `git commit -F <file>` |
-| `sed -i` on a CRLF file | it keeps CRLF only per line it rewrites — check the per-file diffstat |
+| `sed -i` for a one-word change | prefer **Edit**; since the working copy is LF, `sed -i` no longer rewrites line endings, but it still has no uniqueness check |
+| piping a test run, typecheck or commit through `tail -N` / `Select-Object -Last N` / `grep -c` | the failing names scroll off, and a refused commit looks committed. Tests: `--reporter=dot` then search for `FAIL`; a commit: read its whole tail |
 | a session still on a legacy `EnterWorktree` worktree | its guard refuses heredocs, `$var` / `$(…)` paths, `xargs`, git in a compound — one plain command per call, literal paths |
 
 ## End of a task (short form)
