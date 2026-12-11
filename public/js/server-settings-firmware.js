@@ -476,7 +476,7 @@
       return '<tr data-row-menu-row data-run-id="' + esc(r.id) + '">' +
         '<td><button type="button" class="row-menu-trigger fw-run-open" data-id="' + esc(r.id) + '" aria-haspopup="menu" aria-expanded="false" title="View log">' + esc(who) + '</button></td>' +
         '<td>' + esc(r.fromVersion || "?") + ' → ' + esc(r.toVersion) + '</td>' +
-        '<td><span style="color:' + color + '">' + esc(status) + (r.stage && (status === "running" || status === "queued") ? " · " + esc(r.stage) : "") + '</span></td>' +
+        '<td><span style="color:' + color + '">' + esc(status) + (r.stage && (status === "running" || status === "queued") ? " · " + esc(r.stage) : "") + '</span>' + recheckNoteHTML(r) + '</td>' +
         '<td title="' + esc(r.startedAt ? when(r.startedAt) : "") + '">' + esc(r.startedBy) + ' · ' + esc(r.startedAt ? ago(r.startedAt) : "") + '</td>' +
         '<td style="color:var(--color-text-secondary);font-size:0.8rem">' + esc(r.error || "") + '</td>' +
       '</tr>';
@@ -544,14 +544,41 @@
 
   /**
    * A Recent Upgrades row's menu: View log (primary — the name's click and a
-   * double click run it), then Open asset for a role that can see assets.
-   * Nothing else: the device's own verbs (upgrade, reboot, delete) live on
-   * the asset, not on a run.
+   * double click run it), Open asset for a role that can see assets, and Add
+   * notes for one that can edit them. Nothing else: the device's own verbs
+   * (upgrade, reboot, delete) live on the asset, not on a run.
    */
-  function runRowMenuItems(r, mayOpen) {
+  function runRowMenuItems(r, mayOpen, mayNote) {
     var items = [{ label: "View log", primary: true, onSelect: function () { viewRun(r.id); } }];
     if (r.assetId && mayOpen) items.push({ label: "Open asset", onSelect: function () { openRunAsset(r.assetId); } });
+    if (r.assetId && mayNote) items.push({ label: "Add notes", onSelect: function () { addRunNote(r); } });
     return items;
+  }
+
+  /**
+   * Add notes: an addendum about this run, appended server-side to the
+   * asset's own Notes (General tab, edit modal) under a header naming the run.
+   */
+  async function addRunNote(r) {
+    var who = r.asset ? (r.asset.hostname || r.asset.ipAddress || r.assetId) : r.assetId;
+    var text = await showPrompt(
+      "Appended to " + who + "’s Notes (asset details → General), under a line naming this upgrade (" +
+        (r.fromVersion || "?") + " → " + r.toVersion + ", " + r.status + "), you and the time.",
+      { title: "Add notes", label: "Note", multiline: true, okLabel: "Add", required: true, requiredMessage: "Type a note first.", maxLength: 4000 });
+    if (text === null) return;
+    try {
+      await api.assets.addFirmwareRunNote(r.assetId, r.id, text);
+      toast("Note added to " + who + "’s Notes");
+    } catch (err) {
+      toast("Could not add the note: " + (err && err.message ? err.message : err), "error");
+    }
+  }
+
+  /** Business rule 221: a failed / unverified run still re-checked daily says so. */
+  function recheckNoteHTML(r) {
+    if ((r.status !== "failed" && r.status !== "unverified") || r.recheckEndedAt) return "";
+    var title = r.recheckLastAt ? "Last re-checked " + when(r.recheckLastAt) : "First re-check 24 h after it ended";
+    return ' <span class="fw-node-meta" title="' + esc(title) + '">· re-checked daily</span>';
   }
 
   function wire() {
@@ -567,7 +594,7 @@
         var run = (_runs || []).filter(function (x) { return x.id === runId; })[0];
         if (!run) return;
         var mayOpen = typeof permAtLeast === "function" && permAtLeast("assets", "read");
-        return showRowMenu(btn, runRowMenuItems(run, mayOpen), { label: "Upgrade run actions" });
+        return showRowMenu(btn, runRowMenuItems(run, mayOpen, canUpgrade()), { label: "Upgrade run actions" });
       }
       var node = nodeOf(target);
       if (!node) return;

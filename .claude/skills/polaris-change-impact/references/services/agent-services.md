@@ -43,7 +43,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 **Cross-service deps:** `firmwareRepositoryService` (candidates, credential, image path); `firmwareEngines/index` (`engineFor`, `engineByKind`) and `firmwareEngines/types` (`DEFAULT_FIRMWARE_TIMEOUTS`); `maintenanceScheduleService.openMaintenanceHold` / `releaseMaintenanceHold` (kind `firmware-upgrade`, rule 80); `holdRecoveryWait.holdUntilMonitorAnswers` (the post-reboot recovery wait, shared with rebootService); `connectionPathService.resolveConnectionPath` + `prisma.assetMclagPeer` (the topology gate); `utils/assetInvariants.UNMONITORABLE_STATUSES` (rule 10); `eventLogService.logEvent`; a dynamic import of `discovery/assetDiscoveryScope.resolveDiscoveryScopeForAsset` + `discovery/discoveryEngine.triggerDiscovery` (the scoped rediscover on success); `node:fs/promises.stat`.
 
 **Used by:**
-- `src/api/routes/firmware.ts` — `firmwareAssetRouter` (`GET /`, `POST /`, `GET /runs`, `POST /runs/:runId/abort`), `firmwareRunsRouter` (`GET /assets/firmware-runs/active`) and `GET /server-settings/firmware/runs/:id`.
+- `src/api/routes/firmware.ts` — `firmwareAssetRouter` (`GET /`, `POST /`, `GET /runs`, `POST /runs/:runId/abort`; `POST /runs/:runId/note` is firmwareRunFollowUpService's), `firmwareRunsRouter` (`GET /assets/firmware-runs/active`) and `GET /server-settings/firmware/runs/:id`.
 - `src/api/routes/serverSettings.ts` — `refuseOrAbortLiveFlashes` before `POST /updates/apply` and `POST /restart` (rule 138): `listActiveFirmwareRuns` for the 409, `abortAllFirmwareRuns` on `abortFirmwareRuns: true`.
 - `public/js/app.js` — the nav bar's operations panel (`renderQueryStatus`'s firmware rows, `abortFirmwareRunFromPanel`), through the routes; `public/js/server-settings-maintenance.js` — `warnIfFirmwareRunning` / `confirmAbortFirmwareRuns` before Apply Update and Restart.
 - `src/jobs/failOrphanedFirmwareRuns.ts` — the boot sweep.
@@ -147,6 +147,31 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - Running bookings anywhere but the web role breaks the `setImmediate` premise (the image is on that host's disk) — see firmwareUpgradeService's queue note.
 - Scale: one indexed query (`status, scheduledFor`) per minute; nothing per asset unless a booking is due.
 - `assertNotInGroup` (rule 122): `createSchedule` / `updateSchedule` refuse a device in a pending / running group upgrade — a booking beside the group would race its ordering. Booking a group CANCELS this service's pending rows itself (in `firmwareGroupService`'s transaction), so a new booking status must be considered there too.
+
+---
+
+## services/firmwareRunFollowUpService.ts
+
+**What it owns:** A firmware run after it ended. (1) **Add notes** from the Recent Upgrades row menu: `addRunNoteToAsset` appends a dated, attributed addendum naming the run to `Asset.notes` (`runNoteAddendum` + `appendToNotes`, under an `assets` row lock), logs it on the run and writes `firmware.run_note_added`. (2) **Business rule 221's daily re-check**: `recheckFirmwareRuns` over every `failed` / `unverified` run whose re-checks have not ended and whose `recheckLastAt` (else `finishedAt`) is 24 h old; `recheckVerdict` (pure) → superseded / no-version / reverified / primary-changed / still; `applyVerdict` writes the run and its log line, plus `firmware.upgrade_reverified` or `firmware.recheck_stopped`.
+
+**Public API:** `addRunNoteToAsset({ assetId, runId, text, actor, now? })`, `recheckFirmwareRuns(now?)`, `recheckVerdict`, `recheckLogLine`, `runNoteAddendum`, `appendToNotes`, `RUN_NOTE_MAX` (4000).
+
+**Cross-service deps:** `prisma` (firmwareUpgradeRun, asset, firmwareImage through the repository service); `firmwareRepositoryService.{loadPrimaryFirmwareImages, primaryImageForAsset}`; `utils/firmwareVersion.{parseFirmwareVersion, compareFirmwareVersions}`; `eventLogService.logEvent`.
+
+**Used by:**
+- `src/api/routes/firmware.ts` — `firmwareAssetRouter` `POST /runs/:runId/note` (`assets:write` + `scopeAssetParam`).
+- `src/jobs/recheckFirmwareRuns.ts` — hourly, scheduler role.
+- `public/js/server-settings-firmware.js` — the Recent Upgrades row menu's Add notes (`api.assets.addFirmwareRunNote`) and the "re-checked daily" status note (the `recheck*` columns `listRecentRuns` selects).
+
+**Invariants:**
+- **Never writes a live run's log.** `appendRunLog` locks the run row and returns false for `queued` / `running` — the runner rewrites the whole log on every flush. Both writers append through it, so a note and a re-check never drop each other's line; the 500-line cap is the runner's.
+- **The re-check reads the asset record, never the device** (rule 87: a version Polaris read back — the `fortinet-live` source keeps `osVersion` from the device's own monitor path). It sets `verifiedVersion`, never `Asset.osVersion`.
+- **Superseded first, then reverified, then primary-changed**: a later run on the asset stops the older one before its outcome could be credited with the retry's work; a device on its target is reverified even when the primary moved on.
+- Every check, a "still" one included, is a log line (the owner's ask).
+
+**When changing this:**
+- A new stop reason: `RecheckVerdict`, `recheckLogLine`, the migration comment on `recheckEndReason`, the rule-221 invariant and the wiki (Business Rules § 221, Server Settings § Recent Upgrades).
+- Scale: one indexed query per hour when nothing is due; a due batch (≤ 500) is three reads plus the primary images, then one locked write per run, 8 at a time.
 
 ---
 

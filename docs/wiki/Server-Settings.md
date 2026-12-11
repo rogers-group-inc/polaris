@@ -350,8 +350,16 @@ Every flash, fleet-wide, with its result. Click a row to select it; click the
 device's name or double-click the row to view the run's log — sign-in, upload,
 the switch's erase / write / verify progress, reboot, verification. That
 transcript is what to read when a run ends *unverified* or *failed*.
-Right-click a row for **View log** and **Open asset**, which opens the
-device's asset details.
+Right-click a row for **View log**, **Open asset**, which opens the device's
+asset details, and **Add notes**, which adds a note about the upgrade to the
+device's Notes (asset details → General), under a line naming the upgrade, you
+and the time.
+
+An upgrade that ended *failed* or *unverified* is checked again once a day: if
+the device now reports the target version, the upgrade is marked *succeeded*.
+The checks stop when a later upgrade runs on the device, or when the device's
+primary image is no longer the target version. Each check is a line in the log,
+and the Status column says "re-checked daily" while they continue.
 
 **Before the first fleet use, bench-test one switch and one access point on
 hardware you can afford to lose, with a console cable attached.** The upgrade
