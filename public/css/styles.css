@@ -10170,10 +10170,9 @@ button.widget-pill-toggle:focus-visible { outline: 2px solid var(--color-accent,
 .maint-cal-span-to { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .maint-cal-more-week { text-align: left; }
 .maint-cal-view { display: inline-flex; gap: 2px; margin-left: 0.5rem; }
-/* All / Mine (rule 141 (h)) — the Events log's tab row and the Calendar bar:
-   the view group's look, a pressed btn-primary beside a btn-secondary. */
-.scope-toggle { display: inline-flex; gap: 2px; }
-.maint-cal-bar .scope-toggle { margin-left: 0.5rem; }
+/* All Tags / My Tags (rule 141 (h)) — the Calendar bar's select, sized to
+   its words beside the view buttons. */
+.maint-cal-scope { width: auto; margin-left: 0.5rem; }
 .maint-cal-legend {
   display: flex;
   flex-wrap: wrap;
