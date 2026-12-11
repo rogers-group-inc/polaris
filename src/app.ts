@@ -1373,6 +1373,9 @@ async function startBackgroundJobs(cfg: RoleConfig): Promise<void> {
       // Scheduled firmware upgrades (business rule 93): the flash runs on
       // this role with setImmediate, beside the image on disk.
       "./jobs/startScheduledFirmwareUpgrades.js",
+      // Business rule 221: failed / unverified firmware runs re-checked daily
+      // against what the device now reports. One pass per fleet.
+      "./jobs/recheckFirmwareRuns.js",
       // Scheduled reboots (business rule 115): the run is watched from this
       // role with setImmediate, beside the orphan sweep above.
       "./jobs/startScheduledReboots.js",

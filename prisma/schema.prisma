@@ -7318,6 +7318,12 @@ model FirmwareUpgradeRun {
   // only `notifyEmails`. operationNotifyService, 2026-11-09.
   notifyRecipients Json?
   notifyChannelIds String[] @default([])
+  // Business rule 221: a failed / unverified run is re-checked daily against
+  // what the device now reports (jobs/recheckFirmwareRuns.ts). Null ended =
+  // still re-checked; reason = reverified | primary-changed | superseded.
+  recheckLastAt    DateTime?
+  recheckEndedAt   DateTime?
+  recheckEndReason String?
   schedule        FirmwareUpgradeSchedule?
   groupMember     FirmwareGroupMember?
 

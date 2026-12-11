@@ -1243,6 +1243,8 @@ export async function listRecentRuns(opts: { limit?: number; status?: string } =
     select: {
       id: true, assetId: true, imageId: true, platform: true, fromVersion: true, toVersion: true, engine: true,
       status: true, stage: true, result: true, error: true, verifiedVersion: true, startedBy: true, startedAt: true, finishedAt: true,
+      // Business rule 221: the Status cell says when a run is still re-checked daily.
+      recheckLastAt: true, recheckEndedAt: true, recheckEndReason: true,
       asset: { select: { hostname: true, ipAddress: true, model: true } },
     },
   });

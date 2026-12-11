@@ -939,6 +939,8 @@ const api = {
     agentSigningAlert: () => request("GET", "/assets/agent-signing-alert"),
     create:    (body)   => request("POST", "/assets", body),
     update:    (id, b)  => request("PUT", `/assets/${id}`, b),
+    // Recent Upgrades → Add notes: an addendum appended to the asset's Notes.
+    addFirmwareRunNote: (id, runId, text) => request("POST", `/assets/${encodeURIComponent(id)}/firmware-upgrade/runs/${encodeURIComponent(runId)}/note`, { text: text }),
     // Pre-save duplicate-address check (business rule 40(i)): who else is on
     // this IP and whether saving would raise a conflict. `excludeAssetId` is
     // the asset being edited; `assetType` / `macAddress` feed the simulation.
