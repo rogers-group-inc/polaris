@@ -255,6 +255,9 @@ describe("app.ts", () => {
       "get /blocks.html", "get /subnets.html", "get /notifications.html", // legacy redirects
       "use /uploads", "use /img/brand", // branding images
       "get /health", "get /health/ready", "get /metrics", // HEALTH_TOKEN / METRICS_TOKEN
+      // Rule 222 ACME HTTP-01: answers only a LIVE token's key authorization
+      // (token + account-key thumbprint), public by design (RFC 8555 §8.3).
+      "get /.well-known/acme-challenge/:token",
       "use /api", "use /api/v1",
     ]);
     const found = [...src.matchAll(/^\s*app\.(get|post|put|patch|delete|use)\(\s*"([^"]+)"/gm)].map((m) => `${m[1]} ${m[2]}`);

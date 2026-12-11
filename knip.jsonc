@@ -50,7 +50,9 @@
   // prisma.config.ts resolves env("DATABASE_URL") at load time; the plugin is
   // off so a checkout with no .env (CI, a fresh worktree) can run the guard.
   "prisma": false,
-  "ignoreBinaries": ["openssl", "go", "java", "fping", "ping"],
+  // System binaries the app spawns (nsupdate: ACME DNS-01 over RFC 2136, rule 222 —
+  // bind-utils / bind9-dnsutils, optional, reported on the Web Server card when absent).
+  "ignoreBinaries": ["openssl", "go", "java", "fping", "ping", "nsupdate"],
   "rules": {
     "files": "error",
     "dependencies": "error",

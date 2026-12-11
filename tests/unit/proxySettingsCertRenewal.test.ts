@@ -17,6 +17,9 @@ const m = vi.hoisted(() => ({
   getCertRenewalConfig: vi.fn(),
   rotateCertAndKey: vi.fn(),
   logEvent: vi.fn(),
+  requestRenewNow: vi.fn(),
+  testAcmeSetup: vi.fn(),
+  mergeAcmeConfig: vi.fn(),
 }));
 
 vi.mock("../../src/services/certRotationService.js", () => ({
@@ -25,6 +28,11 @@ vi.mock("../../src/services/certRotationService.js", () => ({
   runCertRenewalTick: m.runCertRenewalTick,
   disableForManualRotation: m.disableForManualRotation,
   getCertRenewalConfig: m.getCertRenewalConfig,
+  requestRenewNow: m.requestRenewNow,
+}));
+vi.mock("../../src/services/acmeService.js", () => ({
+  testAcmeSetup: m.testAcmeSetup,
+  mergeAcmeConfig: m.mergeAcmeConfig,
 }));
 vi.mock("../../src/services/nginxApplyService.js", () => ({
   applyProxyConfig: vi.fn(),
@@ -73,9 +81,36 @@ describe("cert-renewal routes", () => {
   });
 
   it("PUT refuses an unknown key or a source the engine does not have", async () => {
-    expect((await request(app()).put("/cert-renewal").send({ source: "acme" })).status).toBe(400);
+    expect((await request(app()).put("/cert-renewal").send({ source: "certbot" })).status).toBe(400);
     expect((await request(app()).put("/cert-renewal").send({ waitHours: 48 })).status).toBe(400);
+    expect((await request(app()).put("/cert-renewal").send({ acme: { dns: { provider: "godaddy", apiKey: "k" } } })).status).toBe(400);
+    expect((await request(app()).put("/cert-renewal").send({ acme: { dns: { provider: "cloudflare", apiToken: "t", extra: 1 } } })).status).toBe(400);
     expect(m.saveCertRenewalConfig).not.toHaveBeenCalled();
+  });
+
+  it("PUT passes an ACME block through", async () => {
+    const acme = { email: "ops@example.com", names: ["*.example.com"], termsAgreed: true, challenge: "dns-01",
+      dns: { provider: "route53", accessKeyId: "AK", secretAccessKey: "SK", hostedZoneId: "Z1" }, aliasDomain: "acme.example.net" };
+    const r = await request(app()).put("/cert-renewal").send({ source: "acme", acme });
+    expect(r.status).toBe(200);
+    expect(m.saveCertRenewalConfig).toHaveBeenCalledWith({ source: "acme", acme }, "alice");
+  });
+
+  it("POST test merges unsaved changes over the saved settings and audits the result", async () => {
+    m.getCertRenewalConfig.mockResolvedValue({ source: "off", acme: { names: ["example.com"] } });
+    m.mergeAcmeConfig.mockReturnValue({ names: ["example.com"] });
+    m.testAcmeSetup.mockResolvedValue({ ok: false, steps: [{ step: "example.com: DNS", ok: false, message: "timed out" }] });
+    const r = await request(app()).post("/cert-renewal/test").send({ acme: { email: "x@example.com" } });
+    expect(r.status).toBe(200);
+    expect(r.body.ok).toBe(false);
+    expect(m.mergeAcmeConfig).toHaveBeenCalledWith({ names: ["example.com"] }, { email: "x@example.com" });
+    expect(m.logEvent).toHaveBeenCalledWith(expect.objectContaining({ action: "cert_renewal.test_failed", actor: "alice" }));
+  });
+
+  it("POST renew-now answers 202 and leaves the order to the background", async () => {
+    const r = await request(app()).post("/cert-renewal/renew-now");
+    expect(r.status).toBe(202);
+    expect(m.requestRenewNow).toHaveBeenCalledWith("alice");
   });
 
   it("POST check-now runs one tick", async () => {

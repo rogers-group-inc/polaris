@@ -39,7 +39,7 @@ import { getAppVersion } from "./utils/version.js";
 import { isOidcEnabled } from "./services/oidcAuthService.js";
 import { isEntraProxyLoginAvailable } from "./services/entraProxyAuthService.js";
 import { stripUntrustedEntraProxyHeaders } from "./api/middleware/entraProxyHeaders.js";
-import { assetLinkLimiter } from "./api/middleware/rateLimits.js";
+import { acmeChallengeLimiter, assetLinkLimiter } from "./api/middleware/rateLimits.js";
 import {
   renderMetrics,
   startHttpRequestTimer,
@@ -701,6 +701,21 @@ function openLinkHandler(resolve: OpenTargetResolver) {
     return res.redirect(target);
   };
 }
+// Rule 222: ACME HTTP-01. Unauthenticated by design — the CA fetches it over
+// plain http:// on port 80 (nginx forwards only this path there). Answers the
+// key authorization of a live token from the DB, so any web node can answer;
+// a malformed token is a 404 without a query.
+app.get("/.well-known/acme-challenge/:token", acmeChallengeLimiter, async (req, res, next) => {
+  try {
+    const { getHttpChallenge } = await import("./services/acmeService.js");
+    const keyAuthorization = await getHttpChallenge(String(req.params.token));
+    if (!keyAuthorization) return res.status(404).type("text/plain").send("Not found");
+    res.type("text/plain").send(keyAuthorization);
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get("/assets/:id", assetLinkLimiter, openLinkHandler(resolveAssetOpenTarget));
 app.get("/networks/:id", assetLinkLimiter, openLinkHandler(resolveNetworkOpenTarget));
 app.get("/blocks/:id", assetLinkLimiter, openLinkHandler(resolveBlockOpenTarget));

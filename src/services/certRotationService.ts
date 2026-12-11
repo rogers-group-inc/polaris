@@ -41,6 +41,18 @@ import { isProxyMode } from "../utils/proxyMode.js";
 import { CERT_IMPORT_DIR } from "../utils/paths.js";
 import { openValue, sealValue } from "../utils/secretBox.js";
 import { withTryAdvisoryLock } from "../utils/advisoryLock.js";
+import {
+  ACME_DEFAULTS,
+  ACME_DIRECTORY_PRESETS,
+  challengeRecords,
+  issueCertificate,
+  maskAcmeConfig,
+  mergeAcmeConfig,
+  parseAcmeConfig,
+  validateAcmeConfig,
+  type AcmeConfig,
+} from "./acmeService.js";
+import { nsupdateAvailable } from "./acmeDnsService.js";
 import { AppError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 
@@ -56,10 +68,12 @@ const STATUS_FILE = "status.json";
 
 // ─── Configuration ─────────────────────────────────────────────────────────
 
-type CertRenewalSource = "off" | "folder";
+type CertRenewalSource = "off" | "folder" | "acme";
 
 export interface CertRenewalConfig {
   source: CertRenewalSource;
+  /** ACME settings (acmeService); kept while another source is chosen. */
+  acme: AcmeConfig;
   /** Days before the live cert expires by which a new one is expected (ACME starts ordering here). */
   renewalThresholdDays: number;
   /** Days before the live cert expires at which the new one goes live. */
@@ -70,6 +84,7 @@ export interface CertRenewalConfig {
 
 const CERT_RENEWAL_DEFAULTS: CertRenewalConfig = {
   source: "off",
+  acme: ACME_DEFAULTS,
   renewalThresholdDays: 14,
   rolloverThresholdDays: 7,
   folderPath: null,
@@ -81,7 +96,8 @@ const ROLLOVER_THRESHOLD_RANGE = { min: 1, max: 59 } as const;
 function parseConfig(raw: unknown): CertRenewalConfig {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<CertRenewalConfig>;
   return {
-    source: r.source === "folder" ? "folder" : "off",
+    source: r.source === "folder" || r.source === "acme" ? r.source : "off",
+    acme: parseAcmeConfig(r.acme),
     renewalThresholdDays: Number.isInteger(r.renewalThresholdDays) ? r.renewalThresholdDays! : CERT_RENEWAL_DEFAULTS.renewalThresholdDays,
     rolloverThresholdDays: Number.isInteger(r.rolloverThresholdDays) ? r.rolloverThresholdDays! : CERT_RENEWAL_DEFAULTS.rolloverThresholdDays,
     folderPath: typeof r.folderPath === "string" && r.folderPath ? r.folderPath : null,
@@ -111,10 +127,15 @@ export function validateCertRenewalConfig(c: CertRenewalConfig): void {
   }
 }
 
-export async function saveCertRenewalConfig(patch: Partial<CertRenewalConfig>, actor: string): Promise<CertRenewalConfig> {
+/** A save: the engine's fields, plus an ACME patch whose secrets are write-only. */
+export type CertRenewalConfigPatch = Partial<Omit<CertRenewalConfig, "acme">> & { acme?: Partial<AcmeConfig> };
+
+export async function saveCertRenewalConfig(patch: CertRenewalConfigPatch, actor: string): Promise<CertRenewalConfig> {
   const before = await configStore.get();
-  const next = parseConfig({ ...before, ...patch });
+  const { acme: acmePatch, ...rest } = patch;
+  const next = parseConfig({ ...before, ...rest, acme: acmePatch ? mergeAcmeConfig(before.acme, acmePatch) : before.acme });
   validateCertRenewalConfig(next);
+  if (next.source === "acme") validateAcmeConfig(next.acme);
   if (next.source !== "off" && !isProxyMode()) {
     throw new AppError(409, "Automatic certificate rotation needs nginx in front of Polaris (POLARIS_PROXY_CERT_PATH)");
   }
@@ -126,9 +147,14 @@ export async function saveCertRenewalConfig(patch: Partial<CertRenewalConfig>, a
     resourceType: "setting",
     resourceName: "certRenewal",
     message: `Automatic certificate rotation: source ${next.source}, renewal ${next.renewalThresholdDays} d, rollover ${next.rolloverThresholdDays} d`,
-    details: { before, after: next },
+    details: { before: maskConfig(before), after: maskConfig(next) },
   });
   return next;
+}
+
+/** The config with every secret replaced by whether one is stored — for the API and Events. */
+function maskConfig(c: CertRenewalConfig): Omit<CertRenewalConfig, "acme"> & { acme: ReturnType<typeof maskAcmeConfig> } {
+  return { ...c, acme: maskAcmeConfig(c.acme) };
 }
 
 // ─── State ─────────────────────────────────────────────────────────────────
@@ -162,12 +188,22 @@ interface CertRotationState {
   lastError: { message: string; at: string } | null;
   /** Live fingerprint the "no new certificate yet" warning was raised for. */
   overdueWarnedFor: string | null;
+  /** ACME: consecutive failed orders, the earliest next try, and an operator's Renew now. */
+  acmeFailures: number;
+  acmeNextAttemptAt: string | null;
+  renewNowRequested: boolean;
 }
 
 const EMPTY_STATE: CertRotationState = {
   phase: "idle", pending: null, replaces: null, rolloverAt: null,
   current: null, liveAt: null, previous: null, lastError: null, overdueWarnedFor: null,
+  acmeFailures: 0, acmeNextAttemptAt: null, renewNowRequested: false,
 };
+
+/** Retry after a failed order: 1 h, 2 h, 4 h … capped at 12 h. */
+export function acmeRetryDelayMs(failures: number): number {
+  return Math.min(2 ** Math.max(0, failures - 1), 12) * 60 * 60 * 1000;
+}
 
 function parseState(raw: unknown): CertRotationState {
   if (!raw || typeof raw !== "object") return { ...EMPTY_STATE };
@@ -241,7 +277,10 @@ async function acceptNewCertificateLocked(certPem: string, keyPem: string, sourc
   if (live.notAfter && newNotAfter && newNotAfter.getTime() <= live.notAfter.getTime()) {
     throw new AppError(400, `The new certificate expires ${newNotAfter.toISOString()}, no later than the live one (${live.notAfter.toISOString()})`);
   }
-  const missing = uncoveredNames([...(info.newCn ? [info.newCn] : []), ...info.newDnsSans], live.names);
+  // A dropped certificate must keep serving every live name (a wrong file is
+  // the likely mistake). An ACME one carries exactly the names configured —
+  // changing them is how an operator renames the server.
+  const missing = source === "folder" ? uncoveredNames([...(info.newCn ? [info.newCn] : []), ...info.newDnsSans], live.names) : [];
   if (missing.length > 0) {
     throw new AppError(400, `The new certificate does not cover ${missing.join(", ")}, which the live certificate serves`);
   }
@@ -346,6 +385,91 @@ async function advanceLocked(now: Date): Promise<void> {
       await stateStore.save({ ...state, phase: "idle", previous: null });
     }
   }
+}
+
+/**
+ * Why an ACME order is due now, or null. Due: an operator's Renew now; the
+ * live certificate inside the Renewal Threshold, or of unknown expiry; or a
+ * configured name the live certificate does not cover. Only while idle — a
+ * change already under way finishes first — and not before the retry time
+ * of a failed order (Renew now overrides that).
+ */
+export function acmeOrderDue(
+  state: Pick<CertRotationState, "phase" | "renewNowRequested" | "acmeNextAttemptAt">,
+  live: { notAfter: Date | null; names: string[] },
+  names: string[],
+  renewalThresholdDays: number,
+  now: Date,
+): string | null {
+  if (state.phase !== "idle") return null;
+  if (state.renewNowRequested) return "Renew now";
+  if (state.acmeNextAttemptAt && now.getTime() < Date.parse(state.acmeNextAttemptAt)) return null;
+  if (!live.notAfter) return "the live certificate's expiry is unknown";
+  const daysLeft = (live.notAfter.getTime() - now.getTime()) / DAY_MS;
+  if (daysLeft <= renewalThresholdDays) return `the live certificate expires in ${Math.max(0, Math.floor(daysLeft))} day(s)`;
+  const missing = uncoveredNames(live.names, names);
+  if (missing.length) return `the live certificate does not cover ${missing.join(", ")}`;
+  return null;
+}
+
+async function maybeIssueLocked(cfg: CertRenewalConfig, now: Date): Promise<void> {
+  const state = await readState();
+  const reason = acmeOrderDue(state, liveCert(state), cfg.acme.names, cfg.renewalThresholdDays, now);
+  if (!reason) return;
+  try {
+    const issued = await issueCertificate(cfg.acme);
+    await stateStore.save({ ...(await readState()), renewNowRequested: false, acmeFailures: 0, acmeNextAttemptAt: null });
+    await logEvent({
+      action: "cert_renewal.issued",
+      level: "info",
+      actor: "system",
+      resourceType: "certificate",
+      resourceName: "proxy-leaf",
+      message: `ACME issued a certificate for ${cfg.acme.names.join(", ")} (${reason})`,
+      details: { directoryUrl: cfg.acme.directoryUrl, names: cfg.acme.names, challenge: cfg.acme.challenge, reason },
+    });
+    await acceptNewCertificateLocked(issued.certPem, issued.keyPem, "acme", "system", now);
+  } catch (err) {
+    const latest = await readState();
+    const failures = latest.acmeFailures + 1;
+    const next = new Date(now.getTime() + acmeRetryDelayMs(failures));
+    const message = `ACME renewal failed (${reason}): ${(err as Error).message}`.slice(0, 1000);
+    await stateStore.save({
+      ...latest,
+      renewNowRequested: false,
+      acmeFailures: failures,
+      acmeNextAttemptAt: next.toISOString(),
+      lastError: { message, at: now.toISOString() },
+    });
+    await logEvent({
+      action: "cert_renewal.renew_failed",
+      level: "warning",
+      actor: "system",
+      resourceType: "certificate",
+      resourceName: "proxy-leaf",
+      message: `${message}. Next try ${next.toISOString()}.`,
+      details: { failures, nextAttemptAt: next.toISOString(), directoryUrl: cfg.acme.directoryUrl, names: cfg.acme.names },
+    });
+  }
+}
+
+/** Renew now: the next tick orders regardless of thresholds and backoff. Runs that tick at once. */
+export async function requestRenewNow(actor: string): Promise<void> {
+  const cfg = await configStore.get();
+  if (cfg.source !== "acme") throw new AppError(409, "Renew now needs ACME as the certificate source");
+  const state = await readState();
+  if (state.phase !== "idle") throw new AppError(409, `A certificate change is already under way (${state.phase})`);
+  await stateStore.save({ ...state, renewNowRequested: true });
+  await logEvent({
+    action: "cert_renewal.renew_requested",
+    level: "info",
+    actor,
+    resourceType: "certificate",
+    resourceName: "proxy-leaf",
+    message: "Renew now requested",
+  });
+  // An order can take minutes (DNS propagation); the caller polls the status.
+  void runCertRenewalTick().catch((err) => logger.error({ err }, "Renew now tick failed"));
 }
 
 /** One "no new certificate has arrived" warning per live certificate, past the Renewal Threshold. */
@@ -480,8 +604,15 @@ async function installLocalIfNeeded(cfg: CertRenewalConfig, state: CertRotationS
 // ─── Status (API + status.json) ────────────────────────────────────────────
 
 export interface CertRenewalStatus {
-  config: CertRenewalConfig;
+  config: ReturnType<typeof maskConfig>;
   phase: CertRotationPhase;
+  acme: {
+    presets: Record<string, string>;
+    records: Array<{ name: string; record: string; cname: string | null }>;
+    failures: number;
+    nextAttemptAt: string | null;
+    renewNowRequested: boolean;
+  };
   live: { fingerprint: string | null; notAfter: string | null; names: string[] };
   pending: { fingerprint: string; notAfter: string; receivedAt: string; source: string; rolloverAt: string | null; agentsReported: number; agentsTotal: number } | null;
   previous: { fingerprint: string; notAfter: string; retiresAt: string } | null;
@@ -491,6 +622,7 @@ export interface CertRenewalStatus {
     proxyMode: boolean;
     installMethod: "wrapper" | "directory" | null;
     folder: { path: string; exists: boolean; writable: boolean };
+    nsupdate: boolean;
   };
 }
 
@@ -513,8 +645,15 @@ export async function getCertRenewalStatus(): Promise<CertRenewalStatus> {
   }
   const folder = importFolderPath(cfg);
   return {
-    config: cfg,
+    config: maskConfig(cfg),
     phase: state.phase,
+    acme: {
+      presets: ACME_DIRECTORY_PRESETS,
+      records: challengeRecords(cfg.acme),
+      failures: state.acmeFailures,
+      nextAttemptAt: state.acmeNextAttemptAt,
+      renewNowRequested: state.renewNowRequested,
+    },
     live: { fingerprint: live.fingerprint, notAfter: live.notAfter?.toISOString() ?? null, names: live.names },
     pending,
     previous: state.previous ? { ...state.previous, retiresAt: state.previous.notAfter } : null,
@@ -524,6 +663,7 @@ export async function getCertRenewalStatus(): Promise<CertRenewalStatus> {
       proxyMode: isProxyMode(),
       installMethod: serverCertInstallMethod(),
       folder: { path: folder, exists: existsSync(folder), writable: isWritable(folder) },
+      nsupdate: nsupdateAvailable(),
     },
   };
 }
@@ -566,8 +706,10 @@ export async function runCertRenewalTick(now: Date = new Date()): Promise<void> 
 
   await withTryAdvisoryLock(LOCK_CLASSID, LOCK_OBJID, async () => {
     if (cfg.source === "folder") await scanImportFolderLocked(cfg, now);
+    if (cfg.source === "acme") await maybeIssueLocked(cfg, now);
     await advanceLocked(now);
-    await warnIfOverdueLocked(now);
+    // ACME reports its own failures (cert_renewal.renew_failed).
+    if (cfg.source === "folder") await warnIfOverdueLocked(now);
   });
 
   const state = await readState();

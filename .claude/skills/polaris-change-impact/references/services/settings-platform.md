@@ -309,13 +309,13 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 ## services/certRotationService.ts
 
-**What it owns:** Business rule 222 — automatic HTTPS certificate rotation. Two Settings: `certRenewal` (source `off` | `folder`, `renewalThresholdDays` default 14, `rolloverThresholdDays` default 7, `folderPath` null = `CERT_IMPORT_DIR`) and `certRenewalState` (phase `idle` → `staged` → `rolledOver` → `idle`; `pending` / `current` certificate with the private key sealed by secretBox; `replaces` captured at arrival; `previous`; `lastError`; `overdueWarnedFor`). The watched folder (cert.pem + key.pem) and `status.json` beside it.
+**What it owns:** Business rule 222 — automatic HTTPS certificate rotation. Two Settings: `certRenewal` (source `off` | `folder` | `acme`, the `acme` block owned by acmeService, `renewalThresholdDays` default 14, `rolloverThresholdDays` default 7, `folderPath` null = `CERT_IMPORT_DIR`) and `certRenewalState` (phase `idle` → `staged` → `rolledOver` → `idle`; `pending` / `current` certificate with the private key sealed by secretBox; `replaces` captured at arrival; `previous`; `lastError`; `overdueWarnedFor`). The watched folder (cert.pem + key.pem) and `status.json` beside it.
 
-**Public API:** `getCertRenewalConfig`, `validateCertRenewalConfig`, `saveCertRenewalConfig`, `computeRolloverAt`, `certNameCovers`, `uncoveredNames`, `getCertRenewalStatus`, `runCertRenewalTick`, `disableForManualRotation`, `__resetCertRotationForTests`
+**Public API:** `getCertRenewalConfig`, `validateCertRenewalConfig`, `saveCertRenewalConfig`, `computeRolloverAt`, `certNameCovers`, `uncoveredNames`, `getCertRenewalStatus`, `runCertRenewalTick`, `disableForManualRotation`, `acmeOrderDue`, `acmeRetryDelayMs`, `requestRenewNow`, `type CertRenewalConfigPatch`, `__resetCertRotationForTests`
 
 **Cross-service deps:** `nginxApplyService` (`preflightCertRotation` for validation, `installServerCert` / `serverCertInstallMethod`), `certInfo` (the live cert before the engine has installed one; cache invalidation), `agentCertPinService` (`stageCertPin` at arrival, `retireCertPin` with `{rollover}` at old-cert expiry, `getCertPinSummary` for uptake), `settingsStore`, `eventLogService`, `utils/advisoryLock` (0x504c5256), `utils/secretBox`.
 
-**Used by:** `src/jobs/certRenewal.ts` (every web node, 5 min), `src/api/routes/proxySettings.ts` (`GET|PUT /cert-renewal`, `POST /cert-renewal/check-now`; `POST /cert/rotate` calls `disableForManualRotation` after a confirmed upload).
+**Used by:** `src/jobs/certRenewal.ts` (every web node, 5 min), `src/api/routes/proxySettings.ts` (`GET|PUT /cert-renewal`, `POST /cert-renewal/check-now`, `POST /cert-renewal/renew-now`; `POST /cert/rotate` calls `disableForManualRotation` after a confirmed upload).
 
 **Invariants:**
 - The rollover is at a FIXED time — `rolloverThresholdDays` before the live cert expires — never earlier because agents confirmed: a load balancer that terminates agent TLS binds the same certificate on its own clock at the same threshold.
@@ -324,11 +324,59 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 - A file that fails to parse is left alone for 2 min (mid-copy), then rejected: the cert kept as `rejected-<time>-cert.pem`, the key deleted. Accepted / duplicate files are deleted; the database holds the sealed key.
 - status.json carries no key material.
 - Thresholds: renewal 2–60, rollover 1–59, rollover < renewal.
+- ACME orders (`maybeIssueLocked`, under the lock, before `advanceLocked`) only while idle, when `acmeOrderDue` says so: Renew now, the live cert inside the Renewal Threshold or of unknown expiry, or a configured name the live cert does not cover. A failed order backs off 1 h → 2 h → 4 h … 12 h (`acmeFailures`, `acmeNextAttemptAt`), raising `cert_renewal.renew_failed`; Renew now overrides the backoff. The folder-only `cert_renewal.overdue` warning is not raised for ACME.
 
 **When changing this:**
 - Unit tests: `tests/unit/certRotationService.test.ts` (schedule end to end against an in-memory Setting table), `tests/unit/proxySettingsCertRenewal.test.ts` (routes + manual-upload hand-back).
-- Adding a source (ACME next): call the same accept path under the lock; extend `CertRenewalConfigSchema` in proxySettings.ts and `parseConfig`.
+- Adding a source: call the same accept path under the lock (`acceptNewCertificateLocked`; only the folder source must cover the live names); extend `CertRenewalConfigSchema` in proxySettings.ts and `parseConfig`.
 - A new phase or Event action: business rule 222 (narrative-222.md) and the Web Server card.
+
+---
+
+## services/acmeService.ts
+
+**What it owns:** Business rule 222, the ACME half. The `acme` block inside the `certRenewal` Setting (directory URL, contact email, names, `termsAgreed`, EAB key ID + HMAC sealed, `http-01` | `dns-01`, the DNS provider with its secret sealed, `aliasDomain` + `aliasOverrides`); the `acmeAccount` Setting (account key sealed, account URL, per directory URL — a new directory makes a new account); the `acmeHttpChallenges` Setting (live HTTP-01 tokens, 1 h TTL).
+
+**Public API:** `ACME_DIRECTORY_PRESETS`, `ACME_DEFAULTS`, `parseAcmeConfig`, `mergeAcmeConfig` (secrets write-only: absent/empty keeps the stored one for the same provider, a new one is sealed), `maskAcmeConfig`, `validateAcmeConfig`, `challengeRecords`, `putHttpChallenge` / `removeHttpChallenge` / `getHttpChallenge`, `issueCertificate`, `testAcmeSetup`, `type AcmeConfig`
+
+**Cross-service deps:** `acmeDnsService` (writers, alias check, `waitForTxt`), `utils/secretBox`, `prisma.setting`, the `acme-client` package (only `Client.auto`, `createAccount`, `getAccountUrl`, `crypto.createPrivateKey`, `crypto.createCsr`).
+
+**Used by:** `certRotationService` (parse / merge / mask / validate; `issueCertificate` from `maybeIssueLocked`), `src/api/routes/proxySettings.ts` (`POST /cert-renewal/test`), `src/app.ts` (`GET /.well-known/acme-challenge/:token` → `getHttpChallenge`).
+
+**Invariants:**
+- It only ISSUES; when to order, staging the pin and going live are certRotationService's.
+- A new private key per order (`createCsr` without a key).
+- `skipChallengeVerification: true` — Polaris checks DNS-01 itself against the authoritative servers of the record it actually wrote (alias-aware); acme-client's check would query the original name.
+- A token outside `[A-Za-z0-9_-]{16,128}` is never looked up; token writes are serialized in-process (one issuer holds the rotation lock).
+- No secret leaves this module unmasked; Events and the API get `maskAcmeConfig`.
+- HTTP-01 refuses wildcard names; DNS-01 needs a provider with its secret set.
+
+**When changing this:**
+- Unit tests: `tests/unit/acmeService.test.ts` (acme-client mocked).
+- A new DNS provider: its secret field in `SECRET_FIELD`, a writer in acmeDnsService, a variant in `AcmeDnsProviderSchema` (proxySettings.ts).
+- An acme-client major: re-check the five calls above (`src/data/dependencyTargets.json` note).
+
+---
+
+## services/acmeDnsService.ts
+
+**What it owns:** DNS-01 record writes for rule 222: `createDnsWriter` for cloudflare (API token; zone found by walking the labels), azure (client-credentials token → ARM `dnsZones/<zone>/TXT/<relative>`, whole value set rewritten), route53 (`ChangeResourceRecordSets` signed by `utils/sigv4`, UPSERT the set, DELETE the exact last set), rfc2136 (`nsupdate -k <0600 key file> -t 30`, script on stdin). Challenge names (`challengeRecordName`, `aliasTarget`, `txtRecordFor`), `checkChallengeAlias`, `waitForTxt`, `nsupdateAvailable`.
+
+**Public API:** `createDnsWriter`, `challengeRecordName`, `aliasTarget`, `txtRecordFor`, `route53ChangeXml`, `nsupdateScript`, `checkChallengeAlias`, `waitForTxt`, `nsupdateAvailable`, `type AcmeDnsProvider`, `type DnsWriter`, `type DnsLookup`
+
+**Cross-service deps:** `utils/sigv4`; node `fetch`, `node:dns/promises`, `node:child_process` (`nsupdate`).
+
+**Used by:** `acmeService` (issuance + Test), `certRotationService` (`nsupdateAvailable` for the status).
+
+**Invariants:**
+- Every record name and value is checked before any provider call: names must be DNS names, values base64url ACME digests — nothing reaches a URL, an XML body or the nsupdate script unchecked. RFC 2136 settings (server, key name, base64 secret, zone) are validated when the writer is built.
+- The TSIG secret goes in a 0600 temp file that is removed after every call, never on the command line.
+- A writer's calls are serialized (apex + wildcard share one TXT name whose set Azure / Route 53 rewrite whole).
+- Lookups for the alias check and the authoritative NS use public resolvers first (the CA sees public DNS; an internal split-horizon copy of the zone may lack the record), then the system resolver; when no authoritative server answers from here, `waitForTxt` waits a fixed 120 s instead of failing.
+
+**When changing this:**
+- Unit tests: `tests/unit/acmeDnsService.test.ts` (fetch stubbed, nsupdate runner injected, lookups injected).
+- `nsupdate` comes from bind-utils (RHEL) / bind9-dnsutils (image); it is in knip's `ignoreBinaries`.
 
 ---
 
