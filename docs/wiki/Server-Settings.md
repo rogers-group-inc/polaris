@@ -495,6 +495,11 @@ server's current IPv6 addresses, and notes when the server has IPv6 while the
 switch is off. An install upgraded to the version that added this switch made the
 same decision on its first start.
 
+With IPv6 off, Polaris never asks DNS for an IPv6 (AAAA) record: not for a
+device, a discovery, an integration's host or a ping. Every name is looked up
+for IPv4 only, and a name with only an IPv6 address does not resolve. A change
+to the switch reaches every Polaris process within about a minute.
+
 With IPv6 on, a device with only an IPv6 address is polled only if this server
 can reach IPv6. When it cannot, the card shows a warning and those devices are
 left unpolled rather than shown as down.
