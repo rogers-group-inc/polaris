@@ -11,6 +11,8 @@ import {
   shouldReleaseInfraReservation,
   classifyOrphanInfraRow,
   interfaceRowsOfRetiredGates,
+  interfaceRowsOfMissingGates,
+  INTERFACE_ORPHAN_ACTOR,
 } from "../utils/infraDhcpBinding.js";
 import { mapSettledWithConcurrency } from "../utils/concurrency.js";
 import { selectAvailableIps } from "../utils/ipAllocation.js";
@@ -1538,17 +1540,26 @@ export async function releaseInterfaceIpsOfRetiredGates(
       where: { assetType: "firewall" },
       select: { hostname: true, status: true, fortinetTopology: true },
     });
-    const gone = interfaceRowsOfRetiredGates(
-      rows,
-      firewalls.map((f) => ({
-        hostname: f.hostname,
-        deviceName: readFirewallDeviceName(f.fortinetTopology),
-        status: f.status,
-      })),
-    );
+    const gates = firewalls.map((f) => ({
+      hostname: f.hostname,
+      deviceName: readFirewallDeviceName(f.fortinetTopology),
+      status: f.status,
+    }));
+    const actor = opts.actor ?? "system:infra-reservation-reconcile";
+    // Rule 40(m): a row whose gate is not in inventory at all (deleted) is
+    // handed to the operator as an ordinary reservation. Skipped while the
+    // inventory holds no firewall at all — that is a half-synced database,
+    // not every gate deleted.
+    if (gates.length > 0) {
+      await unlockInterfaceIpRows(interfaceRowsOfMissingGates(rows, gates), {
+        why: "gate-deleted",
+        reason: opts.reason,
+        actor,
+      });
+    }
+    const gone = interfaceRowsOfRetiredGates(rows, gates);
     if (gone.length === 0) return 0;
 
-    const actor = opts.actor ?? "system:infra-reservation-reconcile";
     let released = 0;
     for (let i = 0; i < gone.length; i += INTERFACE_RELEASE_CHUNK) {
       const chunk = gone.slice(i, i + INTERFACE_RELEASE_CHUNK);
@@ -1599,6 +1610,52 @@ export async function releaseInterfaceIpsOfRetiredGates(
     logger.warn({ err, reason: opts.reason }, "releaseInterfaceIpsOfRetiredGates failed; the reconcile job will retry");
     return 0;
   }
+}
+
+/**
+ * Business rule 40(m): hand `interface_ip` rows to the operator. A row whose
+ * gate was deleted from inventory, or whose live gate no longer carries the
+ * address, is no longer device configuration Polaris can vouch for — but it is
+ * not proof the address is free either, so it is kept, not released. It
+ * becomes an ordinary claimed reservation: `sourceType` "manual" (the IP panel
+ * shows Active, and Release works) with `createdBy` INTERFACE_ORPHAN_ACTOR, so
+ * discovery turns it back into `interface_ip` if the gate reports the address
+ * again (`reserveInterfaceIps`). Hostname, owner and notes are kept. Local
+ * only — nothing was ever pushed. One `reservation.interface_ip.unlocked`
+ * Event per row, naming why. Returns the rows changed; never throws.
+ */
+export async function unlockInterfaceIpRows(
+  rows: ReadonlyArray<{ id: string; ipAddress: string | null; hostname: string | null; subnetId: string }>,
+  opts: { why: "gate-deleted" | "interface-removed"; reason: string; actor?: string | null },
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const actor = opts.actor ?? "system:infra-reservation-reconcile";
+  let unlocked = 0;
+  try {
+    for (let i = 0; i < rows.length; i += INTERFACE_RELEASE_CHUNK) {
+      const chunk = rows.slice(i, i + INTERFACE_RELEASE_CHUNK);
+      const res = await prisma.reservation.updateMany({
+        where: { id: { in: chunk.map((r) => r.id) }, status: "active", sourceType: "interface_ip" },
+        data: { sourceType: "manual", createdBy: INTERFACE_ORPHAN_ACTOR },
+      });
+      unlocked += res.count;
+      await logEventsBatch(chunk.map((r) => ({
+        action: "reservation.interface_ip.unlocked",
+        resourceType: "reservation",
+        resourceId: r.id,
+        resourceName: r.ipAddress || "",
+        actor,
+        message: opts.why === "gate-deleted"
+          ? `Interface address ${r.ipAddress || "(none)"} is now an ordinary reservation you can release — its FortiGate "${r.hostname}" is no longer in inventory`
+          : `Interface address ${r.ipAddress || "(none)"} is now an ordinary reservation you can release — FortiGate "${r.hostname}" no longer has it on an interface`,
+        details: { reservationId: r.id, ipAddress: r.ipAddress, subnetId: r.subnetId, fortigateDevice: r.hostname, why: opts.why, reason: opts.reason },
+      })));
+    }
+    if (unlocked > 0) logger.info({ unlocked, why: opts.why }, "Interface addresses handed to the operator (rule 40(m))");
+  } catch (err) {
+    logger.warn({ err, why: opts.why }, "unlockInterfaceIpRows failed; the next pass retries");
+  }
+  return unlocked;
 }
 
 // ─── Next Available IP ────────────────────────────────────────────────────────

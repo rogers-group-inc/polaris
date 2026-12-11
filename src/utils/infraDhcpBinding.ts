@@ -22,7 +22,13 @@
  * reservation already sitting at a managed device's IP belongs to THAT device, so
  * Phase 3 doesn't raise a conflict card against a row an operator just created
  * for the AP in front of them.
+ *
+ * It also holds the pure decisions about a FortiGate's own `interface_ip` rows
+ * once their gate is gone or no longer has the address (business rules 40(l),
+ * 40(m)).
  */
+
+import { canonicalIp, isIpv6Address } from "./cidr.js";
 
 /** Values `Reservation.dhcpBinding` is allowed to hold. */
 export type DhcpBinding = "lease" | "reservation";
@@ -220,24 +226,94 @@ export function interfaceRowsOfRetiredGates<R extends { hostname: string | null 
   rows: readonly R[],
   gates: ReadonlyArray<{ hostname: string | null; deviceName: string | null; status: string }>,
 ): R[] {
+  const statusesByName = gateStatusesByName(gates);
+  return rows.filter((r) => {
+    const statuses = statusesByName.get(lowerName(r.hostname));
+    return !!statuses && statuses.length > 0 && statuses.every((s) => s === "decommissioned");
+  });
+}
+
+/**
+ * Who an `interface_ip` row is handed to once Polaris stops treating it as
+ * device configuration (business rule 40(m)): the row becomes an ordinary
+ * claimed reservation (`sourceType` "manual", shown Active) with this
+ * `createdBy`, so an operator can release it — and discovery, seeing the gate
+ * report the address again, turns exactly these rows back into `interface_ip`
+ * instead of raising a conflict card against them.
+ */
+export const INTERFACE_ORPHAN_ACTOR = "system:interface-orphaned";
+
+/**
+ * Rule 40(m), the deleted gate: `interface_ip` rows whose name NO firewall
+ * answers to (device name or FortiOS hostname, case-blind). A decommissioned
+ * gate's rows are 40(l)'s, released instead; a live gate's are its own. A row
+ * with no name is left alone.
+ */
+export function interfaceRowsOfMissingGates<R extends { hostname: string | null }>(
+  rows: readonly R[],
+  gates: ReadonlyArray<{ hostname: string | null; deviceName: string | null; status: string }>,
+): R[] {
+  const statusesByName = gateStatusesByName(gates);
+  return rows.filter((r) => {
+    const name = lowerName(r.hostname);
+    return !!name && !statusesByName.has(name);
+  });
+}
+
+/**
+ * Rule 40(m), the removed interface: the `interface_ip` rows of gates whose
+ * interface table was READ this run and no longer carry the row's address.
+ *
+ * "Read" is proved by the gate reporting at least one non-management address:
+ * the management address is added from the device record even when the
+ * interface table failed, so it alone proves nothing (rule 53 — an unread
+ * table is never "no interfaces"). An IPv6 row is judged only when the gate
+ * reported some IPv6 address this run, so turning IPv6 off for the install
+ * (rule 128) never reads as every IPv6 interface removed. Addresses compare in
+ * canonical form; the gate is matched by the row's name, case-blind.
+ */
+export function interfaceRowsGoneFromGates<R extends { hostname: string | null; ipAddress: string | null }>(
+  rows: readonly R[],
+  reported: ReadonlyArray<{ device: string; ipAddress: string; role: string }>,
+): R[] {
+  const byDevice = new Map<string, { read: boolean; v6: boolean; ips: Set<string> }>();
+  for (const r of reported) {
+    const dev = lowerName(r.device);
+    const ip = canonicalIp(r.ipAddress);
+    if (!dev || !ip) continue;
+    const e = byDevice.get(dev) ?? { read: false, v6: false, ips: new Set<string>() };
+    if (r.role !== "management") e.read = true;
+    if (isIpv6Address(ip)) e.v6 = true;
+    e.ips.add(ip);
+    byDevice.set(dev, e);
+  }
+  return rows.filter((r) => {
+    const e = byDevice.get(lowerName(r.hostname));
+    const ip = canonicalIp(r.ipAddress);
+    if (!e || !e.read || !ip) return false;
+    if (isIpv6Address(ip) && !e.v6) return false;
+    return !e.ips.has(ip);
+  });
+}
+
+function lowerName(n: string | null | undefined): string {
+  return typeof n === "string" ? n.trim().toLowerCase() : "";
+}
+
+/** Each firewall's statuses, indexed by every name it answers to. */
+function gateStatusesByName(
+  gates: ReadonlyArray<{ hostname: string | null; deviceName: string | null; status: string }>,
+): Map<string, string[]> {
   const statusesByName = new Map<string, string[]>();
   for (const g of gates) {
-    const names = new Set(
-      [g.deviceName, g.hostname]
-        .map((n) => (typeof n === "string" ? n.trim().toLowerCase() : ""))
-        .filter((n) => n),
-    );
+    const names = new Set([lowerName(g.deviceName), lowerName(g.hostname)].filter((n) => n));
     for (const n of names) {
       const list = statusesByName.get(n) ?? [];
       list.push(g.status);
       statusesByName.set(n, list);
     }
   }
-  return rows.filter((r) => {
-    const name = typeof r.hostname === "string" ? r.hostname.trim().toLowerCase() : "";
-    const statuses = name ? statusesByName.get(name) : undefined;
-    return !!statuses && statuses.length > 0 && statuses.every((s) => s === "decommissioned");
-  });
+  return statusesByName;
 }
 
 /**

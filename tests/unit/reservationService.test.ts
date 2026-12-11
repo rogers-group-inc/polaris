@@ -589,16 +589,33 @@ describe("releaseInterfaceIpsOfRetiredGates", () => {
     stubbed(prisma.reservation.updateMany).mockResolvedValue({ count: 1 });
 
     expect(await releaseInterfaceIpsOfRetiredGates({ reason: "test", actor: "op" })).toBe(1);
-    expect(stubbed(prisma.reservation.updateMany).mock.calls[0][0]).toEqual({
+    const writes = stubbed(prisma.reservation.updateMany).mock.calls.map((c) => c[0]);
+    // Rule 40(m) first: the row no firewall answers to becomes an ordinary, releasable reservation.
+    expect(writes[0]).toEqual({
+      where: { id: { in: ["unknown"] }, status: "active", sourceType: "interface_ip" },
+      data: { sourceType: "manual", createdBy: "system:interface-orphaned" },
+    });
+    // Rule 40(l): the decommissioned gate's row is released.
+    expect(writes[1]).toEqual({
       where: { id: { in: ["gone"] }, status: "active", sourceType: "interface_ip" },
       data: { status: "released" },
     });
+    expect(writes).toHaveLength(2);
     expect(stubbed(prisma.conflict.updateMany).mock.calls[0][0].where).toEqual({ reservationId: { in: ["gone"] }, status: "pending" });
     // The historical released row at the address is cleared first (unique index).
     expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
-    const events = eventLog.logEventsBatch.mock.calls[0][0];
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ action: "reservation.interface_ip.released", resourceId: "gone", actor: "op" });
+    const [unlocked, released] = eventLog.logEventsBatch.mock.calls.map((c) => c[0]);
+    expect(unlocked).toHaveLength(1);
+    expect(unlocked[0]).toMatchObject({ action: "reservation.interface_ip.unlocked", resourceId: "unknown", details: { why: "gate-deleted" } });
+    expect(released).toHaveLength(1);
+    expect(released[0]).toMatchObject({ action: "reservation.interface_ip.released", resourceId: "gone", actor: "op" });
+  });
+
+  it("hands nothing over while the inventory holds no firewall at all (a half-synced database)", async () => {
+    stubbed(prisma.reservation.findMany).mockResolvedValue([row("r", "10.0.0.1", "FW-X")]);
+    stubbed(prisma.asset.findMany).mockResolvedValue([]);
+    expect(await releaseInterfaceIpsOfRetiredGates({ reason: "t" })).toBe(0);
+    expect(prisma.reservation.updateMany).not.toHaveBeenCalled();
   });
 
   it("is a no-op with no interface rows, and never throws", async () => {

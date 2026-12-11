@@ -437,7 +437,7 @@ spelling. It acts only when every firewall answering to the name is decommission
   or a second integration's gate, still owns it, and its next read is the authority.
 - **No gate answering keeps the row.** That is the weak "no device here" signal the orphan
   reconcile also refuses to act on for anything it cannot cheaply undo; a deleted gate's rows
-  are left for that reason.
+  are not released for that reason — 40(m) hands them to the operator instead.
 - **No device I/O.** An interface address is never pushed, so the release is a status flip
   in Polaris with one Event per row. If the gate returns, discovery re-creates the rows.
 
@@ -445,6 +445,40 @@ Other reservations of a decommissioned asset are NOT released by this clause. A 
 endpoint's DHCP reservation is pushed to a gate, and releasing it would delete gate
 configuration on the strength of a status change (often an automatic sweep); only the managed
 switch / AP rows (`releaseInfraReservationsForAssets`) and these interface rows go.
+
+### Rule 40(m) — an Interface row nothing vouches for becomes the operator's
+
+Same day, the operator: "if a gate is deleted or an interface removed, then change the
+reservation to Active so that the user can release it. right now if status Interface is on
+then the user cannot release the IP at ALL". 40(l) covered only a gate that was
+decommissioned. A gate deleted outright, and an address taken off one of a live gate's
+interfaces, both left an `interface_ip` row that discovery never wrote again and the release
+route refused — an address nobody could free.
+
+Releasing those rows automatically was rejected. "No firewall answers to this name" is also
+what a renamed gate, a half-synced inventory or a filter change looks like, and an interface
+read can come back short. So the row is not released but **unlocked**: it becomes an ordinary
+`manual` row, which the IP panel shows as Active and the normal release route accepts, so a
+person decides. It carries `createdBy = system:interface-orphaned` so that discovery can tell
+it apart from a reservation an operator typed, and takes it back — `sourceType` restored, no
+conflict card — the next time a gate reports the address. That makes every false positive
+self-healing.
+
+Two guards keep the signal honest:
+
+- **Interface removed** is judged only for a gate whose interface table was actually read this
+  run. The management address is added to `interfaceIps` even when that read failed, so a
+  read is proved by at least one non-management entry. An IPv6 row is judged only when the
+  gate reported some IPv6 this run, because IPv6 collection can be off.
+- **Gate deleted** is skipped while the inventory holds no firewall at all, which is what a
+  fresh restore or a broken read looks like, not a fleet of deleted gates.
+
+A decommissioned gate still goes through 40(l): its rows are released, not unlocked. Changing
+the integration's interface or DHCP filters can also turn rows Active, because the gate no
+longer reports them. That is accepted: the rows return to Interface when the filter does.
+Who may release an unlocked row follows the write scope (rule 141(e)). Its creator is a
+system string, so a Read-Write user reaches it only through tags, and Full Read-Write reaches
+all of them.
 
 ---
 
