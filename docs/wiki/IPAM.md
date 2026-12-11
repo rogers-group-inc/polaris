@@ -311,10 +311,37 @@ edit.
 Open a network to get the **address panel**: every address in the range, what
 is on it, and what you can do about it.
 
-The header's **Refresh** button re-reads the open page of addresses from
+The header's **Refresh** button re-reads the network's addresses from
 Polaris — a reservation someone else just made, a discovery that finished in
 the background. It asks no device anything, so every user who can open the
 panel has it.
+
+### Working in the address table
+
+The table works like the Assets list:
+
+- **Sort and filter on every column.** Click a heading to sort. Each text column
+  has a filter box. **Status** is a tick-list of the statuses the network
+  actually shows (Available, DHCP Lease, VIP / Reserved…). **Lease Expiry** takes
+  a From / To date range. **Clear Filters** above the table removes them all.
+  Your sort, filters, columns and page size are kept for next time.
+- **Pages and columns.** Choose how many rows a page shows (25 to 500) above the
+  table; the page buttons are below it. The table scrolls under a fixed header.
+  Hover over the table and click the gear at its top-right corner to show, hide
+  or reorder columns.
+- **Rows.** Click a row to select it. Ctrl-click, Shift-click and drag select
+  more. Click an address, or double-click its row, to open it: **Edit** for a
+  reservation you can edit, otherwise **Reserve** for a free address, or the
+  asset for an interface address. Right-click a row for everything else:
+  Reserve, Retry push, Open asset, Copy IP / MAC / hostname, and **Release
+  reservation** (or **Revoke lease**).
+- **Several rows.** Select them, then right-click one of them: **Release (N)**
+  releases every selected reservation you are allowed to release and leaves the
+  rest alone. **Copy IP addresses** copies the whole selection.
+
+The table holds a whole network up to a /18 (16,384 addresses). A larger
+network shows one range at a time, with **Previous range** / **Next range**
+buttons; sorting and filters apply to the range on screen.
 
 ### Discovering a network on demand
 

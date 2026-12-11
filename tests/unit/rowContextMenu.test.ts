@@ -627,6 +627,7 @@ describe("list pages that open on double click and menu on right click", () => {
     ["public/js/path-checks.js", 2],
     ["public/js/assets-discovery.js", 1],
     ["public/js/alert-groups.js", 1], // Automations → Alert Groups (Edit / Clone / View code / Export / Delete)
+    ["public/js/ip-panel.js", 1], // the network slide-over's address table (Edit / Reserve / Release, and over a selection)
   ];
   for (const [file, n] of cases) {
     it(file + " marks its row" + (n > 1 ? "s" : ""), () => {
