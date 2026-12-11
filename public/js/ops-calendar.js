@@ -225,14 +225,13 @@
                 v.charAt(0).toUpperCase() + v.slice(1) + "</button>";
             }).join("") +
           "</div>" +
-          // All / Mine (rule 141 (h)): Mine is the items about a device that
-          // carries one of the signed-in account's tags.
-          '<div class="scope-toggle" id="maint-cal-scope" role="group" aria-label="Whose entries">' +
-            [["all", "All", "Every calendar entry"], ["mine", "Mine", "Only entries about devices that carry one of your tags"]].map(function (s) {
-              var on = scope === s[0];
-              return '<button type="button" class="btn btn-sm ' + (on ? "btn-primary" : "btn-secondary") + '" data-scope="' + s[0] + '" aria-pressed="' + on + '" title="' + s[2] + '">' + s[1] + "</button>";
+          // All Tags / My Tags (rule 141 (h)): My Tags is the items about a
+          // device that carries one of the signed-in account's tags.
+          '<select id="maint-cal-scope" class="maint-cal-scope" aria-label="Whose entries" title="My Tags: only entries about devices that carry one of your tags">' +
+            [["all", "All Tags"], ["mine", "My Tags"]].map(function (s) {
+              return '<option value="' + s[0] + '"' + (scope === s[0] ? " selected" : "") + ">" + s[1] + "</option>";
             }).join("") +
-          "</div>" +
+          "</select>" +
           '<span class="hint maint-cal-hint">' +
             (create ? "Click a day to schedule a maintenance window, or an item to open it." : "Click an item to open it.") + "</span>" +
         "</div>" +
@@ -282,19 +281,11 @@
       render();
     });
     var scopeEl = host.querySelector("#maint-cal-scope");
-    scopeEl.addEventListener("click", function (e) {
-      var b = e.target.closest ? e.target.closest("[data-scope]") : null;
-      if (!b) return;
-      var next = b.getAttribute("data-scope") === "mine" ? "mine" : "all";
+    scopeEl.addEventListener("change", function () {
+      var next = scopeEl.value === "mine" ? "mine" : "all";
       if (next === scope) return;
       scope = next;
       try { localStorage.setItem("polaris.opsCalScope", scope); } catch (err) { /* per-browser convenience only */ }
-      scopeEl.querySelectorAll("[data-scope]").forEach(function (x) {
-        var on = x.getAttribute("data-scope") === scope;
-        x.setAttribute("aria-pressed", String(on));
-        x.classList.toggle("btn-primary", on);
-        x.classList.toggle("btn-secondary", !on);
-      });
       render();
     });
     host.querySelector("#maint-cal-kinds").addEventListener("change", function (e) {
@@ -402,7 +393,7 @@
     var kindsEl = document.getElementById("maint-cal-kinds");
     if (kindsEl) kindsEl.innerHTML = kindsHTML();
     noteEl.textContent = [
-      res.mine && res.callerHasTags === false ? "Your account has no tags, so Mine shows nothing. Choose All, or ask an administrator to tag your account." : "",
+      res.mine && res.callerHasTags === false ? "Your account has no tags, so My Tags shows nothing. Choose All Tags, or ask an administrator to tag your account." : "",
       res.truncated ? "Too many items to show them all here — some are omitted." : "",
     ].filter(Boolean).join(" ");
 

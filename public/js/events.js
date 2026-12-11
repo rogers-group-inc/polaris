@@ -15,7 +15,7 @@ var _eventsLayout = null;
 // re-fetches instead. Required by the 235k–350k-row Event table; see
 // polaris-ui-canon → "Sortable + filterable data table (server-side mode)".
 var _eventsSF = null;
-// Rule 141 (h): "all" or "mine" — the All / Mine toggle on the tab row. Mine
+// Rule 141 (h): "all" or "mine" — the All Tags / My Tags select on the tab row. Mine
 // sends `mine=1`: only events about a device, or filed on a network, that
 // carries one of the signed-in account's tags. Saved with the page's prefs.
 var _eventsScope = "all";
@@ -45,22 +45,16 @@ var _eventsScope = "all";
       var psSel = document.getElementById("filter-pagesize");
       if (psSel) psSel.value = String(p.pageSize);
     }
-    _setScopeButtons(p.scope === "mine" ? "mine" : "all");
+    _setScope(p.scope === "mine" ? "mine" : "all");
     if (_eventsLayout && p.layout) _eventsLayout.setPrefs(p.layout);
     if (_eventsSF) _eventsSF.setPrefs(p);
   }
 
-  /** Show `scope` as the pressed half of the All / Mine toggle, and adopt it. */
-  function _setScopeButtons(scope) {
+  /** Adopt `scope` and show it in the All Tags / My Tags select. */
+  function _setScope(scope) {
     _eventsScope = scope;
-    var group = document.getElementById("ev-scope");
-    if (!group) return;
-    group.querySelectorAll("[data-scope]").forEach(function (b) {
-      var on = b.getAttribute("data-scope") === scope;
-      b.setAttribute("aria-pressed", String(on));
-      b.classList.toggle("btn-primary", on);
-      b.classList.toggle("btn-secondary", !on);
-    });
+    var sel = document.getElementById("ev-scope");
+    if (sel) sel.value = scope;
   }
 
   // Cached set of distinct resourceType values for the Resource-column
@@ -222,7 +216,7 @@ var _eventsScope = "all";
     if (!events.length) {
       // An empty My view says why when the account has no tags to match on.
       var empty = data && data.mine && data.callerHasTags === false
-        ? "Your account has no tags, so Mine shows nothing. Choose All, or ask an administrator to tag your account."
+        ? "Your account has no tags, so My Tags shows nothing. Choose All Tags, or ask an administrator to tag your account."
         : "No events found";
       tbody.innerHTML = '<tr><td colspan="8" class="empty-state">' + escapeHtml(empty) + '</td></tr>';
       return;
@@ -300,14 +294,12 @@ var _eventsScope = "all";
 
   document.getElementById("btn-refresh").addEventListener("click", function () { loadEvents(); });
 
-  // All / Mine (rule 141 (h)). A view choice, so Clear Filters leaves it.
-  var scopeGroup = document.getElementById("ev-scope");
-  if (scopeGroup) scopeGroup.addEventListener("click", function (e) {
-    var b = e.target.closest ? e.target.closest("[data-scope]") : null;
-    if (!b) return;
-    var next = b.getAttribute("data-scope") === "mine" ? "mine" : "all";
+  // All Tags / My Tags (rule 141 (h)). A view choice, so Clear Filters leaves it.
+  var evScopeSel = document.getElementById("ev-scope");
+  if (evScopeSel) evScopeSel.addEventListener("change", function () {
+    var next = evScopeSel.value === "mine" ? "mine" : "all";
     if (next === _eventsScope) return;
-    _setScopeButtons(next);
+    _setScope(next);
     currentOffset = 0;
     loadEvents();
     _saveEventsPrefs();
