@@ -53,6 +53,13 @@ vi.mock("../../src/services/eventLogService.js", () => ({ logEvent: (...a: unkno
 vi.mock("../../src/utils/advisoryLock.js", () => ({ withTryAdvisoryLock: async (_c: number, _o: number, fn: () => Promise<unknown>) => fn() }));
 vi.mock("../../src/utils/proxyMode.js", () => ({ isProxyMode: () => true, proxyCertPath: () => "/etc/polaris-nginx/cert.pem" }));
 
+const issueCertificate = vi.fn();
+vi.mock("../../src/services/acmeService.js", async (orig) => ({
+  ...(await orig<object>()),
+  issueCertificate: (...a: unknown[]) => issueCertificate(...a),
+  validateAcmeConfig: () => {},
+}));
+
 const svc = await import("../../src/services/certRotationService.js");
 const { AppError } = await import("../../src/utils/errors.js");
 
@@ -260,6 +267,100 @@ describe("saveCertRenewalConfig", () => {
     await svc.saveCertRenewalConfig({ renewalThresholdDays: 20, rolloverThresholdDays: 10 }, "alice");
     expect(settings.get("certRenewal")).toMatchObject({ renewalThresholdDays: 20, rolloverThresholdDays: 10 });
     expect(actions()).toContain("cert_renewal.config_changed");
+  });
+
+  it("never writes a secret into the Event", async () => {
+    await svc.saveCertRenewalConfig({ acme: { dns: { provider: "cloudflare", apiToken: "cf-secret" } as any } }, "alice");
+    const ev = logEvent.mock.calls.find((c: any) => c[0].action === "cert_renewal.config_changed")![0] as any;
+    expect(JSON.stringify(ev)).not.toContain("cf-secret");
+    expect(ev.details.after.acme.dns).toMatchObject({ provider: "cloudflare", secretSet: true });
+  });
+});
+
+describe("acmeOrderDue", () => {
+  const now = new Date("2027-02-01T00:00:00Z");
+  const idle = { phase: "idle" as const, renewNowRequested: false, acmeNextAttemptAt: null };
+  const live = (notAfter: string | null, names = ["*.example.com"]) => ({ notAfter: notAfter ? new Date(notAfter) : null, names });
+
+  it("is due inside the renewal threshold, not before", () => {
+    expect(svc.acmeOrderDue(idle, live("2027-02-15T00:00:00Z"), ["*.example.com"], 14, now)).toMatch(/expires in 14 day/);
+    expect(svc.acmeOrderDue(idle, live("2027-02-16T00:00:00Z"), ["*.example.com"], 14, now)).toBeNull();
+  });
+  it("is due when a configured name is not covered", () => {
+    expect(svc.acmeOrderDue(idle, live("2027-04-01T00:00:00Z"), ["polaris.other.com"], 14, now)).toMatch(/does not cover polaris.other.com/);
+  });
+  it("is due when the live expiry is unknown", () => {
+    expect(svc.acmeOrderDue(idle, live(null), ["*.example.com"], 14, now)).toMatch(/unknown/);
+  });
+  it("waits out the retry time, unless Renew now", () => {
+    const backoff = { ...idle, acmeNextAttemptAt: "2027-02-01T01:00:00Z" };
+    expect(svc.acmeOrderDue(backoff, live("2027-02-05T00:00:00Z"), ["*.example.com"], 14, now)).toBeNull();
+    expect(svc.acmeOrderDue({ ...backoff, renewNowRequested: true }, live("2027-04-01T00:00:00Z"), ["*.example.com"], 14, now)).toBe("Renew now");
+  });
+  it("never while a change is under way", () => {
+    expect(svc.acmeOrderDue({ ...idle, phase: "staged", renewNowRequested: true }, live("2027-02-05T00:00:00Z"), ["*.example.com"], 14, now)).toBeNull();
+  });
+  it("backs off 1 h, 2 h, 4 h … capped at 12 h", () => {
+    expect([1, 2, 3, 4, 5, 9].map((f) => svc.acmeRetryDelayMs(f) / 3_600_000)).toEqual([1, 2, 4, 8, 12, 12]);
+  });
+});
+
+describe("acme source", () => {
+  const acmeCfg = { source: "acme", renewalThresholdDays: 14, rolloverThresholdDays: 7, folderPath: null,
+    acme: { email: "ops@example.com", names: ["*.example.com"], termsAgreed: true, challenge: "dns-01" } };
+  beforeEach(() => { settings.set("certRenewal", acmeCfg); issueCertificate.mockReset(); });
+
+  it("orders at once for a renamed server and accepts a certificate that drops the old names", async () => {
+    settings.set("certRenewal", { ...acmeCfg, acme: { ...acmeCfg.acme, names: ["polaris.example.net"] } });
+    issueCertificate.mockResolvedValue({ certPem: JSON.stringify({ fp: "sha256:renamed", sans: ["polaris.example.net"], notAfter: "2027-04-01T00:00:00.000Z" }), keyPem: "K" });
+    await svc.runCertRenewalTick(new Date("2027-01-01T00:00:00Z")); // 45 days left
+    expect(issueCertificate).toHaveBeenCalledTimes(1);
+    expect(state().pending.fingerprint).toBe("sha256:renamed");
+  });
+
+  it("orders at the renewal threshold and stages the result like any other source", async () => {
+    issueCertificate.mockResolvedValue({ certPem: JSON.stringify({ fp: "sha256:acme", sans: ["*.example.com"], notAfter: "2027-04-01T00:00:00.000Z" }), keyPem: "K" });
+    await svc.runCertRenewalTick(new Date("2027-01-31T00:00:00Z")); // 15 days left: not yet
+    expect(issueCertificate).not.toHaveBeenCalled();
+    await svc.runCertRenewalTick(new Date("2027-02-01T00:00:00Z"));
+    expect(issueCertificate).toHaveBeenCalledTimes(1);
+    expect(stageCertPin).toHaveBeenCalledWith("sha256:acme", "system");
+    expect(state()).toMatchObject({ phase: "staged", rolloverAt: "2027-02-08T00:00:00.000Z", acmeFailures: 0 });
+    expect(state().pending.source).toBe("acme");
+    expect(actions()).toEqual(expect.arrayContaining(["cert_renewal.issued", "cert_renewal.staged"]));
+    // Staged: no second order.
+    await svc.runCertRenewalTick(new Date("2027-02-02T00:00:00Z"));
+    expect(issueCertificate).toHaveBeenCalledTimes(1);
+  });
+
+  it("records a failure, backs off, and tries again after the retry time", async () => {
+    issueCertificate.mockRejectedValue(new Error("urn:ietf:params:acme:error:dns — NXDOMAIN"));
+    await svc.runCertRenewalTick(new Date("2027-02-01T00:00:00Z"));
+    expect(state()).toMatchObject({ acmeFailures: 1, acmeNextAttemptAt: "2027-02-01T01:00:00.000Z" });
+    expect(state().lastError.message).toMatch(/NXDOMAIN/);
+    const failed = logEvent.mock.calls.find((c: any) => c[0].action === "cert_renewal.renew_failed")![0] as any;
+    expect(failed.level).toBe("warning");
+    expect(actions()).not.toContain("cert_renewal.overdue");
+
+    await svc.runCertRenewalTick(new Date("2027-02-01T00:30:00Z"));
+    expect(issueCertificate).toHaveBeenCalledTimes(1);
+    await svc.runCertRenewalTick(new Date("2027-02-01T01:00:00Z"));
+    expect(issueCertificate).toHaveBeenCalledTimes(2);
+    expect(state().acmeFailures).toBe(2);
+  });
+
+  it("Renew now orders at once and clears the request", async () => {
+    live.notAfter = "2027-04-01T00:00:00.000Z"; // far from the threshold
+    issueCertificate.mockResolvedValue({ certPem: JSON.stringify({ fp: "sha256:acme", sans: ["*.example.com"], notAfter: "2027-05-01T00:00:00.000Z" }), keyPem: "K" });
+    await svc.requestRenewNow("alice");
+    await vi.waitFor(() => expect(issueCertificate).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(state().renewNowRequested).toBe(false));
+    expect(actions()).toContain("cert_renewal.renew_requested");
+  });
+
+  it("Renew now is refused for another source", async () => {
+    settings.set("certRenewal", { ...acmeCfg, source: "folder", folderPath: dir });
+    await expect(svc.requestRenewNow("alice")).rejects.toMatchObject({ httpStatus: 409 });
   });
 });
 

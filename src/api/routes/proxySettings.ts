@@ -33,7 +33,10 @@ import {
   runCertRenewalTick,
   disableForManualRotation,
   getCertRenewalConfig,
+  requestRenewNow,
+  type CertRenewalConfigPatch,
 } from "../../services/certRotationService.js";
+import { mergeAcmeConfig, testAcmeSetup } from "../../services/acmeService.js";
 import { z } from "zod";
 import { isProxyMode } from "../../utils/proxyMode.js";
 import { requirePermission } from "../middleware/permissions.js";
@@ -47,12 +50,62 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 102
 
 // Rule 222: the automatic rotation settings. Range and threshold-order checks
 // live in the service (validateCertRenewalConfig) so a message names both numbers.
+// The DNS provider. Each secret is write-only and optional on a save: absent
+// or empty keeps the stored one (acmeService.mergeAcmeConfig).
+const AcmeDnsProviderSchema = z.discriminatedUnion("provider", [
+  z.object({
+    provider: z.literal("cloudflare"),
+    apiToken: z.string().max(500).optional(),
+  }).strict(),
+  z.object({
+    provider:       z.literal("azure"),
+    tenantId:       z.string().min(1).max(100),
+    clientId:       z.string().min(1).max(100),
+    clientSecret:   z.string().max(500).optional(),
+    subscriptionId: z.string().min(1).max(100),
+    resourceGroup:  z.string().min(1).max(200),
+    zone:           z.string().min(1).max(253),
+  }).strict(),
+  z.object({
+    provider:        z.literal("route53"),
+    accessKeyId:     z.string().min(1).max(128),
+    secretAccessKey: z.string().max(256).optional(),
+    hostedZoneId:    z.string().min(1).max(64),
+  }).strict(),
+  z.object({
+    provider:     z.literal("rfc2136"),
+    server:       z.string().min(1).max(253),
+    port:         z.number().int().min(1).max(65535),
+    keyName:      z.string().min(1).max(253),
+    keyAlgorithm: z.enum(["hmac-sha256", "hmac-sha512", "hmac-sha1"]),
+    keySecret:    z.string().max(512).optional(),
+    zone:         z.string().max(253).nullable(),
+  }).strict(),
+]);
+
+const AcmeConfigSchema = z.object({
+  directoryUrl:   z.string().max(500).optional(),
+  email:          z.string().max(254).optional(),
+  names:          z.array(z.string().max(253)).max(100).optional(),
+  termsAgreed:    z.boolean().optional(),
+  eabKid:         z.string().max(256).nullable().optional(),
+  eabHmac:        z.string().max(512).nullable().optional(),
+  challenge:      z.enum(["http-01", "dns-01"]).optional(),
+  dns:            AcmeDnsProviderSchema.nullable().optional(),
+  aliasDomain:    z.string().max(253).nullable().optional(),
+  aliasOverrides: z.record(z.string().max(253), z.string().max(253)).optional(),
+}).strict();
+
 const CertRenewalConfigSchema = z.object({
-  source:                z.enum(["off", "folder"]).optional(),
+  source:                z.enum(["off", "folder", "acme"]).optional(),
   renewalThresholdDays:  z.number().int().optional(),
   rolloverThresholdDays: z.number().int().optional(),
   folderPath:            z.string().max(1024).nullable().optional(),
+  acme:                  AcmeConfigSchema.optional(),
 }).strict();
+
+/** POST /cert-renewal/test: unsaved ACME changes to try, merged over the saved settings. */
+const CertRenewalTestSchema = z.object({ acme: AcmeConfigSchema.optional() }).strict();
 
 const CertRotateBodySchema = z.object({
   certPem:           z.string().min(1, "certPem and keyPem are required"),
@@ -247,7 +300,7 @@ router.put("/cert-renewal", requirePermission("serverSettingsSystem", "write"), 
   try {
     const parsed = CertRenewalConfigSchema.safeParse(req.body ?? {});
     if (!parsed.success) throw new AppError(400, parsed.error.issues[0]?.message ?? "Invalid body");
-    await saveCertRenewalConfig(parsed.data, req.session?.username ?? "system");
+    await saveCertRenewalConfig(parsed.data as CertRenewalConfigPatch, req.session?.username ?? "system");
     res.json(await getCertRenewalStatus());
   } catch (err) {
     next(err);
@@ -258,6 +311,45 @@ router.post("/cert-renewal/check-now", requirePermission("serverSettingsSystem",
   try {
     await runCertRenewalTick();
     res.json(await getCertRenewalStatus());
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Dry run of the ACME setup (account + a throwaway challenge per name, no
+// certificate ordered). Writes and removes DNS records, so it is a write and
+// is audited.
+router.post("/cert-renewal/test", requirePermission("serverSettingsSystem", "write"), async (req, res, next) => {
+  try {
+    const parsed = CertRenewalTestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) throw new AppError(400, parsed.error.issues[0]?.message ?? "Invalid body");
+    const saved = await getCertRenewalConfig();
+    const acme = parsed.data.acme
+      ? mergeAcmeConfig(saved.acme, parsed.data.acme as NonNullable<CertRenewalConfigPatch["acme"]>)
+      : saved.acme;
+    const result = await testAcmeSetup(acme);
+    await logEvent({
+      action: result.ok ? "cert_renewal.test_passed" : "cert_renewal.test_failed",
+      level: "info",
+      resourceType: "certificate",
+      resourceName: "proxy-leaf",
+      message: result.ok
+        ? `ACME test passed for ${acme.names.join(", ")}`
+        : `ACME test failed: ${result.steps.filter((s) => !s.ok).map((s) => `${s.step}: ${s.message}`).join("; ")}`.slice(0, 1000),
+      actor: req.session?.username ?? "system",
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Order now, whatever the thresholds and the retry backoff. Answers at once;
+// the order runs in the background (minutes with DNS-01) — poll GET.
+router.post("/cert-renewal/renew-now", requirePermission("serverSettingsSystem", "write"), async (req, res, next) => {
+  try {
+    await requestRenewNow(req.session?.username ?? "system");
+    res.status(202).json(await getCertRenewalStatus());
   } catch (err) {
     next(err);
   }
