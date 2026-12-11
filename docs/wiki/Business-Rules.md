@@ -335,7 +335,7 @@ an alert**.
 
 ### Rule 40
 **Two assets on one address is a conflict; one asset on a stale address is not.**
-Eleven lettered clauses, (a) to (k) — see [Conflict resolution](Conflict-Resolution#duplicate-ip--the-long-one).
+Fourteen lettered clauses, (a) to (n) — see [Conflict resolution](Conflict-Resolution#duplicate-ip--the-long-one).
 
 **(k) A decommissioned asset holds no address.** Setting an asset to
 *Decommissioned* — by hand, in bulk, or by an integration's decommission sweep —
@@ -344,7 +344,38 @@ address without a conflict. The address stays on the asset's **IP history**,
 and an `asset.ip_released` event records it. While the asset stays
 decommissioned, discovery cannot put an address back on it; reactivating it
 lets the next discovery (or you) set one again. Only the IPv4 address is
-released.
+released. Decommissioning a managed FortiSwitch or FortiAP also gives its
+reservations back.
+
+**(l) A decommissioned FortiGate's interface addresses go with it.** The
+addresses configured on a FortiGate's own interfaces show as **Interface** in
+IP management. When the gate is decommissioned — it left FortiManager, aged
+out, its integration was deleted, or you retired it — those rows are released
+and each release is recorded as an event. A live FortiGate with the same name
+keeps them. Anything already stranded is cleared within six hours by the
+reservation clean-up job. A server's or workstation's own DHCP reservations
+are covered by (n).
+
+**(m) An Interface address nothing vouches for becomes yours to release.** If
+a FortiGate is deleted from Polaris, or an address is taken off one of a live
+gate's interfaces, its **Interface** row turns into an ordinary **Active**
+reservation that you can release from IP management. Nothing is released for
+you, and each change is recorded as an event. If the gate reports the address
+again, the row goes back to **Interface** on its own. A gate whose interfaces
+could not be read this run is left alone. Changing an integration's interface
+or DHCP filters can turn rows Active the same way; they return when the filter
+does.
+
+**(n) A decommissioned asset gives back its DHCP reservations.** When an
+asset is decommissioned — by you, by the inactivity job, by deleting its
+integration, or by a directory sweep — its DHCP reservations are released and
+removed from the FortiGate, and any lease it holds is revoked. A reservation is
+matched by its MAC address, and it is kept if any asset that is not
+decommissioned also carries that MAC. FortiSwitches, FortiAPs and FortiGates
+follow their own rules above. A reservation Polaris cannot remove from the gate
+(one it learned from the gate while DHCP Push is off) is left for you to delete
+there. Leases are left to expire. Most paths act at once; the rest are caught
+by the clean-up job within six hours.
 
 The short version: only network-present assets, only current claims, two
 **devices** not two rows, one card per address, two verbs instead of accept, and
