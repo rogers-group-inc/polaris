@@ -314,7 +314,7 @@ at a glance, keep a backup, or share a mapping for a product.
 | **Refresh from form** | Rebuilds the JSON from the other tabs. Opening the tab does this too, unless you are editing the JSON. |
 | **Copy** | Copies the JSON. |
 | **Export file** | Downloads it as `<name>.genericapi.json`. |
-| **Import file…** | Reads a `.genericapi.json` file and fills the form from it. |
+| **Import file** | Reads a `.genericapi.json` file and fills the form from it. |
 | **Apply to form** | Fills the form from the JSON in the box, for a file you pasted or edited. |
 
 The file **never contains the token, password or client secret**, nor the value

@@ -108,7 +108,7 @@ setup rather than flashing defaults.
 
 | Step | What it asks |
 |---|---|
-| **1 — Name** | name, description, and (when creating) **Import from file…** |
+| **1 — Name** | name, description, and (when creating) **Import from file** |
 | **2 — Devices** | which devices this automation covers |
 | **3 — Trigger** | severity, then what to watch |
 | **4 — Reset** | what has to become true again |
@@ -123,7 +123,7 @@ There is **no enabled control in the wizard** — enabling is the list's toggle.
 
 ### Step 1 — Import
 
-**Import from file…** (create only — never offered while editing, where
+**Import from file** (create only — never offered while editing, where
 replacing the open automation would be a data-loss trap). The file is read in
 the browser.
 

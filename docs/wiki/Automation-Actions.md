@@ -35,7 +35,7 @@ storage full*, and the step warns under the template that it was written for
 a different condition, naming what the trigger checks now. **Use the default
 message** clears the template. Editing the template yourself dismisses the
 warning.
-**Insert variable…** opens the list of variables. Each row gives the
+**Insert variable** opens the list of variables. Each row gives the
 variable's name, what it means, and what it says for the example device.
 Rows are grouped by subject: Alert, Component, Device, Charts &
 diagnostics, Interface, Audit event, Dependency down, Time & links,

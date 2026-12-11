@@ -4,7 +4,7 @@ A time-series chart is hand-drawn inline SVG in a `.chart-box`, under a section 
 
 ## Anatomy
 
-- **Heading** — the section title, a `.badge-readonly` naming method, cadence and tier ("ICMP · every 1m · Class"), "updated … ago", and the range buttons 1h / 12h / 24h / 7d / 30d / Custom… pushed right; the active one is `.btn-primary`.
+- **Heading** — the section title, a `.badge-readonly` naming method, cadence and tier ("ICMP · every 1m · Class"), "updated … ago", and the range buttons 1h / 12h / 24h / 7d / 30d / Custom pushed right; the active one is `.btn-primary`.
 - **Stats line** — "**720** samples", then **Label:** value pairs. Current readings belong in the section's status block, not here.
 - **Plot** — grid lines and axis labels outside the clipped data group; the x axis spans the whole requested window so empty time stays visible; ticks on local clock boundaries. A second scale (packet loss) gets a right-hand axis.
 - **Stale banner** — the amber "⚠ Last successful update 34m ago" box, inside the section before the chart, once the last success is older than 3× the polling interval. Shown on the empty state too.

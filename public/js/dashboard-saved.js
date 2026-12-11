@@ -176,13 +176,13 @@
           '<div class="dropdown-divider"></div>';
       }
     } else {
-      html += '<button type="button" data-sd-act="save">Save this dashboard&hellip;</button>';
+      html += '<button type="button" data-sd-act="save">Save this dashboard</button>';
       if (tree()) html += '<button type="button" data-sd-act="newfolder">New folder</button>';
       // File export/import of the tab on screen (dashboard-portability.js) —
       // local to this browser, so no permission beyond being on the page.
       if (portability()) {
         html += '<button type="button" data-sd-act="export" title="Download this tab as a .dashboard.json file">Export this tab</button>' +
-                '<button type="button" data-sd-act="import" title="Add a tab from a .dashboard.json file">Import tab from file&hellip;</button>';
+                '<button type="button" data-sd-act="import" title="Add a tab from a .dashboard.json file">Import tab from file</button>';
       }
       html += '<div class="dropdown-divider"></div>';
     }
