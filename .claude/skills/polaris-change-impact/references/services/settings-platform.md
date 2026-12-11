@@ -290,7 +290,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 **What it owns:** Orchestrator that combines config persistence, rendering, the privileged sysadmin wrapper, and cert-info invalidation into the operator-facing operations: apply config, rotate cert, bootstrap, and report drift.
 
-**Public API:** `applyProxyConfig`, `rotateCertAndKey`, `preflightCertRotation`, `bootstrapProxyConfig`, `getDriftStatus`
+**Public API:** `applyProxyConfig`, `rotateCertAndKey`, `preflightCertRotation`, `bootstrapProxyConfig`, `getDriftStatus`, `serverCertInstallMethod` / `installServerCert` (rule 222: the per-node install for the rotation engine — the wrapper when present, else a writable cert directory written `.new` + rename, key before cert; null / 503 when neither)
 
 **Cross-service deps:** `nginxRenderer.renderNginxConfig`, `nginxConfigParser.parseNginxConfig`, `privilegedSysadmin` (stage + apply + wrapper-available), `proxyConfigService` (get/save/row-exists), `certInfo` (invalidate + fingerprint), `apiDocsAccessService` (`getApiDocsSettings` + `deriveApiDocsNginxAllow` — the /api docs allow block renders from that Setting, not proxyConfig).
 
@@ -304,6 +304,31 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 **When changing this:**
 - Unit tests: `tests/unit/nginxApplyService.test.ts` — wrapper/managed-mode refusals, hash recorded only after success, cert pair checks before staging, bootstrap unmanaged, drift.
 - Hash computation must be byte-for-byte identical across platforms (CRLF normalization in the renderer).
+
+---
+
+## services/certRotationService.ts
+
+**What it owns:** Business rule 222 — automatic HTTPS certificate rotation. Two Settings: `certRenewal` (source `off` | `folder`, `renewalThresholdDays` default 14, `rolloverThresholdDays` default 7, `folderPath` null = `CERT_IMPORT_DIR`) and `certRenewalState` (phase `idle` → `staged` → `rolledOver` → `idle`; `pending` / `current` certificate with the private key sealed by secretBox; `replaces` captured at arrival; `previous`; `lastError`; `overdueWarnedFor`). The watched folder (cert.pem + key.pem) and `status.json` beside it.
+
+**Public API:** `getCertRenewalConfig`, `validateCertRenewalConfig`, `saveCertRenewalConfig`, `computeRolloverAt`, `certNameCovers`, `uncoveredNames`, `getCertRenewalStatus`, `runCertRenewalTick`, `disableForManualRotation`, `__resetCertRotationForTests`
+
+**Cross-service deps:** `nginxApplyService` (`preflightCertRotation` for validation, `installServerCert` / `serverCertInstallMethod`), `certInfo` (the live cert before the engine has installed one; cache invalidation), `agentCertPinService` (`stageCertPin` at arrival, `retireCertPin` with `{rollover}` at old-cert expiry, `getCertPinSummary` for uptake), `settingsStore`, `eventLogService`, `utils/advisoryLock` (0x504c5256), `utils/secretBox`.
+
+**Used by:** `src/jobs/certRenewal.ts` (every web node, 5 min), `src/api/routes/proxySettings.ts` (`GET|PUT /cert-renewal`, `POST /cert-renewal/check-now`; `POST /cert/rotate` calls `disableForManualRotation` after a confirmed upload).
+
+**Invariants:**
+- The rollover is at a FIXED time — `rolloverThresholdDays` before the live cert expires — never earlier because agents confirmed: a load balancer that terminates agent TLS binds the same certificate on its own clock at the same threshold.
+- A pin is staged before the certificate can go live; the old pin is retired only when the old certificate expires.
+- State transitions run under the advisory lock (once per install); the local install runs on every web node and only while the source is not `off` — a manual upload switches the source off so the engine never overwrites it.
+- A file that fails to parse is left alone for 2 min (mid-copy), then rejected: the cert kept as `rejected-<time>-cert.pem`, the key deleted. Accepted / duplicate files are deleted; the database holds the sealed key.
+- status.json carries no key material.
+- Thresholds: renewal 2–60, rollover 1–59, rollover < renewal.
+
+**When changing this:**
+- Unit tests: `tests/unit/certRotationService.test.ts` (schedule end to end against an in-memory Setting table), `tests/unit/proxySettingsCertRenewal.test.ts` (routes + manual-upload hand-back).
+- Adding a source (ACME next): call the same accept path under the lock; extend `CertRenewalConfigSchema` in proxySettings.ts and `parseConfig`.
+- A new phase or Event action: business rule 222 (narrative-222.md) and the Web Server card.
 
 ---
 

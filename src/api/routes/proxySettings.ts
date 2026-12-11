@@ -27,6 +27,14 @@ import {
   getDriftStatus,
 } from "../../services/nginxApplyService.js";
 import { getServerCertFingerprint } from "../../services/certInfo.js";
+import {
+  getCertRenewalStatus,
+  saveCertRenewalConfig,
+  runCertRenewalTick,
+  disableForManualRotation,
+  getCertRenewalConfig,
+} from "../../services/certRotationService.js";
+import { z } from "zod";
 import { isProxyMode } from "../../utils/proxyMode.js";
 import { requirePermission } from "../middleware/permissions.js";
 import { truncate } from "../../utils/text.js";
@@ -36,6 +44,22 @@ import type { ProxyConfig } from "../../types/proxyConfig.js";
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 1024 * 1024 } });
+
+// Rule 222: the automatic rotation settings. Range and threshold-order checks
+// live in the service (validateCertRenewalConfig) so a message names both numbers.
+const CertRenewalConfigSchema = z.object({
+  source:                z.enum(["off", "folder"]).optional(),
+  renewalThresholdDays:  z.number().int().optional(),
+  rolloverThresholdDays: z.number().int().optional(),
+  folderPath:            z.string().max(1024).nullable().optional(),
+}).strict();
+
+const CertRotateBodySchema = z.object({
+  certPem:           z.string().min(1, "certPem and keyPem are required"),
+  keyPem:            z.string().min(1, "certPem and keyPem are required"),
+  /** Required while automatic rotation is on: the upload switches it off. */
+  disableAutomatic:  z.boolean().optional(),
+});
 
 const PROXY_MODE_REQUIRED_MESSAGE =
   "Polaris is not in proxy mode (POLARIS_PROXY_CERT_PATH is unset). The nginx GUI is only available when nginx fronts Polaris.";
@@ -174,10 +198,20 @@ router.post(
 
 router.post("/cert/rotate", requirePermission("serverSettingsSystem", "write"), async (req, res, next) => {
   try {
-    const certPem = String(req.body?.certPem ?? "");
-    const keyPem = String(req.body?.keyPem ?? "");
-    if (!certPem || !keyPem) throw new AppError(400, "certPem and keyPem are required");
+    const parsed = CertRotateBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) throw new AppError(400, parsed.error.issues[0]?.message ?? "Invalid body");
+    const { certPem, keyPem, disableAutomatic } = parsed.data;
+    // Rule 222: an upload while automatic rotation is on would be overwritten
+    // by the engine's next tick, so it must switch the engine off — and only
+    // with the operator's say-so.
+    const auto = await getCertRenewalConfig();
+    if (auto.source !== "off" && !disableAutomatic) {
+      throw new AppError(409, "Automatic certificate rotation is on. Uploading a certificate turns it off; confirm with disableAutomatic=true.");
+    }
     const result = await rotateCertAndKey(certPem, keyPem);
+    if (result.ok && auto.source !== "off") {
+      await disableForManualRotation(req.session?.username ?? "system");
+    }
     await logEvent({
       action: result.ok ? "proxy.cert_rotated" : "proxy.cert_rotate_failed",
       level: "warning",
@@ -189,6 +223,41 @@ router.post("/cert/rotate", requirePermission("serverSettingsSystem", "write"), 
       actor: req.session?.username ?? "system",
     });
     res.status(result.ok ? 200 : 422).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── Automatic certificate rotation (rule 222) ─────────────────────────────
+// GET   /cert-renewal            settings, phase, live / pending / previous
+//                                certificate, agent pin uptake, availability
+// PUT   /cert-renewal            save settings (source, thresholds, folder)
+// POST  /cert-renewal/check-now  run one tick now (take a dropped certificate
+//                                without waiting for the 5-minute job)
+
+router.get("/cert-renewal", requirePermission("serverSettingsSystem", "read"), async (_req, res, next) => {
+  try {
+    res.json(await getCertRenewalStatus());
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put("/cert-renewal", requirePermission("serverSettingsSystem", "write"), async (req, res, next) => {
+  try {
+    const parsed = CertRenewalConfigSchema.safeParse(req.body ?? {});
+    if (!parsed.success) throw new AppError(400, parsed.error.issues[0]?.message ?? "Invalid body");
+    await saveCertRenewalConfig(parsed.data, req.session?.username ?? "system");
+    res.json(await getCertRenewalStatus());
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/cert-renewal/check-now", requirePermission("serverSettingsSystem", "write"), async (_req, res, next) => {
+  try {
+    await runCertRenewalTick();
+    res.json(await getCertRenewalStatus());
   } catch (err) {
     next(err);
   }

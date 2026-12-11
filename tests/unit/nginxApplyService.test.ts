@@ -19,8 +19,9 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 
 const m = vi.hoisted(() => ({
@@ -37,6 +38,9 @@ const m = vi.hoisted(() => ({
   getServerCertFingerprint: vi.fn(),
   isProxyMode: vi.fn(),
   readFile: vi.fn(),
+  writeFile: vi.fn(),
+  rename: vi.fn(),
+  proxyCertPath: vi.fn(),
   calls: [] as string[],
 }));
 
@@ -61,14 +65,14 @@ vi.mock("../../src/services/certInfo.js", () => ({
   invalidateCache: m.invalidateCertInfoCache,
   getServerCertFingerprint: m.getServerCertFingerprint,
 }));
-vi.mock("../../src/utils/proxyMode.js", () => ({ isProxyMode: m.isProxyMode }));
+vi.mock("../../src/utils/proxyMode.js", () => ({ isProxyMode: m.isProxyMode, proxyCertPath: m.proxyCertPath }));
 vi.mock("../../src/utils/publicUrl.js", () => ({
   deriveNginxServerName: () => "polaris.example.com",
   derivePolarisPort: () => 3000,
 }));
 vi.mock("../../src/utils/dashConfig.js", () => ({ resolveDashPort: () => 3001 }));
 vi.mock("../../src/utils/logger.js", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
-vi.mock("node:fs/promises", () => ({ readFile: m.readFile }));
+vi.mock("node:fs/promises", () => ({ readFile: m.readFile, writeFile: m.writeFile, rename: m.rename }));
 
 const svc = await import("../../src/services/nginxApplyService.js");
 
@@ -188,6 +192,49 @@ describe("rotateCertAndKey / preflightCertRotation", () => {
     expect(p.currentFingerprint).toBe("sha256:current");
     expect(m.stageCertAndKey).not.toHaveBeenCalled();
     expect(m.runNginxApply).not.toHaveBeenCalled();
+  });
+});
+
+// ─── installServerCert (rule 222: the per-node install of the rotation engine) ─
+
+describe("serverCertInstallMethod / installServerCert", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "polaris-nginx-"));
+    m.proxyCertPath.mockReturnValue(join(dir, "cert.pem"));
+    m.writeFile.mockImplementation(async (p: string) => { m.calls.push(`write:${basename(p)}`); });
+    m.rename.mockImplementation(async (a: string) => { m.calls.push(`rename:${basename(a)}`); });
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("prefers the wrapper when it is installed", async () => {
+    expect(svc.serverCertInstallMethod()).toBe("wrapper");
+    const r = await svc.installServerCert(certA, keyA);
+    expect(r.method).toBe("wrapper");
+    expect(m.calls).toEqual(["stageCert", "rotate-cert", "invalidate"]);
+    expect(m.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("writes a writable certificate directory directly, key renamed into place before the cert", async () => {
+    m.isWrapperAvailable.mockReturnValue(false);
+    expect(svc.serverCertInstallMethod()).toBe("directory");
+    const r = await svc.installServerCert(certA, keyA);
+    expect(r).toMatchObject({ ok: true, method: "directory", fingerprint: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) });
+    expect(m.calls).toEqual(["write:key.pem.new", "write:cert.pem.new", "rename:key.pem.new", "rename:cert.pem.new", "invalidate"]);
+    expect(m.writeFile).toHaveBeenCalledWith(join(dir, "key.pem.new"), keyA, { mode: 0o600 });
+  });
+
+  it("refuses a mismatched pair before writing anything", async () => {
+    m.isWrapperAvailable.mockReturnValue(false);
+    await expect(svc.installServerCert(certA, keyB)).rejects.toMatchObject({ httpStatus: 400 });
+    expect(m.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("has no method, and 503s, without a wrapper or a writable directory", async () => {
+    m.isWrapperAvailable.mockReturnValue(false);
+    m.proxyCertPath.mockReturnValue(join(dir, "missing", "cert.pem"));
+    expect(svc.serverCertInstallMethod()).toBeNull();
+    await expect(svc.installServerCert(certA, keyA)).rejects.toMatchObject({ httpStatus: 503 });
   });
 });
 
