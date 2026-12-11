@@ -3802,6 +3802,12 @@ html:active-view-transition-type(polaris-theme)::view-transition-new(polaris-the
   overflow-wrap: anywhere;
 }
 .na-recip-box .tag-chip.na-unknown { border: 1px dashed currentColor; opacity: 0.75; }
+/* Rule 217: an Always-notify recipient the dialog cannot remove — grey, no ×. */
+.na-recip-box .tag-chip.na-locked {
+  padding-right: 10px;
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface-variant);
+}
 .na-recip-box .tag-chip-delete,
 .na-recip-box .na-chip-save {
   min-width: 28px;

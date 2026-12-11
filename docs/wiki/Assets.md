@@ -1367,6 +1367,12 @@ holds a role is respected. The dialog starts with what you used for your last
 firmware upgrade (or, the first time, yourself). Leave the box clear and no
 email is sent.
 
+**Notes.** An optional one-line **Notes** field (up to 500 characters) —
+a change number, the reason for the upgrade. It is saved on the asset's
+[Events](Events) with the upgrade (when it is booked, changed and started; a
+scheduled upgrade passes it on to the run). It is not emailed. Changing a
+scheduled upgrade shows its note; clear the field to remove it.
+
 **On a FortiGate** the dialog warns that every network, tunnel and device
 behind the gate goes down with it for several minutes, and that Polaris does
 **not** check Fortinet's supported upgrade path — only that the image is
@@ -2624,7 +2630,11 @@ The two below make every reboot and firmware upgrade email someone
   below names someone — then it goes to them.
 - **Always notify** — **To**, **Cc** and **Bcc**, built like an
   automation's Notify recipients. They are added to every reboot and firmware
-  upgrade email, alongside whoever the operator picked. Roles, regions and the
+  upgrade email, alongside whoever the operator picked. While the switch above
+  is on, the [reboot](#reboot) and [firmware upgrade](#firmware) dialogs show
+  this list in their To, Cc and Bcc boxes as grey pills with no × — they cannot
+  be removed there, and the operator can still add more people around them.
+  Adding nobody is fine: the email then goes to this list. Roles, regions and the
   device's own recipients are worked out when each email is sent, so a booking
   made before the setting was turned on hears it too. A group upgrade's summary
   email goes to them as well. Left empty, operators must name a recipient in

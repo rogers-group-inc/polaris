@@ -294,6 +294,18 @@ function createRecipientPicker(ctx) {
   };
 
   function pillHtml(p) {
+    // A LOCKED pill (rule 217: the install's Always notify list, shown in a
+    // reboot / upgrade dialog) is grey, has no ×, cannot be dragged or
+    // backspaced away, and is never read back — the server adds the list
+    // itself at each send.
+    if (p.locked) {
+      return '<span class="tag-chip na-locked" draggable="false" data-locked="1" data-kind="' + escapeHtml(p.kind) + '" ' +
+          'data-value="' + escapeHtml(p.value) + '" data-label="' + escapeHtml(p.label) + '" ' +
+          'title="Always notified — set in Assets → Settings → Reboots &amp; Firmware Upgrades">' +
+        (PILL_QUALIFIER[p.kind] ? '<span style="opacity:.6;font-size:.85em">' + PILL_QUALIFIER[p.kind] + '</span> ' : "") +
+        escapeHtml(p.label) +
+      "</span>";
+    }
     var cls = "tag-chip" + (p.unknown ? " na-unknown" : "");
     var title = p.kind === "user"
       ? (p.unknown ? "This user account no longer exists" : "Polaris user account")
@@ -387,9 +399,9 @@ function createRecipientPicker(ctx) {
     "</div>";
   }
 
-  /** Read a box's pills back out of the DOM. */
+  /** Read a box's pills back out of the DOM — never a locked one (see pillHtml). */
   function pillsOf(box) {
-    return Array.from(box.querySelectorAll(":scope > .tag-chip")).map(function (el) {
+    return Array.from(box.querySelectorAll(":scope > .tag-chip:not([data-locked])")).map(function (el) {
       return {
         kind: el.getAttribute("data-kind"),
         value: el.getAttribute("data-value"),
@@ -547,7 +559,7 @@ function createRecipientPicker(ctx) {
           // stopPropagation so the wizard modal doesn't close behind us.
           if (sugg.classList.contains("open")) { ev.stopPropagation(); closeSuggest(); }
         } else if (ev.key === "Backspace" && !input.value) {
-          var ps = box.querySelectorAll(":scope > .tag-chip");
+          var ps = box.querySelectorAll(":scope > .tag-chip:not([data-locked])");
           if (ps.length) { ps[ps.length - 1].remove(); onChange(); }
         }
       });
@@ -614,7 +626,7 @@ function createRecipientPicker(ctx) {
         (res.removed || []).forEach(function (r) {
           var box = host.querySelector('.na-recip-box[data-field="' + r.field + '"]');
           if (!box) return;
-          box.querySelectorAll(":scope > .tag-chip").forEach(function (chip) {
+          box.querySelectorAll(":scope > .tag-chip:not([data-locked])").forEach(function (chip) {
             if (chip.getAttribute("data-kind") === r.kind &&
                 String(chip.getAttribute("data-value")).toLowerCase() === String(r.value).toLowerCase()) {
               chip.remove();
@@ -647,7 +659,7 @@ function createRecipientPicker(ctx) {
     // stashed module-side because getData is unreadable there.
     host.addEventListener("dragstart", function (ev) {
       var chip = ev.target.closest && ev.target.closest(".na-recip-box > .tag-chip");
-      if (!chip) return;
+      if (!chip || chip.hasAttribute("data-locked")) return;
       _naDragEl = chip;
       chip.classList.add("na-dragging");
       try {
@@ -741,6 +753,10 @@ function createRecipientPicker(ctx) {
  *   opts.noChannels no "Send through" list at all
  *   opts.channelsLabel the channel list's label (default "Send through"; the
  *                  install's always-notify list, rule 217, calls it "Delivery")
+ *   opts.lockPolicy show the install's Always notify list (defaults.policy,
+ *                  while it is required) as LOCKED pills in its To / Cc / Bcc —
+ *                  grey, no ×, never read back; the operator adds around them.
+ *                  The reboot and upgrade dialogs, desktop and phone (rule 217).
  *
  * The spec it reads back is the server's `notifySpecSchema`: To carries every
  * kind including the device's dynamic recipients; Cc / Bcc are fixed lists.
@@ -759,6 +775,23 @@ function notifyEditor(opts) {
     return String(x == null ? "" : x).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
   };
 
+  // Rule 217: the Always notify list, locked, per field (opts.lockPolicy).
+  var lockedRec = opts.lockPolicy && policyLocksNotify(d) ? d.policy.recipients : null;
+  var locked = {
+    to: lockedRec ? recipientsToPills(lockedRec.to, users, catalog.roles, maxLevel) : [],
+    cc: lockedRec ? recipientsToPills(lockedRec.cc, users, catalog.roles) : [],
+    bcc: lockedRec ? recipientsToPills(lockedRec.bcc, users, catalog.roles) : [],
+  };
+  var lockedKey = function (p) { return p.kind + "|" + String(p.value).toLowerCase(); };
+  var lockedKeys = {};
+  ["to", "cc", "bcc"].forEach(function (f) { locked[f].forEach(function (p) { lockedKeys[lockedKey(p)] = true; }); });
+  /** A box's pills: the locked ones first, then the operator's — minus any the list already holds. */
+  function withLocked(field, own) {
+    return locked[field].map(function (p) { return Object.assign({}, p, { locked: true }); })
+      .concat(own.filter(function (p) { return !lockedKeys[lockedKey(p)]; }));
+  }
+  function anyLocked() { return locked.to.length + locked.cc.length + locked.bcc.length > 0; }
+
   function chosenChannels() {
     var ids = (spec.channelIds || []).filter(function (id) { return channels.some(function (c) { return c.id === id; }); });
     // Nothing chosen (or the chosen ones are gone): the oldest enabled one — what
@@ -776,9 +809,9 @@ function notifyEditor(opts) {
         }).join("")
       : '<p class="hint" style="margin:0;color:var(--color-warning, var(--md-warning))">No email channel is enabled — add one under Automations → Delivery channels, or nothing can be sent.</p>';
     return '<div class="na-recips" id="' + prefix + '-notify-recips">' +
-        picker.recipBoxHtml("to", "To", recipientsToPills(spec.to, users, catalog.roles, maxLevel), !!opts.withBook, "email") +
-        picker.recipBoxHtml("cc", "Cc", recipientsToPills(spec.cc, users, catalog.roles), false, "email") +
-        picker.recipBoxHtml("bcc", "Bcc", recipientsToPills(spec.bcc, users, catalog.roles), false, "email") +
+        picker.recipBoxHtml("to", "To", withLocked("to", recipientsToPills(spec.to, users, catalog.roles, maxLevel)), !!opts.withBook, "email") +
+        picker.recipBoxHtml("cc", "Cc", withLocked("cc", recipientsToPills(spec.cc, users, catalog.roles)), false, "email") +
+        picker.recipBoxHtml("bcc", "Bcc", withLocked("bcc", recipientsToPills(spec.bcc, users, catalog.roles)), false, "email") +
       "</div>" + (opts.noChannels ? "" :
       '<div class="form-group" id="' + prefix + '-notify-channels" style="margin:0.4rem 0 0">' +
         '<label style="display:block;font-size:0.8rem;margin-bottom:0.25rem">' + esc(opts.channelsLabel || "Send through") + '</label>' +
@@ -811,10 +844,14 @@ function notifyEditor(opts) {
     return { to: list("to"), cc: orNull(list("cc")), bcc: orNull(list("bcc")), channelIds: ids };
   }
 
-  /** Something in To, and a channel ticked whenever there is one to tick. */
+  /**
+   * Something in To — or the locked Always notify list, which the server uses
+   * when the operator adds nobody (rule 217) — and a channel ticked whenever
+   * there is one to tick.
+   */
   function ready(root) {
     var b = box(root, "to");
-    var hasTo = !!(b && picker.pillsOf(b).length);
+    var hasTo = !!(b && picker.pillsOf(b).length) || anyLocked();
     var anyChannel = !!opts.noChannels || !channels.length ||
       !!(root && root.querySelector("#" + prefix + "-notify-channels [data-notify-channel]:checked"));
     return hasTo && anyChannel;
@@ -831,36 +868,6 @@ function notifyEditor(opts) {
  */
 function policyLocksNotify(defaults) {
   return !!(defaults && defaults.policy && defaults.policy.required);
-}
-
-/**
- * Who the policy always adds, as one line of names ("" when it adds nobody or
- * is off) — "To: …; Cc: …; Bcc: …", labelled from the dialog's own catalogue.
- * Pure.
- */
-function policyRecipientsText(defaults) {
-  if (!policyLocksNotify(defaults)) return "";
-  var rec = defaults.policy.recipients;
-  if (!rec) return "";
-  var catalog = defaults.catalog || {};
-  var users = defaults.users || [];
-  var maxLevel = catalog.regionLevels && typeof catalog.regionLevels.maxLevel === "number" ? catalog.regionLevels.maxLevel : 1;
-  var parts = [];
-  [["To", rec.to], ["Cc", rec.cc], ["Bcc", rec.bcc]].forEach(function (f) {
-    if (!f[1]) return;
-    var labels = recipientsToPills(f[1], users, catalog.roles, maxLevel).map(function (p) { return p.label || p.value; });
-    if (labels.length) parts.push(f[0] + ": " + labels.join(", "));
-  });
-  return parts.join("; ");
-}
-
-/** The note shown under a locked box while the policy is on ("" when off). Pure. */
-function policyNoteHTML(defaults) {
-  if (!policyLocksNotify(defaults)) return "";
-  var esc = typeof escapeHtml === "function" ? escapeHtml : function (x) { return String(x == null ? "" : x); };
-  var who = policyRecipientsText(defaults);
-  return '<p class="hint" data-notify-policy style="margin:0.35rem 0 0">This install requires an email for every reboot and firmware upgrade' +
-    (who ? ' and always adds ' + esc(who) : '') + '.</p>';
 }
 
 /** A booking as the editor shows it: its picker spec, else its plain To list. */
@@ -885,7 +892,5 @@ if (typeof window !== "undefined") {
     notifyEditor: notifyEditor,
     bookingNotifySpec: bookingNotifySpec,
     policyLocksNotify: policyLocksNotify,
-    policyRecipientsText: policyRecipientsText,
-    policyNoteHTML: policyNoteHTML,
   };
 }

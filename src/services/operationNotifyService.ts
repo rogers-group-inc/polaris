@@ -155,16 +155,34 @@ function lowerAddresses<T extends { addresses?: string[] }>(r: T): T {
  * Validate a spec from a dialog for this device: its channels, and that its To
  * reaches at least one address right now. Answers what the booking / run
  * stores. 400 when the To resolves to nobody — a notification nobody receives
- * is the thing the box exists to prevent.
+ * is the thing the box exists to prevent — UNLESS the install's policy is on
+ * and its Always notify list reaches someone (rule 217): the dialogs show that
+ * list locked in the boxes and send only what the operator added, so an
+ * operator who adds nobody is booking with the policy's readers. The booking
+ * then stores the policy's To (with the operator's own Cc / Bcc) and the
+ * policy's Delivery when it names one.
  */
 export async function prepareNotify(assetId: string, spec: NotifySpec): Promise<{ notifyEmails: string[]; notifyRecipients: NotifyRecipients; notifyChannelIds: string[] }> {
   const notifyChannelIds = await assertNotifyChannels(spec.channelIds);
   const recipients: NotifyRecipients = { to: lowerAddresses(spec.to), cc: spec.cc ? lowerAddresses(spec.cc) : null, bcc: spec.bcc ? lowerAddresses(spec.bcc) : null };
   const resolved = await resolveNotifyRecipients(recipients, assetId);
-  if (resolved.to.length === 0) {
-    throw new AppError(400, "The To recipients reach nobody with an email address — add a person or an address");
+  if (resolved.to.length > 0) return { notifyEmails: resolved.to, notifyRecipients: recipients, notifyChannelIds };
+  const policy = await getOperationNotifyPolicy();
+  if (policy.required && policy.recipients) {
+    const fromPolicy = await resolveNotifyRecipients(policy.recipients, assetId);
+    // A policy that only Cc's someone still has a reader: they go on the To.
+    const to = fromPolicy.to.length > 0 ? fromPolicy.to : [...fromPolicy.cc, ...fromPolicy.bcc];
+    if (to.length > 0) {
+      return {
+        notifyEmails: to,
+        notifyRecipients: { to: policy.recipients.to, cc: recipients.cc, bcc: recipients.bcc },
+        // The operator added nobody: this is the list's email, so its Delivery
+        // wins over the channel the dialog pre-ticks.
+        notifyChannelIds: policy.channelIds.length > 0 ? policy.channelIds : notifyChannelIds,
+      };
+    }
   }
-  return { notifyEmails: resolved.to, notifyRecipients: recipients, notifyChannelIds };
+  throw new AppError(400, "The To recipients reach nobody with an email address — add a person or an address");
 }
 
 /**

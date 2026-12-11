@@ -59,14 +59,14 @@ beforeEach(() => {
   g.formatDateTime = (v: unknown) => new Date(v as string).toISOString();
   g.formatBytes = (n: number) => n + " B";
   g.permAtLeast = (key: string, want: string) => RANK[perms[key] ?? "none"]! >= RANK[want]!;
-  for (const name of ["_assetFirmwareEligible", "_fwBadge", "_fwImageLine", "_fwRunResultHTML", "_fwStageRow", "_fwProgressHTML", "_fwRunHistoryHTML", "assetFirmwarePanelHTML", "_fwApprovalBlockHTML", "_fwApprovalModalHTML", "_fwScheduleFieldsHTML", "_fwNotifyEditor", "_opPolicyLocks", "_opPolicyNote", "_fwNotifyHTML", "_fwLocalInputValue", "_fwBrowserZone", "_fwWhenText"]) {
+  for (const name of ["_assetFirmwareEligible", "_fwBadge", "_fwImageLine", "_fwRunResultHTML", "_fwStageRow", "_fwProgressHTML", "_fwRunHistoryHTML", "assetFirmwarePanelHTML", "_fwApprovalBlockHTML", "_fwApprovalModalHTML", "_fwScheduleFieldsHTML", "_fwNotifyEditor", "_opPolicyLocks", "_fwNotifyHTML", "_fwLocalInputValue", "_fwBrowserZone", "_fwWhenText"]) {
     (0, eval)(fnSrc(name));
   }
   (0, eval)(varSrc("_FW_STAGE_LABELS"));
   // The notify editor (To / Cc / Bcc picker + email channels) lives in recipient-picker.js.
   (0, eval)(readFileSync(resolve(__dirname, "../../public/js/recipient-picker.js"), "utf8"));
-  (0, eval)(varSrc("_FW_NOTIFY_HINT_NOW"));
-  (0, eval)(varSrc("_FW_NOTIFY_HINT_SCHEDULED"));
+
+
 });
 
 const asset = (over: Record<string, unknown> = {}) => ({ id: "a1", hostname: "lab-sw1", ipAddress: "10.0.0.5", serialNumber: "S108FFTF23001234", assetType: "switch", ...over });
@@ -310,7 +310,9 @@ describe("scheduled upgrades: one Upgrade button, a Schedule for later box in it
     const chans = Array.from(host.querySelectorAll("#fw-notify-channels [data-notify-channel]")) as HTMLInputElement[];
     expect(chans.map((c) => [c.getAttribute("data-notify-channel"), c.checked])).toEqual([["ch-smtp", true], ["ch-m365", false]]);
     expect(text(host.querySelector("#fw-notify-channels"))).toContain("Microsoft 365");
-    expect(text(host.querySelector("#fw-notify-hint"))).toContain("when the upgrade starts and when it finishes");
+    // No explanation under the picker (removed 2026-12-11).
+    expect(host.querySelector("#fw-notify-hint")).toBeNull();
+    expect(host.querySelector("[data-notify-policy]")).toBeNull();
   });
 
   it("blocked right now: 'Email notifications' is ticked and locked with the schedule — a booking always emails someone", () => {
@@ -320,7 +322,7 @@ describe("scheduled upgrades: one Upgrade button, a Schedule for later box in it
     expect(box.checked).toBe(true);
     expect(box.disabled).toBe(true);
     expect((host.querySelector("#fw-notify-fields") as HTMLElement).style.display).toBe("");
-    expect(text(host.querySelector("#fw-notify-hint"))).toContain("when it is scheduled, when it starts and when it finishes");
+    expect(host.querySelector("#fw-notify-hint")).toBeNull();
   });
 
   it("a pending booking still offers 'Email notifications' for a flash now", () => {

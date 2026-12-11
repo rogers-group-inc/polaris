@@ -128,6 +128,41 @@ describe("prepareNotify", () => {
     h.state.resolved = { to: [], cc: ["boss@example.com"], bcc: [] };
     await expect(prepareNotify("asset-1", SPEC)).rejects.toThrow(/reach nobody/);
   });
+
+  // Rule 217: the dialogs show the Always notify list as LOCKED pills and send
+  // only what the operator added — an empty own To books with the policy's readers.
+  const BOARD = { to: { recipientRoles: ["role-change-board"] }, cc: null, bcc: { addresses: ["audit@example.com"] } };
+  const byOwnOrBoard = (spec: any) => (spec?.recipientRoles?.[0] === "role-change-board"
+    ? { to: ["board@example.com"], cc: [], bcc: ["audit@example.com"] }
+    : { to: [], cc: [], bcc: [] });
+
+  it("policy on: an empty own To books with the policy's To, the operator's own Cc, and the policy's Delivery", async () => {
+    h.state.policyRow = { required: true, recipients: BOARD, channelIds: ["ch-m365"] };
+    h.state.resolveBy = byOwnOrBoard;
+    const p = await prepareNotify("asset-1", { to: {}, cc: { addresses: ["me@example.com"] }, bcc: null, channelIds: ["ch-smtp"] });
+    expect(p).toEqual({
+      notifyEmails: ["board@example.com"],
+      notifyRecipients: { to: BOARD.to, cc: { addresses: ["me@example.com"] }, bcc: null },
+      notifyChannelIds: ["ch-m365"],
+    });
+  });
+
+  it("policy on with no Delivery of its own keeps the dialog's channels", async () => {
+    h.state.policyRow = { required: true, recipients: BOARD };
+    h.state.resolveBy = byOwnOrBoard;
+    const p = await prepareNotify("asset-1", { to: {}, cc: null, bcc: null, channelIds: ["ch-smtp"] });
+    expect(p.notifyChannelIds).toEqual(["ch-smtp"]);
+  });
+
+  it("policy off, or on with a list that reaches nobody: an empty To is still refused", async () => {
+    h.state.policyRow = { required: false, recipients: BOARD };
+    h.state.resolveBy = byOwnOrBoard;
+    await expect(prepareNotify("asset-1", { to: {}, cc: null, bcc: null, channelIds: [] })).rejects.toThrow(/reach nobody/);
+    invalidateOperationNotifyPolicyCache();
+    h.state.policyRow = { required: true, recipients: { to: { addresses: ["x"] }, cc: null, bcc: null } };
+    h.state.resolveBy = () => ({ to: [], cc: [], bcc: [] });
+    await expect(prepareNotify("asset-1", { to: {}, cc: null, bcc: null, channelIds: [] })).rejects.toMatchObject({ httpStatus: 400 });
+  });
 });
 
 describe("targetFor — resolved at each send", () => {

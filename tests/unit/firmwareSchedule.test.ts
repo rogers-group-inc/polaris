@@ -308,7 +308,7 @@ describe("firing (runDueSchedules)", () => {
     const at = new Date(LATER.getTime() + 20_000);
     expect((await runDueSchedules(at)).started).toBe(1);
     // The booking's recipients ride on the run, which emails them "started".
-    expect(h.startFirmwareUpgrade).toHaveBeenCalledWith({ assetId: "asset-1", imageId: "img-primary", actor: "alice", scheduleId: s.id, notifyEmails: ["ops@example.com"], notifyRecipients: null, notifyChannelIds: [] });
+    expect(h.startFirmwareUpgrade).toHaveBeenCalledWith({ assetId: "asset-1", imageId: "img-primary", actor: "alice", scheduleId: s.id, notifyEmails: ["ops@example.com"], notifyRecipients: null, notifyChannelIds: [], note: null });
     expect(h.state.rows[0].status).toBe("started");
     expect(h.state.rows[0].firedAt).toEqual(at);
     // A second tick finds nothing pending.
