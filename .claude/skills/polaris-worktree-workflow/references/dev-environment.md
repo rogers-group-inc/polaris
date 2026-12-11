@@ -128,15 +128,18 @@ trusting it — a route-level assertion that never saw red has proven nothing.
 - **CPU-heavy cases carry a 30 s describe timeout** since 2026-10-29 (image renders in
   `appIconService` / `brandLogoService`, the tree walks in `rootHelperHintsFullPath` /
   `apiClientReferences` / `panelBundleCollisions`, bash spawns in `rootHelpersHeld`, and the
-  integration `workloadSync` / `mapRegionSubnetTags` blocks). A NEW 5 s timeout elsewhere that
-  passes alone is the same load effect: re-run the file alone, then give that describe a
-  `{ timeout: 30_000 }` rather than logging it again. A fresh `npm ci` tree is slower still on
-  its first run.
-- **Five files fail on the Windows host and pass on Linux CI**: `installerRootFiles`,
-  `nginxConfContentCheck`, `remoteStaging`, `rootHelpersHeld`, `securityPhase8` (they execute
-  deploy shell scripts). Attribute any other failure by running the same files on `main`.
-  When filtering output, collect unique `FAIL` file names — never `tail` / `Select-Object
-  -Last N`, which drops files off the list.
+  integration `workloadSync` / `mapRegionSubnetTags` blocks). Since 2026-12-11 the suite-wide
+  default is **15 s per test / 30 s per hook** (`vitest.config.ts`), up from vitest's 5 s / 10 s,
+  after ~70 load timeouts of tests that take 1-2 s alone. A timeout at 15 s that passes alone is
+  still load: give that describe `{ timeout: 30_000 }` rather than logging it again. A fresh
+  `npm ci` tree is slower still on its first run.
+- **The shell-script tests spawn `BASH` from `tests/unit/_bash.ts`, never a bare `"bash"`.**
+  On Windows a bare `bash` from PowerShell is WSL (`system32\bash.exe`), which cannot see `D:/`
+  paths: 74 failures with exit 127 in 8 files until 2026-12-11. The helper resolves Git Bash by
+  full path on win32 (`POLARIS_TEST_BASH` overrides it). A new test that runs a deploy script
+  imports it. Attribute any other failure by running the same files on `main`.
+  When filtering output, collect unique `FAIL` file names (or `--reporter=json
+  --outputFile=…`) — never `tail` / `Select-Object -Last N`, which drops files off the list.
 - **Never `-t` a name filter across integration files.** Later cases in a file (e.g.
   `llmAssistant`) depend on state an earlier case set up; `-t` skips the setup and the
   dependants fail. Name whole files instead.
