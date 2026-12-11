@@ -106,6 +106,18 @@ writeFileSync(join(path, "WORKLOCK"), `${new Date().toISOString()} ${purpose}\n`
 const steps = [`worktree ${path}`, `branch ${branch} from ${base} @ ${short}${under ? ` (a batch of ${under})` : ""}`, "WORKLOCK written"];
 if (parentNote) steps.push(parentNote);
 
+// The working copy must be LF (.gitattributes `* text=auto eol=lf`, error-log review 3): a CRLF
+// working copy was the largest source of scripted-edit failures. A base older than that
+// attribute checks out CRLF under core.autocrlf=true; say so rather than let edits trip on it.
+const eol = spawnSync("git", ["-C", path, "ls-files", "--eol"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+const crlf = (eol.stdout || "").split("\n").filter((l) => /\bw\/crlf\b/.test(l)).length;
+if (crlf > 0) {
+  steps.push(
+    `WARNING: ${crlf} files checked out CRLF (${base} predates \`* text=auto eol=lf\`). ` +
+    "In the fresh worktree, before any edit: `git config core.autocrlf false && git rm -rq --cached . && git reset -q --hard`",
+  );
+}
+
 if (flags.has("--env")) {
   const src = join(main, ".env");
   if (existsSync(src)) { copyFileSync(src, join(path, ".env")); steps.push(".env copied from the main checkout"); }

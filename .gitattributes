@@ -1,4 +1,8 @@
-* text=auto
+# Every text file is LF in the index AND in the working copy, on every OS. A CRLF working
+# copy (core.autocrlf=true on Windows) was the single largest source of scripted-edit
+# failures: anchors spanning a line break, sed -i rewriting endings, heredocs appending LF
+# into CRLF files. Polaris ships to Linux; nothing tracked needs CRLF.
+* text=auto eol=lf
 
 *.sh        text eol=lf
 Dockerfile  text eol=lf

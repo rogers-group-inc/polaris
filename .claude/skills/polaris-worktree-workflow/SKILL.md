@@ -100,11 +100,11 @@ TOOL's — a quoted `<<'EOF'` loses backslashes too — so no quoting gets past 
 
 | Trap | Do instead |
 |---|---|
-| `cat >> f <<'EOF'` to append source | **Edit** (anchor on the last block) — no CRLF / escaping surprises |
-| a Python/Node edit script over CRLF files (`public/js/*`) | normalise `\r\n` before matching, or use Edit, which matches either |
+| `cat >> f <<'EOF'` to append source | **Edit** (anchor on the last block) — no escaping surprises |
+| a working copy that is still CRLF (`git ls-files --eol` shows `w/crlf`) | it predates `* text=auto eol=lf` (2026-12-11): on a CLEAN tree, `git rm -rq --cached . && git reset -q --hard`. Never `git checkout-index -f -a` with edits pending — it overwrites them |
 | non-ASCII (`—`, `→`) or backslashes through a Git Bash heredoc | **Write** the script to the scratchpad, run `python <script> <args>`; `PYTHONIOENCODING=utf-8` when it prints non-ASCII |
 | a commit message with `->` / quotes / backticks | **Write** it to the scratchpad, `git commit -F <file>` |
-| `sed -i` on a CRLF file | it keeps CRLF only per line it rewrites — check the per-file diffstat |
+| `sed -i` for a one-word change | prefer **Edit**; since the working copy is LF, `sed -i` no longer rewrites line endings, but it still has no uniqueness check |
 | a session still on a legacy `EnterWorktree` worktree | its guard refuses heredocs, `$var` / `$(…)` paths, `xargs`, git in a compound — one plain command per call, literal paths |
 
 ## End of a task (short form)
