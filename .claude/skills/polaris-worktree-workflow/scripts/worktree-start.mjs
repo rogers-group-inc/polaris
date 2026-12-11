@@ -28,7 +28,8 @@
 // Each sub-worktree merges straight to main and is removed as usual; the parent is never offered
 // by the merge menu nor removed by a push (worktree-keep.mjs) until the user deletes PARENT.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 function die(msg) {
@@ -111,6 +112,19 @@ if (parentNote) steps.push(parentNote);
 // attribute checks out CRLF under core.autocrlf=true; say so rather than let edits trip on it.
 const eol = spawnSync("git", ["-C", path, "ls-files", "--eol"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 const crlf = (eol.stdout || "").split("\n").filter((l) => /\bw\/crlf\b/.test(l)).length;
+// The two PreToolUse hooks live in PERSONAL settings (the committed settings.json would force
+// this workflow on every contributor). refuse-risky-heredoc.mjs was written, tested and called
+// "enforced" by the skill for a month while registered nowhere (error-log review 3), so check.
+const settingsText = [join(main, ".claude", "settings.local.json"), join(homedir(), ".claude", "settings.json")]
+  .filter((f) => existsSync(f)).map((f) => readFileSync(f, "utf8")).join("\n");
+const unregistered = ["require-worklock.mjs", "refuse-risky-heredoc.mjs"].filter((h) => !settingsText.includes(h));
+if (unregistered.length) {
+  steps.push(
+    `WARNING: hook${unregistered.length > 1 ? "s" : ""} ${unregistered.join(", ")} not registered in ` +
+    `${join(main, ".claude", "settings.local.json")} or ~/.claude/settings.json — see the header of each script ` +
+    "for the hooks block to add",
+  );
+}
 if (crlf > 0) {
   steps.push(
     `WARNING: ${crlf} files checked out CRLF (${base} predates \`* text=auto eol=lf\`). ` +
