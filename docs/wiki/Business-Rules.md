@@ -3029,8 +3029,9 @@ IPv6**, and the server gaining or losing IPv6 changes nothing by itself. In a
 container the server is the container, so a container on an IPv4-only network
 starts with IPv6 off. A device with only an IPv6 address is polled only when the
 server can actually reach IPv6; switching IPv6 on does not change that. While it is off,
-Polaris discovers, collects, stores and shows no IPv6 addresses. While it is
-on, an asset's General tab shows a primary IPv4 and a primary IPv6 address.
+Polaris discovers, collects, stores and shows no IPv6 addresses, and it never
+asks DNS for an IPv6 (AAAA) record. That applies to device names, discovery,
+integration hosts and pings. While it is on, an asset's General tab shows a primary IPv4 and a primary IPv6 address.
 Polaris picks the primary IPv6 from the asset's address list, the best-evidenced
 one first, and you can pin a different one from the address list. Devices
 are always monitored on IPv4 when they have it.
