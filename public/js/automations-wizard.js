@@ -964,7 +964,7 @@ async function openAutomationWizard(existing, opts) {
   function tokenPaletteHtml(id) {
     var list = tokenListHtml();
     if (!list) return "";
-    return '<details id="' + id + '" class="tpl-palette"><summary>Insert variable…</summary>' + list + '</details>';
+    return '<details id="' + id + '" class="tpl-palette"><summary>Insert variable</summary>' + list + '</details>';
   }
   function awEmailChannels() {
     return (_ruleChannels || []).filter(function (c) { return c.type === "smtp" || c.type === "oauth_m365"; });
@@ -1257,7 +1257,7 @@ async function openAutomationWizard(existing, opts) {
     // operator opened to edit would be a data-loss trap, not a feature.
     var importRow = (!editing && !cloning && portability() && permAtLeast("automationManagement", "write"))
       ? '<div style="display:flex;align-items:center;gap:0.5rem;margin:0 0 1rem;flex-wrap:wrap">' +
-          '<button class="btn btn-secondary" id="aw-import-btn" type="button">Import from file\u2026</button>' +
+          '<button class="btn btn-secondary" id="aw-import-btn" type="button">Import from file</button>' +
           '<span style="font-size:0.8rem;color:var(--color-text-tertiary);flex:1 1 16rem">Start from an exported automation. The file\u2019s name becomes this automation\u2019s name.</span>' +
           '<input type="file" id="aw-import-input" accept=".json,.automation.json,application/json" style="display:none">' +
         '</div>'

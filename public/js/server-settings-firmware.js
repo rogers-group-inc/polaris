@@ -40,7 +40,7 @@
   var _expanded = null;      // { "<nodeKey>": true|false } — an explicit choice; absent = the default
   var _bindingEdit = {};     // nodeKey → true while its inline editor is open
   var _credentials = null;   // the form-mode http credentials, fetched when an editor opens
-  var _newCredentialFor = null; // nodeKey whose "Add a device admin login…" opened the credential modal
+  var _newCredentialFor = null; // nodeKey whose "Add a device admin login" opened the credential modal
   // nodeKey → { frac, loaded, total, samples } while an upload is in flight
   // (frac: 0..1, or null when the browser cannot measure it; samples: the
   // recent { t, loaded } ticks the rate is read from). Kept here, not in the
@@ -220,7 +220,7 @@
       '</select>' +
       '<button type="button" class="btn btn-sm btn-primary fw-binding-save">Save</button>' +
       '<button type="button" class="btn btn-sm btn-secondary fw-binding-cancel">Cancel</button>' +
-      '<button type="button" class="btn btn-sm btn-link fw-binding-new">Add a device admin login…</button>' +
+      '<button type="button" class="btn btn-sm btn-link fw-binding-new">Add a device admin login</button>' +
       (opts ? "" : '<span class="fw-node-meta">No device admin logins yet — add one (HTTP credential, “Device admin login (form)”).</span>') +
     '</div>';
   }
@@ -384,7 +384,7 @@
   function bindVerbHTML(node) {
     if (!can("write")) return "";
     var own = hasOwnBinding(node);
-    return '<button type="button" class="btn btn-sm btn-secondary fw-binding-edit">' + (own ? "Change login…" : "Set login…") + '</button>';
+    return '<button type="button" class="btn btn-sm btn-secondary fw-binding-edit">' + (own ? "Change login" : "Set login") + '</button>';
   }
 
   function modelNodeHTML(m, t, mdl) {
@@ -612,7 +612,7 @@
 
   /**
    * A credential saved from the credential modal — including one opened by
-   * "Add a device admin login…" — refreshes every open editor's select, and a
+   * "Add a device admin login" — refreshes every open editor's select, and a
    * login created from an editor is picked there, ready to Save.
    */
   async function onCredentialsChanged(e) {

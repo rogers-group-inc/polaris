@@ -520,7 +520,7 @@ function assetMonitoringViewHTML(a) {
       { value: "24h", label: "24h" },
       { value: "7d",  label: "7d" },
       { value: "30d", label: "30d" },
-      { value: "custom", label: "Custom…", id: "btn-asset-monitor-custom" },
+      { value: "custom", label: "Custom", id: "btn-asset-monitor-custom" },
     ], "assetMonitor", "24h");
   var customPanel =
     '<div id="asset-monitor-custom-panel" style="display:none;align-items:center;gap:6px;margin:0.5rem 0;padding:0.5rem;background:var(--color-bg-primary);border:1px solid var(--color-border);border-radius:6px;font-size:0.85rem">' +

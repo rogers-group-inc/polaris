@@ -281,7 +281,7 @@ d("duplicate-serial", () => {
     expect(after?.status).toBe("accepted");
   });
 
-  // "Review & merge..." on the card opens the asset Merge modal, which merges
+  // "Review & merge" on the card opens the asset Merge modal, which merges
   // through POST /assets/:id/merge rather than the conflict verb. That path
   // must close the card too — both directions, because the card is filed on
   // ONE member and merging that member away used to cascade-delete it.

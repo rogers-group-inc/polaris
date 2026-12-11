@@ -8,10 +8,10 @@
  *   • UPTIME — the last reading plus the time since it was taken, frozen while
  *     the device is down (the desktop System tab's rule), with "since".
  *
- *   • THE VERB — "Reboot…" only when the server says something may reboot the
+ *   • THE VERB — "Reboot" only when the server says something may reboot the
  *     device and the user holds assets:write; otherwise NOTHING (no reason
  *     line, no permission note — operator decision 2026-11-02); a device that
- *     cannot reboot now but can be booked gets "Schedule reboot…" and the reason; the confirm is
+ *     cannot reboot now but can be booked gets "Schedule reboot" and the reason; the confirm is
  *     a stacked sheet that refuses to proceed until "I understand this device
  *     will go down" is ticked; reboot now POSTs, a booking sends the time and
  *     recipients. The Reason field (rule 115(d)) rides both, and holds the
@@ -126,7 +126,7 @@ describe("the Uptime row", () => {
     const row = rowNamed("Uptime")!;
     expect(row).toBeTruthy();
     expect(text(row)).toMatch(/^Uptime 2d 1h · since /);
-    expect(text(btn())).toBe("Reboot…");
+    expect(text(btn())).toBe("Reboot");
   });
 
   it("freezes the figure while the device is down", () => {
@@ -162,7 +162,7 @@ describe("the Uptime row", () => {
   it("offers a booking when the device cannot reboot right now but can later", async () => {
     reboot = { ...reboot, state: "agent-offline", available: false, reason: "The agent has not been heard from." };
     await openAsset("gate");
-    expect(text(btn())).toBe("Schedule reboot…");
+    expect(text(btn())).toBe("Schedule reboot");
     expect(text(rowNamed("Uptime"))).toContain("It can be scheduled for later.");
   });
 

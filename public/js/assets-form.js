@@ -819,7 +819,7 @@ function assetMonitoringFormHTML(asset, managedAgent) {
   // ─── Polaris Agent block ───────────────────────────────────────────
   //
   // Three states:
-  //   - No agent + source supports agent  → "Install Polaris Agent…" button
+  //   - No agent + source supports agent  → "Install Polaris Agent" button
   //   - Agent in flight (pending/uploading/enrolling/upgrading/uninstalling)
   //                                       → status pill + read-only banner
   //   - Agent active                      → status pill + Upgrade / Uninstall
@@ -883,7 +883,7 @@ function assetMonitoringFormHTML(asset, managedAgent) {
             '<strong>Polaris Agent</strong>' +
             '<p class="hint" style="margin:0.25rem 0 0">Install a lightweight agent on this host. The agent pushes monitoring samples back to Polaris directly and replaces the polling-methods section below entirely.</p>' +
           '</div>' +
-          '<button type="button" class="btn btn-secondary" id="btn-edit-modal-install-agent" data-asset-id="' + escapeHtml(asset.id) + '">Install Polaris Agent…</button>' +
+          '<button type="button" class="btn btn-secondary" id="btn-edit-modal-install-agent" data-asset-id="' + escapeHtml(asset.id) + '">Install Polaris Agent</button>' +
         '</div>' +
       '</div>';
   }
@@ -1727,7 +1727,7 @@ async function openEditModal(id, opts) {
     _wireIpRevertLink();
     _wireMonitorEditTab(asset);
 
-    // Wire the "Install Polaris Agent…" button when present (no agent
+    // Wire the "Install Polaris Agent" button when present (no agent
     // installed + source supports agent). Reuses the same install modal
     // the asset details panel surfaces, so the operator flow is
     // consistent regardless of entry point. Closes this edit modal

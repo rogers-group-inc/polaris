@@ -231,7 +231,7 @@
       // Inline button + explanation, the automations wizard's import row shape.
       var importRow = showImport
         ? '<div style="display:flex;align-items:center;gap:0.5rem;margin:0 0 1rem;flex-wrap:wrap">' +
-            '<button type="button" class="btn btn-secondary" id="nd-import-btn">Import from file…</button>' +
+            '<button type="button" class="btn btn-secondary" id="nd-import-btn">Import from file</button>' +
             '<span style="font-size:0.8rem;color:var(--color-text-tertiary);flex:1 1 16rem">Start from an exported Discovery. ' +
               'Read in your browser — nothing is uploaded — and the file’s name becomes this Discovery’s name.</span>' +
             '<input type="file" id="nd-import-input" accept=".json,.discovery.json,application/json" style="display:none">' +

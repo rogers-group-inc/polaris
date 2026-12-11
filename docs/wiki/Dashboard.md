@@ -54,7 +54,7 @@ Your personal layout — every tab — saves automatically to your account
 ## Saved dashboards
 
 A layout can also be **named and saved** as a `SavedDashboard`, private or
-public, from the **Dashboards ▾** menu → **Save this dashboard…**. The menu
+public, from the **Dashboards ▾** menu → **Save this dashboard**. The menu
 sits beside the pencil, whether or not you are customizing (on the Dash
 wallboard it shows only while customizing or while a
 [linked tab](Mobile-and-Dash#what-it-can-show) is on screen, where it holds
@@ -99,7 +99,7 @@ version control — use the **Dashboards ▾** menu:
   settings. Nothing install-specific travels — no ids and no credentials.
   Settings that name things (regions, FortiGates) carry the names, so on an
   install without a region of that name the widget simply matches nothing.
-- **Import tab from file…** reads a `.dashboard.json` and adds it as a **new
+- **Import tab from file** reads a `.dashboard.json` and adds it as a **new
   tab** of your own layout, named from the file. Widgets the receiving Polaris
   does not have are skipped, and the confirmation says how many.
 

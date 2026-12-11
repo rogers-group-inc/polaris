@@ -692,7 +692,7 @@ function _wireChartDragSelect(container, applySelection) {
 }
 
 // Reflect a drag-selected custom window in a chart's range-button bar: preset
-// buttons drop to secondary, the Custom… button (when the surface has one)
+// buttons drop to secondary, the Custom button (when the surface has one)
 // goes primary, and the custom From/To panel opens pre-filled with the
 // selection so the operator can see — and fine-tune — the window that was
 // just applied. `ui` = { btnClass, customBtnId?, panelId?, fromId?, toId? }.

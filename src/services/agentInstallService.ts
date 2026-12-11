@@ -1722,6 +1722,20 @@ interface AgentManifest {
   binaries:          Record<string, string>;
 }
 
+/**
+ * Whether startUpgrade would have something to push to this agent: a built
+ * manifest with a binary for its platform, at a version the agent is not
+ * already running, and an install status an upgrade may start from. The
+ * asset panel's agent card hides its Upgrade button when this is false.
+ */
+export async function agentUpgradeAvailable(row: { installStatus: string | null; agentVersion: string | null; osPlatform: string | null; arch: string | null }): Promise<boolean> {
+  if (!canUpgradeFromStatus(row.installStatus)) return false;
+  const manifest = await loadManifest();
+  if (!manifest || typeof manifest.currentVersion !== "string") return false;
+  if (!manifest.binaries?.[`${row.osPlatform}-${row.arch}`]) return false;
+  return row.agentVersion !== manifest.currentVersion;
+}
+
 async function loadManifest(): Promise<AgentManifest | null> {
   try {
     const buf = await readFile(resolvePath(AGENT_BIN_DIR, "manifest.json"), "utf8");
