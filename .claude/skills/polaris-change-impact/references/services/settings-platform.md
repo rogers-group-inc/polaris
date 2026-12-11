@@ -228,7 +228,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFirmwareChangedEvent`, `buildConnectionChangedEvent`, `buildFirewallChangedEvent`, `AssetChangeEventContext`) behind `asset.firmware.changed` / `asset.switch_port.changed` / `asset.wireless_ap.changed` / `asset.gateway_firewall.changed`.
 
-**Public API:** `logEvent`, `logEventsBatch`, `eventAssetIdOf`, `queryEventsPage`, `withAssetNames`, `eventDeviceFilter`, `listEventResourceTypes`, `buildChanges`, `LogEventInput`, `snapshotMaterialAssetFields`, `computeMaterialAssetChanges`, `logDiscoveryAssetCreated`, `logDiscoveryAssetUpdated`, `DiscoveryAuditContext`, `computeFirmwareChange`, `buildFirmwareChangedEvent`, `buildConnectionChangedEvent`, `buildFirewallChangedEvent`, `AssetChangeEventContext`.
+**Public API:** `logEvent`, `logEventsBatch`, `eventAssetIdOf`, `queryEventsPage`, `withAssetNames`, `eventDeviceFilter`, `eventMineFilter(assetIds, subnetIds)` (rule 141 (h), `GET /events?mine=1`: a where-fragment for events about those assets or filed `resourceType=subnet` on those networks; nothing to match → `id IN ()`, never everything), `listEventResourceTypes`, `buildChanges`, `LogEventInput`, `snapshotMaterialAssetFields`, `computeMaterialAssetChanges`, `logDiscoveryAssetCreated`, `logDiscoveryAssetUpdated`, `DiscoveryAuditContext`, `computeFirmwareChange`, `buildFirmwareChangedEvent`, `buildConnectionChangedEvent`, `buildFirewallChangedEvent`, `AssetChangeEventContext`.
 
 **Cross-service deps:** `eventArchiveService.getCachedRetentionSettings` (cached min-level read).
 

@@ -32,7 +32,7 @@
 import { prisma } from "../db.js";
 import { AppError } from "../utils/errors.js";
 import { formatLocalIsoMinute, parseLocalDay } from "../utils/maintenanceRecurrence.js";
-import { listOccurrences, type MaintenanceOccurrenceRow } from "./maintenanceScheduleService.js";
+import { listOccurrences, scheduleIdsTargetingAny, type MaintenanceOccurrenceRow } from "./maintenanceScheduleService.js";
 
 /** The widest range one call may ask for — the maintenance expansion's own limit. */
 const MAX_RANGE_DAYS = 400;
@@ -288,8 +288,38 @@ async function finish(
   return { items: items.slice(0, MAX_DEVICE_ITEMS), truncated: truncated || items.length > MAX_DEVICE_ITEMS };
 }
 
-/** The calendar over [from, to] (local days, inclusive), for the kinds asked for. */
-export async function listCalendar(input: { from: string; to: string; kinds: ReadonlySet<CalendarKind>; now?: Date }): Promise<CalendarResult> {
+/**
+ * Rule 141 (h): keep only the items about one of `assetIds` — a reboot or
+ * firmware item on that device (a group upgrade by its FortiGate), a
+ * maintenance occurrence whose schedule is in `scheduleIds`. A kind the caller
+ * may not read stays `null`. Pure (exported for the tests).
+ */
+export function narrowCalendarToAssets(
+  res: CalendarResult,
+  assetIds: ReadonlySet<string>,
+  scheduleIds: ReadonlySet<string>,
+): CalendarResult {
+  const dev = (items: CalendarDeviceItem[] | null) => (items ? items.filter((i) => assetIds.has(i.assetId)) : null);
+  return {
+    ...res,
+    maintenance: res.maintenance ? res.maintenance.filter((o) => scheduleIds.has(o.scheduleId)) : null,
+    reboot: dev(res.reboot),
+    firmware: dev(res.firmware),
+  };
+}
+
+/**
+ * The calendar over [from, to] (local days, inclusive), for the kinds asked
+ * for. `onlyAssetIds` (rule 141 (h), "My entries") narrows every kind to the
+ * items about those devices.
+ */
+export async function listCalendar(input: {
+  from: string;
+  to: string;
+  kinds: ReadonlySet<CalendarKind>;
+  now?: Date;
+  onlyAssetIds?: ReadonlySet<string>;
+}): Promise<CalendarResult> {
   const { start, end } = calendarRange(input.from, input.to);
   const now = input.now ?? new Date();
   const [maint, reboot, firmware] = await Promise.all([
@@ -297,7 +327,7 @@ export async function listCalendar(input: { from: string; to: string; kinds: Rea
     input.kinds.has("reboot") ? rebootItems(start, end, now) : Promise.resolve(null),
     input.kinds.has("firmware") ? firmwareItems(start, end, now) : Promise.resolve(null),
   ]);
-  return {
+  const res: CalendarResult = {
     from: input.from,
     to: input.to,
     maintenance: maint ? maint.occurrences : null,
@@ -305,4 +335,9 @@ export async function listCalendar(input: { from: string; to: string; kinds: Rea
     firmware: firmware ? firmware.items : null,
     truncated: !!(maint?.truncated || reboot?.truncated || firmware?.truncated),
   };
+  if (!input.onlyAssetIds) return res;
+  const scheduleIds = res.maintenance
+    ? await scheduleIdsTargetingAny(res.maintenance.map((o) => o.scheduleId), input.onlyAssetIds)
+    : new Set<string>();
+  return narrowCalendarToAssets(res, input.onlyAssetIds, scheduleIds);
 }

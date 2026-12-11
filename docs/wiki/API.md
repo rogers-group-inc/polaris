@@ -676,7 +676,11 @@ The audit tail. Events older than 7 days are pruned by default. Text filters
 `<field>Op` of `contains` (default), `not_contains`, `empty` or `is_not_empty`;
 `assetId` returns every event about one asset. Each event carries `assetId` and
 `assetName`, that asset's current hostname (else its IP; `null` when the asset
-is gone), and `device` filters on that name.
+is gone), and `device` filters on that name. `mine=1` keeps only the events
+about a device, or filed on a network, that carries one of the signed-in
+account's tags, and adds `mine` and `callerHasTags` to the response
+([rule 141](Business-Rules#rule-141)); a bearer token has no tags, so it reads
+nothing that way.
 
 ---
 

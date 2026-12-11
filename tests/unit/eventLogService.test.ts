@@ -37,6 +37,7 @@ import {
   queryEventsPage,
   withAssetNames,
   eventDeviceFilter,
+  eventMineFilter,
   listEventResourceTypes,
   buildChanges,
   snapshotMaterialAssetFields,
@@ -247,6 +248,21 @@ describe("withAssetNames", () => {
     ]);
     const out = await withAssetNames([{ assetId: "a" }, { assetId: "b" }, { assetId: "c" }, { assetId: "gone" }]);
     expect(out.map((e) => e.assetName)).toEqual(["h", "2.2.2.2", null, null]);
+  });
+});
+
+// Rule 141 (h): the Events log's "My entries".
+describe("eventMineFilter", () => {
+  it("matches events about a tagged asset, or filed on a tagged network", () => {
+    expect(eventMineFilter(["a1"], ["n1"])).toEqual({
+      OR: [{ assetId: { in: ["a1"] } }, { resourceType: "subnet", resourceId: { in: ["n1"] } }],
+    });
+    expect(eventMineFilter(["a1"], [])).toEqual({ assetId: { in: ["a1"] } });
+    expect(eventMineFilter([], ["n1"])).toEqual({ resourceType: "subnet", resourceId: { in: ["n1"] } });
+  });
+
+  it("with nothing tagged, matches nothing (never everything)", () => {
+    expect(eventMineFilter([], [])).toEqual({ id: { in: [] } });
   });
 });
 

@@ -28,8 +28,16 @@ Gated by `events`. The page has two tabs: **Events** (the log, below) and
 Sortable (all but Device), inline-filterable, resizable, with saved layouts like every other list
 page. **User** sizes itself to its longest name, and **Message** fills the rest of the row;
 drag the line between them to make Message narrower and User wider. **Export** downloads PDF or CSV of the current page, all filtered results,
-or the entire event log; **Export** (download icon), **Alerts**, **Settings** (gear icon), **Refresh** (circular-arrows icon), **Clear Filters** and the page size (**15 / page** …)
-sit on the tab row, and the page buttons are below the page card. The **Calendar**
+or the entire event log; **Export** (download icon), **Alerts**, **Settings** (gear icon), **All** / **Mine**, **Refresh** (circular-arrows icon), **Clear Filters** and the page size (**15 / page** …)
+sit on the tab row, and the page buttons are below the page card.
+
+**All** / **Mine** chooses whose events the log shows. **Mine** keeps the events
+about a device, or filed on a network, that carries one of the tags on your
+account — region or other, whatever your access level; what you created or did
+yourself does not count. With no tags on your account, **Mine** is empty and
+says so. The choice is remembered in this browser, **Clear Filters** leaves it,
+and **Export → All filtered results** follows it
+([rule 141](Business-Rules#rule-141)). The **Calendar**
 tab's month and week views fill the card. In a CSV, a cell that begins with `=`, `+`, `-` or `@` (a hostname or
 message that a device chose) is written with a leading apostrophe so a spreadsheet
 reads it as text, not a formula ([rule 109](Business-Rules#rule-109)).
@@ -129,6 +137,16 @@ shown and ticked, no items of that kind means none are scheduled — not that yo
 may not see them. With none of the three keys, no checkbox is shown and the
 calendar stays empty.
 
+### All or Mine
+
+**All** / **Mine** beside the view buttons chooses whose items the calendar
+shows. **Mine** keeps the reboots and firmware upgrades of a device that carries
+one of the tags on your account, and the maintenance windows that cover such a
+device — by naming it, or by a filter it matches now. A path-check window covers
+no device, so it is never in **Mine**. With no tags on your account, **Mine** is
+empty and the note under the calendar says so. The choice is remembered in this
+browser ([rule 141](Business-Rules#rule-141)).
+
 ### Clicking
 
 | Click | Opens |
@@ -144,7 +162,7 @@ calendar straight away.
 
 Every time on the calendar is the **Polaris server's local time** — the clock
 the schedulers run on — whatever time zone your browser is in, so an item is
-always on the day it will actually run. The hint above the calendar says so.
+always on the day it will actually run.
 
 A range holding more than 2000 reboots or 2000 firmware upgrades shows the first
 2000 of each and says **"Too many items to show them all here — some are

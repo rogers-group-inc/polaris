@@ -353,6 +353,43 @@ export async function previewTargets(input: {
   };
 }
 
+/**
+ * Rule 141 (h) — the Calendar's "My entries": which of these schedules target
+ * at least one of `assetIds` — an explicit device, else a criteria match
+ * resolved now (the same union `resolveTargetAssets` pauses). A path-check
+ * schedule (rule 135) names no device and is never in the answer.
+ *
+ * Scale: one read of the schedules asked about; a criteria is resolved only
+ * when the explicit list missed, five at a time so a page of tens of windows
+ * never holds more than five pool connections.
+ */
+export async function scheduleIdsTargetingAny(
+  scheduleIds: readonly string[],
+  assetIds: ReadonlySet<string>,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (scheduleIds.length === 0 || assetIds.size === 0) return out;
+  const rows = await prisma.maintenanceSchedule.findMany({
+    where: { id: { in: [...new Set(scheduleIds)] } },
+    select: { id: true, criteria: true, assetIds: true },
+  });
+  const viaCriteria: Array<{ id: string; criteria: TagCriteria }> = [];
+  for (const s of rows) {
+    if ((s.assetIds ?? []).some((id) => assetIds.has(id))) { out.add(s.id); continue; }
+    let criteria: TagCriteria | null = null;
+    try { criteria = normalizeCriteria(s.criteria ?? null); } catch { criteria = null; }
+    if (criteria && criteria.rules.length) viaCriteria.push({ id: s.id, criteria });
+  }
+  for (let i = 0; i < viaCriteria.length; i += 5) {
+    const chunk = viaCriteria.slice(i, i + 5);
+    const matched = await Promise.all(chunk.map((s) => resolveMatchingAssetIds(s.criteria)));
+    chunk.forEach((s, j) => {
+      for (const id of matched[j]) if (assetIds.has(id)) { out.add(s.id); break; }
+    });
+  }
+  return out;
+}
+
 // ─── Calendar occurrences ────────────────────────────────────────────────────
 
 /** Widest range the calendar may ask for in one call (a year plus slack). */

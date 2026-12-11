@@ -55,7 +55,12 @@
   var itemsByKey = {};        // key → item, for the click handler
   var available = {};         // kind → true when the server returned it
   var hiddenKinds = readHidden();
+  var scope = readScope();    // "all" | "mine" (rule 141 (h))
   var renderSeq = 0;
+
+  function readScope() {
+    try { return localStorage.getItem("polaris.opsCalScope") === "mine" ? "mine" : "all"; } catch (e) { return "all"; }
+  }
 
   function readView() {
     try { return viewOf(localStorage.getItem("polaris.opsCalView") || localStorage.getItem("polaris.maintCalView")); } catch (e) { return "month"; }
@@ -220,8 +225,16 @@
                 v.charAt(0).toUpperCase() + v.slice(1) + "</button>";
             }).join("") +
           "</div>" +
-          '<span class="hint maint-cal-hint">Server local time — ' +
-            (create ? "click a day to schedule a maintenance window, or an item to open it." : "click an item to open it.") + "</span>" +
+          // All / Mine (rule 141 (h)): Mine is the items about a device that
+          // carries one of the signed-in account's tags.
+          '<div class="scope-toggle" id="maint-cal-scope" role="group" aria-label="Whose entries">' +
+            [["all", "All", "Every calendar entry"], ["mine", "Mine", "Only entries about devices that carry one of your tags"]].map(function (s) {
+              var on = scope === s[0];
+              return '<button type="button" class="btn btn-sm ' + (on ? "btn-primary" : "btn-secondary") + '" data-scope="' + s[0] + '" aria-pressed="' + on + '" title="' + s[2] + '">' + s[1] + "</button>";
+            }).join("") +
+          "</div>" +
+          '<span class="hint maint-cal-hint">' +
+            (create ? "Click a day to schedule a maintenance window, or an item to open it." : "Click an item to open it.") + "</span>" +
         "</div>" +
         '<div class="maint-cal-kinds" id="maint-cal-kinds" role="group" aria-label="Show"></div>' +
         '<div class="maint-cal-dow">' + DOW.map(function (d) { return "<div>" + d + "</div>"; }).join("") + "</div>" +
@@ -262,6 +275,22 @@
       try { localStorage.setItem("polaris.opsCalView", view); } catch (err) { /* per-browser convenience only */ }
       viewEl.querySelectorAll("[data-view]").forEach(function (x) {
         var on = x.getAttribute("data-view") === view;
+        x.setAttribute("aria-pressed", String(on));
+        x.classList.toggle("btn-primary", on);
+        x.classList.toggle("btn-secondary", !on);
+      });
+      render();
+    });
+    var scopeEl = host.querySelector("#maint-cal-scope");
+    scopeEl.addEventListener("click", function (e) {
+      var b = e.target.closest ? e.target.closest("[data-scope]") : null;
+      if (!b) return;
+      var next = b.getAttribute("data-scope") === "mine" ? "mine" : "all";
+      if (next === scope) return;
+      scope = next;
+      try { localStorage.setItem("polaris.opsCalScope", scope); } catch (err) { /* per-browser convenience only */ }
+      scopeEl.querySelectorAll("[data-scope]").forEach(function (x) {
+        var on = x.getAttribute("data-scope") === scope;
         x.setAttribute("aria-pressed", String(on));
         x.classList.toggle("btn-primary", on);
         x.classList.toggle("btn-secondary", !on);
@@ -361,7 +390,7 @@
 
     var res;
     try {
-      res = await api.calendar.get(dayKey(gridStart), dayKey(gridEnd));
+      res = await api.calendar.get(dayKey(gridStart), dayKey(gridEnd), { mine: scope === "mine" });
     } catch (err) {
       if (seq !== renderSeq) return;
       grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1">' +
@@ -372,7 +401,10 @@
     KINDS.forEach(function (k) { available[k] = Array.isArray(res[k]); });
     var kindsEl = document.getElementById("maint-cal-kinds");
     if (kindsEl) kindsEl.innerHTML = kindsHTML();
-    noteEl.textContent = res.truncated ? "Too many items to show them all here — some are omitted." : "";
+    noteEl.textContent = [
+      res.mine && res.callerHasTags === false ? "Your account has no tags, so Mine shows nothing. Choose All, or ask an administrator to tag your account." : "",
+      res.truncated ? "Too many items to show them all here — some are omitted." : "",
+    ].filter(Boolean).join(" ");
 
     var all = itemsOf(res, hiddenKinds);
     itemsByKey = {};
