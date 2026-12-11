@@ -42,7 +42,8 @@ export async function getAgentCard(assetId: string) {
   // System-tab Privileges row renders from this when present so a
   // pre-DAC-fix ptrace unit reads as broken instead of healthy.
   const { decodeCapEff } = await import("../utils/capEff.js");
-  return { ...safe, caps: decodeCapEff(row.reportedCapEff) };
+  const { agentUpgradeAvailable } = await import("./agentInstallService.js");
+  return { ...safe, caps: decodeCapEff(row.reportedCapEff), upgradeAvailable: await agentUpgradeAvailable(row) };
 }
 
 export interface AgentInstallInput {
