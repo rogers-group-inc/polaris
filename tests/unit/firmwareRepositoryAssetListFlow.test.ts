@@ -233,15 +233,60 @@ describe("asset count → device list → asset details", () => {
   });
 });
 
-describe("Recent Upgrades → asset details", () => {
-  it("a run's device name opens that asset's slide-in", async () => {
-    const { doc, opened } = await boot({ runs: [
-      { id: "r1", assetId: "a1", asset: { hostname: "SW-1" }, fromVersion: "7.4.3", toVersion: "7.6.8", status: "succeeded", stage: null, startedBy: "admin", startedAt: "2026-12-01T00:00:00Z", error: null },
-    ] });
+describe("Recent Upgrades → row gestures", () => {
+  const run = { id: "r1", assetId: "a1", asset: { hostname: "SW-1" }, fromVersion: "7.4.3", toVersion: "7.6.8", status: "succeeded", stage: null, startedBy: "admin", startedAt: "2026-12-01T00:00:00Z", error: null };
+
+  it("marks the row for the standard gestures and has no View log button", async () => {
+    const { doc } = await boot({ runs: [run] });
     expect(doc.body.textContent).toContain("Recent Upgrades");
-    const link = doc.querySelector(".fw-run-asset[data-asset-id=\"a1\"]") as HTMLElement;
-    expect(link.textContent).toBe("SW-1");
-    link.click();
+    const row = doc.querySelector("tr[data-row-menu-row][data-run-id=\"r1\"]") as HTMLElement;
+    expect(row).not.toBeNull();
+    expect((row.querySelector(".row-menu-trigger.fw-run-open") as HTMLElement).textContent).toBe("SW-1");
+    expect(doc.querySelector(".fw-run-view")).toBeNull();
+  });
+
+  it("a right click shows only View log, Open asset and Add notes", async () => {
+    const { doc, menus, gesture, opened } = await boot({ runs: [run] });
+    const name = doc.querySelector(".fw-run-open") as HTMLElement;
+    gesture.at = { x: 5, y: 5 };
+    name.click();
+    gesture.at = null;
+    const items = menus[menus.length - 1];
+    expect(items.map((i) => i.label)).toEqual(["View log", "Open asset", "Add notes"]);
+    expect(items[0].primary).toBe(true);
+    items[1].onSelect!();
     expect(opened).toEqual(["a1"]);
+  });
+
+  it("drops Open asset and Add notes for a run with no asset, and Add notes without assets:write", async () => {
+    const { tab } = await boot();
+    const menu = (tab as unknown as { runRowMenuItems: (r: unknown, open: boolean, note: boolean) => MenuItem[] }).runRowMenuItems;
+    expect(menu({ id: "r2", assetId: null }, true, true).map((i) => i.label)).toEqual(["View log"]);
+    expect(menu({ id: "r1", assetId: "a1" }, true, false).map((i) => i.label)).toEqual(["View log", "Open asset"]);
+  });
+
+  it("Add notes asks for the text and posts it for the run's asset", async () => {
+    const { win, doc, menus, gesture } = await boot({ runs: [run] });
+    const posted: unknown[] = [];
+    Object.assign(win as unknown as Record<string, unknown>, { showPrompt: async () => "Bench-tested OK." });
+    ((win as unknown as { api: { assets?: unknown } }).api).assets = { addFirmwareRunNote: async (...a: unknown[]) => { posted.push(a); return { notes: "" }; } };
+    gesture.at = { x: 5, y: 5 };
+    (doc.querySelector(".fw-run-open") as HTMLElement).click();
+    gesture.at = null;
+    menus[menus.length - 1].find((i) => i.label === "Add notes")!.onSelect!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(posted).toEqual([["a1", "r1", "Bench-tested OK."]]);
+  });
+
+  it("says a failed or unverified run is still re-checked daily (rule 221)", async () => {
+    const { doc } = await boot({ runs: [
+      { ...run, id: "r3", status: "failed", recheckEndedAt: null },
+      { ...run, id: "r4", status: "unverified", recheckEndedAt: "2026-12-05T00:00:00Z" },
+      run,
+    ] });
+    const cell = (id: string) => (doc.querySelector(`tr[data-run-id="${id}"]`) as HTMLElement).textContent;
+    expect(cell("r3")).toContain("re-checked daily");
+    expect(cell("r4")).not.toContain("re-checked daily");
+    expect(cell("r1")).not.toContain("re-checked daily");
   });
 });

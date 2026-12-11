@@ -467,26 +467,25 @@
 
   function runsCardHTML() {
     var runs = _runs || [];
-    // The name is a link only for a role that can see assets (as the tree's counts).
-    var mayOpen = typeof permAtLeast === "function" && permAtLeast("assets", "read");
     var rows = runs.map(function (r) {
       var who = r.asset ? (r.asset.hostname || r.asset.ipAddress || r.assetId) : r.assetId;
       var status = r.status;
       var color = status === "succeeded" ? "var(--color-success)" : status === "failed" ? "var(--color-danger)" : status === "unverified" ? "var(--color-warning)" : "var(--color-text-secondary)";
-      return '<tr>' +
-        '<td>' + (r.assetId && mayOpen ? '<a href="#" class="fw-run-asset" data-asset-id="' + esc(r.assetId) + '" style="color:var(--color-accent);text-decoration:none;font-weight:600" title="Open asset details">' + esc(who) + '</a>' : esc(who)) + '</td>' +
+      // Standard row gestures (app.js): click selects, the name or a double
+      // click views the log, right click is the menu — View log, Open asset.
+      return '<tr data-row-menu-row data-run-id="' + esc(r.id) + '">' +
+        '<td><button type="button" class="row-menu-trigger fw-run-open" data-id="' + esc(r.id) + '" aria-haspopup="menu" aria-expanded="false" title="View log">' + esc(who) + '</button></td>' +
         '<td>' + esc(r.fromVersion || "?") + ' → ' + esc(r.toVersion) + '</td>' +
-        '<td><span style="color:' + color + '">' + esc(status) + (r.stage && (status === "running" || status === "queued") ? " · " + esc(r.stage) : "") + '</span></td>' +
+        '<td><span style="color:' + color + '">' + esc(status) + (r.stage && (status === "running" || status === "queued") ? " · " + esc(r.stage) : "") + '</span>' + recheckNoteHTML(r) + '</td>' +
         '<td title="' + esc(r.startedAt ? when(r.startedAt) : "") + '">' + esc(r.startedBy) + ' · ' + esc(r.startedAt ? ago(r.startedAt) : "") + '</td>' +
         '<td style="color:var(--color-text-secondary);font-size:0.8rem">' + esc(r.error || "") + '</td>' +
-        '<td style="text-align:right"><button type="button" class="btn btn-sm btn-secondary fw-run-view" data-id="' + esc(r.id) + '">View log</button></td>' +
       '</tr>';
     }).join("");
     return '<div class="settings-card">' +
       '<h4>Recent Upgrades</h4>' +
       (runs.length === 0
         ? '<p class="empty-state">No firmware upgrades have run yet.</p>'
-        : '<table class="data-table"><thead><tr><th>Device</th><th>Version</th><th>Status</th><th>Started</th><th>Error</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>') +
+        : '<table class="data-table"><thead><tr><th>Device</th><th>Version</th><th>Status</th><th>Started</th><th>Error</th></tr></thead><tbody>' + rows + '</tbody></table>') +
     '</div>';
   }
 
@@ -543,6 +542,45 @@
     window.location.href = "/assets.html#view=asset:" + encodeURIComponent(id);
   }
 
+  /**
+   * A Recent Upgrades row's menu: View log (primary — the name's click and a
+   * double click run it), Open asset for a role that can see assets, and Add
+   * notes for one that can edit them. Nothing else: the device's own verbs
+   * (upgrade, reboot, delete) live on the asset, not on a run.
+   */
+  function runRowMenuItems(r, mayOpen, mayNote) {
+    var items = [{ label: "View log", primary: true, onSelect: function () { viewRun(r.id); } }];
+    if (r.assetId && mayOpen) items.push({ label: "Open asset", onSelect: function () { openRunAsset(r.assetId); } });
+    if (r.assetId && mayNote) items.push({ label: "Add notes", onSelect: function () { addRunNote(r); } });
+    return items;
+  }
+
+  /**
+   * Add notes: an addendum about this run, appended server-side to the
+   * asset's own Notes (General tab, edit modal) under a header naming the run.
+   */
+  async function addRunNote(r) {
+    var who = r.asset ? (r.asset.hostname || r.asset.ipAddress || r.assetId) : r.assetId;
+    var text = await showPrompt(
+      "Appended to " + who + "’s Notes (asset details → General), under a line naming this upgrade (" +
+        (r.fromVersion || "?") + " → " + r.toVersion + ", " + r.status + "), you and the time.",
+      { title: "Add notes", label: "Note", multiline: true, okLabel: "Add", required: true, requiredMessage: "Type a note first.", maxLength: 4000 });
+    if (text === null) return;
+    try {
+      await api.assets.addFirmwareRunNote(r.assetId, r.id, text);
+      toast("Note added to " + who + "’s Notes");
+    } catch (err) {
+      toast("Could not add the note: " + (err && err.message ? err.message : err), "error");
+    }
+  }
+
+  /** Business rule 221: a failed / unverified run still re-checked daily says so. */
+  function recheckNoteHTML(r) {
+    if ((r.status !== "failed" && r.status !== "unverified") || r.recheckEndedAt) return "";
+    var title = r.recheckLastAt ? "Last re-checked " + when(r.recheckLastAt) : "First re-check 24 h after it ended";
+    return ' <span class="fw-node-meta" title="' + esc(title) + '">· re-checked daily</span>';
+  }
+
   function wire() {
     var container = document.getElementById("tab-firmware");
     if (!container || container.__fwWired) return;
@@ -551,8 +589,13 @@
       var target = e.target;
       if (!(target instanceof Element)) return;
       var btn;
-      if ((btn = target.closest(".fw-run-view"))) return viewRun(btn.getAttribute("data-id"));
-      if ((btn = target.closest(".fw-run-asset"))) { e.preventDefault(); return openRunAsset(btn.getAttribute("data-asset-id")); }
+      if ((btn = target.closest(".fw-run-open"))) {
+        var runId = btn.getAttribute("data-id");
+        var run = (_runs || []).filter(function (x) { return x.id === runId; })[0];
+        if (!run) return;
+        var mayOpen = typeof permAtLeast === "function" && permAtLeast("assets", "read");
+        return showRowMenu(btn, runRowMenuItems(run, mayOpen, canUpgrade()), { label: "Upgrade run actions" });
+      }
       var node = nodeOf(target);
       if (!node) return;
       // Before the header toggle: the count sits in the header, and a click on
@@ -1080,6 +1123,7 @@
     manufacturerLoginPillHTML: manufacturerLoginPillHTML,
     assetListRowHTML: assetListRowHTML,
     assetRowMenuItems: assetRowMenuItems,
+    runRowMenuItems: runRowMenuItems,
     renderAssetList: renderAssetList,
     openAssetList: openAssetList,
     credentialOptionsHTML: credentialOptionsHTML,

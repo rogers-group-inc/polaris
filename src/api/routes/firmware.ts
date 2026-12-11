@@ -60,6 +60,7 @@ import {
   listActiveFirmwareRuns,
   abortFirmwareRun,
 } from "../../services/firmwareUpgradeService.js";
+import { addRunNoteToAsset, RUN_NOTE_MAX } from "../../services/firmwareRunFollowUpService.js";
 import {
   getPendingSchedule,
   listSchedulesForAsset,
@@ -147,6 +148,10 @@ const StartUpgradeSchema = z.object({
 
 const AbortRunSchema = z.object({
   reason: z.string().trim().max(200).optional(),
+});
+
+const RunNoteSchema = z.object({
+  text: z.string().trim().min(1, "A note needs some text").max(RUN_NOTE_MAX),
 });
 
 // An absolute instant (the browser converts its local pick to ISO with an
@@ -453,6 +458,16 @@ firmwareAssetRouter.post("/runs/:runId/abort", requirePermission("assets", "writ
   if (!body.success) throw new AppError(400, firstIssue(body.error));
   const run = await abortFirmwareRun(String(req.params.runId), requestActor(req) ?? "unknown", { assetId: String(req.params.id), reason: body.data.reason });
   res.json({ run });
+}));
+
+// An operator's note about a run, appended to the ASSET's Notes (the General
+// tab / edit modal field) with a header naming the run — the Recent Upgrades
+// row menu's Add notes. `assets:write` + write scope: it edits the asset.
+firmwareAssetRouter.post("/runs/:runId/note", requirePermission("assets", "write"), scopeAssetParam("assets", "add notes to devices"), handle(async (req, res) => {
+  const body = RunNoteSchema.safeParse(req.body ?? {});
+  if (!body.success) throw new AppError(400, firstIssue(body.error));
+  const out = await addRunNoteToAsset({ assetId: String(req.params.id), runId: String(req.params.runId), text: body.data.text, actor: requestActor(req) ?? "unknown" });
+  res.json(out);
 }));
 
 // ─── /assets/firmware-runs (business rule 138) ───────────────────────────────
