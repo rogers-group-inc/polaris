@@ -1084,6 +1084,10 @@ export async function bulkDeleteAssets(ids: string[], actor: string | undefined)
   await recordAgentsLeftOnHosts(agentHosts, { actor, reason: "asset-deleted" });
   // Rule 157: everything that named these assets without a foreign key.
   await afterAssetsDeleted(targets.map((a) => a.id));
+  // Rule 40(m): deleted gates' interface addresses become releasable.
+  if (targets.some((a) => a.assetType === "firewall")) {
+    await releaseInterfaceIpsOfRetiredGates({ reason: "asset deleted", actor });
+  }
   logEvent({ action: "asset.bulk_deleted", resourceType: "asset", actor, message: `Bulk deleted ${count} asset(s)` });
   // An `azure:` registry row no remaining asset carries goes with them.
   void syncAzureTagRegistry();
@@ -1117,6 +1121,12 @@ export async function deleteAsset(id: string, actor: string | undefined): Promis
   await recordAgentsLeftOnHosts(agentHosts, { actor, reason: "asset-deleted" });
   // Rule 157: everything that named this asset without a foreign key.
   await afterAssetsDeleted([id]);
+  // Rule 40(m): a deleted gate's interface addresses become ordinary
+  // reservations the operator can release (unless another firewall still
+  // answers to the name). Never throws.
+  if (existing.assetType === "firewall") {
+    await releaseInterfaceIpsOfRetiredGates({ reason: "asset deleted", actor });
+  }
   if (existing.tags.some(isAzureTag)) void syncAzureTagRegistry();
   logEvent({ action: "asset.deleted", resourceType: "asset", resourceId: id, resourceName: existing.hostname || existing.ipAddress || undefined, actor, message: `Asset "${existing.hostname || existing.ipAddress || "unknown"}" deleted` });
 }

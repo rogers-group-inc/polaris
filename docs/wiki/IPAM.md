@@ -342,8 +342,11 @@ The table works like the Assets list:
   a FortiGate's own interfaces. Only FortiGates produce it. A switch, server or
   access point whose address is on its own interface shows how the gate hands
   that address out instead (DHCP reservation, lease, or Active). You cannot
-  release an Interface row, but it goes by itself when its FortiGate is
-  decommissioned ([rule 40(l)](Business-Rules#rule-40)).
+  release an Interface row while its gate still reports it. It goes by itself
+  when its FortiGate is decommissioned ([rule 40(l)](Business-Rules#rule-40)).
+  If the FortiGate is deleted, or the address is removed from its interface,
+  the row turns **Active** and you can release it
+  ([rule 40(m)](Business-Rules#rule-40)).
 
 The table holds a whole network up to a /18 (16,384 addresses). A larger
 network shows one range at a time, with **Previous range** / **Next range**

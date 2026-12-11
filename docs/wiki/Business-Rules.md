@@ -335,7 +335,7 @@ an alert**.
 
 ### Rule 40
 **Two assets on one address is a conflict; one asset on a stale address is not.**
-Twelve lettered clauses, (a) to (l) — see [Conflict resolution](Conflict-Resolution#duplicate-ip--the-long-one).
+Thirteen lettered clauses, (a) to (m) — see [Conflict resolution](Conflict-Resolution#duplicate-ip--the-long-one).
 
 **(k) A decommissioned asset holds no address.** Setting an asset to
 *Decommissioned* — by hand, in bulk, or by an integration's decommission sweep —
@@ -356,6 +356,16 @@ keeps them. Anything already stranded is cleared within six hours by the
 reservation clean-up job. A server's or workstation's own DHCP reservations
 are not released by decommissioning: they live on the gate, and removing them
 is left to you.
+
+**(m) An Interface address nothing vouches for becomes yours to release.** If
+a FortiGate is deleted from Polaris, or an address is taken off one of a live
+gate's interfaces, its **Interface** row turns into an ordinary **Active**
+reservation that you can release from IP management. Nothing is released for
+you, and each change is recorded as an event. If the gate reports the address
+again, the row goes back to **Interface** on its own. A gate whose interfaces
+could not be read this run is left alone. Changing an integration's interface
+or DHCP filters can turn rows Active the same way; they return when the filter
+does.
 
 The short version: only network-present assets, only current claims, two
 **devices** not two rows, one card per address, two verbs instead of accept, and
