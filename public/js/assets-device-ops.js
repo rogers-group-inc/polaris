@@ -724,7 +724,13 @@ function _fwApprovalModalHTML(a, fw, opts) {
       '</dl>' +
     '</div>' +
     imagePart +
-    schedulePart;
+    schedulePart +
+    // The operator's optional note (rule 93) — saved on the device's Events
+    // for this upgrade, now or booked; a change pre-fills the booking's.
+    '<div class="form-group" style="margin:0.75rem 0 0">' +
+      '<label for="fw-note">Notes <span style="color:var(--color-text-tertiary);font-weight:normal">(optional)</span></label>' +
+      '<input type="text" id="fw-note" maxlength="500" value="' + escapeHtml((existing && existing.note) || "") + '">' +
+    '</div>';
 }
 
 /**
@@ -747,15 +753,9 @@ function _fwScheduleFieldsHTML(fw, existing) {
     '</div>';
 }
 
-var _FW_NOTIFY_HINT_NOW = "Emailed when the upgrade starts and when it finishes — succeeded or failed. Roles, regions and the device’s own recipients are worked out when each email is sent.";
-var _FW_NOTIFY_HINT_SCHEDULED = "Emailed when it is scheduled, when it starts and when it finishes — succeeded or failed — or if it cannot be started. A scheduled upgrade always emails someone. Roles, regions and the device’s own recipients are worked out when each email is sent.";
-
 /** Rule 217: the install's policy locks "Email notifications" on (recipient-picker.js). */
 function _opPolicyLocks(defaults) {
   return !!(window.PolarisRecipientPicker && PolarisRecipientPicker.policyLocksNotify && PolarisRecipientPicker.policyLocksNotify(defaults));
-}
-function _opPolicyNote(defaults) {
-  return window.PolarisRecipientPicker && PolarisRecipientPicker.policyNoteHTML ? PolarisRecipientPicker.policyNoteHTML(defaults) : "";
 }
 
 /**
@@ -772,6 +772,7 @@ function _fwNotifyEditor(defaults, existing) {
     defaults: defaults || {},
     spec: existing ? PolarisRecipientPicker.bookingNotifySpec(existing) : null,
     withBook: !!(window.PolarisAddressBook && typeof permAtLeast === "function" && permAtLeast("contacts", "read")),
+    lockPolicy: true,
   });
 }
 
@@ -791,8 +792,6 @@ function _fwNotifyHTML(defaults, locked, existing) {
       '</label>' +
       '<div id="fw-notify-fields" style="margin-top:0.6rem' + (locked ? '' : ';display:none') + '">' +
         (ed ? ed.html() : '') +
-        '<p class="hint" id="fw-notify-hint" style="margin:0.35rem 0 0">' + escapeHtml(locked ? _FW_NOTIFY_HINT_SCHEDULED : _FW_NOTIFY_HINT_NOW) + '</p>' +
-        _opPolicyNote(defaults) +
       '</div>' +
     '</div>';
 }
@@ -827,7 +826,8 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
   var whenEl = document.getElementById("fw-sched-when");
   var notify = document.getElementById("fw-approve-notify");
   var notifyFields = document.getElementById("fw-notify-fields");
-  var notifyHint = document.getElementById("fw-notify-hint");
+  var noteEl = document.getElementById("fw-note");
+  function fwNote() { return noteEl ? noteEl.value.trim() : ""; }
   var editor = _fwNotifyEditor(defaults, existing);
   if (editor && notifyFields) editor.wire(notifyFields, function () { sync(); });
   // Changing a booking pre-selects the image it was approved with, and that
@@ -853,7 +853,6 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
       notify.checked = scheduling() || policyOn || notifyChoice;
     }
     if (notifyFields) notifyFields.style.display = emailing() ? "" : "none";
-    if (notifyHint && notify) notifyHint.textContent = scheduling() ? _FW_NOTIFY_HINT_SCHEDULED : _FW_NOTIFY_HINT_NOW;
     var imageOk = !fw.image || !!(ack && ack.checked && sel);
     var emailsOk = !emailing() || !!(editor && notifyFields && editor.ready(notifyFields));
     var version = sel ? sel.version : (existing ? existing.toVersion : "");
@@ -882,6 +881,8 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
       var when = new Date(whenEl.value); // datetime-local parses as the browser's local time
       if (isNaN(when.getTime())) { showToast("Pick a date and time", "error"); return; }
       var body = { scheduledFor: when.toISOString(), notify: editor.read(notifyFields) };
+      // A change sends the note always (blank clears it); a new booking only when there is one.
+      if (existing || fwNote()) body.note = fwNote() || null;
       if (sel && (!existing || sel.imageId !== existing.imageId)) body.imageId = sel.imageId;
       call = existing ? api.assets.updateFirmwareSchedule(a.id, existing.id, body) : api.assets.scheduleFirmwareUpgrade(a.id, body);
       done = existing ? "Scheduled upgrade changed" : "Upgrade scheduled for " + formatDateTime(when);
@@ -889,6 +890,7 @@ async function _openFirmwareApprovalModal(a, fw, existing) {
       if (!sel) return;
       var startBody = { imageId: sel.imageId };
       if (emailing() && editor) startBody.notify = editor.read(notifyFields);
+      if (fwNote()) startBody.note = fwNote();
       call = api.assets.startFirmwareUpgrade(a.id, startBody);
       done = startBody.notify ? "Upgrade started — notifications are on" : "Upgrade started";
     }
@@ -1531,9 +1533,6 @@ function _rebootScheduleFieldsHTML(existing, defaults, warn) {
     '</div>';
 }
 
-var _RB_NOTIFY_HINT_NOW = "Emailed when the reboot is sent and when the device is back — or did not come back. Roles, regions and the device’s own recipients are worked out when each email is sent.";
-var _RB_NOTIFY_HINT_SCHEDULED = "Emailed when it is scheduled, when it starts and when it finishes — succeeded or failed — or if it cannot be started. A scheduled reboot always emails someone. Roles, regions and the device’s own recipients are worked out when each email is sent.";
-
 /** The reboot dialog's notify editor — the firmware dialog's, prefixed "rb" (see `_fwNotifyEditor`). */
 function _rebootNotifyEditor(defaults, existing) {
   if (!window.PolarisRecipientPicker || !PolarisRecipientPicker.notifyEditor) return null;
@@ -1542,6 +1541,7 @@ function _rebootNotifyEditor(defaults, existing) {
     defaults: defaults || {},
     spec: existing ? PolarisRecipientPicker.bookingNotifySpec(existing) : null,
     withBook: !!(window.PolarisAddressBook && typeof permAtLeast === "function" && permAtLeast("contacts", "read")),
+    lockPolicy: true,
   });
 }
 
@@ -1560,8 +1560,6 @@ function _rebootNotifyHTML(defaults, locked, existing) {
       '</label>' +
       '<div id="rb-notify-fields" style="margin-top:0.6rem' + (locked ? '' : ';display:none') + '">' +
         (ed ? ed.html() : '') +
-        '<p class="hint" id="rb-notify-hint" style="margin:0.35rem 0 0">' + escapeHtml(locked ? _RB_NOTIFY_HINT_SCHEDULED : _RB_NOTIFY_HINT_NOW) + '</p>' +
-        _opPolicyNote(defaults) +
       '</div>' +
     '</div>';
 }
@@ -1666,7 +1664,6 @@ async function _openRebootModal(a, rb, existing) {
   var btn = document.getElementById("btn-rb-go");
   var notify = document.getElementById("rb-notify");
   var notifyFields = document.getElementById("rb-notify-fields");
-  var notifyHint = document.getElementById("rb-notify-hint");
   var editor = _rebootNotifyEditor(defaults, existing);
   if (editor && notifyFields) editor.wire(notifyFields, function () { sync(); });
   function scheduling() { return mode === "change" || !!(later && later.checked); }
@@ -1684,7 +1681,6 @@ async function _openRebootModal(a, rb, existing) {
       notify.checked = scheduling() || policyOn || notifyChoice;
     }
     if (notifyFields) notifyFields.style.display = emailing() ? "" : "none";
-    if (notifyHint && notify) notifyHint.textContent = scheduling() ? _RB_NOTIFY_HINT_SCHEDULED : _RB_NOTIFY_HINT_NOW;
     var acked = (mode === "change" || !!(ack && ack.checked)) && (!rb.noteRequired || noteValue() !== "");
     var emailsOk = !emailing() || !!(editor && notifyFields && editor.ready(notifyFields));
     if (scheduling()) {

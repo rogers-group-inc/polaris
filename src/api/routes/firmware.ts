@@ -137,6 +137,11 @@ const RunsQuerySchema = z.object({
   status: z.enum(["queued", "running", "succeeded", "failed", "unverified"]).optional(),
 });
 
+// The operator's optional note (rule 93, 2026-12-11): folded to one line and
+// capped at 500 by the service (utils/operationNote) — this only bounds the
+// raw text. null / "" clears it on a booking change.
+const NoteSchema = z.string().max(2000).nullable().optional();
+
 // `notifyEmails` (optional, may be empty): who is emailed that the flash
 // started and how it ended (rule 93) — the dialog's "Email me" box.
 const StartUpgradeSchema = z.object({
@@ -144,6 +149,7 @@ const StartUpgradeSchema = z.object({
   notifyEmails: z.array(z.string().trim().max(254)).max(MAX_RECIPIENTS).optional(),
   // The dialog's To / Cc / Bcc picker + email channels (2026-11-09); wins over notifyEmails.
   notify: notifySpecSchema.optional(),
+  note: NoteSchema,
 });
 
 const AbortRunSchema = z.object({
@@ -165,6 +171,7 @@ const CreateScheduleSchema = z.object({
   // Plain addresses (the original shape) or the dialog's picker spec — one is needed.
   notifyEmails: RecipientsSchema.optional(),
   notify: notifySpecSchema.optional(),
+  note: NoteSchema,
 });
 
 const UpdateScheduleSchema = z.object({
@@ -172,7 +179,8 @@ const UpdateScheduleSchema = z.object({
   scheduledFor: ScheduledForSchema.optional(),
   notifyEmails: RecipientsSchema.optional(),
   notify: notifySpecSchema.optional(),
-}).refine((v) => v.imageId || v.scheduledFor || v.notifyEmails || v.notify, { message: "Nothing to change" });
+  note: NoteSchema,
+}).refine((v) => v.imageId || v.scheduledFor || v.notifyEmails || v.notify || v.note !== undefined, { message: "Nothing to change" });
 
 const ScheduleListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
@@ -430,7 +438,7 @@ firmwareAssetRouter.post("/", requirePermission("assets", "write"), scopeAssetPa
   const who = await enforceRunNotifyPolicy(assetId, body.data.notify
     ? await prepareNotify(assetId, body.data.notify)
     : { notifyEmails: normalizeRecipients(body.data.notifyEmails ?? [], { allowEmpty: true }) });
-  const run = await startFirmwareUpgrade({ assetId, imageId: body.data.imageId, actor: requestActor(req) ?? "unknown", ...who });
+  const run = await startFirmwareUpgrade({ assetId, imageId: body.data.imageId, actor: requestActor(req) ?? "unknown", note: body.data.note, ...who });
   // The caller's next upgrade dialog pre-fills this.
   if (body.data.notify) await rememberNotifyFor(req.session?.userId, "firmware", body.data.notify);
   await recordFirmwareCredentialUse(String(req.params.id), credentialUseActor(req));
@@ -506,6 +514,7 @@ firmwareAssetRouter.post("/schedules", requirePermission("assets", "write"), sco
     scheduledFor: new Date(body.data.scheduledFor),
     notifyEmails: body.data.notifyEmails,
     notify: body.data.notify,
+    note: body.data.note,
     actor: requestActor(req) ?? "unknown",
   });
   await recordFirmwareCredentialUse(String(req.params.id), credentialUseActor(req));
@@ -523,6 +532,7 @@ firmwareAssetRouter.patch("/schedules/:scheduleId", requirePermission("assets", 
     notifyEmails: body.data.notifyEmails,
     notify: body.data.notify,
     imageId: body.data.imageId,
+    note: body.data.note,
     actor: requestActor(req) ?? "unknown",
   });
   if (body.data.notify) await rememberNotifyFor(req.session?.userId, "firmware", body.data.notify);

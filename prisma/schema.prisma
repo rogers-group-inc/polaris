@@ -7324,6 +7324,10 @@ model FirmwareUpgradeRun {
   recheckLastAt    DateTime?
   recheckEndedAt   DateTime?
   recheckEndReason String?
+  // The operator's optional note from the upgrade dialog (one line, ≤500) —
+  // written into the firmware.upgrade_started Event; a booked run carries its
+  // booking's. Rule 93, 2026-12-11.
+  note            String?        @db.Text
   schedule        FirmwareUpgradeSchedule?
   groupMember     FirmwareGroupMember?
 
@@ -7368,6 +7372,9 @@ model FirmwareUpgradeSchedule {
   // only `notifyEmails`. operationNotifyService, 2026-11-09.
   notifyRecipients Json?
   notifyChannelIds String[] @default([])
+  // The operator's optional note from the dialog (one line, ≤500): in the
+  // scheduled / rescheduled Events and handed to the run it starts. Rule 93.
+  note         String?               @db.Text
 
   @@index([status, scheduledFor])
   @@index([assetId, createdAt])

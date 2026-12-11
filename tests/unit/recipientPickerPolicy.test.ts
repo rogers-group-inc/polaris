@@ -1,9 +1,12 @@
 /**
  * tests/unit/recipientPickerPolicy.test.ts — the install's reboot / firmware
  * notification policy as the dialogs read it (business rule 217), and the
- * channel-less notify editor the Assets Settings modal uses for its
- * always-notify list. Loaded out of public/js/recipient-picker.js via node:vm
- * off window.PolarisRecipientPicker.
+ * channel list's label on the notify editor (the Assets Settings modal's
+ * always-notify list calls it "Delivery"). Loaded out of
+ * public/js/recipient-picker.js via node:vm off window.PolarisRecipientPicker.
+ *
+ * The dialogs carry no policy note (removed 2026-12-11 at the owner's
+ * request): the locked Email notifications box is the whole signal.
  */
 
 import { describe, it, expect, beforeAll } from "vitest";
@@ -13,8 +16,8 @@ import vm from "node:vm";
 
 type RP = {
   policyLocksNotify: (d: unknown) => boolean;
-  policyRecipientsText: (d: unknown) => string;
-  policyNoteHTML: (d: unknown) => string;
+  policyNoteHTML?: unknown;
+  policyRecipientsText?: unknown;
   notifyEditor: (o: Record<string, unknown>) => { html: () => string };
 };
 
@@ -44,30 +47,59 @@ describe("rule 217 — the dialogs read the install policy", () => {
     expect(RP.policyLocksNotify({ ...DEFAULTS, policy: { required: true, recipients: null } })).toBe(true);
   });
 
-  it("names who the policy always adds, per line, from the dialog's catalogue", () => {
-    const d = { ...DEFAULTS, policy: { required: true, recipients: { to: { recipientUserIds: ["u1"], recipientRoles: ["r-board"] }, cc: null, bcc: { addresses: ["audit@example.com"] } } } };
-    const text = RP.policyRecipientsText(d);
-    expect(text).toMatch(/^To: /);
-    expect(text).toMatch(/Alice/);
-    expect(text).toMatch(/Change Board/);
-    expect(text).toMatch(/Bcc: audit@example\.com$/);
-    expect(text).not.toMatch(/Cc:/);
-  });
-
-  it("the note says the email is required, and is empty while the policy is off", () => {
-    expect(RP.policyNoteHTML({ ...DEFAULTS, policy: { required: false, recipients: null } })).toBe("");
-    const note = RP.policyNoteHTML({ ...DEFAULTS, policy: { required: true, recipients: null } });
-    expect(note).toMatch(/requires an email for every reboot and firmware upgrade/);
-    expect(note).not.toMatch(/always adds/);
-    const named = RP.policyNoteHTML({ ...DEFAULTS, policy: { required: true, recipients: { to: { addresses: ["<x>@example.com"] }, cc: null, bcc: null } } });
-    expect(named).toMatch(/always adds To: &lt;x&gt;@example\.com/);
+  it("offers no policy note any more", () => {
+    expect(RP.policyNoteHTML).toBeUndefined();
+    expect(RP.policyRecipientsText).toBeUndefined();
   });
 });
 
-describe("rule 217 — the always-notify editor has no channel list", () => {
-  it("noChannels drops Send through; the dialogs keep it", () => {
-    const d = { ...DEFAULTS, channels: [{ id: "ch-1", name: "SMTP", type: "smtp" }] };
-    expect(RP.notifyEditor({ prefix: "onp", defaults: d, noChannels: true }).html()).not.toMatch(/Send through/);
+describe("the notify editor's channel list", () => {
+  const d = { ...DEFAULTS, channels: [{ id: "ch-1", name: "SMTP", type: "smtp" }] };
+
+  it("is 'Send through' in the dialogs, and can be renamed — the always-notify list's 'Delivery'", () => {
     expect(RP.notifyEditor({ prefix: "rb", defaults: d }).html()).toMatch(/Send through/);
+    const onp = RP.notifyEditor({ prefix: "onp", defaults: d, channelsLabel: "Delivery" }).html();
+    expect(onp).toMatch(/Delivery/);
+    expect(onp).not.toMatch(/Send through/);
+  });
+
+  it("noChannels drops it altogether", () => {
+    expect(RP.notifyEditor({ prefix: "x", defaults: d, noChannels: true }).html()).not.toMatch(/Send through/);
+  });
+});
+
+describe("rule 217 — lockPolicy shows the Always notify list as locked pills", () => {
+  const policy = { required: true, recipients: { to: { recipientRoles: ["r-board"] }, cc: null, bcc: { addresses: ["audit@example.com"] } } };
+  const d = { ...DEFAULTS, channels: [{ id: "ch-1", name: "SMTP", type: "smtp" }], policy };
+  /** The locked chips in rendered HTML, each with its inner markup. */
+  const lockedChips = (html: string) => html.match(/<span class="tag-chip na-locked"[^>]*>.*?<\/span>(?=\s*(<span class="tag-chip|<input|<\/div>))/g) ?? [];
+
+  it("renders the list grey and without a ×, the operator's own pills beside it", () => {
+    const ed = RP.notifyEditor({ prefix: "fw", defaults: d, lockPolicy: true, spec: { to: { addresses: ["me@example.com"] }, cc: null, bcc: null, channelIds: [] } });
+    const html = ed.html();
+    expect(html).toMatch(/na-locked[^>]*data-value="r-board"/);
+    expect(html).toMatch(/na-locked[^>]*data-value="audit@example.com"/);
+    for (const chip of lockedChips(html)) expect(chip).not.toMatch(/tag-chip-delete/);
+    // The operator's own pill is an ordinary, removable one.
+    expect(html).toMatch(/<span class="tag-chip"[^>]*data-value="me@example.com"/);
+    expect(html).toMatch(/tag-chip-delete/);
+  });
+
+  it("drops an own pill the list already holds — no duplicate", () => {
+    const ed = RP.notifyEditor({ prefix: "fw", defaults: d, lockPolicy: true, spec: { to: { recipientRoles: ["r-board"] }, cc: null, bcc: null, channelIds: [] } });
+    expect(ed.html().match(/data-value="r-board"/g)).toHaveLength(1);
+  });
+
+  it("nothing is locked without lockPolicy, or while the policy is off", () => {
+    expect(RP.notifyEditor({ prefix: "fws", defaults: d }).html()).not.toMatch(/na-locked/);
+    const off = { ...d, policy: { ...policy, required: false } };
+    expect(RP.notifyEditor({ prefix: "fw", defaults: off, lockPolicy: true }).html()).not.toMatch(/na-locked/);
+  });
+
+  it("is ready with only the locked list in To — the server books with it", () => {
+    const root = { querySelector: (sel: string) => (sel.includes("notify-channel") ? {} : null) };
+    const ready = (o: Record<string, unknown>) => (RP.notifyEditor(o) as unknown as { ready: (r: unknown) => boolean }).ready(root);
+    expect(ready({ prefix: "fw", defaults: d, lockPolicy: true })).toBe(true);
+    expect(ready({ prefix: "fw", defaults: d })).toBe(false);
   });
 });
