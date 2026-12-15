@@ -261,6 +261,38 @@ describe("folder source: the whole schedule", () => {
     expect(actions().filter((a) => a === "cert_renewal.overdue")).toHaveLength(1);
   });
 
+  it("a changed Rollover Threshold moves a staged change's go-live", async () => {
+    drop();
+    await svc.runCertRenewalTick(new Date("2027-02-01T00:00:00Z"));
+    expect(state().rolloverAt).toBe("2027-02-08T00:00:00.000Z");
+
+    settings.set("certRenewal", { ...(settings.get("certRenewal") as object), rolloverThresholdDays: 3 });
+    svc.__resetCertRotationForTests(); // the config is cached 30 s
+    await svc.runCertRenewalTick(new Date("2027-02-02T00:00:00Z"));
+    expect(state().phase).toBe("staged");
+    expect(state().rolloverAt).toBe("2027-02-12T00:00:00.000Z");
+    const ev = logEvent.mock.calls.find((c: any) => c[0].action === "cert_renewal.rescheduled")![0] as any;
+    expect(ev).toMatchObject({ level: "info", details: { before: "2027-02-08T00:00:00.000Z", rolloverAt: "2027-02-12T00:00:00.000Z", rolloverThresholdDays: 3 } });
+
+    // The same threshold again: nothing to log.
+    logEvent.mockClear();
+    await svc.runCertRenewalTick(new Date("2027-02-03T00:00:00Z"));
+    expect(actions()).not.toContain("cert_renewal.rescheduled");
+  });
+
+  it("a threshold whose moment has passed rolls the staged change over at once, with a warning", async () => {
+    drop();
+    await svc.runCertRenewalTick(new Date("2027-02-01T00:00:00Z"));
+    settings.set("certRenewal", { ...(settings.get("certRenewal") as object), rolloverThresholdDays: 10 });
+    svc.__resetCertRotationForTests(); // the config is cached 30 s
+    await svc.runCertRenewalTick(new Date("2027-02-06T00:00:00Z"));
+    const ev = logEvent.mock.calls.find((c: any) => c[0].action === "cert_renewal.rescheduled")![0] as any;
+    expect(ev.level).toBe("warning");
+    expect(state().phase).toBe("rolledOver");
+    expect(state().liveAt).toBe("2027-02-06T00:00:00.000Z");
+    expect(installServerCert).toHaveBeenCalledWith(NEW_CERT, "KEY");
+  });
+
   it("does nothing while the source is off", async () => {
     settings.set("certRenewal", { source: "off", renewalThresholdDays: 14, rolloverThresholdDays: 7, folderPath: dir });
     drop();
@@ -288,6 +320,20 @@ describe("saveCertRenewalConfig", () => {
     await svc.saveCertRenewalConfig({ renewalThresholdDays: 20, rolloverThresholdDays: 10 }, "alice");
     expect(settings.get("certRenewal")).toMatchObject({ renewalThresholdDays: 20, rolloverThresholdDays: 10 });
     expect(actions()).toContain("cert_renewal.config_changed");
+  });
+
+  it("saving a new Rollover Threshold reschedules a staged change straight away", async () => {
+    drop();
+    await svc.runCertRenewalTick(new Date("2027-02-01T00:00:00Z"));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2027-02-02T00:00:00Z"));
+      await svc.saveCertRenewalConfig({ rolloverThresholdDays: 3 }, "alice");
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(state().rolloverAt).toBe("2027-02-12T00:00:00.000Z");
+    expect(actions()).toEqual(expect.arrayContaining(["cert_renewal.config_changed", "cert_renewal.rescheduled"]));
   });
 
   it("never writes a secret into the Event", async () => {

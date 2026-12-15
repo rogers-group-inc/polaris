@@ -164,6 +164,12 @@ export async function saveCertRenewalConfig(patch: CertRenewalConfigPatch, actor
       // The next tick retries; the card shows the listener's state.
       logger.warn({ err: (err as Error).message }, "ACME HTTP-01: could not update the nginx listener");
     }
+    // A new Rollover Threshold moves a staged change's go-live (advanceLocked);
+    // run that now so the card shows the new time. A tick already running
+    // holds the lock and does the same.
+    if (next.source !== "off" && next.rolloverThresholdDays !== before.rolloverThresholdDays && (await readState()).phase === "staged") {
+      await runCertRenewalTick().catch((err) => logger.warn({ err: (err as Error).message }, "Cert renewal: reschedule tick failed"));
+    }
   }
   return next;
 }
@@ -363,6 +369,33 @@ function liveCert(state: CertRotationState): { fingerprint: string | null; notAf
 /** Advance the state machine by at most one step per due transition. Call under the lock. */
 async function advanceLocked(now: Date): Promise<void> {
   let state = await readState();
+
+  // A staged change follows the Rollover Threshold as it is NOW: an operator
+  // who changes it while a certificate is staged means the change in progress
+  // too ("goes live with this many days left"). A time already past rolls over
+  // below, at once, exactly like a late arrival.
+  if (state.phase === "staged" && state.pending && state.rolloverAt) {
+    const cfg = await configStore.get();
+    const stored = Date.parse(state.rolloverAt);
+    const { at, late } = computeRolloverAt(state.replaces?.notAfter ? new Date(state.replaces.notAfter) : null, cfg.rolloverThresholdDays, now);
+    const target = late ? Math.min(stored, now.getTime()) : at.getTime();
+    if (target !== stored) {
+      const rolloverAt = new Date(target).toISOString();
+      state = { ...state, rolloverAt };
+      await stateStore.save(state);
+      await logEvent({
+        action: "cert_renewal.rescheduled",
+        level: late ? "warning" : "info",
+        actor: "system",
+        resourceType: "certificate",
+        resourceName: "proxy-leaf",
+        message: late
+          ? `The Rollover Threshold (${cfg.rolloverThresholdDays} days) has already passed for certificate ${state.pending!.fingerprint}; it goes live now`
+          : `Certificate ${state.pending!.fingerprint} now goes live ${rolloverAt} (Rollover Threshold ${cfg.rolloverThresholdDays} days)`,
+        details: { fingerprint: state.pending!.fingerprint, before: new Date(stored).toISOString(), rolloverAt, rolloverThresholdDays: cfg.rolloverThresholdDays },
+      });
+    }
+  }
 
   if (state.phase === "staged" && state.pending && state.rolloverAt && now.getTime() >= Date.parse(state.rolloverAt)) {
     const replaced = state.replaces;

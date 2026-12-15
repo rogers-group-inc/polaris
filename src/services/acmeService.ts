@@ -16,6 +16,8 @@
 
 import acme from "acme-client";
 import { randomBytes } from "node:crypto";
+import http from "node:http";
+import https from "node:https";
 import { prisma } from "../db.js";
 import { openValue, sealValue } from "../utils/secretBox.js";
 import { AppError } from "../utils/errors.js";
@@ -252,6 +254,12 @@ const ACCOUNT_KEY = "acmeAccount";
 
 interface StoredAccount { directoryUrl: string; keySealed: string; accountUrl: string | null }
 
+/** The CA no longer knows the stored account (RFC 8555 accountDoesNotExist, or a 404-style "not found"). */
+export function isUnknownAccountError(err: unknown): boolean {
+  const e = err as { type?: string; message?: string };
+  return /accountDoesNotExist/i.test(e?.type ?? "") || /account\b.*\b(not found|does not exist)/i.test(e?.message ?? "");
+}
+
 async function acmeClient(c: AcmeConfig): Promise<acme.Client> {
   const row = await prisma.setting.findUnique({ where: { key: ACCOUNT_KEY } });
   let stored = row?.value as StoredAccount | null;
@@ -259,13 +267,26 @@ async function acmeClient(c: AcmeConfig): Promise<acme.Client> {
     const key = await acme.crypto.createPrivateKey();
     stored = { directoryUrl: c.directoryUrl, keySealed: sealValue(key.toString()), accountUrl: null };
   }
-  const client = new acme.Client({
+  const build = (s: StoredAccount) => new acme.Client({
     directoryUrl: c.directoryUrl,
-    accountKey: openValue(stored.keySealed),
-    ...(stored.accountUrl ? { accountUrl: stored.accountUrl } : {}),
+    accountKey: openValue(s.keySealed),
+    ...(s.accountUrl ? { accountUrl: s.accountUrl } : {}),
     ...(c.eabKid && c.eabHmac ? { externalAccountBinding: { kid: c.eabKid, hmacKey: openValue(c.eabHmac) } } : {}),
   });
-  await client.createAccount({ termsOfServiceAgreed: true, contact: [`mailto:${c.email}`] });
+  let client = build(stored);
+  try {
+    await client.createAccount({ termsOfServiceAgreed: true, contact: [`mailto:${c.email}`] });
+  } catch (err) {
+    // A CA rebuilt at the same URL, or an account deactivated, forgets it; the
+    // stored URL would then fail every renewal with nothing in the UI to clear
+    // it. Register afresh with a new key, once.
+    if (!stored.accountUrl || !isUnknownAccountError(err)) throw err;
+    logger.warn({ directoryUrl: c.directoryUrl, accountUrl: stored.accountUrl }, "ACME: the CA no longer knows the stored account; registering a new one");
+    const key = await acme.crypto.createPrivateKey();
+    stored = { directoryUrl: c.directoryUrl, keySealed: sealValue(key.toString()), accountUrl: null };
+    client = build(stored);
+    await client.createAccount({ termsOfServiceAgreed: true, contact: [`mailto:${c.email}`] });
+  }
   const accountUrl = client.getAccountUrl();
   if (accountUrl !== stored.accountUrl) {
     stored = { ...stored, accountUrl };
@@ -280,7 +301,82 @@ export interface IssuedCertificate { certPem: string; keyPem: string }
 
 /** Order, prove and download one certificate. Throws with the CA's or the DNS provider's message. */
 export async function issueCertificate(c: AcmeConfig): Promise<IssuedCertificate> {
+  try {
+    return await orderCertificate(c);
+  } catch (err) {
+    throw await explainAcmeError(err, c.directoryUrl);
+  }
+}
+
+// ─── Connection errors ─────────────────────────────────────────────────────
+
+/** The TypeError acme-client 5.4 throws once its retries run out on a request that got no HTTP response. */
+function isNoResponseError(err: unknown): boolean {
+  if (err instanceof TypeError && /reading 'config'/.test(err.message)) return true;
+  const e = err as { isAxiosError?: boolean; response?: unknown };
+  return !!e && e.isAxiosError === true && !e.response;
+}
+
+const CONNECTION_HINTS: Array<[RegExp, string]> = [
+  [/SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER|CERT_UNTRUSTED|certificate/i,
+    "Polaris does not trust the CA's TLS certificate. For a private CA, add its CA certificate under Trusted Certificate Authorities on this tab."],
+  [/ENOTFOUND|EAI_AGAIN/, "The directory's host name does not resolve from this server."],
+  [/ECONNREFUSED/, "Nothing answers at that address and port."],
+  [/ETIMEDOUT|timed out|ECONNRESET|socket hang up/i, "The connection timed out or was cut; check the firewall or proxy between this server and the CA."],
+];
+
+/**
+ * GET the directory once with node:https (the TLS trust store acme-client uses).
+ * Null when an HTTP server answers: only a connection that fails, or a 404
+ * (a wrong directory path), is reported here; any other status is left for the
+ * CA's own error to explain. RFC 8555 §6.1 requires a User-Agent; Pebble
+ * enforces it with a 400.
+ */
+export function probeAcmeDirectory(url: string, timeoutMs = 15_000): Promise<string | null> {
+  return new Promise((resolve) => {
+    let u: URL;
+    try { u = new URL(url); } catch { resolve(`"${url}" is not a URL`); return; }
+    const req = (u.protocol === "http:" ? http : https).get(u, { timeout: timeoutMs, headers: { "User-Agent": "Polaris" } }, (res) => {
+      res.resume();
+      resolve(res.statusCode === 404 ? "HTTP 404, so the directory URL is wrong" : null);
+    });
+    req.on("timeout", () => req.destroy(new Error("timed out")));
+    req.on("error", (e: NodeJS.ErrnoException) => resolve(e.code ? `${e.code}: ${e.message}` : e.message));
+  });
+}
+
+/**
+ * Turn an error from acme-client into one an operator can act on. acme-client 5.4
+ * reports every failure that got no HTTP response (untrusted TLS, DNS, refused,
+ * timeout) as "Cannot read properties of undefined (reading 'config')", so on
+ * that shape the directory is probed directly and the real cause is named.
+ * Any other error passes through unchanged.
+ */
+export async function explainAcmeError(err: unknown, directoryUrl: string, probe: (url: string) => Promise<string | null> = probeAcmeDirectory): Promise<Error> {
+  if (!isNoResponseError(err)) return err instanceof Error ? err : new Error(String(err));
+  return (await directoryUnreachable(directoryUrl, probe))
+    ?? new Error(`Lost the connection to the ACME directory ${directoryUrl} mid-request; it answers now, so try again.`);
+}
+
+/**
+ * Null when the directory answers; otherwise the error to show. Called before
+ * any ACME request so an untrusted or unreachable CA fails at once: acme-client
+ * retries a request that got no response five times with growing delays
+ * (~75 s), which no retry can fix for a TLS or DNS failure.
+ */
+export async function directoryUnreachable(directoryUrl: string, probe: (url: string) => Promise<string | null> = probeAcmeDirectory): Promise<Error | null> {
+  const raw = await probe(directoryUrl);
+  if (!raw) return null;
+  // Node's own advice ("try running Node.js with --use-system-ca") is for developers, not operators.
+  const cause = raw.replace(/;?\s*if the root CA is installed locally.*$/i, "");
+  const hint = CONNECTION_HINTS.find(([re]) => re.test(cause))?.[1];
+  return new Error(`Cannot reach the ACME directory ${directoryUrl}: ${cause}.${hint ? " " + hint : ""}`);
+}
+
+async function orderCertificate(c: AcmeConfig): Promise<IssuedCertificate> {
   validateAcmeConfig(c);
+  const unreachable = await directoryUnreachable(c.directoryUrl);
+  if (unreachable) throw unreachable;
   const client = await acmeClient(c);
   const [key, csr] = await acme.crypto.createCsr({ commonName: c.names[0], altNames: c.names });
   const dns: DnsWriter | null = c.challenge === "dns-01" && c.dns ? createDnsWriter(openedProvider(c.dns)) : null;
@@ -341,10 +437,12 @@ export async function testAcmeSetup(c: AcmeConfig, deps: { fetchFn?: typeof fetc
     return { ok: false, steps };
   }
   try {
+    const unreachable = await directoryUnreachable(c.directoryUrl);
+    if (unreachable) throw unreachable;
     await acmeClient(c);
     push("account", true, `Registered with ${c.directoryUrl}`);
   } catch (err) {
-    push("account", false, (err as Error).message);
+    push("account", false, (await explainAcmeError(err, c.directoryUrl)).message);
     return { ok: false, steps };
   }
 

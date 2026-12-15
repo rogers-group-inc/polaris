@@ -22,7 +22,7 @@ import {
 } from "../../services/proxyConfigService.js";
 import {
   applyProxyConfig,
-  rotateCertAndKey,
+  installServerCert,
   preflightCertRotation,
   getDriftStatus,
 } from "../../services/nginxApplyService.js";
@@ -267,7 +267,10 @@ router.post("/cert/rotate", requirePermission("serverSettingsSystem", "write"), 
     if (auto.source !== "off" && !disableAutomatic) {
       throw new AppError(409, "Automatic certificate rotation is on. Uploading a certificate turns it off; confirm with disableAutomatic=true.");
     }
-    const result = await rotateCertAndKey(certPem, keyPem);
+    // The wrapper on RHEL / HA, else an atomic write into a writable certificate
+    // directory (Docker, podman, Unraid): the same install the engine uses. The
+    // wrapper alone left container installs with no way to change the certificate.
+    const result = await installServerCert(certPem, keyPem);
     if (result.ok && auto.source !== "off") {
       await disableForManualRotation(req.session?.username ?? "system");
     }

@@ -31,7 +31,27 @@ const m = vi.hoisted(() => ({
   createAccount: vi.fn(async () => ({})),
   auto: vi.fn(),
   clientOpts: [] as unknown[],
+  // What the directory probe sees: an HTTP status, a socket error, or no answer at all.
+  probe: { status: 200 } as { status?: number; error?: { code?: string; message: string }; hang?: boolean },
+  probeCalls: [] as Array<{ url: string; opts: any }>,
 }));
+// The directory probe goes through node:https / node:http; never let a test reach the network.
+const fakeGet = (url: URL, opts: any, cb: (res: any) => void) => {
+  m.probeCalls.push({ url: String(url), opts });
+  const handlers: Record<string, (arg?: any) => void> = {};
+  const req = {
+    on(ev: string, fn: (arg?: any) => void) { handlers[ev] = fn; return req; },
+    destroy(err: Error) { handlers.error?.(err); },
+  };
+  queueMicrotask(() => {
+    if (m.probe.hang) handlers.timeout?.();
+    else if (m.probe.error) handlers.error?.(Object.assign(new Error(m.probe.error.message), { code: m.probe.error.code }));
+    else cb({ statusCode: m.probe.status, resume() {} });
+  });
+  return req;
+};
+vi.mock("node:https", () => ({ default: { get: fakeGet } }));
+vi.mock("node:http", () => ({ default: { get: fakeGet } }));
 vi.mock("../../src/services/acmeDnsService.js", async (orig) => ({
   ...(await orig<object>()),
   createDnsWriter: () => ({ present: m.present, cleanup: m.cleanup }),
@@ -67,8 +87,12 @@ const DNS_CFG = (): any => svc.mergeAcmeConfig(svc.parseAcmeConfig({}), {
 
 beforeEach(() => {
   settings.clear();
-  for (const f of [m.present, m.cleanup, m.waitForTxt, m.checkChallengeAlias, m.createAccount, m.auto]) f.mockClear();
+  for (const f of [m.present, m.cleanup, m.waitForTxt, m.checkChallengeAlias, m.auto]) f.mockClear();
+  m.createAccount.mockReset();
+  m.createAccount.mockImplementation(async () => ({}));
   m.clientOpts = [];
+  m.probe = { status: 200 };
+  m.probeCalls = [];
 });
 
 describe("settings", () => {
@@ -199,6 +223,92 @@ describe("issueCertificate", () => {
     await svc.issueCertificate(DNS_CFG());
     expect(m.clientOpts[0]).not.toHaveProperty("accountUrl");
     expect(m.clientOpts[0]).toMatchObject({ accountKey: "ACCOUNT-KEY" });
+  });
+
+  it("registers afresh, once, when the CA no longer knows the stored account", async () => {
+    m.auto.mockResolvedValue("CERT-PEM");
+    const cfg = DNS_CFG();
+    settings.set("acmeAccount", { directoryUrl: cfg.directoryUrl, keySealed: "sealed:OLD", accountUrl: "https://ca/acct/gone" });
+    m.createAccount.mockRejectedValueOnce(new Error("Account https://ca/acct/gone not found."));
+    await svc.issueCertificate(cfg);
+    expect(m.createAccount).toHaveBeenCalledTimes(2);
+    expect(m.clientOpts[0]).toMatchObject({ accountUrl: "https://ca/acct/gone", accountKey: "OLD" });
+    expect(m.clientOpts[1]).not.toHaveProperty("accountUrl");
+    expect(m.clientOpts[1]).toMatchObject({ accountKey: "ACCOUNT-KEY" });
+    expect(settings.get("acmeAccount")).toMatchObject({ accountUrl: "https://ca/acct/1", keySealed: "sealed:ACCOUNT-KEY" });
+  });
+
+  it("does not re-register on any other account error, or when no account URL was stored", async () => {
+    const cfg = DNS_CFG();
+    settings.set("acmeAccount", { directoryUrl: cfg.directoryUrl, keySealed: "sealed:OLD", accountUrl: "https://ca/acct/1" });
+    m.createAccount.mockRejectedValueOnce(new Error("Rate limited"));
+    await expect(svc.issueCertificate(cfg)).rejects.toThrow("Rate limited");
+    expect(m.createAccount).toHaveBeenCalledTimes(1);
+
+    settings.clear();
+    m.createAccount.mockRejectedValueOnce(new Error("Account x not found."));
+    await expect(svc.issueCertificate(cfg)).rejects.toThrow(/not found/);
+    expect(m.createAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails at once, naming the cause, when the directory cannot be reached", async () => {
+    m.probe = { error: { code: "SELF_SIGNED_CERT_IN_CHAIN", message: "self-signed certificate in certificate chain" } };
+    await expect(svc.issueCertificate(DNS_CFG())).rejects.toThrow(/Cannot reach the ACME directory .*SELF_SIGNED_CERT_IN_CHAIN.*Trusted Certificate Authorities/);
+    expect(m.createAccount).not.toHaveBeenCalled();
+  });
+
+  it("translates acme-client's no-response TypeError", async () => {
+    m.auto.mockRejectedValue(new TypeError("Cannot read properties of undefined (reading 'config')"));
+    await expect(svc.issueCertificate(DNS_CFG())).rejects.toThrow(/Lost the connection to the ACME directory .* try again/);
+  });
+});
+
+describe("isUnknownAccountError", () => {
+  it("matches RFC 8555 accountDoesNotExist and a not-found message, nothing else", () => {
+    expect(svc.isUnknownAccountError({ type: "urn:ietf:params:acme:error:accountDoesNotExist", message: "x" })).toBe(true);
+    expect(svc.isUnknownAccountError(new Error("Account https://pebble:14000/my-account/55 not found."))).toBe(true);
+    expect(svc.isUnknownAccountError(new Error("account does not exist"))).toBe(true);
+    expect(svc.isUnknownAccountError(new Error("Order not found"))).toBe(false);
+    expect(svc.isUnknownAccountError(new Error("Rate limited"))).toBe(false);
+    expect(svc.isUnknownAccountError(undefined)).toBe(false);
+  });
+});
+
+describe("directory probe", () => {
+  it("sends a User-Agent and treats any HTTP answer but 404 as reachable", async () => {
+    expect(await svc.probeAcmeDirectory("https://ca.example/dir")).toBeNull();
+    expect(m.probeCalls[0].opts.headers["User-Agent"]).toBe("Polaris");
+    m.probe = { status: 400 };
+    expect(await svc.probeAcmeDirectory("https://ca.example/dir")).toBeNull();
+    m.probe = { status: 404 };
+    expect(await svc.probeAcmeDirectory("https://ca.example/dir")).toMatch(/HTTP 404/);
+  });
+
+  it("reports a socket error with its code, a timeout, and a bad URL", async () => {
+    m.probe = { error: { code: "ENOTFOUND", message: "getaddrinfo ENOTFOUND ca.example" } };
+    expect(await svc.probeAcmeDirectory("https://ca.example/dir")).toBe("ENOTFOUND: getaddrinfo ENOTFOUND ca.example");
+    m.probe = { hang: true };
+    expect(await svc.probeAcmeDirectory("https://ca.example/dir")).toBe("timed out");
+    expect(await svc.probeAcmeDirectory("not a url")).toMatch(/is not a URL/);
+  });
+
+  it("directoryUnreachable drops Node's developer advice and adds an operator hint", async () => {
+    const err = await svc.directoryUnreachable("https://ca/dir", async () =>
+      "UNABLE_TO_VERIFY_LEAF_SIGNATURE: unable to verify the first certificate; if the root CA is installed locally, try running Node.js with --use-system-ca");
+    expect(err!.message).toBe("Cannot reach the ACME directory https://ca/dir: UNABLE_TO_VERIFY_LEAF_SIGNATURE: unable to verify the first certificate. "
+      + "Polaris does not trust the CA's TLS certificate. For a private CA, add its CA certificate under Trusted Certificate Authorities on this tab.");
+    expect(await svc.directoryUnreachable("https://ca/dir", async () => null)).toBeNull();
+    expect((await svc.directoryUnreachable("https://ca/dir", async () => "ECONNREFUSED: connect ECONNREFUSED"))!.message).toMatch(/Nothing answers/);
+  });
+
+  it("explainAcmeError passes other errors through and probes only on the no-response shape", async () => {
+    const probe = vi.fn(async () => "ENOTFOUND: x");
+    const plain = new Error("urn:ietf:params:acme:error:rejectedIdentifier");
+    expect(await svc.explainAcmeError(plain, "https://ca/dir", probe)).toBe(plain);
+    expect(probe).not.toHaveBeenCalled();
+    const e = await svc.explainAcmeError(new TypeError("Cannot read properties of undefined (reading 'config')"), "https://ca/dir", probe);
+    expect(e.message).toMatch(/Cannot reach the ACME directory https:\/\/ca\/dir: ENOTFOUND: x\. The directory's host name does not resolve/);
+    expect((await svc.explainAcmeError({ isAxiosError: true }, "https://ca/dir", async () => null)).message).toMatch(/Lost the connection/);
   });
 });
 

@@ -315,10 +315,11 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 **Cross-service deps:** `nginxApplyService` (`preflightCertRotation` for validation, `installServerCert` / `serverCertInstallMethod`, `applyProxyConfig` for the HTTP-01 listener), `proxyConfigService` (writes `acmeHttp` — the only writer), `privilegedSysadmin` (`isWrapperAvailable`), `certInfo` (the live cert before the engine has installed one; cache invalidation), `agentCertPinService` (`stageCertPin` at arrival, `retireCertPin` with `{rollover}` at old-cert expiry, `getCertPinSummary` for uptake), `settingsStore`, `eventLogService`, `utils/advisoryLock` (0x504c5256), `utils/secretBox`.
 
-**Used by:** `src/jobs/certRenewal.ts` (every web node, 5 min), `src/api/routes/proxySettings.ts` (`GET|PUT /cert-renewal`, `POST /cert-renewal/check-now`, `POST /cert-renewal/renew-now`; `POST /cert/rotate` calls `disableForManualRotation` after a confirmed upload).
+**Used by:** `src/jobs/certRenewal.ts` (every web node, 5 min), `src/api/routes/proxySettings.ts` (`GET|PUT /cert-renewal`, `POST /cert-renewal/check-now`, `POST /cert-renewal/renew-now`; `POST /cert/rotate` installs through `nginxApplyService.installServerCert` — the same install-shape dispatch the engine uses, so a container install with no wrapper can rotate by hand — and calls `disableForManualRotation` after a confirmed upload).
 
 **Invariants:**
 - The rollover is at a FIXED time — `rolloverThresholdDays` before the live cert expires — never earlier because agents confirmed: a load balancer that terminates agent TLS binds the same certificate on its own clock at the same threshold.
+- A staged change follows the Rollover Threshold as it is NOW: `advanceLocked` recomputes `rolloverAt` from `replaces.notAfter` on every tick and, when it moved, saves it and raises `cert_renewal.rescheduled` (warning when the new moment has already passed — it then rolls over in the same tick). `saveCertRenewalConfig` runs a tick at once when the threshold changed while staged, so the card shows the new time; other HA nodes follow within the config cache's 30 s.
 - A pin is staged before the certificate can go live; the old pin is retired only when the old certificate expires.
 - State transitions run under the advisory lock (once per install); the local install runs on every web node and only while the source is not `off` — a manual upload switches the source off so the engine never overwrites it.
 - A file that fails to parse is left alone for 2 min (mid-copy), then rejected: the cert kept as `rejected-<time>-cert.pem`, the key deleted. Accepted / duplicate files are deleted; the database holds the sealed key.
@@ -338,7 +339,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 **What it owns:** Business rule 222, the ACME half. The `acme` block inside the `certRenewal` Setting (directory URL, contact email, names, `termsAgreed`, EAB key ID + HMAC sealed, `http-01` | `dns-01`, the DNS provider with its secret sealed, `aliasDomain` + `aliasOverrides`, `dnsLookups` public | system | custom + `dnsLookupServers` 1-4 IPs — the ACME DNS lookups, used only by ACME's checks); the `acmeAccount` Setting (account key sealed, account URL, per directory URL — a new directory makes a new account); the `acmeHttpChallenges` Setting (live HTTP-01 tokens, 1 h TTL).
 
-**Public API:** `ACME_DIRECTORY_PRESETS`, `ACME_DEFAULTS`, `parseAcmeConfig`, `mergeAcmeConfig` (secrets write-only: absent/empty keeps the stored one for the same provider, a new one is sealed), `maskAcmeConfig`, `validateAcmeConfig`, `challengeRecords`, `putHttpChallenge` / `removeHttpChallenge` / `getHttpChallenge`, `issueCertificate`, `testAcmeSetup`, `type AcmeConfig`
+**Public API:** `ACME_DIRECTORY_PRESETS`, `ACME_DEFAULTS`, `parseAcmeConfig`, `mergeAcmeConfig` (secrets write-only: absent/empty keeps the stored one for the same provider, a new one is sealed), `maskAcmeConfig`, `validateAcmeConfig`, `challengeRecords`, `putHttpChallenge` / `removeHttpChallenge` / `getHttpChallenge`, `issueCertificate`, `testAcmeSetup`, `isUnknownAccountError`, `probeAcmeDirectory`, `explainAcmeError`, `directoryUnreachable`, `type AcmeConfig`
 
 **Cross-service deps:** `acmeDnsService` (writers, alias check, `waitForTxt`), `utils/secretBox`, `prisma.setting`, the `acme-client` package (only `Client.auto`, `createAccount`, `getAccountUrl`, `crypto.createPrivateKey`, `crypto.createCsr`).
 
@@ -351,9 +352,11 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 - A token outside `[A-Za-z0-9_-]{16,128}` is never looked up; token writes are serialized in-process (one issuer holds the rotation lock).
 - No secret leaves this module unmasked; Events and the API get `maskAcmeConfig`.
 - HTTP-01 refuses wildcard names; DNS-01 needs a provider with its secret set.
+- Every order and Test first GETs the directory once (`probeAcmeDirectory`, node:https — the same trust store acme-client uses, with a `User-Agent`, which RFC 8555 §6.1 requires and Pebble enforces). An unreachable directory fails at once with the cause and an operator hint (an untrusted TLS certificate → add the CA under Trusted Certificate Authorities): acme-client 5.4 otherwise retries ~75 s and then throws `TypeError … reading 'config'`, which `explainAcmeError` also translates.
+- A stored account the CA no longer knows (`accountDoesNotExist` / "Account … not found" — a CA rebuilt at the same URL, a deactivated account) is replaced ONCE per call: new key, new registration, recorded. Any other account error is thrown unchanged.
 
 **When changing this:**
-- Unit tests: `tests/unit/acmeService.test.ts` (acme-client mocked).
+- Unit tests: `tests/unit/acmeService.test.ts` (acme-client, node:https and node:http mocked — no test reaches the network).
 - A new DNS provider: its secret field in `SECRET_FIELD`, a writer in acmeDnsService, a variant in `AcmeDnsProviderSchema` (proxySettings.ts).
 - An acme-client major: re-check the five calls above (`src/data/dependencyTargets.json` note).
 

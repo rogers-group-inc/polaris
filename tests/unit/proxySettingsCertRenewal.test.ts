@@ -15,7 +15,7 @@ const m = vi.hoisted(() => ({
   runCertRenewalTick: vi.fn(),
   disableForManualRotation: vi.fn(),
   getCertRenewalConfig: vi.fn(),
-  rotateCertAndKey: vi.fn(),
+  installServerCert: vi.fn(),
   logEvent: vi.fn(),
   requestRenewNow: vi.fn(),
   testAcmeSetup: vi.fn(),
@@ -36,7 +36,7 @@ vi.mock("../../src/services/acmeService.js", () => ({
 }));
 vi.mock("../../src/services/nginxApplyService.js", () => ({
   applyProxyConfig: vi.fn(),
-  rotateCertAndKey: m.rotateCertAndKey,
+  installServerCert: m.installServerCert,
   preflightCertRotation: vi.fn(),
   getDriftStatus: vi.fn(),
 }));
@@ -64,7 +64,7 @@ beforeEach(() => {
   for (const fn of Object.values(m)) fn.mockReset();
   m.getCertRenewalStatus.mockResolvedValue({ phase: "idle" });
   m.getCertRenewalConfig.mockResolvedValue({ source: "off" });
-  m.rotateCertAndKey.mockResolvedValue({ ok: true, fingerprint: "sha256:new", wrapperOutput: "" });
+  m.installServerCert.mockResolvedValue({ ok: true, fingerprint: "sha256:new", wrapperOutput: "" });
 });
 
 describe("cert-renewal routes", () => {
@@ -139,7 +139,7 @@ describe("POST /cert/rotate with automatic rotation on", () => {
     const r = await request(app()).post("/cert/rotate").send({ certPem: "C", keyPem: "K" });
     expect(r.status).toBe(409);
     expect(r.body.error).toMatch(/disableAutomatic/);
-    expect(m.rotateCertAndKey).not.toHaveBeenCalled();
+    expect(m.installServerCert).not.toHaveBeenCalled();
   });
 
   it("rotates and switches the engine off when confirmed", async () => {
@@ -153,11 +153,13 @@ describe("POST /cert/rotate with automatic rotation on", () => {
     const r = await request(app()).post("/cert/rotate").send({ certPem: "C", keyPem: "K" });
     expect(r.status).toBe(200);
     expect(m.disableForManualRotation).not.toHaveBeenCalled();
+    // Through the install-shape dispatcher, so a container install (no wrapper) can rotate too.
+    expect(m.installServerCert).toHaveBeenCalledWith("C", "K");
   });
 
   it("keeps the engine on when the upload fails", async () => {
     m.getCertRenewalConfig.mockResolvedValue({ source: "folder" });
-    m.rotateCertAndKey.mockResolvedValue({ ok: false, wrapperOutput: "nginx -t failed" });
+    m.installServerCert.mockResolvedValue({ ok: false, wrapperOutput: "nginx -t failed" });
     const r = await request(app()).post("/cert/rotate").send({ certPem: "C", keyPem: "K", disableAutomatic: true });
     expect(r.status).toBe(422);
     expect(m.disableForManualRotation).not.toHaveBeenCalled();

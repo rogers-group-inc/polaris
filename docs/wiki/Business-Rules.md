@@ -4462,7 +4462,8 @@ certificate's pin while the old certificate still serves. The rollover never hap
 when every agent already has the pin. A load balancer in front of Polaris binds the certificate
 on its own schedule, and a fixed time gives an agent that is offline today the whole window to
 come back. The old pin is retired when the old certificate expires. An agent that was offline for
-the whole change cannot connect afterwards and must be reinstalled.
+the whole change cannot connect afterwards and must be reinstalled. Changing the Rollover
+Threshold also moves a change already waiting to go live.
 
 The certificate comes from one of two sources:
 
