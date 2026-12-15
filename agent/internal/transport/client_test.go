@@ -53,6 +53,32 @@ func TestHeartbeatSendsBearerAndVersion(t *testing.T) {
 	}
 }
 
+func TestHeartbeatReportsCertPinsOnlyWhenSet(t *testing.T) {
+	var seen []map[string]string
+	var mu sync.Mutex
+	_, c := pinnedServer(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		seen = append(seen, body)
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	if _, err := c.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	c.CertPins = "sha256:aa,sha256:bb"
+	if _, err := c.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := seen[0]["certPins"]; ok {
+		t.Errorf("certPins sent while unset: %v", seen[0])
+	}
+	if seen[1]["certPins"] != "sha256:aa,sha256:bb" {
+		t.Errorf("certPins = %q", seen[1]["certPins"])
+	}
+}
+
 func TestBaseURLTrailingSlashTrimmed(t *testing.T) {
 	srv, c := pinnedServer(t, func(http.ResponseWriter, *http.Request) {})
 	if c.BaseURL() != srv.URL {

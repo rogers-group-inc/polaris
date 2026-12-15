@@ -1782,6 +1782,14 @@ const api = {
       });
     },
     proxyCertRotate:      (body)  => request("POST", "/server-settings/proxy/cert/rotate", body),
+    // Automatic certificate renewal (business rule 222): status + settings,
+    // an ACME dry run (unsaved settings merged over the saved ones), Renew
+    // now (202, ordered on the next tick) and a folder re-scan.
+    certRenewalGet:       ()      => request("GET",  "/server-settings/proxy/cert-renewal"),
+    certRenewalPut:       (body)  => request("PUT",  "/server-settings/proxy/cert-renewal", body),
+    certRenewalTest:      (body)  => request("POST", "/server-settings/proxy/cert-renewal/test", body),
+    certRenewalRenewNow:  ()      => request("POST", "/server-settings/proxy/cert-renewal/renew-now"),
+    certRenewalCheckNow:  ()      => request("POST", "/server-settings/proxy/cert-renewal/check-now"),
     getDatabase: ()       => request("GET", "/server-settings/database"),
     backupDatabase: (password) => {
       var opts = { method: "POST", headers: _csrfHeaders({ "Content-Type": "application/json" }) };

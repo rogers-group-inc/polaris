@@ -20,7 +20,9 @@
 #
 # Cert + nginx config live in ./state/nginx/ so they survive volume mounts.
 # Replace ./state/nginx/cert.pem and ./state/nginx/key.pem with your real
-# CA cert; the bundled self-signed cert is for local stack-up only.
+# CA cert; the bundled self-signed cert is for local stack-up only. Or let
+# Polaris keep them current: Server Settings → Web Server → automatic
+# renewal (ACME, or a watched folder at ./state/data/cert-import).
 #
 # Secrets via env_file (./state/.env) or your orchestrator's secret store —
 # do NOT inline DATABASE_URL / SESSION_SECRET / POLARIS_SECRET_KEY here.
@@ -67,13 +69,22 @@ services:
     ports:
       - "443:443/tcp"
       - "443:443/udp"   # HTTP/3 over QUIC
+      # ACME HTTP-01 challenges (automatic renewal, business rule 222). The
+      # CA always connects to port 80; everything else on it is redirected
+      # to HTTPS. Drop this line if you renew over DNS-01 or not at all.
+      - "80:80/tcp"
     volumes:
       # The reference config from deploy/nginx/polaris.conf (mounted RO).
       # Operators replace the <PROMETHEUS_IP> placeholder before bringing
       # the stack up, or add a drop-in via ./state/nginx/conf.d/*.conf.
       - ./deploy/nginx/polaris.conf:/etc/nginx/conf.d/polaris.conf:ro
-      - ./state/nginx/cert.pem:/etc/polaris-nginx/cert.pem:ro
-      - ./state/nginx/key.pem:/etc/polaris-nginx/key.pem:ro
+      - ./deploy/nginx/polaris-acme-http.conf:/etc/nginx/conf.d/polaris-acme-http.conf:ro
+      # The DIRECTORY, not cert.pem and key.pem one by one: Polaris installs a
+      # renewed certificate by renaming new files into ./state/nginx, and a
+      # single-file bind mount keeps showing the old inode. The reload script
+      # below notices the change and reloads nginx within a minute.
+      - ./state/nginx:/etc/polaris-nginx:ro
+      - ./deploy/nginx/docker-entrypoint.d/40-polaris-cert-reload.sh:/docker-entrypoint.d/40-polaris-cert-reload.sh:ro
     depends_on:
       web:
         condition: service_started

@@ -74,6 +74,7 @@ export function renderNginxConfig(input: RenderInput, templateOverride?: string)
     HSTS_HEADER: renderHstsHeader(input.config),
     METRICS_ALLOW_BLOCK: renderMetricsAllowBlock(input.config),
     API_DOCS_ALLOW_BLOCK: renderApiDocsAllowBlock(input.apiDocsAllow),
+    HTTP_CHALLENGE_SERVER: renderHttpChallengeServer(input.config, input.polarisPort),
   };
 
   let contents = template;
@@ -139,6 +140,54 @@ function renderHstsHeader(cfg: ProxyConfig): string {
     "  # header still reaches the client.",
     `  add_header Strict-Transport-Security "${directives.join("; ")}" always;`,
     "  proxy_hide_header Strict-Transport-Security;",
+  ].join("\n");
+}
+
+// Same defence in depth as renderSslProtocols: the names land unquoted in
+// server_name, so anything but a plain DNS name is refused here too.
+const PLAIN_DNS_NAME = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/**
+ * The ACME HTTP-01 listener (business rule 222): a plain-HTTP server for the
+ * certificate's names that hands /.well-known/acme-challenge/ to Polaris and
+ * redirects everything else to HTTPS. Empty when HTTP-01 is not in use, so a
+ * config without it renders byte-identical to one from before it existed.
+ * The names are listed rather than a catch-all because RHEL, Ubuntu and the
+ * nginx image each ship their own port-80 default_server.
+ */
+function renderHttpChallengeServer(cfg: ProxyConfig, polarisPort: number): string {
+  const a = cfg.acmeHttp;
+  if (!a) return "";
+  if (!Number.isInteger(a.port) || a.port < 1 || a.port > 65535 || a.port === cfg.httpsPort) {
+    throw new AppError(400, "Refusing to render nginx config: acmeHttp.port is invalid");
+  }
+  if (a.names.length === 0 || a.names.some((n) => !PLAIN_DNS_NAME.test(n))) {
+    throw new AppError(400, "Refusing to render nginx config: acmeHttp.names contains an unsupported value");
+  }
+  const httpsSuffix = cfg.httpsPort === 443 ? "" : `:${cfg.httpsPort}`;
+  return [
+    "",
+    "",
+    "# ACME HTTP-01 challenges (business rule 222). Rendered only while",
+    "# automatic renewal validates over HTTP-01; the CA fetches",
+    "# http://<name>/.well-known/acme-challenge/<token> on port 80.",
+    "server {",
+    `  listen ${a.port};`,
+    `  server_name ${a.names.join(" ")};`,
+    "  server_tokens off;",
+    "",
+    "  location ^~ /.well-known/acme-challenge/ {",
+    "    proxy_set_header Host              $host;",
+    "    proxy_set_header X-Real-IP         $remote_addr;",
+    "    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;",
+    "    proxy_set_header X-Forwarded-Proto http;",
+    `    proxy_pass http://127.0.0.1:${polarisPort};`,
+    "  }",
+    "",
+    "  location / {",
+    `    return 301 https://$host${httpsSuffix}$request_uri;`,
+    "  }",
+    "}",
   ].join("\n");
 }
 

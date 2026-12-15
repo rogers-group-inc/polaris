@@ -438,6 +438,10 @@ REPO
   if ! command -v traceroute >/dev/null 2>&1; then
     dnf install -y traceroute >/dev/null 2>&1 || warn "traceroute unavailable (optional; server-run path checks fall back to tracepath)"
   fi
+  # nsupdate: ACME's RFC 2136 DNS provider (rule 222)
+  if ! command -v nsupdate >/dev/null 2>&1; then
+    dnf install -y bind-utils >/dev/null 2>&1 || warn "bind-utils unavailable (optional; ACME's RFC 2136 DNS provider needs nsupdate)"
+  fi
 
   # PostgreSQL from PGDG, matching docs/INSTALL.md — and NO initdb. Patroni
   # clones this node from the primary; an initialised cluster here would be a

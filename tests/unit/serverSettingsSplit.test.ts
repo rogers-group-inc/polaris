@@ -28,7 +28,7 @@ const INVENTORY = JSON.parse(
 ) as { functions: string[]; vars: string[] };
 
 /** Self-contained Server Settings modules that are NOT part of the split. */
-const STANDALONE_MODULES = ["server-settings-ha.js", "server-settings-firmware.js"];
+const STANDALONE_MODULES = ["server-settings-ha.js", "server-settings-firmware.js", "server-settings-cert-renewal.js"];
 
 function htmlPages(dir: string): string[] {
   const out: string[] = [];

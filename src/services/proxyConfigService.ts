@@ -12,6 +12,8 @@
  *   - tlsProtocols: non-empty subset of {"TLSv1.2","TLSv1.3"}; when
  *     http3Enabled is true, must include "TLSv1.3" (QUIC mandates 1.3)
  *   - prometheusAllowIps: each entry must parse as IPv4 or IPv6
+ *   - acmeHttp: null, or a port 1..65535 other than httpsPort plus 1-100
+ *     plain DNS names (no wildcard; they land unquoted in server_name)
  *   - managedMode: boolean
  */
 
@@ -76,6 +78,7 @@ function parseProxyConfig(raw: unknown): ProxyConfig {
     tlsProtocols: parseTlsProtocols(r.tlsProtocols, fallback.tlsProtocols),
     http3Enabled: typeof r.http3Enabled === "boolean" ? r.http3Enabled : fallback.http3Enabled,
     prometheusAllowIps: parseAllowIps(r.prometheusAllowIps, fallback.prometheusAllowIps),
+    acmeHttp: parseAcmeHttp(r.acmeHttp),
     managedMode: typeof r.managedMode === "boolean" ? r.managedMode : fallback.managedMode,
     lastAppliedAt: typeof r.lastAppliedAt === "string" ? r.lastAppliedAt : fallback.lastAppliedAt,
     lastAppliedHash: typeof r.lastAppliedHash === "string" ? r.lastAppliedHash : fallback.lastAppliedHash,
@@ -100,6 +103,14 @@ function parseTlsProtocols(raw: unknown, fb: TlsProtocol[]): TlsProtocol[] {
     if (v === "TLSv1.2" || v === "TLSv1.3") out.push(v);
   }
   return out.length > 0 ? out : [...fb];
+}
+
+function parseAcmeHttp(raw: unknown): ProxyConfig["acmeHttp"] {
+  if (raw == null || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const port = toPort(r.port, 0);
+  const names = Array.isArray(r.names) ? r.names.filter((n): n is string => typeof n === "string" && ACME_HTTP_NAME_RE.test(n)) : [];
+  return port && names.length ? { port, names } : null;
 }
 
 function parseAllowIps(raw: unknown, fb: string[]): string[] {
@@ -132,6 +143,7 @@ function mergeProxyConfig(current: ProxyConfig, input: Partial<ProxyConfig>): Pr
     tlsProtocols: input.tlsProtocols ?? current.tlsProtocols,
     http3Enabled: input.http3Enabled ?? current.http3Enabled,
     prometheusAllowIps: input.prometheusAllowIps ?? current.prometheusAllowIps,
+    acmeHttp: input.acmeHttp !== undefined ? input.acmeHttp : current.acmeHttp,
     managedMode: input.managedMode ?? current.managedMode,
     lastAppliedAt: input.lastAppliedAt !== undefined ? input.lastAppliedAt : current.lastAppliedAt,
     lastAppliedHash: input.lastAppliedHash !== undefined ? input.lastAppliedHash : current.lastAppliedHash,
@@ -185,5 +197,27 @@ function validateProxyConfig(cfg: ProxyConfig): void {
     if (isIP(ip) === 0) {
       throw new AppError(400, `Invalid Prometheus allow IP: ${ip}`);
     }
+  }
+  validateAcmeHttp(cfg);
+}
+
+// A plain DNS name, lower case, no wildcard: each lands unquoted in the
+// HTTP-01 block's server_name, so nothing else may reach the template.
+const ACME_HTTP_NAME_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+function validateAcmeHttp(cfg: ProxyConfig): void {
+  const a = cfg.acmeHttp as unknown;
+  if (a === null) return;
+  if (typeof a !== "object" || a === undefined) throw new AppError(400, "acmeHttp must be null or { port, names }");
+  const { port, names } = a as { port: unknown; names: unknown };
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new AppError(400, `acmeHttp.port must be an integer between 1 and 65535 (got ${String(port)})`);
+  }
+  if (port === cfg.httpsPort) throw new AppError(400, `The HTTP-01 port cannot be the HTTPS port (${cfg.httpsPort})`);
+  if (!Array.isArray(names) || names.length < 1 || names.length > 100) {
+    throw new AppError(400, "acmeHttp.names must list 1 to 100 names");
+  }
+  for (const n of names as unknown[]) {
+    if (typeof n !== "string" || !ACME_HTTP_NAME_RE.test(n)) throw new AppError(400, `acmeHttp.names: not a DNS name: ${String(n)}`);
   }
 }

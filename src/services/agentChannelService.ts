@@ -159,9 +159,20 @@ export function attach(managedAgentId: string, assetId: string, ws: WebSocket): 
     try { ws.ping(); } catch { /* let the close handler do its job */ }
   }, HEARTBEAT_INTERVAL_MS);
 
+  // The stamp also reads back the staged cert pins. An agent that was not
+  // connected when a pin was staged never got that push, and the pin set is
+  // what lets it trust the next server cert — so a staged pin is pushed again
+  // on every attach until it is retired. Harmless for an agent that already
+  // holds the set: its pin set is unchanged, so it refetches /config and
+  // carries on without restarting.
   void prisma.managedAgent.update({
-    where: { id: managedAgentId },
-    data:  { wsConnectedAt: new Date() },
+    where:  { id: managedAgentId },
+    data:   { wsConnectedAt: new Date() },
+    select: { additionalServerCertFingerprints: true },
+  }).then((row) => {
+    if (row?.additionalServerCertFingerprints?.length && sessions.get(managedAgentId) === session) {
+      safeSend(ws, { type: "refresh-config", id: "", payload: {} });
+    }
   }).catch(() => { /* best-effort */ });
 
   void (async () => {

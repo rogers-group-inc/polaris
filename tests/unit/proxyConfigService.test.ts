@@ -64,6 +64,7 @@ describe("getProxyConfig (parse)", () => {
       tlsProtocols: ["TLSv1.3"],
       http3Enabled: false,
       prometheusAllowIps: ["10.0.0.1", "2001:db8::1"],
+      acmeHttp: { port: 80, names: ["polaris.example.com"] },
       managedMode: true,
       lastAppliedAt: "2026-11-01T00:00:00Z",
       lastAppliedHash: "abc",
@@ -195,11 +196,25 @@ describe("saveProxyConfig — validation (400, nothing written)", () => {
     ["a hostname in the allow-list", { prometheusAllowIps: ["prom.example.com"] }, /Invalid Prometheus allow IP/],
     ["a CIDR in the allow-list", { prometheusAllowIps: ["10.0.0.0/8"] }, /Invalid Prometheus allow IP/],
     ["a non-string allow-list entry", { prometheusAllowIps: [42 as never] }, /Invalid Prometheus allow IP/],
+    // Rule 222: the HTTP-01 listener's names land unquoted in server_name.
+    ["an HTTP-01 port on the HTTPS port", { acmeHttp: { port: 443, names: ["a.example.com"] } }, /cannot be the HTTPS port/],
+    ["an HTTP-01 port out of range", { acmeHttp: { port: 0, names: ["a.example.com"] } }, /acmeHttp\.port/],
+    ["an HTTP-01 listener with no names", { acmeHttp: { port: 80, names: [] } }, /acmeHttp\.names/],
+    ["a directive in an HTTP-01 name", { acmeHttp: { port: 80, names: ["a.example.com; include /x"] } }, /not a DNS name/],
+    ["a wildcard HTTP-01 name", { acmeHttp: { port: 80, names: ["*.example.com"] } }, /not a DNS name/],
+    ["an HTTP-01 listener that is not an object", { acmeHttp: "80" as never }, /acmeHttp must be/],
   ];
 
   it.each(cases)("refuses %s", async (_label, input, msg) => {
     await expect(saveProxyConfig(input)).rejects.toMatchObject({ httpStatus: 400, message: expect.stringMatching(msg) });
     expect(prisma.setting.upsert).not.toHaveBeenCalled();
+  });
+
+  it("saves and clears the HTTP-01 listener", async () => {
+    await saveProxyConfig({ acmeHttp: { port: 80, names: ["polaris.example.com"] } });
+    expect(lastSaved().acmeHttp).toEqual({ port: 80, names: ["polaris.example.com"] });
+    await saveProxyConfig({ acmeHttp: null });
+    expect(lastSaved().acmeHttp).toBeNull();
   });
 
   it("allows TLSv1.2 alone once HTTP/3 is off", async () => {

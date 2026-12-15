@@ -37,6 +37,8 @@ const KNOWN_ADD_HEADERS = new Set(["Alt-Svc", "Strict-Transport-Security"]);
 /** Location blocks deploy/nginx/polaris.conf.template ships. Keep in lockstep
  *  with that file — a mismatch reports drift on every managed install. */
 const EXPECTED_LOCATION_BLOCKS = 12;
+/** The ACME HTTP-01 server's two (nginxRenderer.renderHttpChallengeServer). */
+const ACME_HTTP_LOCATION_BLOCKS = 2;
 
 /**
  * Every `location` block in the (comment-stripped) text, as selector + body.
@@ -154,9 +156,13 @@ export function parseNginxConfigText(rawText: string): ParseResult {
   // pre-floor-plan one has 10 — because
   // the refuse-and-banner UX makes the operator re-adopt so
   // the new blocks land explicitly rather than by silent clobber.)
+  // The ACME HTTP-01 server block (rule 222) adds two more, rendered only
+  // while HTTP-01 is in use.
   const locationCount = (text.match(/^\s*location\b/gm) ?? []).length;
-  if (locationCount !== EXPECTED_LOCATION_BLOCKS) {
-    drift.push(`location block count is ${locationCount} (expected ${EXPECTED_LOCATION_BLOCKS})`);
+  const expected = EXPECTED_LOCATION_BLOCKS
+    + (/^\s*location\s+\^~\s+\/\.well-known\/acme-challenge\/\s*\{/m.test(text) ? ACME_HTTP_LOCATION_BLOCKS : 0);
+  if (locationCount !== expected) {
+    drift.push(`location block count is ${locationCount} (expected ${expected})`);
   }
 
   return { config: cfg, drift };
