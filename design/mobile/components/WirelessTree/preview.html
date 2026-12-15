@@ -1,0 +1,155 @@
+<!-- @dsCard group="Assets" page height=1560 width=390 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Wireless pages</title>
+<style>
+  /* Preview frame only, not part of the component. The phone sheet locks html/body to the
+     viewport; that is undone here; .pv-stage contains the fixed-position sheet inside a
+     box. Glyphs are plain stand-ins. */
+  html, body { height: auto !important; overflow: visible !important; }
+  body { padding: 16px; }
+  .pv-stage { position: relative; transform: translateZ(0); overflow: hidden; background: var(--md-surface);
+              border: 1px solid var(--md-outline-variant); border-radius: var(--shape-md); margin-bottom: 16px; }
+  .pv-stage .sheet { display: block !important; position: absolute; bottom: 0; max-height: none; }
+</style>
+</head>
+<body>
+<div class="pv-stage" style="height:760px">
+<div class="sheet asset-sheet">
+  <div class="sheet-handle"></div>
+  <div class="asset-sheet-header">
+    <div class="asset-sheet-toolbar">
+      <button class="icon-btn" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button class="icon-btn" aria-label="Forward" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+      <span class="asset-sheet-toolbar-gap"></span>
+      <button class="icon-btn" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 5V2L8 6l4 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
+      <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg></button>
+    </div>
+    <div class="asset-sheet-page">
+      <div class="asset-sheet-page-title">Wireless</div>
+      <div class="asset-sheet-page-sub">AP-BLDG2-01</div>
+    </div>
+  </div>
+  <div class="asset-page" style="padding:0 16px;">
+    <div class="list-toolbar">
+      <label class="list-filter">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg>
+        <input type="search" class="list-filter-input" placeholder="Radio, client name, MAC or IP">
+      </label>
+      <button type="button" class="chip list-sort-chip selected"><span>Sort &amp; filter &middot; 1</span></button>
+    </div>
+    <div class="muted" style="font-size:12px;margin-bottom:8px;">5 clients on 3 radios</div>
+
+    <div class="wl-group-head" role="button">
+      <svg viewBox="0 0 24 24" class="wl-chev" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+      <span class="ty-title-s wl-group-name"><a href="#" class="wl-radio-link">Radio 1</a></span>
+      <span class="ty-body-s wl-group-sub">&middot; 2.4 GHz &middot; ch 6 &middot; 12% busy &middot; 3 clients</span>
+    </div>
+    <div class="list-item two-line wl-client" style="padding-left:24px;">
+      <div class="content"><div class="headline"><a href="#" class="asset-link">PRINTER-SHIP-01</a></div>
+        <div class="supporting"><span class="mono">a4:5d:36:7c:01:e2</span> &middot; Corp-WiFi &middot; VLAN 30 &middot; <span class="mono">10.30.1.80</span> &middot; -61 dBm</div></div>
+    </div>
+    <div class="list-item two-line wl-client" style="padding-left:24px;">
+      <div class="content"><div class="headline"><span class="mono">8a:14:7e:22:31:09</span></div>
+        <div class="supporting">Guest-WiFi &middot; VLAN 80 &middot; <span class="mono">172.16.8.20</span> &middot; -67 dBm</div></div>
+    </div>
+    <div class="list-item two-line wl-client" style="padding-left:24px;">
+      <div class="content"><div class="headline"><span class="mono">d4:61:9d:0b:7a:33</span></div>
+        <div class="supporting">Scanner-Net &middot; VLAN 49 &middot; <span class="mono">10.40.9.7</span> &middot; -71 dBm</div></div>
+    </div>
+
+    <div class="wl-group-head" role="button">
+      <svg viewBox="0 0 24 24" class="wl-chev" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+      <span class="ty-title-s wl-group-name"><a href="#" class="wl-radio-link">Radio 2</a></span>
+      <span class="ty-body-s wl-group-sub">&middot; 5 GHz &middot; ch 36 &middot; <span style="color:var(--md-sev-critical);">78% busy</span> &middot; 2 clients</span>
+    </div>
+    <div class="list-item two-line wl-client" style="padding-left:24px;">
+      <div class="content"><div class="headline"><a href="#" class="asset-link">LT-SHIP-02</a></div>
+        <div class="supporting"><span class="mono">3c:22:fb:44:19:e0</span> &middot; Corp-WiFi &middot; VLAN 30 &middot; <span class="mono">10.30.1.52</span> &middot; -49 dBm</div></div>
+    </div>
+    <div class="list-item two-line wl-client" style="padding-left:24px;">
+      <div class="content"><div class="headline"><a href="#" class="asset-link">LT-ACCT-03</a></div>
+        <div class="supporting"><span class="mono">58:1c:f8:02:9a:6d</span> &middot; Corp-WiFi &middot; VLAN 30 &middot; <span class="mono">10.30.1.61</span> &middot; -55 dBm</div></div>
+    </div>
+
+    <div class="wl-group-head" role="button">
+      <svg viewBox="0 0 24 24" class="wl-chev" aria-hidden="true"><path d="M10 7l5 5-5 5z"/></svg>
+      <span class="ty-title-s wl-group-name"><a href="#" class="wl-radio-link">Radio 3</a></span>
+      <span class="ty-body-s wl-group-sub">&middot; 6 GHz &middot; Monitor &middot; 0 clients</span>
+    </div>
+  </div>
+</div>
+</div>
+
+<div class="pv-stage" style="height:760px">
+<div class="sheet asset-sheet">
+  <div class="sheet-handle"></div>
+  <div class="asset-sheet-header">
+    <div class="asset-sheet-toolbar">
+      <button class="icon-btn" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button class="icon-btn" aria-label="Forward" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+      <span class="asset-sheet-toolbar-gap"></span>
+      <button class="icon-btn" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 5V2L8 6l4 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
+      <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg></button>
+    </div>
+    <div class="asset-sheet-page">
+      <div class="asset-sheet-page-title">Wireless</div>
+      <div class="asset-sheet-page-sub">FGT-SITE-01</div>
+    </div>
+  </div>
+  <div class="asset-page" style="padding:0 16px;">
+    <div class="list-toolbar">
+      <label class="list-filter">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg>
+        <input type="search" class="list-filter-input" placeholder="AP, radio, client name, MAC or IP">
+      </label>
+      <button type="button" class="chip list-sort-chip"><span>Sort &amp; filter</span></button>
+    </div>
+    <div class="muted" style="font-size:12px;margin-bottom:8px;">14 clients on 3 access points</div>
+
+    <div class="wl-group-head" role="button">
+      <svg viewBox="0 0 24 24" class="wl-chev" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+      <span class="ty-title-s wl-group-name"><a href="#" class="asset-link">AP-BLDG1-01</a></span>
+      <span class="ty-body-s wl-group-sub">&middot; 3 clients</span>
+    </div>
+    <div class="muted wl-ap-info"><span class="mono">10.20.4.11</span> &middot; FortiAP 231K &middot; read 1m ago</div>
+    <div class="wl-group-head" role="button" style="padding-left:24px;">
+      <svg viewBox="0 0 24 24" class="wl-chev" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+      <span class="ty-title-s wl-group-name"><a href="#" class="wl-radio-link">Radio 1</a></span>
+      <span class="ty-body-s wl-group-sub">&middot; 2.4 GHz &middot; ch 11 &middot; 9% busy &middot; 1 client</span>
+    </div>
+    <div class="list-item two-line wl-client" style="padding-left:48px;">
+      <div class="content"><div class="headline"><span class="mono">8a:14:7e:22:31:09</span></div>
+        <div class="supporting">Guest-WiFi &middot; VLAN 80 &middot; <span class="mono">172.16.8.20</span> &middot; -67 dBm</div></div>
+    </div>
+    <div class="wl-group-head" role="button" style="padding-left:24px;">
+      <svg viewBox="0 0 24 24" class="wl-chev" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+      <span class="ty-title-s wl-group-name"><a href="#" class="wl-radio-link">Radio 2</a></span>
+      <span class="ty-body-s wl-group-sub">&middot; 5 GHz &middot; ch 44 &middot; 31% busy &middot; 2 clients</span>
+    </div>
+    <div class="list-item two-line wl-client" style="padding-left:48px;">
+      <div class="content"><div class="headline"><a href="#" class="asset-link">LT-ACCT-07</a></div>
+        <div class="supporting"><span class="mono">3c:22:fb:10:a0:12</span> &middot; Corp-WiFi &middot; VLAN 30 &middot; <span class="mono">10.30.1.45</span> &middot; -52 dBm</div></div>
+    </div>
+    <div class="list-item two-line wl-client" style="padding-left:48px;">
+      <div class="content"><div class="headline"><a href="#" class="asset-link">SCALE-HOUSE-PC</a></div>
+        <div class="supporting"><span class="mono">f0:9e:4a:51:c2:7d</span> &middot; Plant-WiFi &middot; VLAN 40 &middot; <span class="mono">10.40.2.18</span> &middot; -58 dBm</div></div>
+    </div>
+
+    <div class="wl-group-head" role="button">
+      <svg viewBox="0 0 24 24" class="wl-chev" aria-hidden="true"><path d="M10 7l5 5-5 5z"/></svg>
+      <span class="ty-title-s wl-group-name"><a href="#" class="asset-link">AP-BLDG2-01</a></span>
+      <span class="ty-body-s wl-group-sub">&middot; 5 clients</span>
+    </div>
+    <div class="wl-group-head" role="button">
+      <svg viewBox="0 0 24 24" class="wl-chev" aria-hidden="true"><path d="M10 7l5 5-5 5z"/></svg>
+      <span class="ty-title-s wl-group-name"><a href="#" class="asset-link">AP-YARD-01</a></span>
+      <span class="ty-body-s wl-group-sub">&middot; 6 clients</span>
+    </div>
+  </div>
+</div>
+</div>
+</body>
+</html>

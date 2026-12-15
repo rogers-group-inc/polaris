@@ -1,0 +1,99 @@
+<!-- @dsCard group="Data" page -->
+<!DOCTYPE html>
+<html lang="en" data-theme="nightfall">
+<head>
+<meta charset="UTF-8">
+<title>Radio graphs</title>
+<style>
+  body { padding: 24px; min-height: 900px; }
+  .demo-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 0.5rem; }
+  .demo-title { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
+  .demo-title h4 { margin: 0; }
+  .demo-ranges { display: flex; gap: 6px; }
+  .demo-stats { display: flex; gap: 1.25rem; flex-wrap: wrap; font-size: 0.85rem; color: var(--color-text-secondary); margin-bottom: 0.5rem; }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>Radio graphs</h2></div>
+  <p class="hint" style="max-width:640px">
+    One FortiAP radio over time (business rule 204): a nested slide-over opened from a radio's name on
+    either Wireless tab. Shown on a 1h range with one warning automation on the radio's band.
+  </p>
+
+  <div class="slideover-overlay open">
+    <div class="slideover open" role="dialog" aria-labelledby="demo-radio-title">
+      <div class="slideover-resize-handle"></div>
+      <div class="slideover-header">
+        <div class="slideover-header-top">
+          <h3 id="demo-radio-title">Radio 2: 5 GHz &middot; channel 36</h3>
+          <button class="btn-icon" aria-label="Close">&times;</button>
+        </div>
+        <div class="slideover-meta">AP-BLDG2-01 &middot; Controller FGT-SITE-01 &middot; 40 MHz &middot; 14 clients now</div>
+      </div>
+      <div class="slideover-body">
+        <div style="padding:1rem 1.25rem">
+          <div class="demo-head">
+            <div class="demo-title">
+              <h4>Channel utilization</h4>
+              <span class="badge badge-readonly">REST API (FGT-SITE-01) &middot; every 1m &middot; Integration</span>
+            </div>
+            <div class="demo-ranges">
+              <button class="btn btn-sm btn-primary">1h</button>
+              <button class="btn btn-sm btn-secondary">12h</button>
+              <button class="btn btn-sm btn-secondary">24h</button>
+              <button class="btn btn-sm btn-secondary">7d</button>
+              <button class="btn btn-sm btn-secondary">30d</button>
+              <button class="btn btn-sm btn-secondary">Custom</button>
+            </div>
+          </div>
+          <div class="demo-stats"><span><strong>60</strong> samples</span><span><strong>Avg:</strong> 41%</span><span><strong>Min:</strong> 18%</span><span><strong>Max:</strong> 84%</span></div>
+          <div class="chart-box">
+            <svg viewBox="0 0 640 200" width="100%" role="img" aria-label="Channel utilization over the last hour, crossing the 70 percent warning line in the last ten minutes" style="display:block;font-family:var(--font-sans)">
+              <defs><clipPath id="demo-hot"><rect x="56" y="0" width="574" height="50.2"></rect></clipPath></defs>
+              <g stroke="var(--color-border-light)" stroke-width="1">
+                <line x1="56" y1="10" x2="630" y2="10"></line><line x1="56" y1="43.5" x2="630" y2="43.5"></line><line x1="56" y1="77" x2="630" y2="77"></line><line x1="56" y1="110.5" x2="630" y2="110.5"></line><line x1="56" y1="144" x2="630" y2="144"></line>
+              </g>
+              <g fill="var(--color-text-tertiary)" font-size="10" text-anchor="end">
+                <text x="50" y="14">100</text><text x="50" y="47">75</text><text x="50" y="81">50</text><text x="50" y="114">25</text><text x="50" y="148">0</text>
+              </g>
+              <text transform="translate(14,77) rotate(-90)" text-anchor="middle" font-size="10" fill="var(--color-text-tertiary)">Channel utilization (%)</text>
+              <line x1="56" y1="50.2" x2="630" y2="50.2" stroke="var(--color-sev-warning)" stroke-width="1" stroke-dasharray="4,4" opacity="0.55"></line>
+              <text x="628" y="47" text-anchor="end" font-size="9" fill="var(--color-sev-warning)" opacity="0.9">warning &gt; 70 %</text>
+              <polyline points="56.0,103.8 65.7,102.2 75.5,101.5 85.2,101.7 94.9,102.4 104.6,103.2 114.4,103.8 124.1,103.9 133.8,103.5 143.6,102.6 153.3,101.3 163.0,100.1 172.7,99.3 182.5,99.3 192.2,100.3 201.9,102.4 211.7,105.6 221.4,109.5 231.1,113.8 240.8,117.8 250.6,121.3 260.3,123.6 270.0,124.7 279.8,124.3 289.5,122.7 299.2,120.1 308.9,117.0 318.7,113.8 328.4,111.0 338.1,108.8 347.9,107.4 357.6,106.8 367.3,106.7 377.1,106.9 386.8,107.1 396.5,106.8 406.2,106.0 416.0,104.5 425.7,102.5 435.4,100.2 445.2,98.0 454.9,96.3 464.6,95.5 474.3,96.0 484.1,97.7 493.8,63.9 503.5,60.8 513.3,61.0 523.0,61.6 532.7,59.4 542.4,53.7 552.2,47.0 561.9,42.7 571.6,42.2 581.4,43.1 591.1,41.9 600.8,37.0 610.5,30.2 620.3,25.0 630.0,23.5" fill="none" stroke="var(--color-accent)" stroke-width="1.6" stroke-linejoin="round"></polyline>
+              <polyline points="56.0,103.8 65.7,102.2 75.5,101.5 85.2,101.7 94.9,102.4 104.6,103.2 114.4,103.8 124.1,103.9 133.8,103.5 143.6,102.6 153.3,101.3 163.0,100.1 172.7,99.3 182.5,99.3 192.2,100.3 201.9,102.4 211.7,105.6 221.4,109.5 231.1,113.8 240.8,117.8 250.6,121.3 260.3,123.6 270.0,124.7 279.8,124.3 289.5,122.7 299.2,120.1 308.9,117.0 318.7,113.8 328.4,111.0 338.1,108.8 347.9,107.4 357.6,106.8 367.3,106.7 377.1,106.9 386.8,107.1 396.5,106.8 406.2,106.0 416.0,104.5 425.7,102.5 435.4,100.2 445.2,98.0 454.9,96.3 464.6,95.5 474.3,96.0 484.1,97.7 493.8,63.9 503.5,60.8 513.3,61.0 523.0,61.6 532.7,59.4 542.4,53.7 552.2,47.0 561.9,42.7 571.6,42.2 581.4,43.1 591.1,41.9 600.8,37.0 610.5,30.2 620.3,25.0 630.0,23.5" fill="none" stroke="var(--color-sev-warning)" stroke-width="1.6" stroke-linejoin="round" clip-path="url(#demo-hot)"></polyline>
+              <g fill="var(--color-text-tertiary)" font-size="10" text-anchor="middle">
+                <text x="56" y="160" text-anchor="start">13:00</text><text x="199" y="160">13:15</text><text x="343" y="160">13:30</text><text x="486" y="160">13:45</text><text x="630" y="160" text-anchor="end">14:00</text>
+                <text x="56" y="172" text-anchor="start">Dec 15</text>
+                <text x="343" y="192">Time</text>
+              </g>
+            </svg>
+          </div>
+
+          <h4 style="margin:1rem 0 0.25rem">Connected clients</h4>
+          <div class="demo-stats"><span><strong>60</strong> samples</span><span><strong>Avg:</strong> 7.6</span><span><strong>Min:</strong> 2</span><span><strong>Max:</strong> 15</span></div>
+          <div class="chart-box">
+            <svg viewBox="0 0 640 200" width="100%" role="img" aria-label="Connected clients over the last hour, rising from about 4 to 15" style="display:block;font-family:var(--font-sans)">
+              <g stroke="var(--color-border-light)" stroke-width="1">
+                <line x1="56" y1="10" x2="630" y2="10"></line><line x1="56" y1="43.5" x2="630" y2="43.5"></line><line x1="56" y1="77" x2="630" y2="77"></line><line x1="56" y1="110.5" x2="630" y2="110.5"></line><line x1="56" y1="144" x2="630" y2="144"></line>
+              </g>
+              <g fill="var(--color-text-tertiary)" font-size="10" text-anchor="end">
+                <text x="50" y="14">16</text><text x="50" y="47">12</text><text x="50" y="81">8</text><text x="50" y="114">4</text><text x="50" y="148">0</text>
+              </g>
+              <text transform="translate(14,77) rotate(-90)" text-anchor="middle" font-size="10" fill="var(--color-text-tertiary)">Connected clients</text>
+              <polyline points="56.0,110.5 65.7,110.5 75.5,102.1 85.2,102.1 94.9,102.1 104.6,102.1 114.4,93.8 124.1,93.8 133.8,93.8 143.6,93.8 153.3,93.8 163.0,93.8 172.7,93.8 182.5,93.8 192.2,102.1 201.9,102.1 211.7,102.1 221.4,102.1 231.1,110.5 240.8,110.5 250.6,110.5 260.3,118.9 270.0,118.9 279.8,118.9 289.5,127.3 299.2,127.3 308.9,127.3 318.7,127.3 328.4,127.3 338.1,127.3 347.9,127.3 357.6,127.3 367.3,127.3 377.1,118.9 386.8,118.9 396.5,118.9 406.2,118.9 416.0,110.5 425.7,110.5 435.4,110.5 445.2,102.1 454.9,93.8 464.6,93.8 474.3,85.4 484.1,77.0 493.8,77.0 503.5,68.6 513.3,68.6 523.0,60.3 532.7,60.3 542.4,51.9 552.2,51.9 561.9,51.9 571.6,43.5 581.4,43.5 591.1,43.5 600.8,43.5 610.5,43.5 620.3,35.1 630.0,35.1" fill="none" stroke="var(--color-accent)" stroke-width="1.6" stroke-linejoin="round"></polyline>
+              <g fill="var(--color-text-tertiary)" font-size="10" text-anchor="middle">
+                <text x="56" y="160" text-anchor="start">13:00</text><text x="199" y="160">13:15</text><text x="343" y="160">13:30</text><text x="486" y="160">13:45</text><text x="630" y="160" text-anchor="end">14:00</text>
+                <text x="56" y="172" text-anchor="start">Dec 15</text>
+                <text x="343" y="192">Time</text>
+              </g>
+            </svg>
+          </div>
+        </div>
+      </div>
+      <div class="slideover-footer">
+        <button class="btn btn-sm btn-secondary">Close</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

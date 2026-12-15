@@ -1876,11 +1876,14 @@ until the layout is edited again. On a phone every column is full width.
 
 ### Wireless (access points)
 
-Radios → the SSIDs each one broadcasts → the clients connected to each, as one
-expandable tree. A radio row carries its channel, width, **channel utilization**
-and transmit power; transmit power is shown **as the source reported it** — a
-percentage of the radio's ceiling from the controller, and the AP's own MIB
-integers with no unit, because that MIB publishes none.
+The AP's radios, with the clients connected to each under it, as one expandable
+table. The columns are **Radio / Client**, **SSID**, **VLAN**, **Band**,
+**Channel**, **Channel utilization**, **IP** and **Power / Signal**. A radio row
+carries its band, channel and width, channel utilization and transmit power; a
+client row carries its name (the matched device, else its MAC), the SSID it
+joined, its VLAN, IP and signal. Transmit power is shown **as the source reported
+it** — a percentage of the radio's ceiling from the controller, and the AP's own
+MIB integers with no unit, because that MIB publishes none.
 
 Radios are numbered the way the controller numbers them, from **Radio 1**, even
 on an AP Polaris also polls over SNMP (whose MIB counts from 0), so both sources
@@ -1902,18 +1905,32 @@ on a channel (the controller reports channel 0), which is not counted as an idle
 To be told when a radio stays busy, use the **Wireless channel utilization** automation
 trigger ([rule 204](Business-Rules#rule-204)).
 
-Clients Polaris could not file under any broadcast SSID are listed at the bottom
-under *Not matched to a broadcast SSID* rather than dropped — usually radios and
-stations scraped a cycle apart.
+**Click a radio's name to open its graphs**: channel utilization and connected
+clients over time, in a panel over the asset, with one range for both (1h, 12h,
+24h, 7d, 30d or Custom; drag across a graph to zoom both). The utilization graph
+is shaded and lined at the thresholds of the automations that would alert on this
+radio — a rule for another band draws no line, and a fleet-wide rule superseded by
+a more specific one, such as one scoped to this AP's model, is not drawn. The
+readings are kept as long as the AP's CPU & memory samples. Client counts start
+from the update that added the graphs, so earlier history shows utilization only.
 
-A **filter box** above the tree matches a client's MAC, IP, SSID, BSSID or
-matched hostname. A radio or SSID that matches by name keeps everything under
-it; otherwise only the clients that match are shown, under their own radio and
-SSID, with every radio the filter kept opened even if you had collapsed it. The
-filter stays put across **Poll**.
+Clients that name a radio no radio in the inventory reports are listed at the
+bottom under *Not matched to a radio* rather than dropped — usually radios and
+clients read a cycle apart.
 
-An AP whose radio inventory has not arrived yet falls back to a flat client
-table, so the tab never reads as empty while discovery fills it in. Radios and
+**Every column filters from its header**, as on the other tables: hover a heading
+for the filter box and the gear (show, hide and reorder columns). The
+**Radio / Client** filter matches a radio (`Radio 2`), a client's name or part of
+its MAC; **SSID** and **Band** offer a pick list; the number columns take a
+comparison (`>70` on Channel utilization, `<-70` on Signal, `36` on Channel is
+exact). A radio that matches keeps all its clients; otherwise only the matching
+clients are shown, under their radio, and every radio the filter kept is opened.
+Sort, filters and columns are remembered per user, and the filters stay put
+across **Poll**. Right-click a row for its menu: open the radio's graphs, open the
+matched device, copy a MAC or IP.
+
+An AP whose radio inventory has not arrived yet groups its clients under the
+radios they name, so the tab never reads as empty while discovery fills it in. Radios and
 their SSIDs come from the discovery run against the controlling FortiGate;
 connected clients come from an SNMP walk, which needs the AP's **Interfaces**
 stream set to SNMP.
@@ -2107,8 +2124,13 @@ device (click it to open that device), with its address, model, count and when
 it was last polled. Inside are the same rows that device's own Wireless or MAC
 Table tab shows:
 
-- **Wireless:** each client's MAC, SSID, IP, matched device, band and signal.
-  An AP with no clients still appears, marked *No clients connected*.
+- **Wireless:** the access point's own [Wireless table](#wireless-access-points)
+  — its radios with their utilization, and the clients under each — under a
+  heading row per AP that starts collapsed. Click the arrow to open it, the AP's
+  name to open the AP, a radio's name to open that radio's graphs. The same
+  header filters apply, and the **Access point / Radio / Client** filter also
+  matches an AP's name, address, model or serial, so typing `231g` shows every
+  FortiAP-231G with all its radios and clients.
 - **MAC Table:** each entry's MAC, port (with the port's configured **Native**
   and **Tagged** VLANs under its name), the VLAN it was learned in (filled in
   on access ports as on a switch's own tab), status and matched device. Trunk / LAG pseudo-port entries
@@ -2119,11 +2141,9 @@ A device counts as this firewall's child when its controller stamp names the
 gate, the same rule the [Device Map](Device-Map) uses to draw the gate's
 switches and APs.
 
-The **filter box** matches the rows (client or entry MAC, IP, SSID, port, VLAN
-or matched hostname) **and the access points or switches themselves**: their
-hostname, IP or model. Typing a device's name, address or model shows that device with
-all its rows. Typing a model such as `FortiAP-231G`, or just `231g`, shows every AP of
-that model.
+On the MAC Table, the **filter box** matches the rows (entry MAC, IP, port, VLAN
+or matched hostname) **and the switches themselves**: their hostname, IP or model.
+Typing a switch's name, address or model shows that switch with all its rows.
 
 There is **no Poll button**. Every row belongs to the AP or switch that
 reported it, and polling the firewall re-reads none of them. Each group states
@@ -2131,8 +2151,9 @@ its own age, and the heading shows the newest.
 
 ### Filtering by part of a MAC or IP
 
-Every filter box on the Wireless, MAC Table and ARP Table tabs, on a firewall,
-switch or access point, matches **partial text**:
+Every filter box on the MAC Table and ARP Table tabs, and the Wireless table's
+**Radio / Client** and **IP** column filters, on a firewall, switch or access
+point, match **partial text**:
 
 - **An IP:** any fragment, including middle octets. `41.30` finds `10.41.30.105`.
 - **A MAC, with separators:** `a0:12`, `a0-12` and `a0.12` all find
