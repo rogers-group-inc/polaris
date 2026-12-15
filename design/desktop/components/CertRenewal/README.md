@@ -12,6 +12,12 @@ else it is a one-line "Unavailable:" card that gives the reason.
   - `badge-active` **On: ACME** or **On: watched folder**
   - `badge-level-warning` **Renewal failing**, which also turns the card's edge
     `severity-edge-amber`. This happens while a source is on and its last attempt failed.
+- **Source** comes first, straight under the header: three radios, Off, Watched folder, ACME.
+  - **Off shows nothing else** but Save (owner decision 2026-12-15): no explanation, no progress,
+    no thresholds. Everything below lives in `#cr-body`, hidden while Off is chosen. Choosing Off
+    with a change under way hides it until Off is saved (which asks first) or undone.
+  - Each other choice shows only its own section and its own footer buttons.
+- **Explanation.** One secondary paragraph on what the engine does.
 - **Progress panel.** Shown only while a change is under way.
   - It is a `.stepper` of four steps: New certificate, Pin to agents, Live, Old pin
     retired. It sits left-aligned and wraps.
@@ -20,8 +26,6 @@ else it is a one-line "Unavailable:" card that gives the reason.
   - Under the bar, the go-live time and how many agents have not reported the pin.
 - **Failure panel.** A bold expiry line, then the latest error in a mono box, then when Polaris
   tries again.
-- **Source.** Three radios: Off, Watched folder, ACME. Each choice shows only its own section and
-  its own footer buttons.
 - **Thresholds.**
   - Two number fields, **Renewal Threshold** and **Rollover Threshold**, both in days before
     expiry. The hint recommends half the renewal threshold.
@@ -51,7 +55,7 @@ else it is a one-line "Unavailable:" card that gives the reason.
   unsaved edits in the form survive.
 - **Footer.**
   - Test (ACME) or Check folder now (folder).
-  - Renew now (ACME, after a confirm).
+  - Renew now (ACME saved and chosen, after a confirm).
   - Save. Saving with Off while a source was on asks first.
 
 ## The HTTPS Certificate card while renewal is on

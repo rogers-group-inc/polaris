@@ -105,18 +105,36 @@ describe("certificate renewal card", () => {
     expect($("#cr-save-btn")).toBeNull();
   });
 
-  it("off: Off badge, thresholds hidden, source radios switch the sections", async () => {
+  it("off: Off badge, source first, nothing but the choice and Save; the radios switch the sections", async () => {
     await boot(status());
     expect($(".badge-disabled").textContent).toBe("Off");
-    expect($("#cr-thresholds").style.display).toBe("none");
+    // Source is the first field on the card, ahead of the explanation and the progress.
+    expect($("#cr-card").querySelector(".form-group")!.querySelector('input[name="cr-source"]')).not.toBeNull();
+    expect($("#cr-body").style.display).toBe("none");
+    expect($("#cr-body").contains($("#cr-thresholds"))).toBe(true);
+    expect($("#cr-test-btn").style.display).toBe("none");
+    expect($("#cr-check-btn").style.display).toBe("none");
+    expect($("#cr-save-btn")).not.toBeNull();
     pick("cr-source", "folder");
-    expect($("#cr-thresholds").style.display).toBe("");
+    expect($("#cr-body").style.display).toBe("");
     expect($("#cr-folder").style.display).toBe("");
     expect($("#cr-acme").style.display).toBe("none");
     expect($("#cr-check-btn").style.display).toBe("");
     pick("cr-source", "acme");
     expect($("#cr-acme").style.display).toBe("");
     expect($("#cr-test-btn").style.display).toBe("");
+    pick("cr-source", "off");
+    expect($("#cr-body").style.display).toBe("none");
+  });
+
+  it("choosing Off hides a change in progress and Renew now until it is saved or undone", async () => {
+    await boot(status({ config: { source: "acme" }, phase: "staged", pending: { fingerprint: "sha256:n", notAfter: "2027-01-29T00:00:00Z", receivedAt: "2026-12-15T00:00:00Z", source: "acme", rolloverAt: "2026-12-18T00:00:00Z", agentsReported: 0, agentsTotal: 0 } }));
+    expect($("#cr-body").textContent).toContain("Renewal in progress");
+    pick("cr-source", "off");
+    expect($("#cr-body").style.display).toBe("none");
+    expect($("#cr-renew-btn").style.display).toBe("none");
+    pick("cr-source", "acme");
+    expect($("#cr-renew-btn").style.display).toBe("");
   });
 
   it("names default to the live certificate's DNS names, never an IP", async () => {

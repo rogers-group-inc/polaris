@@ -23,15 +23,17 @@
   <div class="page-header"><h2>Automatic certificate renewal</h2></div>
   <p class="demo-note" style="max-width:760px">
     Server Settings › Web Server (business rule 222). One card beside HTTPS Certificate in the
-    settings deck: the source (Off, Watched folder, ACME), the two thresholds, the change in progress,
-    and the ACME settings. Left: renewing over ACME DNS-01 with a challenge alias. Middle: renewal failing.
-    Right: a watched folder another system fills.
+    settings deck: the source first (Off, Watched folder, ACME), then the change in progress, the two
+    thresholds and the source's settings. Renewing over ACME DNS-01 with a challenge alias; renewal
+    failing; a watched folder another system fills; and Off, which shows only the choice and Save.
   </p>
 
   <div class="demo-deck">
     <!-- ACME, renewal in progress -->
     <div class="settings-card severity-edge severity-edge-ok">
-      <div class="demo-row" style="margin-bottom:0.4rem"><h4 style="margin:0;flex:1">Automatic renewal</h4><span class="badge badge-active">On: ACME</span></div>
+      <div class="demo-row" style="margin-bottom:0.8rem"><h4 style="margin:0;flex:1">Automatic renewal</h4><span class="badge badge-active">On: ACME</span></div>
+      <div class="form-group"><label>Source</label><div class="demo-row" style="gap:1.5rem">
+        <label><input type="radio" name="s1"> Off</label><label><input type="radio" name="s1"> Watched folder</label><label><input type="radio" name="s1" checked> ACME</label></div></div>
       <p class="demo-note" style="margin:0 0 1rem">Polaris takes a new certificate at the Renewal Threshold, gives every Polaris Agent its pin, and puts it live at the Rollover Threshold.</p>
       <div class="demo-panel">
         <div class="demo-row" style="margin-bottom:0.7rem"><strong style="font-size:0.9rem">Renewal in progress</strong><span class="demo-note">received Dec 14 from the CA</span></div>
@@ -49,8 +51,6 @@
           <span class="mono">412 / 418</span></div>
         <p class="demo-note" style="margin:0.6rem 0 0">Goes live Dec 21. The old pin is retired when the old certificate expires.</p>
       </div>
-      <div class="form-group"><label>Source</label><div class="demo-row" style="gap:1.5rem">
-        <label><input type="radio" name="s1"> Off</label><label><input type="radio" name="s1"> Watched folder</label><label><input type="radio" name="s1" checked> ACME</label></div></div>
       <div class="demo-two">
         <div class="form-group"><label>Renewal Threshold (days before expiry)</label><input type="number" value="14"></div>
         <div class="form-group"><label>Rollover Threshold (days before expiry)</label><input type="number" value="7"><div class="demo-note">Recommended: half the Renewal Threshold.</div></div>
@@ -79,7 +79,9 @@
 
     <!-- Failing -->
     <div class="settings-card severity-edge severity-edge-amber">
-      <div class="demo-row" style="margin-bottom:0.4rem"><h4 style="margin:0;flex:1">Automatic renewal</h4><span class="badge badge-level-warning">Renewal failing</span></div>
+      <div class="demo-row" style="margin-bottom:0.8rem"><h4 style="margin:0;flex:1">Automatic renewal</h4><span class="badge badge-level-warning">Renewal failing</span></div>
+      <div class="form-group"><label>Source</label><div class="demo-row" style="gap:1.5rem">
+        <label><input type="radio" name="s2"> Off</label><label><input type="radio" name="s2"> Watched folder</label><label><input type="radio" name="s2" checked> ACME</label></div></div>
       <p class="demo-note" style="margin:0 0 1rem">The edge and the pill are the warning colour while a source is on and its last attempt failed.</p>
       <div class="demo-panel">
         <strong style="font-size:0.9rem">The current certificate expires in 9 days</strong>
@@ -100,10 +102,10 @@
 
     <!-- Watched folder -->
     <div class="settings-card severity-edge severity-edge-ok">
-      <div class="demo-row" style="margin-bottom:0.4rem"><h4 style="margin:0;flex:1">Automatic renewal</h4><span class="badge badge-active">On: watched folder</span></div>
-      <p class="demo-note" style="margin:0 0 1rem">For a certificate another system renews, such as a load balancer's ACME or your PKI's automation.</p>
+      <div class="demo-row" style="margin-bottom:0.8rem"><h4 style="margin:0;flex:1">Automatic renewal</h4><span class="badge badge-active">On: watched folder</span></div>
       <div class="form-group"><label>Source</label><div class="demo-row" style="gap:1.5rem">
         <label><input type="radio" name="s3"> Off</label><label><input type="radio" name="s3" checked> Watched folder</label><label><input type="radio" name="s3"> ACME</label></div></div>
+      <p class="demo-note" style="margin:0 0 1rem">For a certificate another system renews, such as a load balancer's ACME or your PKI's automation.</p>
       <div class="demo-two">
         <div class="form-group"><label>Renewal Threshold (days before expiry)</label><input type="number" value="14"></div>
         <div class="form-group"><label>Rollover Threshold (days before expiry)</label><input type="number" value="7"></div>
@@ -112,6 +114,14 @@
         <div class="demo-note">Drop cert.pem and key.pem here; Polaris checks every five minutes and writes status.json beside them.</div></div>
       <div class="demo-foot"><button type="button" class="btn btn-sm btn-secondary">Check folder now</button><span style="flex:1"></span>
         <button type="button" class="btn btn-sm btn-primary">Save</button></div>
+    </div>
+
+    <!-- Off -->
+    <div class="settings-card severity-edge severity-edge-ok">
+      <div class="demo-row" style="margin-bottom:0.8rem"><h4 style="margin:0;flex:1">Automatic renewal</h4><span class="badge badge-disabled">Off</span></div>
+      <div class="form-group"><label>Source</label><div class="demo-row" style="gap:1.5rem">
+        <label><input type="radio" name="s4" checked> Off</label><label><input type="radio" name="s4"> Watched folder</label><label><input type="radio" name="s4"> ACME</label></div></div>
+      <div class="demo-foot"><span style="flex:1"></span><button type="button" class="btn btn-sm btn-primary">Save</button></div>
     </div>
   </div>
 </body>

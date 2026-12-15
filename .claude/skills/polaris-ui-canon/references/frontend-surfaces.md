@@ -78,7 +78,7 @@ Vanilla JavaScript SPA served from `/public/`. No build step — plain ES module
 
 **What it is:** the card that renews the HTTPS certificate and moves the agents to it (business rule 222). It is its own module, `public/js/server-settings-cert-renewal.js`, exposing `window.PolarisCertRenewal`. `server-settings-ntp-web.js` calls `load()` in `loadCertificates`, draws `cardHtml()` second in the `.settings-cards-flow` deck, calls `wire(onChanged)` after each render, and reads `expiryPill()` for the HTTPS Certificate card and `manualUploadAllowed()` before the Rotate modal. API: `/server-settings/proxy/cert-renewal` (GET / PUT, `/test`, `/renew-now`, `/check-now`). Design page: `design/desktop/components/CertRenewal/`.
 
-**Canonical implementation:** `public/js/server-settings-cert-renewal.js` → `cardHtml()` (header pill, `progressHtml`, `failureHtml`, source radios, thresholds, `folderSectionHtml`, `acmeSectionHtml`, footer) and `collect()` / `collectAcme()`.
+**Canonical implementation:** `public/js/server-settings-cert-renewal.js` → `cardHtml()` (header pill, source radios FIRST, then `#cr-body` — explanation, `progressHtml`, `failureHtml`, thresholds, `folderSectionHtml`, `acmeSectionHtml` — then the footer) and `collect()` / `collectAcme()`. With Off chosen, `#cr-body` is hidden and the card is only the source choice and Save (owner decision 2026-12-15).
 
 **Key conventions:**
 - **Secrets are write-only.** The GET says only `secretSet` / `eabHmacSet`. A field shows "Saved. Leave blank to keep it" and is sent only when typed. The card never sends `secretSet`, which the strict Zod schema would refuse.
