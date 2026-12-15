@@ -7634,6 +7634,10 @@ label.tag-picker-chip.selected::before { content: "✓"; font-weight: 700; }
   flex-direction: column;
 }
 #ip-panel-range, #ip-panel-pager-top, #ip-panel-pager { flex: none; }
+/* The top row is the right cluster alone (renderPageControls topNav:false sets
+   it display:flex and clears its margin): Clear Filters and rows-per-page sit
+   at the right edge, above the table, as on the Assets list. */
+#ip-panel-pager-top { justify-content: flex-end; margin-bottom: 10px; }
 .ip-panel-table-wrap { flex: 1; min-height: 0; }
 /* The range line a network wider than one fetch (a /17 or wider) shows. */
 .ip-panel-range {
@@ -10166,6 +10170,9 @@ button.widget-pill-toggle:focus-visible { outline: 2px solid var(--color-accent,
 .maint-cal-span-to { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .maint-cal-more-week { text-align: left; }
 .maint-cal-view { display: inline-flex; gap: 2px; margin-left: 0.5rem; }
+/* All Tags / My Tags (rule 141 (h)) — the Calendar bar's select, sized to
+   its words beside the view buttons. */
+.maint-cal-scope { width: auto; margin-left: 0.5rem; }
 .maint-cal-legend {
   display: flex;
   flex-wrap: wrap;

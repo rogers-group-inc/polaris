@@ -22,6 +22,9 @@
 import { describe, it, expect } from "vitest";
 import {
   classifyOrphanInfraRow,
+  interfaceRowsOfRetiredGates,
+  interfaceRowsOfMissingGates,
+  interfaceRowsGoneFromGates,
   decideInfraDhcpBinding,
   isInfraSourceType,
   isLeaseBackedInfraRow,
@@ -287,5 +290,58 @@ describe("classifyOrphanInfraRow", () => {
     // FortiGate on the strength of that; a decommissioned asset is the only
     // evidence strong enough for a device write.
     expect(classifyOrphanInfraRow({ pushedToId: "int-1" }, [])).toBe("skip");
+  });
+});
+
+describe("interfaceRowsOfRetiredGates (business rule 40(l))", () => {
+  const gate = (status: string, deviceName: string | null, hostname: string | null = null) => ({ status, deviceName, hostname });
+
+  it("takes a row only when every firewall answering to its name is decommissioned", () => {
+    const rows = [{ hostname: "FW-A" }, { hostname: "FW-B" }, { hostname: "FW-C" }, { hostname: null }];
+    const out = interfaceRowsOfRetiredGates(rows, [
+      gate("decommissioned", "fw-a"),
+      gate("decommissioned", "FW-B"),
+      gate("active", null, "fw-b"),
+    ]);
+    expect(out).toEqual([{ hostname: "FW-A" }]);
+  });
+
+  it("keeps a name no firewall answers to, the weak no-device signal", () => {
+    expect(interfaceRowsOfRetiredGates([{ hostname: "ghost" }], [gate("decommissioned", "other")])).toEqual([]);
+  });
+
+  it("matches the FortiOS hostname as well as the device name", () => {
+    expect(interfaceRowsOfRetiredGates([{ hostname: "edge-1" }], [gate("decommissioned", "EDGE1-FMG", "Edge-1")])).toHaveLength(1);
+  });
+});
+
+describe("interfaceRowsOfMissingGates (business rule 40(m))", () => {
+  const gate = (status: string, deviceName: string | null, hostname: string | null = null) => ({ status, deviceName, hostname });
+
+  it("takes only rows whose name no firewall answers to, whatever its status", () => {
+    const rows = [{ hostname: "deleted" }, { hostname: "LIVE" }, { hostname: "retired" }, { hostname: null }, { hostname: " " }];
+    expect(interfaceRowsOfMissingGates(rows, [gate("active", "live"), gate("decommissioned", null, "Retired")]))
+      .toEqual([{ hostname: "deleted" }]);
+  });
+});
+
+describe("interfaceRowsGoneFromGates (business rule 40(m))", () => {
+  const row = (hostname: string, ipAddress: string) => ({ hostname, ipAddress });
+  const rep = (device: string, ipAddress: string, role = "interface") => ({ device, ipAddress, role });
+
+  it("takes a read gate's rows whose address it no longer reports", () => {
+    const rows = [row("FGT-A", "10.0.0.1"), row("FGT-A", "10.0.0.2"), row("FGT-B", "10.0.0.3")];
+    expect(interfaceRowsGoneFromGates(rows, [rep("fgt-a", "10.0.0.1")])).toEqual([row("FGT-A", "10.0.0.2")]);
+  });
+
+  it("never judges a gate that reported only its management address", () => {
+    expect(interfaceRowsGoneFromGates([row("G", "10.0.0.2")], [rep("G", "10.0.0.1", "management")])).toEqual([]);
+  });
+
+  it("judges an IPv6 row only when the gate reported some IPv6 this run, comparing canonical forms", () => {
+    const v6 = row("G", "2001:db8::5");
+    expect(interfaceRowsGoneFromGates([v6], [rep("G", "10.0.0.1")])).toEqual([]);
+    expect(interfaceRowsGoneFromGates([v6], [rep("G", "10.0.0.1"), rep("G", "2001:DB8:0::5")])).toEqual([]);
+    expect(interfaceRowsGoneFromGates([v6], [rep("G", "10.0.0.1"), rep("G", "2001:db8::6")])).toEqual([v6]);
   });
 });

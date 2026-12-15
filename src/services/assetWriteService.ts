@@ -37,7 +37,11 @@ import { dropDecommissionedPathCheckSources } from "./pathCheckService.js";
 import { isAllZeroMac } from "../utils/mac.js";
 import { resolveServiceMapPins } from "../utils/serviceMapPins.js";
 import { operatorReleaseAsset } from "./maintenanceScheduleService.js";
-import { releaseInfraReservationsForAssets } from "./reservationService.js";
+import {
+  releaseDhcpReservationsOfDecommissionedAssets,
+  releaseInfraReservationsForAssets,
+  releaseInterfaceIpsOfRetiredGates,
+} from "./reservationService.js";
 import { recordOperatorPinChanges, type OperatorPinChange } from "./appMapDiscoveryService.js";
 import { type PollingMethod, type Stream, assetSourceKindFromIntegrationType, isMethodValidForStream, isPollingMethodCompatible, isWorkloadPollingMethod, pollingMethodLabel } from "../utils/pollingCompatibility.js";
 import { workloadPlatformLabel, workloadSourceKindsFor } from "../utils/workloadSources.js";
@@ -721,10 +725,18 @@ async function applyAssetUpdateSideEffects(
   if (input.monitored !== undefined || input.assetType !== undefined) {
     await recomputeMonitorOverrideForAssets(prisma, [id]);
   }
+  // Rule 40(n): any other asset an operator decommissions gives back its DHCP
+  // reservations (deleted on the gate when Polaris can reach it). The pure
+  // selector skips infra and any MAC a live asset still lists; never throws.
+  if (input.status === "decommissioned" && existing.status !== "decommissioned") {
+    await releaseDhcpReservationsOfDecommissionedAssets({
+      assetIds: [id],
+      reason: "decommissioned by operator",
+      actor,
+    });
+  }
   // An operator decommissioning a managed FortiSwitch/FortiAP gives its address
-  // back, same as the discovery-side sweeps do. Scoped to the two infra types on
-  // purpose: a server carrying an operator-pushed reservation is not something a
-  // status change should quietly unpush. Post-write so it reads the row's
+  // back, same as the discovery-side sweeps do. Post-write so it reads the row's
   // committed state; never throws.
   if (
     input.status === "decommissioned" &&
@@ -735,6 +747,15 @@ async function applyAssetUpdateSideEffects(
       reason: "decommissioned by operator",
       actor,
     });
+  }
+  // Rule 40(l): a FortiGate the operator retires takes its interface
+  // addresses with it (only when no live gate answers to the same name).
+  if (
+    input.status === "decommissioned" &&
+    existing.status !== "decommissioned" &&
+    asset.assetType === "firewall"
+  ) {
+    await releaseInterfaceIpsOfRetiredGates({ reason: "decommissioned by operator", actor });
   }
   // Business rule 123: an agent host's pinned SSH host key / WinRM certificate
   // is archived while it is decommissioned and reinstated when it returns. The
@@ -1075,6 +1096,10 @@ export async function bulkDeleteAssets(ids: string[], actor: string | undefined)
   await recordAgentsLeftOnHosts(agentHosts, { actor, reason: "asset-deleted" });
   // Rule 157: everything that named these assets without a foreign key.
   await afterAssetsDeleted(targets.map((a) => a.id));
+  // Rule 40(m): deleted gates' interface addresses become releasable.
+  if (targets.some((a) => a.assetType === "firewall")) {
+    await releaseInterfaceIpsOfRetiredGates({ reason: "asset deleted", actor });
+  }
   logEvent({ action: "asset.bulk_deleted", resourceType: "asset", actor, message: `Bulk deleted ${count} asset(s)` });
   // An `azure:` registry row no remaining asset carries goes with them.
   void syncAzureTagRegistry();
@@ -1108,6 +1133,12 @@ export async function deleteAsset(id: string, actor: string | undefined): Promis
   await recordAgentsLeftOnHosts(agentHosts, { actor, reason: "asset-deleted" });
   // Rule 157: everything that named this asset without a foreign key.
   await afterAssetsDeleted([id]);
+  // Rule 40(m): a deleted gate's interface addresses become ordinary
+  // reservations the operator can release (unless another firewall still
+  // answers to the name). Never throws.
+  if (existing.assetType === "firewall") {
+    await releaseInterfaceIpsOfRetiredGates({ reason: "asset deleted", actor });
+  }
   if (existing.tags.some(isAzureTag)) void syncAzureTagRegistry();
   logEvent({ action: "asset.deleted", resourceType: "asset", resourceId: id, resourceName: existing.hostname || existing.ipAddress || undefined, actor, message: `Asset "${existing.hostname || existing.ipAddress || "unknown"}" deleted` });
 }

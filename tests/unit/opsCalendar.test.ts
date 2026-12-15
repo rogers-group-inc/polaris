@@ -329,4 +329,45 @@ describe("the calendar", () => {
     await mount();
     expect(doc().getElementById("maint-cal-note")!.textContent).toMatch(/some are omitted/);
   });
+
+  it("no longer labels the bar with the server's time zone", async () => {
+    await mount();
+    const hint = doc().querySelector(".maint-cal-hint")!.textContent!;
+    expect(hint).not.toMatch(/server local time/i);
+    expect(hint).toMatch(/^Click a day/);
+  });
+
+  // Rule 141 (h): the All Tags / My Tags drop-down. My Tags asks the server
+  // for mine=1, is remembered per browser, and an account with no tags is
+  // told why it is empty.
+  it("switches between All Tags and My Tags, asking the server for mine and remembering it", async () => {
+    const asked: boolean[] = [];
+    g.api = { calendar: { get: (_f: string, _t: string, o?: { mine?: boolean }) => { asked.push(!!(o && o.mine)); return Promise.resolve(response); } } };
+    await mount();
+    const sel = doc().getElementById("maint-cal-scope") as HTMLSelectElement;
+    expect(sel.tagName).toBe("SELECT");
+    expect(Array.from(sel.options).map((o) => o.textContent)).toEqual(["All Tags", "My Tags"]);
+    expect(sel.value).toBe("all");
+    expect(asked).toEqual([false]);
+    const choose = (v: string) => { sel.value = v; sel.dispatchEvent(new g.window.Event("change", { bubbles: true })); };
+
+    response = { ...maintOnly([]), mine: true, callerHasTags: false };
+    choose("mine");
+    await vi.waitFor(() => expect(asked).toEqual([false, true]));
+    expect(g.localStorage.getItem("polaris.opsCalScope")).toBe("mine");
+    await vi.waitFor(() => expect(doc().getElementById("maint-cal-note")!.textContent).toMatch(/no tags, so My Tags shows nothing/));
+
+    // A remount opens on the remembered choice.
+    await mount();
+    expect((doc().getElementById("maint-cal-scope") as HTMLSelectElement).value).toBe("mine");
+    expect(asked).toEqual([false, true, true]);
+
+    // Back to All Tags (and leave the module's state as the other tests expect it).
+    response = maintOnly([]);
+    const sel2 = doc().getElementById("maint-cal-scope") as HTMLSelectElement;
+    sel2.value = "all";
+    sel2.dispatchEvent(new g.window.Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(asked).toEqual([false, true, true, false]));
+    expect(g.localStorage.getItem("polaris.opsCalScope")).toBe("all");
+  });
 });

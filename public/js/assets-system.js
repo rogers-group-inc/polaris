@@ -1384,7 +1384,9 @@ function _buildInterfacesTableDOM(container, si, asset, rows, ipsecCount) {
 
     var pollCell = '<td style="text-align:center;width:1%">' + checkbox + "</td>";
 
-    return "<tr" + rowAttrs + ">" +
+    // data-row-menu-row: a double click anywhere on the row opens the
+    // interface and a right click anywhere shows its menu (app-modals.js).
+    return "<tr data-row-menu-row" + rowAttrs + ">" +
       pollCell +
       nameCell +
       "<td>" + statusCell(iface) + "</td>" +
@@ -2183,6 +2185,23 @@ function _ifaceIpForLookup(raw) {
 // app.js), so the lookup is paid only when the operator asks for the menu. The
 // menu anchors at the pointer; a lookup that fails, or lands after the table
 // re-rendered under it, opens the interface rather than nothing.
+/** The row menu's Monitor / Unmonitor item for a table whose rows carry a
+ *  Monitored switch button (Interfaces, Storage): it presses that button, so
+ *  the save, the toast and the header's Monitor all stay the button's own.
+ *  Null when the row has no such button. Disabled with it (no assets write). */
+function _rowMonToggleMenuItem(anchor, btnSelector) {
+  var tr = anchor && typeof anchor.closest === "function" ? anchor.closest("tr") : null;
+  var btn = tr ? tr.querySelector(btnSelector) : null;
+  if (!btn) return null;
+  var on = btn.getAttribute("aria-pressed") === "true";
+  return {
+    label: on ? "Unmonitor" : "Monitor",
+    disabled: !!btn.disabled,
+    title: btn.disabled ? "Needs asset write access" : btn.title,
+    onSelect: function () { if (document.body.contains(btn) && !btn.disabled) btn.click(); },
+  };
+}
+
 function _openInterfaceOrNetwork(asset, ifName, row, anchor) {
   var at = typeof rowMenuGesture === "function" ? rowMenuGesture() : null;
   if (!at) {
@@ -2196,8 +2215,9 @@ function _openInterfaceOrNetwork(asset, ifName, row, anchor) {
     ((typeof polarisIpv6Enabled !== "undefined" && polarisIpv6Enabled === true) ? _ifaceIpForLookup(row && row.ipv6Address) : null);
   var canReadNetworks = typeof permAtLeast === "function" && permAtLeast("subnets", "read");
   var canLookup = typeof api !== "undefined" && api.assets && typeof api.assets.ipContext === "function";
+  var monItem = _rowMonToggleMenuItem(anchor, ".asset-iface-toggle");
   if (!ip || !canReadNetworks || !canLookup) {
-    showRowMenu(anchor, [openIface], { label: ifName, menuAt: at });
+    showRowMenu(anchor, monItem ? [openIface, monItem] : [openIface], { label: ifName, menuAt: at });
     return;
   }
   api.assets.ipContext(ip).then(function (ctx) {
@@ -2213,6 +2233,7 @@ function _openInterfaceOrNetwork(asset, ifName, row, anchor) {
         PolarisPanels.openNetwork(subnet.id, { focusIp: ip, subnetCidr: subnet.cidr });
       } });
     }
+    if (monItem) items.push(monItem);
     showRowMenu(anchor, items, { label: ifName, menuAt: at });
   }, function () {
     openInterfaceDetailPanel(asset, ifName, row);
@@ -2511,9 +2532,9 @@ function _renderStorageTable(container, si, asset) {
     var pct = (s.totalBytes && s.usedBytes != null && s.totalBytes > 0) ? ((s.usedBytes / s.totalBytes) * 100) : null;
     var toggle = _storageMonToggleHTML(s.mountPath, monitored.has(s.mountPath), canEdit);
     var d = details[s.mountPath] || null;
-    var nameCell = '<a href="#" class="asset-storage-link" data-mount="' + escapeHtml(s.mountPath) + '" style="color:var(--color-accent);text-decoration:none">' + escapeHtml(s.mountPath) + '</a>' +
+    var nameCell = '<a href="#" class="asset-storage-link" data-row-menu data-mount="' + escapeHtml(s.mountPath) + '" style="color:var(--color-accent);text-decoration:none">' + escapeHtml(s.mountPath) + '</a>' +
       (d && d.accessible === false ? ' <span style="color:var(--color-danger,#ef5350);font-size:0.8em">(inaccessible)</span>' : '');
-    return '<tr>' +
+    return '<tr data-row-menu-row>' +
       '<td>' + toggle + '</td>' +
       '<td class="mono">' + nameCell + '</td>' +
       extraCols.map(function (c) { var v = d ? c.cell(d) : null; return '<td>' + (v != null ? v : dash) + '</td>'; }).join("") +
@@ -2604,10 +2625,18 @@ function _renderStorageTable(container, si, asset) {
       });
     });
   }
+  // The mount name, a double click on the row and a right click on the row
+  // all come here (data-row-menu / data-row-menu-row, app-modals.js): a plain
+  // click opens the volume (the primary item), a right click shows the menu
+  // with Monitor / Unmonitor beside it.
   container.querySelectorAll(".asset-storage-link").forEach(function (link) {
     link.addEventListener("click", function (e) {
       e.preventDefault();
-      openStorageDetailPanel(asset, link.getAttribute("data-mount"), rows);
+      var mount = link.getAttribute("data-mount");
+      var items = [{ label: "Open volume", primary: true, onSelect: function () { openStorageDetailPanel(asset, mount, rows); } }];
+      var monItem = _rowMonToggleMenuItem(link, ".asset-storage-toggle");
+      if (monItem) items.push(monItem);
+      showRowMenu(link, items, { label: mount });
     });
   });
 }
@@ -2704,8 +2733,8 @@ function _renderTemperatures(container, si, asset) {
     return;
   }
   var rowFor = function (s) {
-    var name = '<a href="#" class="asset-temp-link" data-name="' + escapeHtml(s.sensorName) + '" style="color:var(--color-accent);text-decoration:none">' + escapeHtml(s.sensorName) + '</a>';
-    return '<tr>' +
+    var name = '<a href="#" class="asset-temp-link" data-row-menu data-name="' + escapeHtml(s.sensorName) + '" style="color:var(--color-accent);text-decoration:none">' + escapeHtml(s.sensorName) + '</a>';
+    return '<tr data-row-menu-row>' +
       '<td>' + name + '</td>' +
       '<td>' + escapeHtml(_hwClassLabel(s.sensorClass)) + '</td>' +
       '<td class="mono">' + escapeHtml(_hwReadingText(s)) + '</td>' +
@@ -2756,10 +2785,14 @@ function _renderTemperatures(container, si, asset) {
     });
   }
 
+  // Name click, row double click and row right click (data-row-menu /
+  // data-row-menu-row): Open is the primary item. A sensor has no Monitored
+  // switch, so the menu is Open alone.
   container.querySelectorAll(".asset-temp-link").forEach(function (link) {
     link.addEventListener("click", function (e) {
       e.preventDefault();
-      openSensorDetailPanel(asset, link.getAttribute("data-name"));
+      var sensor = link.getAttribute("data-name");
+      showRowMenu(link, [{ label: "Open sensor", primary: true, onSelect: function () { openSensorDetailPanel(asset, sensor); } }], { label: sensor });
     });
   });
 }

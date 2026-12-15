@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
+import { BASH } from "./_bash.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +27,7 @@ import { databaseUsesPublicDefaultPassword } from "../../src/services/capacitySe
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
-const hasBash = spawnSync("bash", ["-c", "true"]).status === 0;
+const hasBash = spawnSync(BASH, ["-c", "true"]).status === 0;
 
 describe("isQueryOnlyGraphql — the Unraid query tool reads documents as GraphQL does", () => {
   it("an anonymous selection set is a query", () => {
@@ -143,7 +144,7 @@ describe.skipIf(!hasBash)("polaris-update-sync.sh validators", () => {
     try {
       const f = join(dir, "u");
       writeFileSync(f, body);
-      const r = spawnSync("bash", ["-c", `logger() { :; }; visudo() { return 0; }; POLARIS_UPDATE_SYNC_LIB=1 source "$1"; ${fn} "$2" "$3"`, "_", script.replace(/\\/g, "/"), f.replace(/\\/g, "/"), kind]);
+      const r = spawnSync(BASH, ["-c", `logger() { :; }; visudo() { return 0; }; POLARIS_UPDATE_SYNC_LIB=1 source "$1"; ${fn} "$2" "$3"`, "_", script.replace(/\\/g, "/"), f.replace(/\\/g, "/"), kind]);
       return r.status === 0;
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -201,7 +202,7 @@ describe.skipIf(!hasBash)("polaris-ha-ssh-wrapper.sh — read-direction rsync wi
     try {
       const f = join(dir, "w.sh");
       writeFileSync(f, wrapper);
-      const r = spawnSync("bash", [f.replace(/\\/g, "/")], { env: { ...process.env, SSH_ORIGINAL_COMMAND: cmd } });
+      const r = spawnSync(BASH, [f.replace(/\\/g, "/")], { env: { ...process.env, SSH_ORIGINAL_COMMAND: cmd } });
       return r.status === 0 && String(r.stdout).includes("ALLOW");
     } finally {
       rmSync(dir, { recursive: true, force: true });

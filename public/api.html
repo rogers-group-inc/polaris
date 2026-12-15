@@ -1156,7 +1156,7 @@
           <p><code>{ checks: [...] }</code> — the checks this host runs, each with its definition,
             <code>latest</code> (the result fields listed under <code>/results</code>) and
             <code>latestSample</code> (the newest run in full, including <code>bodyMatched,
-            bodySha256, bodyBytes, bodyExcerpt, tlsNotAfter, tlsIssuer</code>). Empty when the host
+            bodySha256, bodyBytes, bodyExcerpt, tlsNotBefore, tlsNotAfter, tlsIssuer</code>). Empty when the host
             runs none.</p>
         </div>
 
@@ -2193,6 +2193,10 @@
             <li><code>sortBy</code> ∈ <code>timestamp, level, action, resourceType, resourceName,
                 actor, message</code> + <code>sortDir</code>; default newest first. Sorting by
                 <code>level</code> orders by severity, not alphabetically.</li>
+            <li><code>mine=1</code> &mdash; only events about a device, or filed on a network,
+                that carries one of the signed-in account's tags; the response adds
+                <code>mine</code> and <code>callerHasTags</code>. A bearer token carries no
+                tags, so it reads nothing this way.</li>
           </ul>
           <pre class="curl"><code>curl -H "Authorization: Bearer $POLARIS_TOKEN" \
   "<span class="js-base-url">/api/v1</span>/events?level=warning,error&amp;since=2026-09-01T00:00:00Z&amp;limit=200"</code></pre>

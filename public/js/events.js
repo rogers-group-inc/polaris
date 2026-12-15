@@ -15,6 +15,10 @@ var _eventsLayout = null;
 // re-fetches instead. Required by the 235k–350k-row Event table; see
 // polaris-ui-canon → "Sortable + filterable data table (server-side mode)".
 var _eventsSF = null;
+// Rule 141 (h): "all" or "mine" — the All Tags / My Tags select on the tab row. Mine
+// sends `mine=1`: only events about a device, or filed on a network, that
+// carries one of the signed-in account's tags. Saved with the page's prefs.
+var _eventsScope = "all";
 
 (function () {
   var pageSize = _eventsPageSize;
@@ -27,7 +31,7 @@ var _eventsSF = null;
     // other list pages. Written in the standard shape now; setPrefs still
     // reads the page's legacy filters/sort shape from older saved blobs.
     PolarisPrefs.save("events", currentUsername, Object.assign(
-      { pageSize: pageSize, layout: _eventsLayout ? _eventsLayout.getPrefs() : null },
+      { pageSize: pageSize, scope: _eventsScope, layout: _eventsLayout ? _eventsLayout.getPrefs() : null },
       _eventsSF ? _eventsSF.getPrefs() : {},
     ));
   }
@@ -41,8 +45,16 @@ var _eventsSF = null;
       var psSel = document.getElementById("filter-pagesize");
       if (psSel) psSel.value = String(p.pageSize);
     }
+    _setScope(p.scope === "mine" ? "mine" : "all");
     if (_eventsLayout && p.layout) _eventsLayout.setPrefs(p.layout);
     if (_eventsSF) _eventsSF.setPrefs(p);
+  }
+
+  /** Adopt `scope` and show it in the All Tags / My Tags select. */
+  function _setScope(scope) {
+    _eventsScope = scope;
+    var sel = document.getElementById("ev-scope");
+    if (sel) sel.value = scope;
   }
 
   // Cached set of distinct resourceType values for the Resource-column
@@ -82,6 +94,7 @@ var _eventsSF = null;
       limit: pageSize,
       offset: currentOffset,
     };
+    if (_eventsScope === "mine") params.mine = "1";
 
     // Multi-select enums → CSV.
     if (Array.isArray(filters.level) && filters.level.length) {
@@ -149,7 +162,7 @@ var _eventsSF = null;
       _eventsCurrentOffset = currentOffset;
       _eventsCurrentTotal = currentTotal;
       _eventsCurrentPage = events;
-      renderTable(events);
+      renderTable(events, data);
       renderPagination();
 
       // Refresh the dynamic Resource-column multi-select with the distinct
@@ -198,10 +211,14 @@ var _eventsSF = null;
     prefsReady = Promise.resolve();
   }
 
-  function renderTable(events) {
+  function renderTable(events, data) {
     var tbody = document.getElementById("events-tbody");
     if (!events.length) {
-      tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No events found</td></tr>';
+      // An empty My view says why when the account has no tags to match on.
+      var empty = data && data.mine && data.callerHasTags === false
+        ? "Your account has no tags, so My Tags shows nothing. Choose All Tags, or ask an administrator to tag your account."
+        : "No events found";
+      tbody.innerHTML = '<tr><td colspan="8" class="empty-state">' + escapeHtml(empty) + '</td></tr>';
       return;
     }
 
@@ -276,6 +293,17 @@ var _eventsSF = null;
   });
 
   document.getElementById("btn-refresh").addEventListener("click", function () { loadEvents(); });
+
+  // All Tags / My Tags (rule 141 (h)). A view choice, so Clear Filters leaves it.
+  var evScopeSel = document.getElementById("ev-scope");
+  if (evScopeSel) evScopeSel.addEventListener("change", function () {
+    var next = evScopeSel.value === "mine" ? "mine" : "all";
+    if (next === _eventsScope) return;
+    _setScope(next);
+    currentOffset = 0;
+    loadEvents();
+    _saveEventsPrefs();
+  });
 
   // Clear Filters — the Assets list's button. clearFilters() only resets the
   // header inputs, so the fetch + prefs save is the onChange path's, by hand.
@@ -2771,6 +2799,8 @@ function _getEventFilters() {
   pushText("resourceName", filters.resourceName);
   pushText("actor", filters.actor);
   pushText("message", filters.message);
+  pushText("device", filters.device);
+  if (_eventsScope === "mine") out.mine = "1";
   if (filters.timestamp && filters.timestamp.type === "date") {
     if (filters.timestamp.from) out.since = filters.timestamp.from + "T00:00:00";
     if (filters.timestamp.to)   out.until = filters.timestamp.to   + "T23:59:59.999";

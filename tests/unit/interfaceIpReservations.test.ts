@@ -17,10 +17,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
 
-const m = vi.hoisted(() => ({ releaseDnsResolvedAt: vi.fn() }));
+const m = vi.hoisted(() => ({ releaseDnsResolvedAt: vi.fn(), unlock: vi.fn() }));
 
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 vi.mock("../../src/services/dnsResolvedReservationService.js", () => ({ releaseDnsResolvedAt: m.releaseDnsResolvedAt }));
+vi.mock("../../src/services/reservationService.js", () => ({ unlockInterfaceIpRows: m.unlock }));
 
 const { reserveInterfaceIps } = await import("../../src/services/discovery/dhcp/interfaceIpReservations.js");
 
@@ -55,6 +56,7 @@ beforeEach(() => {
   log.mockReset();
   upsertConflict.mockReset();
   m.releaseDnsResolvedAt.mockReset().mockResolvedValue(undefined);
+  m.unlock.mockReset().mockImplementation(async (rows: unknown[]) => rows.length);
   db.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: `new-${data.ipAddress}`, ...data }));
   db.update.mockImplementation(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => ({ id: where.id, ...data }));
 });
@@ -178,5 +180,42 @@ describe("reserveInterfaceIps", () => {
     expect(log).toHaveBeenCalledWith("error", "Failed to create reservation for interface IP 10.1.0.1 on G/p1: unique violation");
     expect(log).toHaveBeenCalledWith("error", "Failed to create reservation for interface IP 10.1.0.2 on G/p2: release failed");
     expect(names).toEqual(["10.1.0.3 (G/p3)"]);
+  });
+});
+
+describe("reserveInterfaceIps — rule 40(m)", () => {
+  const ifaceRow = (id: string, ip: string, hostname = "FGT-A") =>
+    ({ id, ipAddress: ip, hostname, subnetId: "net1", status: "active", sourceType: "interface_ip" });
+
+  it("hands a read gate's removed interface address to the operator, and updates the run's index", async () => {
+    const gone = ifaceRow("gone", "10.1.0.9");
+    const kept = ifaceRow("kept", "10.1.0.1");
+    const otherGate = ifaceRow("other", "10.1.0.8", "FGT-B");
+    const map = new Map<string, any>([["net1|10.1.0.9", gone], ["net1|10.1.0.1", kept], ["net1|10.1.0.8", otherGate]]);
+    await run([{ ipAddress: "10.1.0.1", device: "fgt-a", interfaceName: "port1", role: "interface" }], map);
+    expect(m.unlock).toHaveBeenCalledTimes(1);
+    expect(m.unlock.mock.calls[0][0]).toEqual([gone]);
+    expect(m.unlock.mock.calls[0][1]).toMatchObject({ why: "interface-removed" });
+    expect(gone).toMatchObject({ sourceType: "manual", createdBy: "system:interface-orphaned" });
+    expect(kept.sourceType).toBe("interface_ip");
+    expect(otherGate.sourceType).toBe("interface_ip");
+  });
+
+  it("does not judge a gate that reported only its management address (interface table unread)", async () => {
+    const map = new Map<string, any>([["net1|10.1.0.9", ifaceRow("gone", "10.1.0.9")]]);
+    await run([{ ipAddress: "10.1.0.1", device: "FGT-A", interfaceName: "mgmt", role: "management" }], map);
+    expect(m.unlock).not.toHaveBeenCalled();
+  });
+
+  it("turns a row it handed over back into interface_ip when the gate reports the address again, with no conflict card", async () => {
+    const orphan = { id: "orph", sourceType: "manual", createdBy: "system:interface-orphaned", hostname: "FGT-A" };
+    const map = new Map<string, any>([["net1|10.1.0.5", orphan]]);
+    await run([{ ipAddress: "10.1.0.5", device: "FGT-A", interfaceName: "port5", role: "interface" }], map);
+    expect(upsertConflict).not.toHaveBeenCalled();
+    expect(db.update).toHaveBeenCalledWith({
+      where: { id: "orph" },
+      data: { sourceType: "interface_ip", createdBy: null, hostname: "FGT-A", owner: "network-team", projectRef: "FortiGate Integration", notes: "Interface (port5) on FGT-A", expiresAt: null },
+    });
+    expect(map.get("net1|10.1.0.5")).toMatchObject({ sourceType: "interface_ip" });
   });
 });

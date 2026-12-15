@@ -1407,7 +1407,7 @@ export async function getServerCheck(checkId: string) {
     select: {
       timestamp: true, ok: true, latencyMs: true, dnsMs: true, connectMs: true, tlsMs: true, ttfbMs: true,
       httpStatus: true, bodyMatched: true, bodySha256: true, bodyBytes: true, bodyExcerpt: true,
-      error: true, resolvedIp: true, tlsNotAfter: true, tlsIssuer: true,
+      error: true, resolvedIp: true, tlsNotBefore: true, tlsNotAfter: true, tlsIssuer: true,
     },
   });
   const { check, ...src } = row;
@@ -1502,7 +1502,7 @@ export async function getAssetChecks(assetId: string) {
     select: {
       timestamp: true, ok: true, latencyMs: true, dnsMs: true, connectMs: true, tlsMs: true, ttfbMs: true,
       httpStatus: true, bodyMatched: true, bodySha256: true, bodyBytes: true, bodyExcerpt: true,
-      error: true, resolvedIp: true, tlsNotAfter: true, tlsIssuer: true,
+      error: true, resolvedIp: true, tlsNotBefore: true, tlsNotAfter: true, tlsIssuer: true,
     },
     }))),
   ]);

@@ -14,12 +14,13 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { BASH } from "./_bash.js";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8").replace(/\r\n/g, "\n");
-const haveBash = spawnSync("bash", ["-c", "true"]).status === 0;
+const haveBash = spawnSync(BASH, ["-c", "true"]).status === 0;
 
 describe.each([
   ["deploy/update-linux.sh", "/usr/local/sbin/polaris-update-linux", "POLARIS_UPDATE_FROM_TREE"],
@@ -85,12 +86,12 @@ describe("polaris-update-sync — the new root helpers", () => {
 
   const script = join(process.cwd(), "deploy", "scripts", "polaris-update-sync.sh").replace(/\\/g, "/");
   it.skipIf(!haveBash)("refuses --ha without --install", () => {
-    const r = spawnSync("bash", [script, "--ha"], { encoding: "utf8" });
+    const r = spawnSync(BASH, [script, "--ha"], { encoding: "utf8" });
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/--ha goes with --install/);
   });
   it.skipIf(!haveBash)("lists --ha in its usage line", () => {
-    const r = spawnSync("bash", [script, "--nope"], { encoding: "utf8" });
+    const r = spawnSync(BASH, [script, "--nope"], { encoding: "utf8" });
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/--install \[--ha\] \[--yes\]/);
   });

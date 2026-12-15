@@ -663,6 +663,7 @@ type PathCheckSample struct {
 	BodyExcerpt   string   `json:"bodyExcerpt,omitempty"`
 	Error         string   `json:"error,omitempty"`
 	ResolvedIP    string   `json:"resolvedIp,omitempty"`
+	TLSNotBefore  string   `json:"tlsNotBefore,omitempty"`
 	TLSNotAfter   string   `json:"tlsNotAfter,omitempty"`
 	TLSIssuer     string   `json:"tlsIssuer,omitempty"`
 	TracerouteRan bool     `json:"tracerouteRan"`
