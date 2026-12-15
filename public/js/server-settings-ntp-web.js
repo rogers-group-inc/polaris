@@ -345,7 +345,8 @@ var _loginAccess = null;  // { settings, callerIp } | null while loading/failed
 // Render the Web Server tab (data-tab="certificates"). nginx terminates TLS — five cards
 // in a .settings-cards-flow deck (up to three columns, reflowing to two then
 // one as the window narrows; the min column width lives in styles.css):
-// HTTPS Certificate (read-only metadata + Rotate button), nginx Proxy (the
+// HTTPS Certificate (read-only metadata + Rotate button), Automatic renewal
+// (business rule 222, its own module server-settings-cert-renewal.js), nginx Proxy (the
 // six operator-settable directives: HTTPS port, HTTP/3, TLS protocols, HSTS,
 // Prometheus allow-list, with a Save & Apply button), Dash Wallboard (the
 // unauthenticated read-only /dash surface: on/off toggle + source-IP scope),
@@ -365,21 +366,24 @@ function renderCertsTab(container) {
   var ipSans = (s.ipSans && s.ipSans.length) ? s.ipSans.join(", ") : "(none)";
   var certPath = s.certPath || "(unset)";
 
-  // Expiry with severity pill — amber <30d, red <7d, green otherwise.
+  // Expiry with severity pill. With automatic renewal off: amber <30d, red <7d.
+  // With it on, a short-lived certificate is normal, so the bands follow the
+  // Rollover Threshold instead (PolarisCertRenewal.expiryPill, rule 222).
+  var renewal = window.PolarisCertRenewal;
+  var renewalStatus = renewal ? renewal.status() : null;
   var expiryHtml = "(unknown)";
+  var expiryHint = "";
   var certEdge = "ok";
   if (s.expiresAt) {
-    var ms = Date.parse(s.expiresAt) - Date.now();
-    var days = Math.floor(ms / (24 * 60 * 60 * 1000));
-    var pillClass = "badge-available";
-    var pillLabel = days + " days";
-    if (days < 0)       { pillClass = "badge-deprecated"; pillLabel = "EXPIRED"; certEdge = "red"; }
-    else if (days < 7)  { pillClass = "badge-deprecated"; pillLabel = days + " days"; certEdge = "red"; }
-    else if (days < 30) { pillClass = "badge-reserved";   pillLabel = days + " days"; certEdge = "amber"; }
+    var pill = renewal
+      ? renewal.expiryPill(s.expiresAt, renewalStatus)
+      : { pillClass: "badge-available", label: "", edge: "ok", hint: "" };
+    certEdge = pill.edge;
+    expiryHint = pill.hint;
     expiryHtml = escapeHtml(formatDate(s.expiresAt)) +
-                 ' <span class="badge ' + pillClass + '" style="margin-left:6px">' +
-                 escapeHtml(pillLabel) + '</span>';
+                 (pill.label ? ' <span class="badge ' + pill.pillClass + '" style="margin-left:6px">' + escapeHtml(pill.label) + '</span>' : '');
   }
+  var renewalOn = !!(renewalStatus && renewalStatus.config && renewalStatus.config.source !== "off");
 
   // Drift banner — only renders when managedMode is false.
   var bannerHtml = "";
@@ -435,9 +439,14 @@ function renderCertsTab(container) {
       '</div>' +
       '<div class="form-group"><label>Expiry</label>' +
         '<div style="padding:0.4rem 0">' + expiryHtml + '</div>' +
+        (expiryHint ? '<div class="hint">' + escapeHtml(expiryHint) + '</div>' : '') +
       '</div>' +
-      '<div style="margin-top:0.5rem">' +
+      '<div class="form-group"><label>Fingerprint</label>' +
+        '<div class="mono" style="font-size:0.78rem;word-break:break-all;padding:0.2rem 0">' + escapeHtml(fingerprint) + '</div>' +
+      '</div>' +
+      '<div style="margin-top:0.5rem;display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap">' +
         '<button class="btn btn-sm btn-secondary" id="proxy-rotate-cert-btn">Rotate certificate</button>' +
+        (renewalOn ? '<span style="font-size:0.72rem;color:var(--color-text-tertiary)">Uploading a certificate by hand turns automatic renewal off.</span>' : '') +
       '</div>' +
     '</div>';
 
@@ -649,8 +658,9 @@ function renderCertsTab(container) {
 
   container.innerHTML = bannerHtml +
     '<div class="settings-cards-flow">' +
-      certCardHtml + proxyCardHtml + dashCardHtml + ipv6CardHtml + timezoneCardHtml() + loginCardHtml + caCardHtml + pinnedCardHtml +
+      certCardHtml + (renewal ? renewal.cardHtml() : '') + proxyCardHtml + dashCardHtml + ipv6CardHtml + timezoneCardHtml() + loginCardHtml + caCardHtml + pinnedCardHtml +
     '</div>';
+  if (renewal) renewal.wire(function () { renderCertsTab(container); });
   if (window.PolarisPinnedTlsCerts) window.PolarisPinnedTlsCerts.mount(document.getElementById("pinned-tls-body"));
   wireTimezoneCard();
 
@@ -815,7 +825,13 @@ async function handleProxyApply() {
 
 // ─── Rotate certificate modal: dual-pin stage → swap → retire workflow ──────
 
-function openRotateCertModal() {
+async function openRotateCertModal() {
+  // A manual upload turns automatic renewal off (rule 222): ask before the
+  // operator picks files, and send disableAutomatic with the swap.
+  var gate = window.PolarisCertRenewal
+    ? await window.PolarisCertRenewal.manualUploadAllowed()
+    : { ok: true, disableAutomatic: false };
+  if (!gate.ok) return;
   // Uses the canonical openModal() (.modal structure) so it picks up the shared
   // modal CSS, drag, scrim-close, and accessibility behavior — was previously a
   // hand-rolled .modal-overlay/.modal-content that the canonical styles didn't
@@ -924,6 +940,7 @@ function openRotateCertModal() {
       var result = await api.serverSettings.proxyCertRotate({
         certPem: state.preflight.certPem,
         keyPem: state.preflight.keyPem,
+        disableAutomatic: gate.disableAutomatic || undefined,
       });
       if (result.ok) {
         updatePreflightDisplay(
@@ -993,6 +1010,9 @@ async function loadCertificates() {
       ? { settings: laResp.loginAccess, callerIp: laResp.callerIp || "" }
       : null;
   } catch (_) { _loginAccess = null; }
+
+  // Automatic renewal (rule 222) — only in proxy mode; the card says why when the GET fails.
+  if (window.PolarisCertRenewal) await window.PolarisCertRenewal.load();
 
   await fetchServerTimezone();
 

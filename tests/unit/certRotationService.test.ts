@@ -67,7 +67,7 @@ vi.mock("../../src/services/agentCertPinService.js", () => ({
   getCertPinSummary: async () => ({ totalActiveAgents: 10, reportingAgents: 8, pins: [{ pin: "sha256:new", canonical: 0, staged: 10, reported: 8 }] }),
 }));
 
-const logEvent = vi.fn(async () => {});
+const logEvent = vi.fn(async (..._args: any[]) => {});
 vi.mock("../../src/services/eventLogService.js", () => ({ logEvent: (...a: unknown[]) => logEvent(...(a as [])) }));
 vi.mock("../../src/utils/advisoryLock.js", () => ({ withTryAdvisoryLock: async (_c: number, _o: number, fn: () => Promise<unknown>) => fn() }));
 vi.mock("../../src/utils/proxyMode.js", () => ({ isProxyMode: () => true, proxyCertPath: () => "/etc/polaris-nginx/cert.pem" }));
@@ -108,7 +108,8 @@ beforeEach(async () => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("validateCertRenewalConfig", () => {
-  const base = { source: "folder" as const, renewalThresholdDays: 14, rolloverThresholdDays: 7, folderPath: null };
+  // The folder source never reads `acme`; the cast keeps the fixture to the fields under test.
+  const base = { source: "folder" as const, renewalThresholdDays: 14, rolloverThresholdDays: 7, folderPath: null as string | null } as unknown as import("../../src/services/certRotationService.js").CertRenewalConfig;
   it("accepts the defaults", () => expect(() => svc.validateCertRenewalConfig(base)).not.toThrow());
   it("refuses a rollover not below the renewal threshold, naming both", () => {
     expect(() => svc.validateCertRenewalConfig({ ...base, rolloverThresholdDays: 14 })).toThrow(/Rollover Threshold \(14 days\).*Renewal Threshold \(14 days\)/);

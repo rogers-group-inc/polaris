@@ -45,3 +45,12 @@ DNS-provider secrets and the EAB HMAC are sealed like other integration secrets 
 **Container installs.** `installServerCert` writes into `./state/nginx`. That works only because compose mounts the DIRECTORY at `/etc/polaris-nginx`: a single-file bind mount keeps the inode it was given, so a renamed-in file is never seen. `deploy/nginx/docker-entrypoint.d/40-polaris-cert-reload.sh` compares the pair's sha256 every 60 s and runs `nginx -t && nginx -s reload` on a change. A key-before-cert half state fails `nginx -t` and is retried next interval. The single container (Unraid) has no nginx in front of it, so the engine refuses to start there (409, no `POLARIS_PROXY_CERT_PATH`).
 
 **A manual upload hands control back.** While the engine is on, `POST /cert/rotate` is refused (409) unless it carries `disableAutomatic: true`. A successful upload switches the source off and clears the engine's certificates, so its next tick cannot install its own certificate over the upload.
+
+**The card (2026-12-15).** Server Settings → Web Server → **Automatic renewal** (`public/js/server-settings-cert-renewal.js`; canon in polaris-ui-canon → frontend-surfaces.md). It was built to the approved design canvas from 2026-12-11, plus the folder source.
+- Owner decisions carried into the card:
+  - The fields are named **Renewal Threshold** and **Rollover Threshold**. The rollover hint recommends half the renewal threshold.
+  - A yellow line under the thresholds gives the agents' window and says that an agent offline through all of it must be reinstalled.
+  - A failing renewal shows the yellow `badge-level-warning` pill with the amber card edge.
+  - The ACME DNS lookups field sits on the ACME settings.
+- While the engine is on, the HTTPS Certificate card's expiry pill follows the Rollover Threshold instead of the fixed 30 / 7 day bands.
+- **Rotate certificate** asks "Turn off automatic renewal?" first, then sends `disableAutomatic`.

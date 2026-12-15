@@ -73,3 +73,20 @@ Vanilla JavaScript SPA served from `/public/`. No build step — plain ES module
 - Write controls are gated on `permAtLeast("serverSettingsSystem", "write")` with a stated reason when disabled. The non-admin tab-hiding loop at the top of `server-settings.js` already hides the whole tab for roles that only reach Credentials.
 
 **When adding to it:** a new card goes in build order and returns "" when HA is not enabled (the tab is a procedure, and a card for step 5 must not appear before step 2). Anything showing a secret is wrong by construction — `GET /ha/status` returns presence flags only.
+
+## Server Settings → Web Server → Automatic renewal
+
+**What it is:** the card that renews the HTTPS certificate and moves the agents to it (business rule 222). It is its own module, `public/js/server-settings-cert-renewal.js`, exposing `window.PolarisCertRenewal`. `server-settings-ntp-web.js` calls `load()` in `loadCertificates`, draws `cardHtml()` second in the `.settings-cards-flow` deck, calls `wire(onChanged)` after each render, and reads `expiryPill()` for the HTTPS Certificate card and `manualUploadAllowed()` before the Rotate modal. API: `/server-settings/proxy/cert-renewal` (GET / PUT, `/test`, `/renew-now`, `/check-now`). Design page: `design/desktop/components/CertRenewal/`.
+
+**Canonical implementation:** `public/js/server-settings-cert-renewal.js` → `cardHtml()` (header pill, `progressHtml`, `failureHtml`, source radios, thresholds, `folderSectionHtml`, `acmeSectionHtml`, footer) and `collect()` / `collectAcme()`.
+
+**Key conventions:**
+- **Secrets are write-only.** The GET says only `secretSet` / `eabHmacSet`. A field shows "Saved. Leave blank to keep it" and is sent only when typed. The card never sends `secretSet`, which the strict Zod schema would refuse.
+- **Test repaints only `#cr-test-result`.** A full re-render would throw away unsaved edits in the form. Save, Renew now and Check folder now re-render the whole tab through `onChanged`, so the cert card's pill follows.
+- **Selects are assigned in JS** (`pinSelects` / `pinAlgorithm`) rather than by `<option selected>` alone, following the `renderBandCond` precedent.
+- **Failing** means a source is on and `lastError` is set. It shows the `badge-level-warning` "Renewal failing" pill and `severity-edge-amber`. The engine clears `lastError` when a certificate is accepted.
+- **While renewal is on, the HTTPS Certificate pill follows the Rollover Threshold** (amber past it with nothing new live, red in the last three days), not the fixed 30 / 7 day bands, which would be amber all the time with 45-day certificates.
+- **A manual upload turns renewal off, after a confirm.** The swap then carries `disableAutomatic: true`. Without it, the route answers 409.
+- When the GET fails (not in proxy mode), the card is a one-line "Unavailable:" card. No label ends in an ellipsis.
+
+**When adding to it:** a new engine setting goes in `collect()` and in the route's strict Zod schema in the same change. A new DNS provider is one `PROVIDERS` entry (fields, secret key, hint), matching the server's discriminated union.

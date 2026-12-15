@@ -483,6 +483,15 @@ is its trust set**.
 `agent.conf` always carries both the multi-pin key and a single-pin key, so a
 downgrade to an older binary keeps working.
 
+**Automatic renewal** ([Server Settings](Server-Settings#automatic-renewal),
+[rule 222](Business-Rules#rule-222)) runs these three steps on a schedule:
+
+- It stages the new pin at the Renewal Threshold.
+- It swaps the certificate at the Rollover Threshold.
+- It retires the old pin when the old certificate expires.
+
+An agent that missed the whole change is marked as needing a reinstall.
+
 ---
 
 ## What the agent collects
