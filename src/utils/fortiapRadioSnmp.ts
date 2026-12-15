@@ -124,6 +124,27 @@ export function parseStationInfoCount(raw: unknown): number | null {
 }
 
 /**
+ * What to add to a FORTINET-FORTIAP-MIB radio index (fapRadioIndex,
+ * fapVapRadioId, fapStaRadioId) to get the controller's radio number.
+ *
+ * The two sources number radios differently: the MIB counts from 0 (a
+ * FAP-231K answers radios 0, 1, 2), while FortiOS's managed_ap `radio_id`
+ * counts from 1. Every table keyed by radio number (AssetApRadio, its VAPs,
+ * the station rows' radioId, the channel-utilization samples) is shared by
+ * both, so an unshifted MIB index puts each controller radio's columns on the
+ * NEXT radio up: the 2.4 GHz radio's type on the 5 GHz row, the 5 GHz radio's
+ * band on the 6 GHz row, and each source deleting the radio the other added.
+ *
+ * Returns 1 when the table holds a radio 0 (a 0-based table), else 0 — so an
+ * agent that already numbers from 1 is left alone rather than shifted past
+ * the controller.
+ */
+export function snmpRadioIndexOffset(indexes: Iterable<number | string>): 0 | 1 {
+  for (const i of indexes) if (Number(i) === 0) return 1;
+  return 0;
+}
+
+/**
  * Split a fapVapTable row suffix into its two index columns. The INDEX is
  * { fapVapRadioId, fapVapWlanId }, both Integer32, so a well-formed suffix is
  * exactly two parts — anything else is a row shape Polaris does not recognize

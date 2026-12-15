@@ -1882,6 +1882,12 @@ and transmit power; transmit power is shown **as the source reported it** — a
 percentage of the radio's ceiling from the controller, and the AP's own MIB
 integers with no unit, because that MIB publishes none.
 
+Radios are numbered the way the controller numbers them, from **Radio 1**, even
+on an AP Polaris also polls over SNMP (whose MIB counts from 0), so both sources
+describe the same radio. A radio's band comes from its type when the type names
+it (`802.11be-6G` is 6 GHz), so a 6 GHz radio on a channel that 2.4 or 5 GHz also
+uses, or one in monitor mode with no channel, still reads 6 GHz.
+
 **Channel utilization** is how much of the time the radio found its channel busy —
 its own traffic, neighbouring networks and interference together — as a bar with the
 percentage (blue, amber above 50%, red above 75%). It is the latest reading from the
