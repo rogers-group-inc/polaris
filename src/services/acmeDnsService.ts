@@ -347,7 +347,19 @@ export function createDnsWriter(cfg: AcmeDnsProvider, deps: { nsupdate?: Nsupdat
 
 // ─── Lookups: the alias check and propagation ──────────────────────────────
 
-/** Public resolvers first (the CA sees public DNS, an internal split-horizon zone may not); the system resolver last. */
+/**
+ * ACME DNS lookups — the resolvers used for ACME's own two checks (the alias
+ * CNAME, and finding the zone's authoritative name servers). Nothing else in
+ * Polaris uses this setting. Operator-chosen, on the ACME settings:
+ *
+ *   public  1.1.1.1 / 8.8.8.8 first, this server's resolver when they cannot
+ *           be reached (default). Right under split-horizon DNS: the CA sees
+ *           public DNS, an internal copy of the zone may lack the records.
+ *   system  this server's resolver only (no outbound DNS to the internet).
+ *   custom  the operator's resolver addresses only.
+ */
+export type AcmeLookupMode = "public" | "system" | "custom";
+
 const PUBLIC_RESOLVERS = ["1.1.1.1", "8.8.8.8"];
 
 export interface DnsLookup {
@@ -363,24 +375,35 @@ function resolver(servers?: string[]): Resolver {
   return r;
 }
 
-async function withFallback<T>(fn: (r: Resolver) => Promise<T>): Promise<T> {
-  try {
-    return await fn(resolver(PUBLIC_RESOLVERS));
-  } catch (err) {
-    const code = (err as { code?: string }).code;
-    if (code === "ENOTFOUND" || code === "ENODATA") throw err;
-    return fn(resolver());
-  }
+/** A "no such record" answer, as opposed to a resolver that could not be reached. */
+function isNegativeAnswer(err: unknown): boolean {
+  const code = (err as { code?: string }).code;
+  return code === "ENOTFOUND" || code === "ENODATA";
 }
 
-const systemLookup: DnsLookup = {
-  cname: (name) => withFallback((r) => r.resolveCname(name)),
-  ns: (name) => withFallback((r) => r.resolveNs(name)),
-  a: (name) => withFallback((r) => r.resolve4(name)),
-  txtAt: async (servers, name) => (await resolver(servers).resolveTxt(name)).map((chunks) => chunks.join("")),
-};
+/** The lookups for one ACME DNS lookups setting. `factory` is a test seam. */
+export function createDnsLookup(mode: AcmeLookupMode, customServers: string[] = [], factory: (servers?: string[]) => Resolver = resolver): DnsLookup {
+  const run = async <T>(fn: (r: Resolver) => Promise<T>): Promise<T> => {
+    if (mode === "system") return fn(factory());
+    if (mode === "custom") return fn(factory(customServers));
+    try {
+      return await fn(factory(PUBLIC_RESOLVERS));
+    } catch (err) {
+      if (isNegativeAnswer(err)) throw err;
+      return fn(factory());
+    }
+  };
+  return {
+    cname: (name) => run((r) => r.resolveCname(name)),
+    ns: (name) => run((r) => r.resolveNs(name)),
+    a: (name) => run((r) => r.resolve4(name)),
+    txtAt: async (servers, name) => (await factory(servers).resolveTxt(name)).map((chunks) => chunks.join("")),
+  };
+}
 
-/** Whether `_acme-challenge.<name>` is a CNAME to the expected alias target, as public DNS answers it. */
+const systemLookup: DnsLookup = createDnsLookup("public");
+
+/** Whether `_acme-challenge.<name>` is a CNAME to the expected alias target, as the ACME DNS lookups answer it. */
 export async function checkChallengeAlias(certName: string, expected: string, lookup: DnsLookup = systemLookup): Promise<{ ok: boolean; found: string | null; message: string }> {
   const rec = challengeRecordName(certName);
   let found: string | null = null;
@@ -396,6 +419,9 @@ export async function checkChallengeAlias(certName: string, expected: string, lo
   if (found !== expected) return { ok: false, found, message: `${rec} points to ${found}, expected ${expected}` };
   return { ok: true, found, message: `${rec} → ${expected}` };
 }
+
+/** Consecutive unreachable answers from the authoritative servers before the fixed wait. */
+const UNREACHABLE_ATTEMPTS = 3;
 
 /** The authoritative name servers' addresses for the zone holding `fqdn`. */
 async function authoritativeServers(fqdn: string, lookup: DnsLookup): Promise<string[]> {
@@ -427,12 +453,21 @@ export async function waitForTxt(fqdn: string, value: string, opts: { timeoutMs?
   }
   const deadline = Date.now() + timeoutMs;
   let lastErr = "";
-  for (;;) {
+  let unreachable = 0;
+  for (let attempt = 1; ; attempt++) {
     try {
       if ((await lookup.txtAt(servers, fqdn)).includes(value)) return;
       lastErr = "value not present yet";
     } catch (err) {
       lastErr = (err as Error).message;
+      if (!isNegativeAnswer(err)) unreachable++;
+    }
+    // The name servers were found but never answer from here (outbound DNS to
+    // them blocked): stop polling and wait a fixed time, as when none were found.
+    if (attempt === UNREACHABLE_ATTEMPTS && unreachable === attempt) {
+      logger.warn({ fqdn, lastErr }, "ACME DNS-01: authoritative servers do not answer from here; waiting a fixed time instead");
+      await sleep(fallbackMs);
+      return;
     }
     if (Date.now() >= deadline) throw new AppError(504, `The TXT record at ${fqdn} did not appear on its authoritative servers within ${Math.round(timeoutMs / 1000)} s (${lastErr})`);
     await sleep(intervalMs);

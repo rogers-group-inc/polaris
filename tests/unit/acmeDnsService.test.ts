@@ -11,7 +11,7 @@ vi.mock("../../src/utils/logger.js", () => ({ logger: { warn: vi.fn(), info: vi.
 const dnsSvc = await import("../../src/services/acmeDnsService.js");
 const {
   challengeRecordName, aliasTarget, txtRecordFor, route53ChangeXml, nsupdateScript,
-  createDnsWriter, checkChallengeAlias, waitForTxt,
+  createDnsWriter, checkChallengeAlias, waitForTxt, createDnsLookup,
 } = dnsSvc;
 
 const V1 = "gfj9Xq-Mb7Twb1pQ2JbRGcsB5b0RHmWw6Bv6mEJnvmc";
@@ -225,10 +225,81 @@ describe("waitForTxt", () => {
       .rejects.toThrow(/did not appear on its authoritative servers/);
   });
 
+  it("waits a fixed time when the authoritative servers are found but never answer from here", async () => {
+    const sleep = vi.fn(async () => {});
+    const lookup = {
+      cname: async () => [], ns: async () => ["ns1"], a: async () => ["192.0.2.53"],
+      txtAt: vi.fn(async () => { throw Object.assign(new Error("queryTxt ETIMEOUT"), { code: "ETIMEOUT" }); }),
+    };
+    await waitForTxt("_acme-challenge.example.com", V1, { lookup, sleep, intervalMs: 1, fallbackMs: 999 });
+    expect(lookup.txtAt).toHaveBeenCalledTimes(3);
+    expect(sleep).toHaveBeenLastCalledWith(999);
+  });
+
+  it("keeps polling while the servers answer 'no such record'", async () => {
+    let asks = 0;
+    const lookup = {
+      cname: async () => [], ns: async () => ["ns1"], a: async () => ["192.0.2.53"],
+      txtAt: async () => { if (++asks < 5) throw Object.assign(new Error("ENODATA"), { code: "ENODATA" }); return [V1]; },
+    };
+    await waitForTxt("_acme-challenge.example.com", V1, { lookup, sleep: async () => {}, intervalMs: 1 });
+    expect(asks).toBe(5);
+  });
+
   it("waits a fixed time when no authoritative server can be reached", async () => {
     const sleep = vi.fn(async () => {});
     const lookup = { cname: async () => [], ns: async () => { throw new Error("blocked"); }, a: async () => [], txtAt: async () => [] };
     await waitForTxt("_acme-challenge.example.com", V1, { lookup, sleep, fallbackMs: 1234 });
     expect(sleep).toHaveBeenCalledWith(1234);
+  });
+});
+
+describe("createDnsLookup (ACME DNS lookups)", () => {
+  // A fake resolver factory: records which servers each lookup went to.
+  function fakeFactory(behaviour: (servers: string[] | undefined) => string[] | Error) {
+    const used: Array<string[] | undefined> = [];
+    const factory = (servers?: string[]) => {
+      used.push(servers);
+      const answer = async () => { const r = behaviour(servers); if (r instanceof Error) throw r; return r; };
+      return { resolveCname: answer, resolveNs: answer, resolve4: answer, resolveTxt: async () => [["a", "b"]] } as any;
+    };
+    return { factory, used };
+  }
+  const timeout = () => Object.assign(new Error("ETIMEOUT"), { code: "ETIMEOUT" });
+
+  it("public: 1.1.1.1 / 8.8.8.8 first", async () => {
+    const f = fakeFactory(() => ["x.example.net"]);
+    expect(await createDnsLookup("public", [], f.factory).cname("_acme-challenge.example.com")).toEqual(["x.example.net"]);
+    expect(f.used).toEqual([["1.1.1.1", "8.8.8.8"]]);
+  });
+
+  it("public: this server's resolver when the public ones cannot be reached", async () => {
+    const f = fakeFactory((s) => (s ? timeout() : ["x.example.net"]));
+    expect(await createDnsLookup("public", [], f.factory).ns("example.com")).toEqual(["x.example.net"]);
+    expect(f.used).toEqual([["1.1.1.1", "8.8.8.8"], undefined]);
+  });
+
+  it("public: a 'no such record' answer is final, not retried on this server's resolver", async () => {
+    const f = fakeFactory(() => Object.assign(new Error("ENODATA"), { code: "ENODATA" }));
+    await expect(createDnsLookup("public", [], f.factory).cname("_acme-challenge.example.com")).rejects.toMatchObject({ code: "ENODATA" });
+    expect(f.used).toHaveLength(1);
+  });
+
+  it("system: this server's resolver only", async () => {
+    const f = fakeFactory(() => ["ns1.example.com"]);
+    await createDnsLookup("system", [], f.factory).ns("example.com");
+    expect(f.used).toEqual([undefined]);
+  });
+
+  it("custom: the operator's resolvers only", async () => {
+    const f = fakeFactory(() => ["ns1.example.com"]);
+    await createDnsLookup("custom", ["10.0.0.53", "10.0.1.53"], f.factory).ns("example.com");
+    expect(f.used).toEqual([["10.0.0.53", "10.0.1.53"]]);
+  });
+
+  it("asks the authoritative servers directly for the TXT record, whatever the mode", async () => {
+    const f = fakeFactory(() => []);
+    expect(await createDnsLookup("system", [], f.factory).txtAt(["192.0.2.53"], "_acme-challenge.example.com")).toEqual(["ab"]);
+    expect(f.used).toEqual([["192.0.2.53"]]);
   });
 });

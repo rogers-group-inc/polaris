@@ -27,6 +27,7 @@ const m = vi.hoisted(() => ({
   cleanup: vi.fn(async () => {}),
   waitForTxt: vi.fn(async () => {}),
   checkChallengeAlias: vi.fn(async () => ({ ok: true, found: "x", message: "ok" })),
+  createDnsLookup: vi.fn((mode: string, servers: string[]) => ({ mode, servers })),
   createAccount: vi.fn(async () => ({})),
   auto: vi.fn(),
   clientOpts: [] as unknown[],
@@ -36,6 +37,7 @@ vi.mock("../../src/services/acmeDnsService.js", async (orig) => ({
   createDnsWriter: () => ({ present: m.present, cleanup: m.cleanup }),
   waitForTxt: m.waitForTxt,
   checkChallengeAlias: m.checkChallengeAlias,
+  createDnsLookup: m.createDnsLookup,
 }));
 vi.mock("acme-client", () => ({
   default: {
@@ -110,6 +112,16 @@ describe("settings", () => {
     expect(() => svc.validateAcmeConfig({ ...ok, eabKid: "k" })).toThrow(/both the key ID and the HMAC/);
   });
 
+  it("ACME DNS lookups: defaults to public, and custom needs 1-4 IP addresses", () => {
+    const ok = DNS_CFG();
+    expect(ok).toMatchObject({ dnsLookups: "public", dnsLookupServers: [] });
+    expect(() => svc.validateAcmeConfig({ ...ok, dnsLookups: "system" })).not.toThrow();
+    expect(() => svc.validateAcmeConfig({ ...ok, dnsLookups: "custom", dnsLookupServers: [] })).toThrow(/1 to 4 resolver addresses/);
+    expect(() => svc.validateAcmeConfig({ ...ok, dnsLookups: "custom", dnsLookupServers: ["dc01.corp"] })).toThrow(/not an IP address: dc01.corp/);
+    expect(() => svc.validateAcmeConfig({ ...ok, dnsLookups: "custom", dnsLookupServers: ["10.0.0.53", "2001:db8::53"] })).not.toThrow();
+    expect(svc.parseAcmeConfig({ dnsLookups: "bogus" }).dnsLookups).toBe("public");
+  });
+
   it("lists each name's record and, with an alias, the CNAME to create", () => {
     expect(svc.challengeRecords({ ...DNS_CFG(), aliasDomain: "acme.example.net" })).toEqual([
       { name: "*.example.com", record: "example-com.acme.example.net", cname: "_acme-challenge.example.com" },
@@ -153,7 +165,7 @@ describe("issueCertificate", () => {
     const r = await svc.issueCertificate(cfg);
     expect(r).toEqual({ certPem: "CERT-PEM", keyPem: "CERT-KEY" });
     expect(m.present).toHaveBeenCalledWith("example-com.acme.example.net", "DIGEST_value-1");
-    expect(m.waitForTxt).toHaveBeenCalledWith("example-com.acme.example.net", "DIGEST_value-1");
+    expect(m.waitForTxt).toHaveBeenCalledWith("example-com.acme.example.net", "DIGEST_value-1", { lookup: { mode: "public", servers: [] } });
     expect(m.cleanup).toHaveBeenCalledWith("example-com.acme.example.net", "DIGEST_value-1");
     const autoOpts = m.auto.mock.calls[0][0];
     expect(autoOpts).toMatchObject({ challengePriority: ["dns-01"], skipChallengeVerification: true, termsOfServiceAgreed: true });
@@ -204,6 +216,13 @@ describe("testAcmeSetup", () => {
     expect(m.checkChallengeAlias).toHaveBeenCalledTimes(2);
     expect(m.present).toHaveBeenCalledTimes(1); // apex and wildcard share example-com.acme.example.net
     expect(m.cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the alias and the record through the chosen ACME DNS lookups", async () => {
+    await svc.testAcmeSetup({ ...DNS_CFG(), names: ["example.com"], aliasDomain: "acme.example.net", dnsLookups: "custom", dnsLookupServers: ["10.0.0.53"] });
+    const lookup = { mode: "custom", servers: ["10.0.0.53"] };
+    expect(m.checkChallengeAlias).toHaveBeenCalledWith("example.com", "example-com.acme.example.net", lookup);
+    expect(m.waitForTxt).toHaveBeenCalledWith("example-com.acme.example.net", expect.any(String), { timeoutMs: 120_000, lookup });
   });
 
   it("stops a name at a failed alias check", async () => {
