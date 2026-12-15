@@ -25,7 +25,8 @@ import { resolveRange, extendSinceForLookback } from "../../../utils/chartRange.
 import { readHardwareSensorHistory, readStorageHistory, readProcessHistory } from "../../../services/sampleHistoryService.js";
 import { getMetricSeverityTierResolver } from "../../../services/notificationRuleService.js";
 import { getAssetChecks as getAssetPathChecks } from "../../../services/pathCheckService.js";
-import { readIpsecHistory, readPerfSlaHistory, readPathCheckHistory, readSdwanMembers } from "../../../services/sampleHistoryService.js";
+import { readIpsecHistory, readPerfSlaHistory, readPathCheckHistory, readSdwanMembers, readApRadioHistory } from "../../../services/sampleHistoryService.js";
+import { getApRadioSummary } from "../../../services/apRadioService.js";
 import { readProbeOutages, serializeOutages } from "../../../services/probeOutageService.js";
 import { resolveCurrentStateIntervalSec } from "../../../services/monitoring/monitorSettings.js";
 
@@ -45,6 +46,10 @@ const ProcessConfigSchema = z.object({
   logPathGlob: z.string().max(1024).nullable().optional(),
   notes:       z.string().max(255).nullable().optional(),
 });
+
+// GET /assets/:id/ap-radio-history's radioIndex. Not intQuery: that reads 0
+// as absent, and a radio index is an identity, not a count.
+const ApRadioIndexSchema = z.string().regex(/^\d{1,3}$/).transform(Number);
 
 // GET /assets/:id/custom-widgets — Manufacturer Profile tab data (Slice 7). Resolves
 // the asset's manufacturer profile, filters widgets by optional modelPattern,
@@ -216,6 +221,38 @@ router.get("/:id/ipsec-history", requirePermission("assets", "read"), async (req
       tier: pick.tier,
       bucketSeconds: pick.bucketSeconds,
       samples: result.samples,
+    });
+  } catch (err) { next(err); }
+});
+
+// GET /assets/:id/ap-radio-history?radioIndex=N&range=... — one FortiAP radio's
+// channel utilization and client count (AssetApRadioSample + its "apRadio"
+// rollups), tier-routed on the CPU & memory entity whose poll writes it.
+router.get("/:id/ap-radio-history", requirePermission("assets", "read"), async (req, res, next) => {
+  try {
+    const id = req.params.id as string;
+    const parsed = ApRadioIndexSchema.safeParse(req.query.radioIndex);
+    if (!parsed.success) throw new AppError(400, "radioIndex query parameter is required (a non-negative integer)");
+    const radioIndex = parsed.data;
+    const { since, until, rangeLabel } = resolveRange(req);
+    const pick = await pickSampleTierForAsset(id, "cpuMem", since);
+    const fetchSince = extendSinceForLookback(since, pick.bucketSeconds);
+    const [result, radio, outages] = await Promise.all([
+      readApRadioHistory(id, since, until, pick.tier, radioIndex, fetchSince),
+      getApRadioSummary(id, radioIndex),
+      readProbeOutages(id, since, until),
+    ]);
+    res.json({
+      range: rangeLabel,
+      radioIndex,
+      since,
+      until,
+      tier: pick.tier,
+      bucketSeconds: pick.bucketSeconds,
+      radio,
+      samples: result.samples,
+      stats: result.stats,
+      outages: serializeOutages(outages),
     });
   } catch (err) { next(err); }
 });

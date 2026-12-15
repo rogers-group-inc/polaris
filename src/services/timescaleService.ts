@@ -41,6 +41,11 @@ export const SAMPLE_TABLES = [
   "asset_perf_sla_samples",
   "asset_path_check_samples",
   "asset_process_samples",
+  // FortiAP per-radio channel utilization + client count (business rule 204).
+  // Tiered since the radio graphs (2026-12): rolled up as the "apRadio"
+  // source, but NOT a retention entity of its own — every tier rides the
+  // CPU & memory windows (pruneTelemetrySamples), the stream that writes it.
+  "asset_ap_radio_samples",
 ] as const;
 
 /**
@@ -69,6 +74,8 @@ export const ROLLUP_TABLES = [
   "asset_path_check_samples_daily",
   "asset_process_samples_hourly",
   "asset_process_samples_daily",
+  "asset_ap_radio_samples_hourly",
+  "asset_ap_radio_samples_daily",
 ] as const;
 
 /**
@@ -96,9 +103,6 @@ export const STANDALONE_SAMPLE_TABLES = [
   "asset_process_log_samples",
   "asset_service_log_samples",
   "asset_path_check_traceroutes",
-  // FortiAP per-radio channel utilization (business rule 204) — detail-only,
-  // pruned on the CPU & memory window by pruneTelemetrySamples.
-  "asset_ap_radio_samples",
 ] as const;
 
 /** Every table we manage as a hypertable — tiered source + rollup + standalone. */
