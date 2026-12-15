@@ -357,6 +357,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 **When changing this:**
 - Unit tests: `tests/unit/acmeService.test.ts` (acme-client, node:https and node:http mocked — no test reaches the network).
+- Live test (done 2026-12-15): Pebble (`ghcr.io/letsencrypt/pebble`, `-dnsserver` pointed at a bind9 with TSIG-updatable zones) on the dev stack's podman network, a web container in proxy mode (`POLARIS_PROXY_CERT_PATH` + `POLARIS_PUBLIC_URL`, which binds 127.0.0.1 — relay it), Pebble's minica uploaded as a Trusted CA. Traps: the bind Pebble resolves through needs `recursion yes`, or a challenge-alias CNAME is answered without its TXT and the order fails while Polaris's own Test passes; a recreated Pebble forgets every account (the recovery above handles it).
 - A new DNS provider: its secret field in `SECRET_FIELD`, a writer in acmeDnsService, a variant in `AcmeDnsProviderSchema` (proxySettings.ts).
 - An acme-client major: re-check the five calls above (`src/data/dependencyTargets.json` note).
 
