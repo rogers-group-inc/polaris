@@ -104,6 +104,13 @@ export function decodeRadioType(raw: unknown): { label: string | null; band: "2.
     case 5: return { label: "802.11n 2.4GHz", band: "2.4GHz" };
     case 6: return { label: "802.11n 5GHz", band: "5GHz" };
     case 7: return { label: "802.11n", band: null };
+    // Past the published enum. Seen on a FAP-231K (FortiAP 7.6.5), matched to
+    // the controller's radios by BSSID: 12 is its 802.11be-2G radio on channel
+    // 6 and 13 its 802.11be-5G radio on channel 36. 255 is its Monitor radio.
+    // Other out-of-enum values (the ax members, a 6 GHz be radio) are not yet
+    // seen and fall through to the default.
+    case 12: return { label: "802.11be 2.4GHz", band: "2.4GHz" };
+    case 13: return { label: "802.11be 5GHz", band: "5GHz" };
     default: return { label: null, band: null };
   }
 }
@@ -121,6 +128,27 @@ export function parseStationInfoCount(raw: unknown): number | null {
   if (!m) return null;
   const n = Number(m[1]);
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * What to add to a FORTINET-FORTIAP-MIB radio index (fapRadioIndex,
+ * fapVapRadioId, fapStaRadioId) to get the controller's radio number.
+ *
+ * The two sources number radios differently: the MIB counts from 0 (a
+ * FAP-231K answers radios 0, 1, 2), while FortiOS's managed_ap `radio_id`
+ * counts from 1. Every table keyed by radio number (AssetApRadio, its VAPs,
+ * the station rows' radioId, the channel-utilization samples) is shared by
+ * both, so an unshifted MIB index puts each controller radio's columns on the
+ * NEXT radio up: the 2.4 GHz radio's type on the 5 GHz row, the 5 GHz radio's
+ * band on the 6 GHz row, and each source deleting the radio the other added.
+ *
+ * Returns 1 when the table holds a radio 0 (a 0-based table), else 0 — so an
+ * agent that already numbers from 1 is left alone rather than shifted past
+ * the controller.
+ */
+export function snmpRadioIndexOffset(indexes: Iterable<number | string>): 0 | 1 {
+  for (const i of indexes) if (Number(i) === 0) return 1;
+  return 0;
 }
 
 /**

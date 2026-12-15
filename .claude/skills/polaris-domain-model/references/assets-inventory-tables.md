@@ -121,7 +121,7 @@ AssetWirelessStation            -- Current-state table of wireless clients conne
   staMacAddr     String          -- normalized colon-uppercase
   staIpAddr      String?
   ssid           String?
-  radioId        Int?
+  radioId        Int?            -- the controller's radio number (fapStaRadioId shifted from 0-based, like AssetApRadio.radioIndex)
   wlanId         Int?
   band           String?         -- "2.4GHz" | "5GHz" | "6GHz", derived from fapRadioTable via radioId
   vlanId         Int?
@@ -140,9 +140,9 @@ AssetWirelessStation            -- Current-state table of wireless clients conne
 AssetApRadio                    -- Current-state table of a FortiAP's RADIOS — the parent level of the Stations tab's radio -> SSID -> station tree, and the answer to "what channel, how wide, at what power". Plain table (asset_ap_radios), real FK, NOT a hypertable: nobody wants a timeline of what channel a radio was on, they want the one it is on. TWO WRITERS carrying COMPLEMENTARY columns — the controller's `/api/v2/monitor/wifi/managed_ap` `radio[]` array (source "fortios", written by syncDhcpSubnets Phase 3b's FortiAP loop (`discovery/dhcp/managedSwitchesAps.ts`) via `apRadioService.persistApRadioInventory`, which reaches every managed AP INCLUDING the ones with SNMP disabled) and the AP's own FORTINET-FORTIAP-MIB `fapRadioTable` + `fapVapTable` (source "snmp", walked on the SNMP system-info pass by `collectApRadiosSnmp`; the only source for the CONFIGURED and MAXIMUM tx power, the radio mode and the per-radio country). The write therefore MERGES per column: a NULL from a source that doesn't collect a column never erases what the other established, and the cost of that (a column can't be cleared back to NULL by a scrape) is why nothing fluctuating — channel utilization, noise floor — is stored here. Radio IDENTITY is not merged: both sources enumerate every radio, so a `radioIndex` absent from a scrape is a radio that is genuinely gone and its row (and its VAPs, which have no FK of their own to cascade from) are deleted. `txPowerPct` and `txPowerDbm` are separate columns because FortiOS reports a PERCENTAGE of the radio's ceiling while the MIB reports dBm, and converting needs a per-model maximum Polaris doesn't have. Surfaced via `GET /assets/:id/system-info` as `apRadios[]` with each radio's VAPs nested.
   id             UUID PK
   assetId        UUID FK → Asset (cascade delete)
-  radioIndex     Int             -- fapRadioIndex / the controller's radio-id; what AssetWirelessStation.radioId joins on
+  radioIndex     Int             -- the CONTROLLER's radio-id (from 1); SNMP's 0-based fapRadioIndex is shifted onto it (snmpRadioIndexOffset); what AssetWirelessStation.radioId and AssetApRadioSample.radioIndex join on
   radioType      String?         -- PHY/mode as the source words it ("802.11ax-5G")
-  band           String?         -- "2.4GHz" | "5GHz" | "6GHz" (declared, else derived via utils/fortiapRadioBand)
+  band           String?         -- "2.4GHz" | "5GHz" | "6GHz" (declared, else named by the type's -2G/-5G/-6G suffix, else derived from the channel via utils/fortiapRadioBand; a channel-only guess on a channel 6 GHz shares never overwrites a stored band)
   mode           String?         -- "ap" | "monitor" | "sniffer" | "disabled"
   channel        Int?            -- OPERATING channel (a DFS radio is not on its configured one)
   bandwidthMhz   Int?            -- 20 | 40 | 80 | 160 | 320; never read from bandwidth_rx/tx, which are throughput counters

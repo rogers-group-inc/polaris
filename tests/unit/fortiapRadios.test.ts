@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseFortiapRadios, parseFortiapMonitorRow, FORTIAP_MONITOR_FORMAT } from "../../src/utils/fortiapMonitorRow.js";
+import { parseFortiapRadios, parseFortiapMonitorRow, bandFromSupportedBands, FORTIAP_MONITOR_FORMAT } from "../../src/utils/fortiapMonitorRow.js";
 
 describe("parseFortiapRadios presence contract", () => {
   // The whole undefined-vs-empty discipline the persist layer depends on.
@@ -161,5 +161,53 @@ describe("parseFortiapMonitorRow radio integration", () => {
     // The field filter is the reason the array arrives at all — a format=
     // string that omits it silently empties the whole feature.
     expect(String(FORTIAP_MONITOR_FORMAT).split("|")).toContain("radio");
+  });
+});
+
+// The radio arrays two Wi-Fi 7 APs returned under FortiOS 7.6 (radio fields
+// only, trimmed): a FAP-231K with its 6 GHz radio in Monitor mode, and a
+// FAP-244K with its 6 GHz radio disabled and a dual-band monitor radio.
+const FAP231K_RADIOS = [
+  { radio_id: 1, mode: "AP", supported_bands: ["b", "g", "n-2G", "ax-2G", "be-2G"], radio_type: "802.11be-2G", oper_chan: 6 },
+  { radio_id: 2, mode: "AP", supported_bands: ["a", "n-5G", "ac-5G", "ax-5G", "be-5G"], radio_type: "802.11be-5G", oper_chan: 36 },
+  { radio_id: 3, mode: "Monitor", supported_bands: ["ax-6G", "be-6G"], radio_type: "unknown" },
+  { radio_id: 4, mode: "Not Exist", supported_bands: [], radio_type: "unknown" },
+  { radio_id: 5, mode: "Not Exist", supported_bands: [], radio_type: "unknown" },
+];
+const FAP244K_RADIOS = [
+  { radio_id: 1, mode: "AP", supported_bands: ["b", "g", "n-2G", "ax-2G", "be-2G"], radio_type: "802.11be-2G", oper_chan: 11 },
+  { radio_id: 2, mode: "AP", supported_bands: ["a", "n-5G", "ac-5G", "ax-5G", "be-5G"], radio_type: "802.11be-5G", oper_chan: 48 },
+  { radio_id: 3, mode: "Disabled", supported_bands: ["ax-6G", "be-6G"], radio_type: "unknown" },
+  { radio_id: 4, mode: "Monitor", supported_bands: ["a", "b", "g", "n-2G", "n-5G", "ac-5G", "ax-2G", "ax-5G", "ax-6G", "be-2G", "be-5G", "be-6G"], radio_type: "unknown" },
+  { radio_id: 5, mode: "Not Exist", supported_bands: [], radio_type: "unknown" },
+];
+
+describe("parseFortiapRadios on Wi-Fi 7 APs", () => {
+  it("drops the radio slots FortiOS reports as Not Exist", () => {
+    expect(parseFortiapRadios({ radio: FAP231K_RADIOS })!.map((r) => r.radioIndex)).toEqual([1, 2, 3]);
+    expect(parseFortiapRadios({ radio: FAP244K_RADIOS })!.map((r) => r.radioIndex)).toEqual([1, 2, 3, 4]);
+  });
+
+  // A 6 GHz radio that is monitoring or switched off reports radio_type
+  // "unknown" and no channel; its hardware band list is all that names it.
+  it("names a 6 GHz-only radio's band from its supported bands", () => {
+    const bands = (rows: unknown[]) => parseFortiapRadios({ radio: rows })!.map((r) => [r.radioIndex, r.mode, r.band]);
+    expect(bands(FAP231K_RADIOS)).toEqual([[1, "AP", "2.4GHz"], [2, "AP", "5GHz"], [3, "Monitor", "6GHz"]]);
+    expect(bands(FAP244K_RADIOS)).toEqual([[1, "AP", "2.4GHz"], [2, "AP", "5GHz"], [3, "Disabled", "6GHz"], [4, "Monitor", null]]);
+  });
+});
+
+describe("bandFromSupportedBands", () => {
+  it("names the one band a list is limited to", () => {
+    expect(bandFromSupportedBands(["ax-6G", "be-6G"])).toBe("6GHz");
+    expect(bandFromSupportedBands(["a", "n-5G", "ac-5G"])).toBe("5GHz");
+    expect(bandFromSupportedBands(["b", "g", "n-2G"])).toBe("2.4GHz");
+  });
+
+  it("gives null for a multi-band list, an empty one, or an entry it cannot place", () => {
+    expect(bandFromSupportedBands(["a", "b", "ax-6G"])).toBeNull();
+    expect(bandFromSupportedBands([])).toBeNull();
+    expect(bandFromSupportedBands(["ax-6G", "zz"])).toBeNull();
+    expect(bandFromSupportedBands(undefined)).toBeNull();
   });
 });

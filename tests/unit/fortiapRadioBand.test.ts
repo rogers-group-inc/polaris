@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { deriveRadioBand, is6GhzRadioType } from "../../src/utils/fortiapRadioBand.js";
+import { bandNamedByRadioType, deriveRadioBand, is6GhzRadioType, radioBandIsGuess } from "../../src/utils/fortiapRadioBand.js";
 
 describe("deriveRadioBand", () => {
   it("maps 2.4 GHz channels (1-14)", () => {
@@ -52,6 +52,39 @@ describe("deriveRadioBand", () => {
   it("does not treat non-6 radio types as 6 GHz on a 2.4 GHz channel", () => {
     expect(deriveRadioBand("802.11n", 6)).toBe("2.4GHz");
     expect(deriveRadioBand("802.11ax", 11)).toBe("2.4GHz");
+  });
+});
+
+describe("band named by the controller's radio type (Wi-Fi 6/6E/7)", () => {
+  it("reads the -2G / -5G / -6G suffix FortiOS puts on the type, whatever the channel", () => {
+    expect(bandNamedByRadioType("802.11be-2G")).toBe("2.4GHz");
+    expect(bandNamedByRadioType("802.11be-5G")).toBe("5GHz");
+    expect(bandNamedByRadioType("802.11be-6G")).toBe("6GHz");
+    expect(bandNamedByRadioType("802.11ax-5G")).toBe("5GHz");
+    expect(bandNamedByRadioType("802.11n 2.4GHz")).toBe("2.4GHz");
+    // A 6 GHz radio on channel 153 or 37 is not 5 GHz, and one in monitor
+    // mode (channel 0) still has a band.
+    expect(deriveRadioBand("802.11be-6G", 153)).toBe("6GHz");
+    expect(deriveRadioBand("802.11be-6G", 0)).toBe("6GHz");
+    expect(deriveRadioBand("802.11be-5G", null)).toBe("5GHz");
+  });
+
+  it("names nothing for a type with no band marker or a bare enum number", () => {
+    expect(bandNamedByRadioType("802.11ax,n,g-only")).toBeNull();
+    expect(bandNamedByRadioType("802.11ac")).toBeNull();
+    expect(bandNamedByRadioType(5)).toBeNull();
+    expect(bandNamedByRadioType("13")).toBeNull();
+  });
+});
+
+describe("radioBandIsGuess", () => {
+  it("flags a channel-only band on a channel 6 GHz also uses", () => {
+    for (const ch of [1, 5, 9, 13, 149, 153, 157, 161, 165, 177]) expect(radioBandIsGuess(null, ch)).toBe(true);
+  });
+  it("is not a guess when the channel is unambiguous or the type names the band", () => {
+    for (const ch of [6, 11, 36, 44, 100, 144, 181, 233]) expect(radioBandIsGuess(null, ch)).toBe(false);
+    expect(radioBandIsGuess("802.11be-5G", 153)).toBe(false);
+    expect(radioBandIsGuess(null, null)).toBe(false);
   });
 });
 

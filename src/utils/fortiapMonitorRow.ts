@@ -295,6 +295,11 @@ export interface ApRadioSample {
   radioIndex:    number;
   radioType:     string | null;
   band:          string | null;
+  /** True when `band` was read off a channel a 6 GHz radio also uses, with
+   *  no radio type naming the band (SNMP on a Wi-Fi 6/6E/7 radio). The
+   *  persist layer then keeps a band already stored instead of overwriting
+   *  it, so the controller's "802.11be-6G" is not undone every SNMP pass. */
+  bandGuessed?:  boolean;
   mode:          string | null;
   channel:       number | null;
   bandwidthMhz:  number | null;
@@ -397,6 +402,28 @@ function parseApVap(raw: unknown): ApVapSample | null {
  * — the same defensive shape as the IP and MAC pickers at the top of this
  * file, for the same reason.
  */
+/**
+ * The band a radio's hardware is limited to, from FortiOS's `supported_bands`
+ * ("b", "g", "n-2G", "ax-5G", "be-6G", …) — or null when the list spans more
+ * than one band or names none. This is what gives a 6 GHz radio its band while
+ * it is in Monitor mode or disabled: FortiOS then reports `radio_type`
+ * "unknown" and `oper_chan` 0, which leave nothing else to go on (FAP-231K
+ * radio 3, FAP-244K radio 3 on FortiOS 7.6). A dual-band monitor radio (the
+ * 244K's radio 4 lists all three) stays null rather than being given one.
+ */
+export function bandFromSupportedBands(raw: unknown): "2.4GHz" | "5GHz" | "6GHz" | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const bands = new Set<string>();
+  for (const entry of raw) {
+    const s = String(entry).trim().toLowerCase();
+    if (/6g$/.test(s)) bands.add("6GHz");
+    else if (/5g$/.test(s) || s === "a") bands.add("5GHz");
+    else if (/2g$/.test(s) || s === "b" || s === "g") bands.add("2.4GHz");
+    else return null;
+  }
+  return bands.size === 1 ? ([...bands][0] as "2.4GHz" | "5GHz" | "6GHz") : null;
+}
+
 export function parseFortiapRadios(row: Record<string, unknown>): ApRadioSample[] | undefined {
   const raw = row.radio ?? row.radios ?? row["radio-list"];
   if (!Array.isArray(raw)) return undefined;
@@ -411,6 +438,12 @@ export function parseFortiapRadios(row: Record<string, unknown>): ApRadioSample[
     // since that is what the station rows' radioId joins against.
     const radioIndex = pickNum(r, ["radio-id", "radio_id", "radioId", "index"]) ?? i + 1;
     if (!Number.isInteger(radioIndex)) return;
+    // FortiOS lists every radio slot the platform has, fitted or not: a
+    // FAP-231K and a FAP-244K both answer radio_id 4/5 as mode "Not Exist".
+    // That is no radio, and keeping it would also have the SNMP pass (which
+    // only lists real radios) delete it again on every system-info run.
+    const mode = pickStr(r, ["mode", "oper_mode", "radio_mode"]);
+    if (/^not[\s_-]*exist/i.test(mode)) return;
 
     const radioType = pickStr(r, ["radio-type", "radio_type", "type", "wireless_mode", "wireless-mode"]);
     const channel   = pickNum(r, ["oper_chan", "oper-chan", "operating_channel", "channel"]);
@@ -427,8 +460,10 @@ export function parseFortiapRadios(row: Record<string, unknown>): ApRadioSample[
       // The source's own band label wins; otherwise derive it from type +
       // channel exactly as the station collector already does, so a radio and
       // the stations on it can never disagree about which band they are on.
-      band: normalizeRadioBandLabel(declaredBand) ?? deriveRadioBand(radioType, channel ?? null),
-      mode: pickStr(r, ["mode", "oper_mode", "radio_mode"]) || null,
+      band: normalizeRadioBandLabel(declaredBand)
+        ?? bandFromSupportedBands(r.supported_bands ?? r["supported-bands"])
+        ?? deriveRadioBand(radioType, channel ?? null),
+      mode: mode || null,
       channel: channel ?? null,
       bandwidthMhz: parseChannelWidthMhz(
         r.oper_chan_bw ?? r["oper-chan-bw"] ?? r.chan_bw ?? r["chan-bw"]
