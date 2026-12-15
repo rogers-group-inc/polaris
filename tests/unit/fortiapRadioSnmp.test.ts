@@ -104,6 +104,14 @@ describe("decodeRadioType", () => {
     expect(decodeRadioType(7)).toEqual({ label: "802.11n", band: null });
   });
 
+  // Past the published enum: a FAP-231K on FortiAP 7.6.5 answers 12 for its
+  // 802.11be-2G radio and 13 for its 802.11be-5G one (matched by BSSID).
+  it("decodes the 802.11be values seen on a FAP-231K", () => {
+    expect(decodeRadioType(12)).toEqual({ label: "802.11be 2.4GHz", band: "2.4GHz" });
+    expect(decodeRadioType(13)).toEqual({ label: "802.11be 5GHz", band: "5GHz" });
+    expect(decodeRadioType(255)).toEqual({ label: null, band: null });
+  });
+
   // No 6 GHz member exists in this module at all — a 6E radio is out-of-enum.
   it("gives neither label nor band outside the enum", () => {
     expect(decodeRadioType(11)).toEqual({ label: null, band: null });
