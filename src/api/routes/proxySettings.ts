@@ -91,6 +91,7 @@ const AcmeConfigSchema = z.object({
   eabKid:         z.string().max(256).nullable().optional(),
   eabHmac:        z.string().max(512).nullable().optional(),
   challenge:      z.enum(["http-01", "dns-01"]).optional(),
+  httpPort:       z.number().int().min(1).max(65535).optional(),
   dns:            AcmeDnsProviderSchema.nullable().optional(),
   aliasDomain:    z.string().max(253).nullable().optional(),
   aliasOverrides: z.record(z.string().max(253), z.string().max(253)).optional(),
@@ -157,6 +158,8 @@ function refuseReservedProxyKeys(body: Partial<ProxyConfig>): void {
   for (const k of ["lastAppliedAt", "lastAppliedHash"]) {
     if (b[k] !== undefined) throw new AppError(400, `${k} is set by applying the config, not by a request`);
   }
+  // The HTTP-01 listener follows the certificate renewal settings (rule 222).
+  if (b.acmeHttp !== undefined) throw new AppError(400, "acmeHttp follows ACME's HTTP-01 setting under /cert-renewal");
 }
 
 // ─── PUT / : save without applying ─────────────────────────────────────────

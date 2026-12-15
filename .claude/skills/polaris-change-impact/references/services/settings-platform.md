@@ -311,9 +311,9 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 **What it owns:** Business rule 222 — automatic HTTPS certificate rotation. Two Settings: `certRenewal` (source `off` | `folder` | `acme`, the `acme` block owned by acmeService, `renewalThresholdDays` default 14, `rolloverThresholdDays` default 7, `folderPath` null = `CERT_IMPORT_DIR`) and `certRenewalState` (phase `idle` → `staged` → `rolledOver` → `idle`; `pending` / `current` certificate with the private key sealed by secretBox; `replaces` captured at arrival; `previous`; `lastError`; `overdueWarnedFor`). The watched folder (cert.pem + key.pem) and `status.json` beside it.
 
-**Public API:** `getCertRenewalConfig`, `validateCertRenewalConfig`, `saveCertRenewalConfig`, `computeRolloverAt`, `certNameCovers`, `uncoveredNames`, `getCertRenewalStatus`, `runCertRenewalTick`, `disableForManualRotation`, `acmeOrderDue`, `acmeRetryDelayMs`, `requestRenewNow`, `type CertRenewalConfigPatch`, `__resetCertRotationForTests`
+**Public API:** `getCertRenewalConfig`, `validateCertRenewalConfig`, `saveCertRenewalConfig`, `computeRolloverAt`, `certNameCovers`, `uncoveredNames`, `getCertRenewalStatus`, `runCertRenewalTick`, `disableForManualRotation`, `acmeOrderDue`, `acmeRetryDelayMs`, `requestRenewNow`, `desiredAcmeHttp`, `liveConfigCarries`, `type CertRenewalConfigPatch`, `__resetCertRotationForTests`
 
-**Cross-service deps:** `nginxApplyService` (`preflightCertRotation` for validation, `installServerCert` / `serverCertInstallMethod`), `certInfo` (the live cert before the engine has installed one; cache invalidation), `agentCertPinService` (`stageCertPin` at arrival, `retireCertPin` with `{rollover}` at old-cert expiry, `getCertPinSummary` for uptake), `settingsStore`, `eventLogService`, `utils/advisoryLock` (0x504c5256), `utils/secretBox`.
+**Cross-service deps:** `nginxApplyService` (`preflightCertRotation` for validation, `installServerCert` / `serverCertInstallMethod`, `applyProxyConfig` for the HTTP-01 listener), `proxyConfigService` (writes `acmeHttp` — the only writer), `privilegedSysadmin` (`isWrapperAvailable`), `certInfo` (the live cert before the engine has installed one; cache invalidation), `agentCertPinService` (`stageCertPin` at arrival, `retireCertPin` with `{rollover}` at old-cert expiry, `getCertPinSummary` for uptake), `settingsStore`, `eventLogService`, `utils/advisoryLock` (0x504c5256), `utils/secretBox`.
 
 **Used by:** `src/jobs/certRenewal.ts` (every web node, 5 min), `src/api/routes/proxySettings.ts` (`GET|PUT /cert-renewal`, `POST /cert-renewal/check-now`, `POST /cert-renewal/renew-now`; `POST /cert/rotate` calls `disableForManualRotation` after a confirmed upload).
 
@@ -325,6 +325,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 - status.json carries no key material.
 - Thresholds: renewal 2–60, rollover 1–59, rollover < renewal.
 - ACME orders (`maybeIssueLocked`, under the lock, before `advanceLocked`) only while idle, when `acmeOrderDue` says so: Renew now, the live cert inside the Renewal Threshold or of unknown expiry, or a configured name the live cert does not cover. A failed order backs off 1 h → 2 h → 4 h … 12 h (`acmeFailures`, `acmeNextAttemptAt`), raising `cert_renewal.renew_failed`; Renew now overrides the backoff. The folder-only `cert_renewal.overdue` warning is not raised for ACME.
+- The HTTP-01 listener (`syncHttpChallengeListener`) runs on every tick of every web node BEFORE the source-off early return (switching ACME off must remove it), and from `saveCertRenewalConfig`. It writes `proxyConfig.acmeHttp` when it differs. A wrapper node in managed mode re-applies nginx only when its live file disagrees (`liveConfigCarries`). A failed apply is retried hourly, never per tick: each apply leaves a `.bak`. Cost per idle tick is one cached Setting read and one small file read.
 
 **When changing this:**
 - Unit tests: `tests/unit/certRotationService.test.ts` (schedule end to end against an in-memory Setting table), `tests/unit/proxySettingsCertRenewal.test.ts` (routes + manual-upload hand-back).
@@ -391,7 +392,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 **Used by:** `src/services/nginxApplyService.ts` (bootstrap + drift status), `tests/unit/nginxConfigParser.test.ts`.
 
 **Invariants:**
-- Whole-line comments are stripped before matching so comment text doesn't trip drift detection; drift reports unknown `proxy_pass` targets, unknown `add_header` keys, or a location-block count ≠ `EXPECTED_LOCATION_BLOCKS` (10 since the firmware-image upload override, 2026-09-25).
+- Whole-line comments are stripped before matching so comment text doesn't trip drift detection; drift reports unknown `proxy_pass` targets, unknown `add_header` keys, or a location-block count ≠ `EXPECTED_LOCATION_BLOCKS` (12), plus `ACME_HTTP_LOCATION_BLOCKS` (2) when the rendered ACME HTTP-01 server block is present (rule 222). The HTTPS port is read from the first `listen <N> ssl`, so that block's plain `listen 80;` never shadows it.
 - Missing file returns defaults with `managedMode=false`; `KNOWN_PROXY_PASS_PATTERNS` + `KNOWN_ADD_HEADERS` define the template's expected schema.
 - `allow` lines are collected ONLY from `/metrics*` location blocks (`extractLocationBlocks`, brace-matched) — a file-global scan would merge the /api block's RFC1918 allows into `prometheusAllowIps` at bootstrap, silently widening the metrics allow-list. `tests/unit/nginxConfigParser.test.ts` pins this.
 
@@ -407,7 +408,9 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 **Public API:** `renderNginxConfig`, `RenderInput`
 
-**Injection guard:** `tlsProtocols` lands unquoted in `ssl_protocols`, so `renderSslProtocols` refuses (throws) anything but `TLSv1.2` / `TLSv1.3` — defence in depth behind `proxyConfigService`'s validation. Pinned by `tests/unit/proxyConfigTlsInjection.test.ts`.
+**Injection guard:** `tlsProtocols` lands unquoted in `ssl_protocols`, so `renderSslProtocols` refuses (throws) anything but `TLSv1.2` / `TLSv1.3` — defence in depth behind `proxyConfigService`'s validation. Pinned by `tests/unit/proxyConfigTlsInjection.test.ts`. Same for `acmeHttp` (rule 222): `renderHttpChallengeServer` refuses a name that is not a plain DNS name (it lands unquoted in `server_name`) and a port that is out of range or equals `httpsPort`.
+
+**`{{HTTP_CHALLENGE_SERVER}}`** sits inline after the `map` block's closing brace and renders empty when `acmeHttp` is null, so an install without HTTP-01 renders byte-identical to the template before it existed (no hash churn, no drift). When set: a second `server` block for the certificate's names, challenge path to `127.0.0.1:<polarisPort>`, everything else `301` to HTTPS (with `:<httpsPort>` when not 443). Every directive in it is already on the wrapper's allowlist; `tests/unit/nginxConfContentCheck.test.ts` renders each combination with and without it.
 
 **Cross-service deps:** none (reads the on-disk template at runtime; the `apiDocsAllow` input is COMPUTED BY CALLERS via `apiDocsAccessService.deriveApiDocsNginxAllow` so the renderer stays I/O-free and deterministic).
 
@@ -593,7 +596,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 ## services/proxyConfigService.ts
 
-**What it owns:** Persistence + validation of the operator-settable `proxyConfig` (single Setting row) with a short-TTL in-process cache — httpsPort, TLS protocols, HTTP/3 toggle, HSTS, Prometheus allow-list, and `managedMode`.
+**What it owns:** Persistence + validation of the operator-settable `proxyConfig` (single Setting row) with a short-TTL in-process cache — httpsPort, TLS protocols, HTTP/3 toggle, HSTS, Prometheus allow-list, `managedMode`, and the ACME HTTP-01 listener `acmeHttp` (not operator-settable; rule 222).
 
 **Public API:** `getProxyConfig`, `proxyConfigRowExists`, `saveProxyConfig`, `invalidateProxyConfigCache`
 
@@ -606,6 +609,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 **Invariants:**
 - Single cached row per process with a short TTL; `invalidateProxyConfigCache()` clears it synchronously and writes always invalidate.
 - Validation: httpsPort 1–65535, TLS protocols a non-empty subset of {TLSv1.2, TLSv1.3}, HTTP/3 requires TLSv1.3, allow-list entries parse as IPs; partial updates merge into current state.
+- `acmeHttp` (rule 222): null, or `{ port, names }` with the port 1–65535 and not `httpsPort`, and 1–100 plain lower-case DNS names (no wildcard). It is written only by `certRotationService.syncHttpChallengeListener`. `refuseReservedProxyKeys` in proxySettings.ts refuses it on `PUT /` and `/apply`, next to `managedMode` and the apply bookkeeping.
 
 **When changing this:**
 - Port/IP/protocol validation is security-relevant; new fields need defaults + merge/validate handling. Don't change the Setting key without a migration.

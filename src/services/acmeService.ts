@@ -60,6 +60,11 @@ export interface AcmeConfig {
   /** Sealed. */
   eabHmac: string | null;
   challenge: "http-01" | "dns-01";
+  /**
+   * HTTP-01: the port nginx listens on for challenges. The CA always connects
+   * to port 80, so anything else needs a port forward from 80 in front.
+   */
+  httpPort: number;
   dns: StoredDnsProvider | null;
   /** Challenge alias zone (CNAME hand-off); null = write `_acme-challenge.<name>` directly. */
   aliasDomain: string | null;
@@ -78,6 +83,7 @@ export const ACME_DEFAULTS: AcmeConfig = {
   eabKid: null,
   eabHmac: null,
   challenge: "dns-01",
+  httpPort: 80,
   dns: null,
   aliasDomain: null,
   aliasOverrides: {},
@@ -99,6 +105,7 @@ export function parseAcmeConfig(raw: unknown): AcmeConfig {
     eabKid: str(r.eabKid),
     eabHmac: str(r.eabHmac),
     challenge: r.challenge === "http-01" ? "http-01" : "dns-01",
+    httpPort: Number.isInteger(r.httpPort) && (r.httpPort as number) >= 1 && (r.httpPort as number) <= 65535 ? (r.httpPort as number) : ACME_DEFAULTS.httpPort,
     dns: r.dns && typeof r.dns === "object" && Object.hasOwn(SECRET_FIELD, String((r.dns as { provider?: unknown }).provider)) ? r.dns : null,
     aliasDomain: str(r.aliasDomain)?.replace(/^\.|\.$/g, "").toLowerCase() ?? null,
     aliasOverrides: r.aliasOverrides && typeof r.aliasOverrides === "object" ? { ...r.aliasOverrides } : {},

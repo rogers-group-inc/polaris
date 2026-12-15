@@ -41,16 +41,20 @@ function* configs(): Generator<[string, string]> {
     for (const hstsEnabled of [true, false]) {
       for (const metrics of [[], ["10.0.0.5", "10.1.0.0/16"]]) {
         for (const docs of [{ enabled: false, allow: [] as string[] }, { enabled: true, allow: ["10.0.0.0/8", "192.168.1.7"] }]) {
-          const config: ProxyConfig = {
-            ...defaultProxyConfig(),
-            httpsPort: http3Enabled ? 443 : 8443,
-            http3Enabled,
-            hsts: { enabled: hstsEnabled, maxAgeSeconds: 600, includeSubDomains: hstsEnabled, preload: false },
-            tlsProtocols: ["TLSv1.3"],
-            prometheusAllowIps: metrics,
-          };
-          const { contents } = renderNginxConfig({ config, ...ENV, apiDocsAllow: docs });
-          yield [`http3=${http3Enabled} hsts=${hstsEnabled} metrics=${metrics.length} docs=${docs.enabled}`, contents];
+          // The ACME HTTP-01 server block (rule 222) must pass the allowlist too.
+          for (const acmeHttp of [null, { port: 80, names: ["polaris.example.com", "ipam.example.com"] }]) {
+            const config: ProxyConfig = {
+              ...defaultProxyConfig(),
+              httpsPort: http3Enabled ? 443 : 8443,
+              http3Enabled,
+              hsts: { enabled: hstsEnabled, maxAgeSeconds: 600, includeSubDomains: hstsEnabled, preload: false },
+              tlsProtocols: ["TLSv1.3"],
+              prometheusAllowIps: metrics,
+              acmeHttp,
+            };
+            const { contents } = renderNginxConfig({ config, ...ENV, apiDocsAllow: docs });
+            yield [`http3=${http3Enabled} hsts=${hstsEnabled} metrics=${metrics.length} docs=${docs.enabled} acmeHttp=${!!acmeHttp}`, contents];
+          }
         }
       }
     }
@@ -67,6 +71,13 @@ describe.skipIf(!haveBash)("nginx_conf_ok", () => {
   it("accepts the shipped deploy/nginx/polaris.conf as the installers render it", () => {
     const shipped = readFileSync(join(process.cwd(), "deploy", "nginx", "polaris.conf"), "utf8")
       .replace(/polaris\.example\.com/g, "polaris.corp.example").replace(/<PROMETHEUS_IP>/g, "10.0.0.5");
+    expect(check(shipped)).toMatchObject({ ok: true });
+  });
+
+  // The compose stack's HTTP-01 server (rule 222) is not installed through
+  // the wrapper, but it must stay inside the same directive set.
+  it("accepts the shipped deploy/nginx/polaris-acme-http.conf", () => {
+    const shipped = readFileSync(join(process.cwd(), "deploy", "nginx", "polaris-acme-http.conf"), "utf8");
     expect(check(shipped)).toMatchObject({ ok: true });
   });
 
