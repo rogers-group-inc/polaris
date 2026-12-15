@@ -1,0 +1,58 @@
+<!-- @dsCard group="Input" page height=700 width=390 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Sort &amp; filter sheet, filters first</title>
+<style>
+  /* Preview frame only, not part of the component. The phone sheet locks html/body to the
+     viewport; that is undone here; .pv-stage contains the fixed-position sheet and scrim
+     inside a box. Glyphs are plain stand-ins. */
+  html, body { height: auto !important; overflow: visible !important; }
+  body { padding: 16px; }
+  .pv-stage { position: relative; transform: translateZ(0); overflow: hidden; background: var(--md-surface);
+              border: 1px solid var(--md-outline-variant); border-radius: var(--shape-md); margin-bottom: 16px; }
+  .pv-stage .scrim { display: block !important; position: absolute; inset: 0; }
+  .pv-stage .sheet { display: block !important; position: absolute; left: 0; right: 0; bottom: 0; max-height: none; }
+</style>
+</head>
+<body>
+<div class="pv-stage" style="height:660px">
+<div class="scrim"></div>
+<div class="sheet" role="dialog" aria-label="Sort and filter">
+  <div class="sheet-handle"></div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+    <h3 class="sheet-title" style="margin:0;">Sort &amp; filter</h3>
+    <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg></button>
+  </div>
+  <div class="section-head" style="padding-left:0;padding-right:0;">SSID</div>
+  <div class="chip-row wrap" style="padding-left:0;padding-right:0;">
+    <button type="button" class="chip selected"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>Corp-WiFi</button>
+    <button type="button" class="chip">Guest-WiFi</button>
+    <button type="button" class="chip">Bay-WiFi</button>
+    <button type="button" class="chip">Scanner-Net</button>
+  </div>
+  <div class="section-head" style="padding-left:0;padding-right:0;">Band</div>
+  <div class="chip-row wrap" style="padding-left:0;padding-right:0;">
+    <button type="button" class="chip">2.4 GHz</button>
+    <button type="button" class="chip">5 GHz</button>
+    <button type="button" class="chip">6 GHz</button>
+  </div>
+  <div class="section-head" style="padding-left:0;padding-right:0;">VLAN</div>
+  <div class="chip-row wrap" style="padding-left:0;padding-right:0;">
+    <button type="button" class="chip">30</button>
+    <button type="button" class="chip">40</button>
+    <button type="button" class="chip">49</button>
+    <button type="button" class="chip">80</button>
+  </div>
+  <div class="section-head" style="padding-left:0;padding-right:0;">Sort clients by</div>
+  <div class="chip-row wrap" style="padding-left:0;padding-right:0;">
+    <button type="button" class="chip selected" aria-pressed="true"><svg viewBox="0 0 24 24" class="list-sort-dir" aria-hidden="true"><path d="M11 4h2v12l5.5-5.5 1.4 1.4L12 19.8l-7.9-7.9 1.4-1.4L11 16z"/></svg>Name</button>
+    <button type="button" class="chip" aria-pressed="false">Signal</button>
+    <button type="button" class="chip" aria-pressed="false">IP</button>
+    <button type="button" class="chip" aria-pressed="false">SSID</button>
+  </div>
+</div>
+</div>
+</body>
+</html>

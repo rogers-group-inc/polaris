@@ -1168,6 +1168,7 @@ const api = {
       if (opts.checkId)     qs.push("checkId="     + encodeURIComponent(opts.checkId));
       if (opts.ifName)      qs.push("ifName="      + encodeURIComponent(opts.ifName));
       if (opts.alias)       qs.push("alias="       + encodeURIComponent(opts.alias));
+      if (opts.radioBand)   qs.push("radioBand="   + encodeURIComponent(opts.radioBand));
       return request("GET", `/assets/${id}/metric-thresholds?` + qs.join("&"));
     },
     // Agent-run path checks this host runs (+ latest result each).
@@ -1200,6 +1201,20 @@ const api = {
         qs.push("range=" + encodeURIComponent(opts.range));
       }
       return request("GET", `/assets/${id}/ipsec-history?` + qs.join("&"));
+    },
+    // One FortiAP radio's channel utilization + client count over a range.
+    // `opts` is a range string, { range } or { from, to } — like ipsecHistory.
+    apRadioHistory:       (id, radioIndex, opts) => {
+      if (typeof opts === "string") opts = { range: opts };
+      opts = opts || {};
+      var qs = ["radioIndex=" + encodeURIComponent(radioIndex)];
+      if (opts.from && opts.to) {
+        qs.push("from=" + encodeURIComponent(opts.from));
+        qs.push("to="   + encodeURIComponent(opts.to));
+      } else if (opts.range) {
+        qs.push("range=" + encodeURIComponent(opts.range));
+      }
+      return request("GET", `/assets/${id}/ap-radio-history?` + qs.join("&"));
     },
     // SD-WAN (FortiOS, gated by Integration.config.pullSdwan).
     sdwanMembers:         (id) => request("GET", `/assets/${id}/sdwan-members`),

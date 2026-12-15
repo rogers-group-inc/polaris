@@ -76,7 +76,7 @@ const TELEMETRY_MODELS = [
   "assetHardwareSensorSample", "assetHardwareSensorSampleHourly", "assetHardwareSensorSampleDaily",
   "assetProcessSample", "assetProcessSampleHourly", "assetProcessSampleDaily",
   // Business rule 204: FortiAP channel utilization, on the cpuMem window.
-  "assetApRadioSample",
+  "assetApRadioSample", "assetApRadioSampleHourly", "assetApRadioSampleDaily",
 ];
 const SYSTEM_INFO_MODELS = [
   "assetInterfaceSample", "assetInterfaceSampleHourly", "assetInterfaceSampleDaily",
@@ -241,8 +241,8 @@ describe("runRetentionPrune — counts", () => {
     for (const m of ALL_MODELS) del(m).mockResolvedValue({ count: 1 });
     const r = await runRetentionPrune();
     expect(r.monitor).toBe(3);
-    // 3 telemetry + 3 hardware + 3 process tiers + the FortiAP radio samples (rule 204).
-    expect(r.telemetry).toBe(10);
+    // 3 telemetry + 3 hardware + 3 process + 3 FortiAP radio tiers (rule 204).
+    expect(r.telemetry).toBe(12);
     expect(r.skipped).toBe(false);
   });
 
@@ -319,6 +319,14 @@ describe("tiered prune (pruneTierByDays)", () => {
     expect(droppedAt("asset_process_samples")).toEqual([NOW - 4 * DAY]);
     expect(droppedAt("asset_perf_sla_samples")).toEqual([NOW - 5 * DAY]);
     expect(droppedAt("asset_path_check_samples")).toEqual([NOW - 6 * DAY]);
+  });
+
+  it("prunes every FortiAP radio tier on the cpuMem windows (no entity of its own)", async () => {
+    h.retention = retention((r) => { r.cpuMem.detail = 2; r.cpuMem.hourly = 20; r.cpuMem.daily = 200; });
+    await runRetentionPrune();
+    expect(droppedAt("asset_ap_radio_samples")).toEqual([NOW - 2 * DAY]);
+    expect(droppedAt("asset_ap_radio_samples_hourly")).toEqual([NOW - 20 * DAY]);
+    expect(droppedAt("asset_ap_radio_samples_daily")).toEqual([NOW - 200 * DAY]);
   });
 
   it("prunes the standalone hypertables on their umbrella windows", async () => {
@@ -462,7 +470,7 @@ describe("hypertable coverage", () => {
     await runRetentionPrune();
     const tables = dropped().map(([t]) => t).sort();
     expect(tables).toEqual([
-      "asset_ap_radio_samples",
+      "asset_ap_radio_samples", "asset_ap_radio_samples_daily", "asset_ap_radio_samples_hourly",
       "asset_custom_widget_samples",
       "asset_entity_samples",
       "asset_hardware_sensor_samples", "asset_hardware_sensor_samples_daily", "asset_hardware_sensor_samples_hourly",

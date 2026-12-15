@@ -1,0 +1,169 @@
+<!-- @dsCard group="Data" page -->
+<!DOCTYPE html>
+<html lang="en" data-theme="nightfall">
+<head>
+<meta charset="UTF-8">
+<title>Wireless table</title>
+<style>
+  body { padding: 24px; min-height: 1100px; }
+  .demo-strip { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; margin: 0 0 0.5rem; }
+  .demo-strip h4 { margin: 0; }
+  .demo-gap { height: 2rem; }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>Wireless table</h2></div>
+  <p class="hint" style="max-width:640px">
+    One Access point &rarr; Radio &rarr; Client table on both Wireless tabs of the asset slide-over.
+    First an access point's own tab (it starts at the AP's radios, the SSID filter open), then a
+    FortiGate's tab (one heading row per access point it controls, collapsed until opened or until a
+    filter matches inside it).
+  </p>
+
+  <div class="slideover-overlay open">
+    <div class="slideover open">
+      <div class="slideover-resize-handle"></div>
+      <div class="slideover-header">
+        <div class="slideover-header-top">
+          <h3>AP-BLDG2-01</h3>
+          <button class="btn-icon" aria-label="Close">&times;</button>
+        </div>
+        <div class="slideover-meta">
+          <span class="mono">10.20.4.12</span>
+          <span>FortiAP 231K</span>
+          <span class="badge badge-active">Up</span>
+        </div>
+        <div class="slideover-tabs">
+          <div class="page-tabs">
+            <button type="button" class="page-tab">General</button>
+            <button type="button" class="page-tab">System</button>
+            <button type="button" class="page-tab active">Wireless</button>
+            <button type="button" class="page-tab">Alerts</button>
+          </div>
+        </div>
+      </div>
+      <div class="slideover-body">
+        <div style="padding: 1rem 1.25rem 1rem 2.5rem">
+          <div class="demo-strip">
+            <h4>Wireless</h4>
+            <span style="font-weight:400;color:var(--color-text-secondary)">(17 clients on 3 radios)</span>
+            <span style="font-weight:400;color:var(--color-text-secondary)">Profile: FAP231K-default</span>
+            <span class="badge badge-readonly">REST API (FGT-SITE-01) &middot; every 1m &middot; Integration</span>
+            <span style="font-size:0.72rem;color:var(--color-text-tertiary)">updated 40s ago</span>
+            <button class="btn btn-sm btn-secondary" style="margin-left:auto">Poll</button>
+          </div>
+          <div class="table-wrapper" style="overflow:visible">
+            <table class="wl-table" style="font-size:0.82rem">
+              <thead><tr>
+                <th class="sf-th" style="width:26%"><div class="sf-header"><span class="sf-label">Name</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="Name or MAC"></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">SSID</span><span class="sf-sort-icon">&#8645;</span></div>
+                  <div class="sf-filter-multi" style="position:relative"><button type="button" class="sf-filter sf-multi-button">All</button>
+                    <div class="sf-multi-popover" style="display:block;position:absolute;z-index:5;min-width:160px">
+                      <label class="sf-multi-option"><input type="checkbox" checked> Corp-WiFi</label>
+                      <label class="sf-multi-option"><input type="checkbox"> Guest-WiFi</label>
+                      <label class="sf-multi-option"><input type="checkbox"> Scanner-Net</label>
+                    </div></div></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">VLAN</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="30"></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">Band</span><span class="sf-sort-icon">&#8645;</span></div><div class="sf-filter-multi"><button type="button" class="sf-filter sf-multi-button">All</button></div></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">Channel</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="36"></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">Ch. util</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="&gt;70"></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">IP</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="Filter"></th>
+                <th class="sf-th" style="text-align:right"><div class="sf-header" style="justify-content:flex-end"><span class="sf-label">Power</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="&lt;-70"></th>
+              </tr></thead>
+              <tbody>
+                <tr class="wl-radio-row" data-row-menu-row>
+                  <td style="padding-left:0.6rem"><button type="button" class="wireless-expand-toggle">&#9660;</button><button type="button" class="row-menu-trigger wl-name-strong" aria-haspopup="menu" aria-expanded="false">Radio 1</button> <span class="wl-sub">&middot; 3 clients</span></td>
+                  <td></td><td></td><td>2.4 GHz</td><td>6 &middot; 20 MHz</td>
+                  <td style="min-width:7rem"><div class="util-row"><div class="util-bar-track"><div class="util-bar-fill" style="width:12%;background:#4fc3f7"></div></div><span style="width:34px;flex:0 0 auto;text-align:right;font-size:0.78rem;color:var(--color-text-secondary)">12%</span></div></td>
+                  <td></td><td style="text-align:right">40%</td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td style="padding-left:1.4rem"><span class="wl-client-cell"><span style="color:var(--color-text-secondary);margin-right:4px;font-size:0.8rem">&#9500;&#9472;</span><span class="wl-client-name"><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">PRINTER-SHIP-01</button><span class="mono wl-mac">a4:5d:36:72:70:e2</span></span></span></td>
+                  <td>Corp-WiFi</td><td>30</td><td>2.4 GHz</td><td></td><td></td><td class="mono">10.30.1.80</td><td style="text-align:right">-61 dBm</td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td style="padding-left:1.4rem"><span class="wl-client-cell"><span style="color:var(--color-text-secondary);margin-right:4px;font-size:0.8rem">&#9500;&#9472;</span><button type="button" class="row-menu-trigger mono" aria-haspopup="menu" aria-expanded="false">8a:14:7e:22:31:09</button></span></td>
+                  <td>Guest-WiFi</td><td>80</td><td>2.4 GHz</td><td></td><td></td><td class="mono">172.16.8.20</td><td style="text-align:right">-67 dBm</td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td style="padding-left:1.4rem"><span class="wl-client-cell"><span style="color:var(--color-text-secondary);margin-right:4px;font-size:0.8rem">&#9492;&#9472;</span><button type="button" class="row-menu-trigger mono" aria-haspopup="menu" aria-expanded="false">d4:61:9d:f3:6f:33</button></span></td>
+                  <td>Scanner-Net</td><td>49</td><td>2.4 GHz</td><td></td><td></td><td class="mono">10.40.9.7</td><td style="text-align:right">-71 dBm</td>
+                </tr>
+                <tr class="wl-radio-row row-panel-active" data-row-menu-row>
+                  <td style="padding-left:0.6rem"><button type="button" class="wireless-expand-toggle">&#9660;</button><button type="button" class="row-menu-trigger wl-name-strong" aria-haspopup="menu" aria-expanded="false">Radio 2</button> <span class="wl-sub">&middot; 14 clients</span></td>
+                  <td></td><td></td><td>5 GHz</td><td>36 &middot; 40 MHz</td>
+                  <td style="min-width:7rem"><div class="util-row"><div class="util-bar-track"><div class="util-bar-fill" style="width:78%;background:#ff1744"></div></div><span style="width:34px;flex:0 0 auto;text-align:right;font-size:0.78rem;color:var(--color-text-secondary)">78%</span></div></td>
+                  <td></td><td style="text-align:right">60%</td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td style="padding-left:1.4rem"><span class="wl-client-cell"><span style="color:var(--color-text-secondary);margin-right:4px;font-size:0.8rem">&#9500;&#9472;</span><span class="wl-client-name"><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">LT-SHIP-02</button><span class="mono wl-mac">3c:22:fb:3f:98:e0</span></span></span></td>
+                  <td>Corp-WiFi</td><td>30</td><td>5 GHz</td><td></td><td></td><td class="mono">10.30.1.52</td><td style="text-align:right">-49 dBm</td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td style="padding-left:1.4rem"><span class="wl-client-cell"><span style="color:var(--color-text-secondary);margin-right:4px;font-size:0.8rem">&#9492;&#9472;</span><span class="wl-client-name"><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">LT-ACCT-03</button><span class="mono wl-mac">58:1c:f8:cb:4f:6d</span></span></span></td>
+                  <td>Corp-WiFi</td><td>30</td><td>5 GHz</td><td></td><td></td><td class="mono">10.30.1.61</td><td style="text-align:right">-55 dBm</td>
+                </tr>
+                <tr class="wl-radio-row" data-row-menu-row>
+                  <td style="padding-left:0.6rem"><button type="button" class="wireless-expand-toggle">&#9654;</button><button type="button" class="row-menu-trigger wl-name-strong" aria-haspopup="menu" aria-expanded="false">Radio 3</button> <span class="wl-sub">&middot; Monitor &middot; 0 clients</span></td>
+                  <td></td><td></td><td>6 GHz</td><td>&mdash;</td>
+                  <td style="min-width:7rem"><span style="color:var(--color-text-tertiary)">&mdash;</span></td>
+                  <td></td><td style="text-align:right">&mdash;</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="demo-gap"></div>
+
+          <div class="demo-strip">
+            <h4>Wireless</h4>
+            <span style="font-weight:400;color:var(--color-text-secondary)">(26 clients on 3 access points)</span>
+          </div>
+          <div class="table-wrapper">
+            <table class="wl-table" style="font-size:0.82rem">
+              <thead><tr>
+                <th class="sf-th" style="width:30%"><div class="sf-header"><span class="sf-label">Name</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="Name or MAC" value="a0:12"></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">SSID</span><span class="sf-sort-icon">&#8645;</span></div><div class="sf-filter-multi"><button type="button" class="sf-filter sf-multi-button">All</button></div></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">VLAN</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="30"></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">Band</span><span class="sf-sort-icon">&#8645;</span></div><div class="sf-filter-multi"><button type="button" class="sf-filter sf-multi-button">All</button></div></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">Channel</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="36"></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">Ch. util</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="&gt;70"></th>
+                <th class="sf-th"><div class="sf-header"><span class="sf-label">IP</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="Filter"></th>
+                <th class="sf-th" style="text-align:right"><div class="sf-header" style="justify-content:flex-end"><span class="sf-label">Power</span><span class="sf-sort-icon">&#8645;</span></div><input class="sf-filter" placeholder="&lt;-70"></th>
+              </tr></thead>
+              <tbody>
+                <tr class="wl-ap-row" data-row-menu-row>
+                  <td colspan="8"><button type="button" class="row-menu-trigger wl-name-strong" aria-haspopup="menu" aria-expanded="false">AP-BLDG1-01</button> <span class="wl-sub">&middot; <span class="mono">10.20.4.11</span> &middot; FortiAP 231K &middot; 1 of 3 clients &middot; </span><span style="font-size:0.72rem;color:var(--color-text-tertiary)">updated 1m ago</span></td>
+                </tr>
+                <tr class="wl-radio-row" data-row-menu-row>
+                  <td style="padding-left:1.4rem"><button type="button" class="row-menu-trigger wl-name-strong" aria-haspopup="menu" aria-expanded="false">Radio 2</button> <span class="wl-sub">&middot; 1 of 2 clients</span></td>
+                  <td></td><td></td><td>5 GHz</td><td>44 &middot; 40 MHz</td>
+                  <td style="min-width:7rem"><div class="util-row"><div class="util-bar-track"><div class="util-bar-fill" style="width:31%;background:#4fc3f7"></div></div><span style="width:34px;flex:0 0 auto;text-align:right;font-size:0.78rem;color:var(--color-text-secondary)">31%</span></div></td>
+                  <td></td><td style="text-align:right">60%</td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td style="padding-left:2.8rem"><span class="wl-client-cell"><span style="color:var(--color-text-secondary);margin-right:4px;font-size:0.8rem">&#9492;&#9472;</span><span class="wl-client-name"><button type="button" class="row-menu-trigger" aria-haspopup="menu" aria-expanded="false">LT-ACCT-07</button><span class="mono wl-mac">3c:22:fb:82:99:12</span></span></span></td>
+                  <td>Corp-WiFi</td><td>30</td><td>5 GHz</td><td></td><td></td><td class="mono">10.30.1.45</td><td style="text-align:right">-52 dBm</td>
+                </tr>
+                <tr class="wl-ap-row" data-row-menu-row>
+                  <td colspan="8"><button type="button" class="row-menu-trigger wl-name-strong" aria-haspopup="menu" aria-expanded="false">AP-YARD-01</button> <span class="wl-sub">&middot; <span class="mono">10.20.4.20</span> &middot; FortiAP 244K &middot; 1 of 6 clients &middot; </span><span style="font-size:0.72rem;color:var(--color-text-tertiary)">updated 1m ago</span></td>
+                </tr>
+                <tr class="wl-radio-row" data-row-menu-row>
+                  <td style="padding-left:1.4rem"><button type="button" class="row-menu-trigger wl-name-strong" aria-haspopup="menu" aria-expanded="false">Radio 1</button> <span class="wl-sub">&middot; 1 of 4 clients</span></td>
+                  <td></td><td></td><td>2.4 GHz</td><td>1 &middot; 20 MHz</td>
+                  <td style="min-width:7rem"><div class="util-row"><div class="util-bar-track"><div class="util-bar-fill" style="width:58%;background:#ffd600"></div></div><span style="width:34px;flex:0 0 auto;text-align:right;font-size:0.78rem;color:var(--color-text-secondary)">58%</span></div></td>
+                  <td></td><td style="text-align:right">70%</td>
+                </tr>
+                <tr data-row-menu-row>
+                  <td style="padding-left:2.8rem"><span class="wl-client-cell"><span style="color:var(--color-text-secondary);margin-right:4px;font-size:0.8rem">&#9492;&#9472;</span><button type="button" class="row-menu-trigger mono" aria-haspopup="menu" aria-expanded="false">e8:a0:12:33:d5:01</button></span></td>
+                  <td>Scanner-Net</td><td>49</td><td>2.4 GHz</td><td></td><td></td><td class="mono">10.40.9.31</td><td style="text-align:right">-74 dBm</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

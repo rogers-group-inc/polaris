@@ -494,6 +494,10 @@ export interface ApRadioUtilReading {
   channel:        number | null;
   /** 0-100, the share of airtime the radio found the channel busy. */
   channelUtilPct: number;
+  /** The controller's client count for this radio on the same poll, or null
+   *  when the row does not carry one. Stored beside the utilization so the
+   *  radio graphs chart "how busy" and "how many" off one row. */
+  clientCount:    number | null;
 }
 
 /**
@@ -534,7 +538,13 @@ export function parseFortiapRadioUtilization(row: Record<string, unknown>): ApRa
     // FortiOS 7.6.9). That 0 is not a measurement, and storing it would clear
     // a live alert. A row with no channel field at all is still read.
     if (inv?.channel === 0) return;
-    out.push({ radioIndex, band: inv?.band ?? null, channel: inv?.channel ?? null, channelUtilPct: util });
+    out.push({
+      radioIndex,
+      band: inv?.band ?? null,
+      channel: inv?.channel ?? null,
+      channelUtilPct: util,
+      clientCount: inv?.clientCount ?? null,
+    });
   });
   return out.length > 0 ? out : undefined;
 }

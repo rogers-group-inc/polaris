@@ -118,7 +118,7 @@ TableSF.prototype._setup = function () {
       th.innerHTML = headerHtml +
         '<div class="sf-filter-text">' +
           '<button type="button" class="sf-filter-op" title="Filter mode">▾</button>' +
-          '<input class="sf-filter" type="text" placeholder="filter…"' +
+          '<input class="sf-filter" type="text" placeholder="' + escapeHtml(th.getAttribute("data-sf-placeholder") || "filter…") + '"' +
             ' title="Type to filter. Prefix with ! to exclude rows (e.g. !foo).">' +
           '<div class="sf-multi-popover sf-op-popover" hidden>' +
             '<div class="sf-op-row" data-op="contains">Contains text</div>' +
@@ -885,7 +885,9 @@ TableSF.prototype._updateTextOpUI = function (th, key) {
   } else {
     inp.readOnly = false;
     inp.classList.remove("sf-filter-readonly");
-    inp.placeholder = "filter…";
+    // th data-sf-placeholder: a column's own hint ("e.g. >70" on a column
+    // whose filter takes a comparison — the Wireless table's).
+    inp.placeholder = th.getAttribute("data-sf-placeholder") || "filter…";
     if (raw && typeof raw === "object" && raw.op === "not-contains") {
       if (inp.value !== raw.q) inp.value = raw.q || "";
     } else if (typeof raw === "string") {

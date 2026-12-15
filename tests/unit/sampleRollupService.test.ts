@@ -9,7 +9,7 @@
  *     itself against a real database
  *
  * What was unreached in unit scope: rollupHourly / rollupDaily — one statement
- * per source table, all nine, with `since` floored to a bucket edge (the
+ * per source table, all ten, with `since` floored to a bucket edge (the
  * mid-bucket overwrite the bucketFloor comment describes), the hourly tier
  * reading DETAIL tables and the daily tier reading HOURLY tables, and a
  * failed table being logged and skipped rather than ending the pass;
@@ -54,10 +54,11 @@ import {
 const exec = () => stubbed(prisma.$executeRawUnsafe);
 const NOW = new Date("2026-11-13T14:37:12.345Z");
 
-const SOURCES = ["monitor", "telemetry", "hardware", "interface", "storage", "ipsec", "perfSla", "pathCheck", "process"];
+const SOURCES = ["monitor", "telemetry", "hardware", "interface", "storage", "ipsec", "perfSla", "pathCheck", "process", "apRadio"];
 const DETAIL = [
   "asset_monitor_samples", "asset_telemetry_samples", "asset_hardware_sensor_samples", "asset_interface_samples",
   "asset_storage_samples", "asset_ipsec_tunnel_samples", "asset_perf_sla_samples", "asset_path_check_samples", "asset_process_samples",
+  "asset_ap_radio_samples",
 ];
 
 beforeEach(() => {
@@ -81,17 +82,17 @@ afterEach(() => {
 });
 
 describe("rollupHourly", () => {
-  it("one statement per source, all nine, from the floored hour two hours back", async () => {
+  it("one statement per source, all ten, from the floored hour two hours back", async () => {
     const results = await rollupHourly();
     expect(results.map((r) => r.source)).toEqual(SOURCES);
     expect(results.every((r) => r.tier === "hourly" && r.rowsTouched === 3)).toBe(true);
-    expect(exec()).toHaveBeenCalledTimes(9);
+    expect(exec()).toHaveBeenCalledTimes(10);
     for (const call of exec().mock.calls) {
       expect(call).toHaveLength(2); // the SQL + $1 only — never an unreferenced $2
       expect(call[1]).toEqual(new Date("2026-11-13T12:00:00.000Z"));
     }
     expect(h.startSampleRollupTimer).toHaveBeenCalledWith("hourly", "monitor");
-    expect(h.stopTimer).toHaveBeenCalledTimes(9);
+    expect(h.stopTimer).toHaveBeenCalledTimes(10);
   });
 
   it("each hourly statement reads its DETAIL table and upserts its hourly table", async () => {
@@ -113,10 +114,10 @@ describe("rollupHourly", () => {
       return 2;
     });
     const results = await rollupHourly();
-    expect(results).toHaveLength(9);
+    expect(results).toHaveLength(10);
     expect(results.find((r) => r.source === "interface")!.rowsTouched).toBe(0);
     expect(results.find((r) => r.source === "process")!.rowsTouched).toBe(2);
-    expect(h.stopTimer).toHaveBeenCalledTimes(9);
+    expect(h.stopTimer).toHaveBeenCalledTimes(10);
   });
 });
 
@@ -130,6 +131,29 @@ describe("rollupDaily", () => {
       expect(sql).toContain(`FROM "${DETAIL[i]}_hourly"`);
       expect(call[1]).toEqual(new Date("2026-11-11T00:00:00.000Z"));
     });
+  });
+});
+
+describe("apRadio rollup statements", () => {
+  it("hourly: keyed by radio, last band/channel, avg + max of utilization and clients", async () => {
+    await rollupHourly();
+    const sql = String(exec().mock.calls[9]![0]);
+    expect(sql).toContain('INSERT INTO "asset_ap_radio_samples_hourly"');
+    expect(sql).toContain('GROUP BY "assetId", bucket_start, "radioIndex"');
+    expect(sql).toContain('ON CONFLICT ("bucketStart", "assetId", "radioIndex")');
+    expect(sql).toContain('(ARRAY_AGG("band" ORDER BY "timestamp" DESC) FILTER (WHERE "band" IS NOT NULL))[1]');
+    expect(sql).toContain('MAX("channelUtilPct")');
+    expect(sql).toContain('MAX("clientCount")');
+  });
+
+  it("daily: weights the hourly averages by sampleCount and takes the max of the maxes", async () => {
+    await rollupDaily();
+    const sql = String(exec().mock.calls[9]![0]);
+    expect(sql).toContain('INSERT INTO "asset_ap_radio_samples_daily"');
+    expect(sql).toContain('SUM("avgChannelUtilPct" * "sampleCount")');
+    expect(sql).toContain('MAX("maxChannelUtilPct")');
+    expect(sql).toContain('MAX("maxClientCount")');
+    expect(sql).toContain('ORDER BY "bucketStart" DESC');
   });
 });
 

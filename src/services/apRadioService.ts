@@ -92,7 +92,7 @@ export interface ApRadioWithVaps {
  *  radio's current figure. An hour covers the slowest CPU & memory cadence an
  *  operator is likely to set; past it the column reads "—" rather than
  *  presenting a stale number as what the radio is doing now. */
-const CHANNEL_UTIL_FRESH_MS = 60 * 60 * 1000;
+export const CHANNEL_UTIL_FRESH_MS = 60 * 60 * 1000;
 
 /** The mergeable (nullable) columns of a radio row. */
 const RADIO_MERGE_FIELDS = [
@@ -287,6 +287,28 @@ export async function persistApRadioInventory(
   // three radios), and the tree must never be read half-replaced.
   if (writes.length > 0) await prisma.$transaction(writes);
   return { radios: radios.length, vaps: vapCount, removedRadios: removedRadioIds.length };
+}
+
+/** The current-state fields the radio graphs title themselves with. */
+export interface ApRadioSummary {
+  radioIndex: number;
+  band: string | null;
+  channel: number | null;
+  bandwidthMhz: number | null;
+  mode: string | null;
+  clientCount: number | null;
+}
+
+/**
+ * One radio's current inventory row (AssetApRadio), for the radio graphs'
+ * header — null when the AP has no such radio (never inventoried, or gone
+ * since: its samples still chart until retention ages them out).
+ */
+export async function getApRadioSummary(assetId: string, radioIndex: number): Promise<ApRadioSummary | null> {
+  return prisma.assetApRadio.findUnique({
+    where: { assetId_radioIndex: { assetId, radioIndex } },
+    select: { radioIndex: true, band: true, channel: true, bandwidthMhz: true, mode: true, clientCount: true },
+  });
 }
 
 /**

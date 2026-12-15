@@ -4241,6 +4241,18 @@ radio's latest figure, and the **Wireless channel utilization** trigger
 that reports no figure, or is not on a channel, is shown as a dash and never counted as 0%,
 so it cannot clear an alert.
 
+**(a) A radio's utilization and connected clients are graphed over time.** Each reading also
+records how many clients the radio had, and both are kept at the CPU & memory stream's
+retention (detail, hourly and daily). Click a radio's name on the Wireless tab of the access
+point or its FortiGate, or on the phone, to open its graphs. The threshold lines on the
+utilization graph are those of the automations that would alert on that radio: a rule for
+another band draws none, and a fleet-wide rule superseded by a more specific one (for
+example, one scoped to the AP's model) is not drawn. A Wireless channel utilization alert's
+email shows the radio's two graphs over the last hour (`{chart.radioUtil}`,
+`{chart.radioClients}`) in place of the device charts. See
+[Assets](Assets#wireless-access-points) and
+[Automation Actions](Automation-Actions).
+
 ### Rule 205
 
 **A spreadsheet of assets attached to the AI assistant is checked by Polaris, row by row,
