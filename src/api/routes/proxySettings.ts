@@ -94,6 +94,9 @@ const AcmeConfigSchema = z.object({
   dns:            AcmeDnsProviderSchema.nullable().optional(),
   aliasDomain:    z.string().max(253).nullable().optional(),
   aliasOverrides: z.record(z.string().max(253), z.string().max(253)).optional(),
+  // ACME DNS lookups: resolvers for ACME's own checks only (address checks in the service).
+  dnsLookups:       z.enum(["public", "system", "custom"]).optional(),
+  dnsLookupServers: z.array(z.string().max(45)).max(4).optional(),
 }).strict();
 
 const CertRenewalConfigSchema = z.object({

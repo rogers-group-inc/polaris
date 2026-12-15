@@ -20,12 +20,16 @@ import { prisma } from "../db.js";
 import { openValue, sealValue } from "../utils/secretBox.js";
 import { AppError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
+import { isValidIpAddress } from "../utils/cidr.js";
 import {
   checkChallengeAlias,
   createDnsWriter,
   txtRecordFor,
   waitForTxt,
   type AcmeDnsProvider,
+  createDnsLookup,
+  type AcmeLookupMode,
+  type DnsLookup,
   type DnsWriter,
 } from "./acmeDnsService.js";
 
@@ -60,6 +64,10 @@ export interface AcmeConfig {
   /** Challenge alias zone (CNAME hand-off); null = write `_acme-challenge.<name>` directly. */
   aliasDomain: string | null;
   aliasOverrides: Record<string, string>;
+  /** ACME DNS lookups: resolvers for ACME's own checks only (acmeDnsService.createDnsLookup). */
+  dnsLookups: AcmeLookupMode;
+  /** Resolver addresses when dnsLookups is "custom" (1-4). */
+  dnsLookupServers: string[];
 }
 
 export const ACME_DEFAULTS: AcmeConfig = {
@@ -73,6 +81,8 @@ export const ACME_DEFAULTS: AcmeConfig = {
   dns: null,
   aliasDomain: null,
   aliasOverrides: {},
+  dnsLookups: "public",
+  dnsLookupServers: [],
 };
 
 function str(v: unknown): string | null {
@@ -92,6 +102,8 @@ export function parseAcmeConfig(raw: unknown): AcmeConfig {
     dns: r.dns && typeof r.dns === "object" && Object.hasOwn(SECRET_FIELD, String((r.dns as { provider?: unknown }).provider)) ? r.dns : null,
     aliasDomain: str(r.aliasDomain)?.replace(/^\.|\.$/g, "").toLowerCase() ?? null,
     aliasOverrides: r.aliasOverrides && typeof r.aliasOverrides === "object" ? { ...r.aliasOverrides } : {},
+    dnsLookups: r.dnsLookups === "system" || r.dnsLookups === "custom" ? r.dnsLookups : "public",
+    dnsLookupServers: Array.isArray(r.dnsLookupServers) ? r.dnsLookupServers.filter((v): v is string => typeof v === "string" && !!v.trim()).map((v) => v.trim()) : [],
   };
 }
 
@@ -152,6 +164,11 @@ export function validateAcmeConfig(c: AcmeConfig): void {
     if (!c.dns) throw new AppError(400, "DNS-01 needs a DNS provider");
     if (!(c.dns as unknown as Record<string, unknown>)[SECRET_FIELD[c.dns.provider]]) throw new AppError(400, "The DNS provider's secret is not set");
     if (c.aliasDomain && !NAME_RE.test(c.aliasDomain)) throw new AppError(400, `Not a DNS name: ${c.aliasDomain}`);
+    if (c.dnsLookups === "custom") {
+      if (c.dnsLookupServers.length < 1 || c.dnsLookupServers.length > 4) throw new AppError(400, "ACME DNS lookups: give 1 to 4 resolver addresses");
+      const badIp = c.dnsLookupServers.find((ip) => !isValidIpAddress(ip));
+      if (badIp) throw new AppError(400, `ACME DNS lookups: not an IP address: ${badIp}`);
+    }
   }
 }
 
@@ -165,6 +182,11 @@ function openedProvider(dns: StoredDnsProvider): AcmeDnsProvider {
 
 function alias(c: AcmeConfig): { domain: string; overrides: Record<string, string> } | null {
   return c.aliasDomain ? { domain: c.aliasDomain, overrides: c.aliasOverrides } : null;
+}
+
+/** The resolvers ACME's checks use, per the ACME DNS lookups setting. */
+function lookupFor(c: AcmeConfig): DnsLookup {
+  return createDnsLookup(c.dnsLookups, c.dnsLookupServers);
 }
 
 /** For the UI: each name's challenge record, and the CNAME the operator must create when an alias is set. */
@@ -256,6 +278,7 @@ export async function issueCertificate(c: AcmeConfig): Promise<IssuedCertificate
   const [key, csr] = await acme.crypto.createCsr({ commonName: c.names[0], altNames: c.names });
   const dns: DnsWriter | null = c.challenge === "dns-01" && c.dns ? createDnsWriter(openedProvider(c.dns)) : null;
   const a = alias(c);
+  const lookup = lookupFor(c);
 
   const certPem = await client.auto({
     csr,
@@ -274,7 +297,7 @@ export async function issueCertificate(c: AcmeConfig): Promise<IssuedCertificate
       const record = txtRecordFor(name, a);
       const value = keyAuthorization; // acme-client passes the base64url digest for dns-01
       await dns!.present(record, value);
-      await waitForTxt(record, value);
+      await waitForTxt(record, value, { lookup });
     },
     challengeRemoveFn: async (authz, challenge, keyAuthorization) => {
       try {
@@ -320,12 +343,13 @@ export async function testAcmeSetup(c: AcmeConfig, deps: { fetchFn?: typeof fetc
 
   if (c.challenge === "dns-01") {
     const a = alias(c);
+    const lookup = lookupFor(c);
     const writer = createDnsWriter(openedProvider(c.dns!));
     const seen = new Set<string>();
     for (const name of c.names) {
       const record = txtRecordFor(name, a);
       if (a) {
-        const r = await checkChallengeAlias(name, record);
+        const r = await checkChallengeAlias(name, record, lookup);
         if (!push(`${name}: alias`, r.ok, r.message)) continue;
       }
       if (seen.has(record)) continue;
@@ -333,7 +357,7 @@ export async function testAcmeSetup(c: AcmeConfig, deps: { fetchFn?: typeof fetc
       const value = randomBytes(32).toString("base64url");
       try {
         await writer.present(record, value);
-        await waitForTxt(record, value, { timeoutMs: 120_000 });
+        await waitForTxt(record, value, { timeoutMs: 120_000, lookup });
         push(`${name}: DNS`, true, `Wrote, saw and removed a test TXT record at ${record}`);
       } catch (err) {
         push(`${name}: DNS`, false, (err as Error).message);

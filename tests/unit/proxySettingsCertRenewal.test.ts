@@ -85,6 +85,8 @@ describe("cert-renewal routes", () => {
     expect((await request(app()).put("/cert-renewal").send({ waitHours: 48 })).status).toBe(400);
     expect((await request(app()).put("/cert-renewal").send({ acme: { dns: { provider: "godaddy", apiKey: "k" } } })).status).toBe(400);
     expect((await request(app()).put("/cert-renewal").send({ acme: { dns: { provider: "cloudflare", apiToken: "t", extra: 1 } } })).status).toBe(400);
+    expect((await request(app()).put("/cert-renewal").send({ acme: { dnsLookups: "google" } })).status).toBe(400);
+    expect((await request(app()).put("/cert-renewal").send({ acme: { dnsLookups: "custom", dnsLookupServers: ["1", "2", "3", "4", "5"] } })).status).toBe(400);
     expect(m.saveCertRenewalConfig).not.toHaveBeenCalled();
   });
 

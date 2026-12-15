@@ -335,7 +335,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 ## services/acmeService.ts
 
-**What it owns:** Business rule 222, the ACME half. The `acme` block inside the `certRenewal` Setting (directory URL, contact email, names, `termsAgreed`, EAB key ID + HMAC sealed, `http-01` | `dns-01`, the DNS provider with its secret sealed, `aliasDomain` + `aliasOverrides`); the `acmeAccount` Setting (account key sealed, account URL, per directory URL — a new directory makes a new account); the `acmeHttpChallenges` Setting (live HTTP-01 tokens, 1 h TTL).
+**What it owns:** Business rule 222, the ACME half. The `acme` block inside the `certRenewal` Setting (directory URL, contact email, names, `termsAgreed`, EAB key ID + HMAC sealed, `http-01` | `dns-01`, the DNS provider with its secret sealed, `aliasDomain` + `aliasOverrides`, `dnsLookups` public | system | custom + `dnsLookupServers` 1-4 IPs — the ACME DNS lookups, used only by ACME's checks); the `acmeAccount` Setting (account key sealed, account URL, per directory URL — a new directory makes a new account); the `acmeHttpChallenges` Setting (live HTTP-01 tokens, 1 h TTL).
 
 **Public API:** `ACME_DIRECTORY_PRESETS`, `ACME_DEFAULTS`, `parseAcmeConfig`, `mergeAcmeConfig` (secrets write-only: absent/empty keeps the stored one for the same provider, a new one is sealed), `maskAcmeConfig`, `validateAcmeConfig`, `challengeRecords`, `putHttpChallenge` / `removeHttpChallenge` / `getHttpChallenge`, `issueCertificate`, `testAcmeSetup`, `type AcmeConfig`
 
@@ -362,7 +362,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 **What it owns:** DNS-01 record writes for rule 222: `createDnsWriter` for cloudflare (API token; zone found by walking the labels), azure (client-credentials token → ARM `dnsZones/<zone>/TXT/<relative>`, whole value set rewritten), route53 (`ChangeResourceRecordSets` signed by `utils/sigv4`, UPSERT the set, DELETE the exact last set), rfc2136 (`nsupdate -k <0600 key file> -t 30`, script on stdin). Challenge names (`challengeRecordName`, `aliasTarget`, `txtRecordFor`), `checkChallengeAlias`, `waitForTxt`, `nsupdateAvailable`.
 
-**Public API:** `createDnsWriter`, `challengeRecordName`, `aliasTarget`, `txtRecordFor`, `route53ChangeXml`, `nsupdateScript`, `checkChallengeAlias`, `waitForTxt`, `nsupdateAvailable`, `type AcmeDnsProvider`, `type DnsWriter`, `type DnsLookup`
+**Public API:** `createDnsWriter`, `createDnsLookup`, `type AcmeLookupMode`, `challengeRecordName`, `aliasTarget`, `txtRecordFor`, `route53ChangeXml`, `nsupdateScript`, `checkChallengeAlias`, `waitForTxt`, `nsupdateAvailable`, `type AcmeDnsProvider`, `type DnsWriter`, `type DnsLookup`
 
 **Cross-service deps:** `utils/sigv4`; node `fetch`, `node:dns/promises`, `node:child_process` (`nsupdate`).
 
@@ -372,7 +372,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 - Every record name and value is checked before any provider call: names must be DNS names, values base64url ACME digests — nothing reaches a URL, an XML body or the nsupdate script unchecked. RFC 2136 settings (server, key name, base64 secret, zone) are validated when the writer is built.
 - The TSIG secret goes in a 0600 temp file that is removed after every call, never on the command line.
 - A writer's calls are serialized (apex + wildcard share one TXT name whose set Azure / Route 53 rewrite whole).
-- Lookups for the alias check and the authoritative NS use public resolvers first (the CA sees public DNS; an internal split-horizon copy of the zone may lack the record), then the system resolver; when no authoritative server answers from here, `waitForTxt` waits a fixed 120 s instead of failing.
+- The ACME DNS lookups setting (`createDnsLookup`) picks the resolvers for the alias check and for finding the zone's name servers, and nothing else in Polaris: `public` (default) = 1.1.1.1 / 8.8.8.8, then this server's resolver when they cannot be reached (a no-such-record answer is final) — right under split-horizon DNS, where an internal copy of the zone may lack the records; `system` = this server's resolver only; `custom` = the operator's 1-4 addresses. The TXT record is then asked of the zone's authoritative servers directly in every mode; when none is found, or three answers in a row are timeouts rather than no-such-record, `waitForTxt` waits a fixed 120 s instead of failing.
 
 **When changing this:**
 - Unit tests: `tests/unit/acmeDnsService.test.ts` (fetch stubbed, nsupdate runner injected, lookups injected).
