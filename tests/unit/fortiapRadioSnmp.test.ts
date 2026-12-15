@@ -20,7 +20,21 @@ import {
   decodeRadioType,
   parseStationInfoCount,
   parseVapSuffix,
+  snmpRadioIndexOffset,
 } from "../../src/utils/fortiapRadioSnmp.js";
+
+describe("snmpRadioIndexOffset", () => {
+  // The MIB counts radios from 0 (FAP-231K: 0, 1, 2); the controller's
+  // radio_id from 1. Shifting puts both on the controller's number.
+  it("shifts a 0-based table by one", () => {
+    expect(snmpRadioIndexOffset(["0", "1", "2"])).toBe(1);
+    expect(snmpRadioIndexOffset([2, 0])).toBe(1);
+  });
+  it("leaves a table that already numbers from 1 alone, and an empty one", () => {
+    expect(snmpRadioIndexOffset(["1", "2", "3"])).toBe(0);
+    expect(snmpRadioIndexOffset([])).toBe(0);
+  });
+});
 
 describe("column OIDs", () => {
   // The two columns the station collector already used since before this
@@ -88,6 +102,14 @@ describe("decodeRadioType", () => {
   // the channel-based derivation rather than picking one.
   it("gives no band for plain 802.11n", () => {
     expect(decodeRadioType(7)).toEqual({ label: "802.11n", band: null });
+  });
+
+  // Past the published enum: a FAP-231K on FortiAP 7.6.5 answers 12 for its
+  // 802.11be-2G radio and 13 for its 802.11be-5G one (matched by BSSID).
+  it("decodes the 802.11be values seen on a FAP-231K", () => {
+    expect(decodeRadioType(12)).toEqual({ label: "802.11be 2.4GHz", band: "2.4GHz" });
+    expect(decodeRadioType(13)).toEqual({ label: "802.11be 5GHz", band: "5GHz" });
+    expect(decodeRadioType(255)).toEqual({ label: null, band: null });
   });
 
   // No 6 GHz member exists in this module at all — a 6E radio is out-of-enum.

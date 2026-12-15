@@ -265,6 +265,7 @@ export interface PathCheckSampleRow {
   bodyExcerpt: string | null;
   error: string | null;
   resolvedIp: string | null;
+  tlsNotBefore: Date | null;
   tlsNotAfter: Date | null;
   tlsIssuer: string | null;
   hopCount: number | null;

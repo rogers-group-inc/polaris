@@ -18,8 +18,8 @@ import { buildFcInventory, FC_ERROR_COLUMNS, FC_SYMBOLS, IFTYPE_FIBRE_CHANNEL, w
 import { snmpSelfIdentity, hasSelfIdentity, type EntityIdentityRow, type SnmpSelfIdentity } from "../../utils/snmpEntityIdentity.js";
 import { logger } from "../../utils/logger.js";
 import type { ApRadioSample, ApVapSample } from "../../utils/fortiapMonitorRow.js";
-import { FAP_RADIO_OID, FAP_VAP_OID, decodeRadioMode, decodeChannelWidth, decodeRadioType, parseStationInfoCount, parseVapSuffix } from "../../utils/fortiapRadioSnmp.js";
-import { deriveRadioBand } from "../../utils/fortiapRadioBand.js";
+import { FAP_RADIO_OID, FAP_VAP_OID, decodeRadioMode, decodeChannelWidth, decodeRadioType, parseStationInfoCount, parseVapSuffix, snmpRadioIndexOffset } from "../../utils/fortiapRadioSnmp.js";
+import { deriveRadioBand, radioBandIsGuess } from "../../utils/fortiapRadioBand.js";
 import { resolveOidSync, ensureRegistryLoaded, type ResolveScope } from "../oidRegistry.js";
 import { deriveDiskBytes, type VendorTelemetryProfile } from "../vendorTelemetryProfiles.js";
 import { pickDbProfile, type ProfileSubject } from "../profileResolver.js";
@@ -2294,6 +2294,12 @@ async function collectWirelessStationsSnmp(session: any): Promise<WirelessStatio
   // field only emit 6-byte MACs; an 8-byte row would still decode but
   // wouldn't match anything in Polaris's endpoint inventory anyway. Drop
   // those silently rather than persist a malformed MAC.
+  // Same numbering as the radio rows: the controller's, from 1. The radio
+  // table's own index says whether the MIB counts from 0; when that walk
+  // failed, a station on radio 0 says it.
+  const offset = snmpRadioIndexOffset(bandByRadio.size > 0
+    ? bandByRadio.keys()
+    : Array.from(ssids.keys(), (s) => String(s).split(".")[0] ?? ""));
   const out: WirelessStationSample[] = [];
   for (const suffix of ssids.keys()) {
     const parts = String(suffix).split(".");
@@ -2323,7 +2329,7 @@ async function collectWirelessStationsSnmp(session: any): Promise<WirelessStatio
       staMacAddr,
       staIpAddr,
       ssid,
-      radioId: Number.isFinite(radioId) ? radioId : null,
+      radioId: Number.isFinite(radioId) ? radioId + offset : null,
       wlanId:  Number.isFinite(wlanId)  ? wlanId  : null,
       band:    Number.isFinite(radioId) ? (bandByRadio.get(String(radioId)) ?? null) : null,
       vlanId:  vlanId,
@@ -2369,19 +2375,24 @@ async function collectApRadiosSnmp(session: any): Promise<ApRadioSample[] | unde
 
   const vaps = await collectApVapsSnmp(session);
 
+  // The MIB numbers radios from 0, the controller from 1 — store the
+  // controller's number so both sources describe the same radio row.
+  const offset = snmpRadioIndexOffset(modes.keys());
   const out: ApRadioSample[] = [];
   for (const suffix of Array.from(modes.keys()).sort((a, b) => Number(a) - Number(b))) {
-    const radioIndex = Number(suffix);
-    if (!Number.isInteger(radioIndex)) continue;
+    const mibIndex = Number(suffix);
+    if (!Number.isInteger(mibIndex)) continue;
     const typeInfo = decodeRadioType(types.get(suffix));
     const channel = snmpVbToNumber(channels.get(suffix));
     out.push({
-      radioIndex,
+      radioIndex: mibIndex + offset,
       radioType: typeInfo.label,
       // The type enum names the band outright for seven of its eight members,
       // which beats deriving it from the channel; plain 802.11n and anything
-      // outside the enum fall through to the shared derivation.
+      // outside the enum (every Wi-Fi 6/6E/7 radio) fall through to the
+      // shared derivation — a guess on a channel 6 GHz also uses.
       band: typeInfo.band ?? deriveRadioBand(typeInfo.label, channel ?? null),
+      bandGuessed: !typeInfo.band && radioBandIsGuess(typeInfo.label, channel ?? null),
       mode: decodeRadioMode(modes.get(suffix)),
       channel: channel ?? null,
       bandwidthMhz: decodeChannelWidth(widths.get(suffix)),
@@ -2397,7 +2408,7 @@ async function collectApRadiosSnmp(session: any): Promise<ApRadioSample[] | unde
       baseBssid: null,
       clientCount: parseStationInfoCount(snmpVbToString(stationInfos.get(suffix))),
       countryCode: snmpVbToString(countries.get(suffix)).trim() || null,
-      ...(vaps ? { vaps: vaps.get(radioIndex) ?? [] } : {}),
+      ...(vaps ? { vaps: vaps.get(mibIndex) ?? [] } : {}),
     });
   }
   return out;

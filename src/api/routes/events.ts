@@ -11,7 +11,8 @@ import { getAlertHistorySettings, normalizeAlertHistoryDays, updateAlertHistoryS
 import { SECRET_MASK, isMaskedSecret } from "../../utils/secretMask.js";
 import { csvParam } from "../../utils/text.js";
 import { buildPrismaTextFilter } from "../../utils/prismaTextFilter.js";
-import { queryEventsPage, listEventResourceTypes, eventDeviceFilter } from "../../services/eventLogService.js";
+import { queryEventsPage, listEventResourceTypes, eventDeviceFilter, eventMineFilter } from "../../services/eventLogService.js";
+import { resolveCallerTags, callerHasTags, recordsCarryingCallerTag } from "../../services/writeScopeService.js";
 import { SYSLOG_FACILITIES } from "../../services/syslogForwarderService.js";
 import {
   getArchiveSettings,
@@ -69,6 +70,9 @@ const ListQuerySchema = z.object({
   // Sort whitelist; validated below.
   sortBy: z.string().optional(),
   sortDir: z.enum(["asc", "desc"]).optional(),
+  // Rule 141 (h): "My entries" — only events about an asset, or filed on a
+  // network, that carries one of the caller's tags. A view filter, never a gate.
+  mine: z.enum(["1", "true", "0", "false"]).optional(),
 });
 
 /**
@@ -160,6 +164,14 @@ router.get("/", requirePermission("events", "read"), async (req, res, next) => {
       buildTextFilter("message", q.message, q.messageOp),
       await eventDeviceFilter(q.device, q.deviceOp),
     ].filter((f): f is Record<string, unknown> => f !== undefined);
+    const mine = q.mine === "1" || q.mine === "true";
+    let hasTags = false;
+    if (mine) {
+      const caller = await resolveCallerTags(req);
+      hasTags = callerHasTags(caller);
+      const { assetIds, subnetIds } = await recordsCarryingCallerTag(caller);
+      textFilters.push(eventMineFilter(assetIds, subnetIds));
+    }
     if (textFilters.length) where.AND = textFilters;
 
     // Sort whitelist. Reject anything outside the catalogue with a 400 —
@@ -179,7 +191,8 @@ router.get("/", requirePermission("events", "read"), async (req, res, next) => {
 
     const { events, total } = await queryEventsPage({ where, orderBy, skip: offset, take: limit });
 
-    res.json({ events, total, limit, offset });
+    // `callerHasTags` only under mine: the page's empty My view says why.
+    res.json({ events, total, limit, offset, ...(mine ? { mine, callerHasTags: hasTags } : {}) });
   } catch (err) {
     next(err);
   }

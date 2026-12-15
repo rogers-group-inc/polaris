@@ -126,6 +126,9 @@ the asset's IP and any pin on it are cleared, so a replacement device can take
 the address without a duplicate-IP conflict. The address stays on the asset's
 IP history and is recorded in an `asset.ip_released` event. Discovery does not
 put an address back while the asset stays decommissioned; reactivating it does.
+Its DHCP reservations are released too, and removed from the FortiGate
+([rule 40(n)](Business-Rules#rule-40)). Reactivating the asset does not
+restore them; reserve the address again if it needs one.
 
 `quarantined` parks the flag so releasing a quarantine restores status *and*
 monitoring together; otherwise releasing would hand the device back to the
@@ -249,7 +252,8 @@ dashboard row still opens the Assets page in a new tab.
 The tables work the same way everywhere: Assets, Users (users, roles and group
 mappings), Automations, IPAM (blocks and networks), Path Monitor (the check list
 and a check's Results), saved Discoveries, and on an asset's details the ARP
-Table, IPsec Tunnels & peers, Alerts and This Asset's Automations.
+Table, IPsec Tunnels & peers, Alerts, This Asset's Automations and the System
+tab's Interfaces, Storage and Hardware Sensors.
 
 - **Click a row** to select it (Ctrl+click adds or removes a row, Shift+click
   or a drag selects a range).
@@ -972,6 +976,15 @@ included. Rows hidden by a filter keep their setting.
 minute and keeps its full history, an unmonitored one is kept for 24 hours only.
 The header button reads **Monitor all** (or **Unmonitor all** once every volume
 is monitored) and switches every volume.
+
+**Open a row by double-clicking it.** In the Interfaces, Storage and Hardware
+Sensors tables, double-click anywhere on a row to open that interface, volume
+or sensor, just as clicking its name does. Right-click anywhere on the row for
+its menu: **Open**, plus **Monitor** or **Unmonitor** on an interface or a
+volume (the same switch as the row's button; greyed out without permission to
+edit assets). An interface whose address sits in a Polaris network also offers
+**Open network**. Clicking a row selects it, as in the other tables (see
+[the row menu](#the-row-menu)).
 
 **Clear the filters in one click.** Each table in the asset panel that has
 column filters (Interfaces, IPsec, Software, Services and Events) has a
@@ -1869,6 +1882,17 @@ and transmit power; transmit power is shown **as the source reported it** — a
 percentage of the radio's ceiling from the controller, and the AP's own MIB
 integers with no unit, because that MIB publishes none.
 
+Radios are numbered the way the controller numbers them, from **Radio 1**, even
+on an AP Polaris also polls over SNMP (whose MIB counts from 0), so both sources
+describe the same radio. Radio slots the controller reports as **Not Exist** are
+not listed. A radio's band comes from its type when the type names it
+(`802.11be-6G` is 6 GHz), so a 6 GHz radio on a channel that 2.4 or 5 GHz also
+uses still reads 6 GHz. A radio in **Monitor** mode or **Disabled** has no type
+and no channel; it still reads 6 GHz when its hardware supports only 6 GHz, as
+the third radio of a FortiAP 231K or 244K does. A 6 GHz radio set to Monitor
+scans and serves no clients: to put SSIDs on it, set that radio to **AP** in
+the FortiAP profile on the FortiGate.
+
 **Channel utilization** is how much of the time the radio found its channel busy —
 its own traffic, neighbouring networks and interference together — as a bar with the
 percentage (blue, amber above 50%, red above 75%). It is the latest reading from the
@@ -2322,8 +2346,8 @@ The tab is labelled **Paths**. Shown on a host that runs at least one
 [path check](Path-Monitor). A table lists every check the host runs; click one to see its **Latency**
 (with optional DNS / Connect / TLS / TTFB lines and any automation SLA shaded),
 **Availability**, **HTTP status**, the **Latest result** (body fingerprint and
-size, TLS issuer and days to expiry, error text, and a body excerpt when one
-was kept) and the **Path** — the traceroute, each hop linked to the device
+size, TLS issuer, the certificate's validity period and days to expiry, error
+text, and a body excerpt when one was kept) and the **Path** — the traceroute, each hop linked to the device
 Polaris monitors at that address, with changed hops marked against the previous
 trace. These results describe the path from this host; they never change the
 host's own Up / Down. The path graph has an **Export** menu (screenshot, PDF or

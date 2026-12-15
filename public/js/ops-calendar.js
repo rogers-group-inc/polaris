@@ -55,7 +55,12 @@
   var itemsByKey = {};        // key → item, for the click handler
   var available = {};         // kind → true when the server returned it
   var hiddenKinds = readHidden();
+  var scope = readScope();    // "all" | "mine" (rule 141 (h))
   var renderSeq = 0;
+
+  function readScope() {
+    try { return localStorage.getItem("polaris.opsCalScope") === "mine" ? "mine" : "all"; } catch (e) { return "all"; }
+  }
 
   function readView() {
     try { return viewOf(localStorage.getItem("polaris.opsCalView") || localStorage.getItem("polaris.maintCalView")); } catch (e) { return "month"; }
@@ -220,8 +225,15 @@
                 v.charAt(0).toUpperCase() + v.slice(1) + "</button>";
             }).join("") +
           "</div>" +
-          '<span class="hint maint-cal-hint">Server local time — ' +
-            (create ? "click a day to schedule a maintenance window, or an item to open it." : "click an item to open it.") + "</span>" +
+          // All Tags / My Tags (rule 141 (h)): My Tags is the items about a
+          // device that carries one of the signed-in account's tags.
+          '<select id="maint-cal-scope" class="maint-cal-scope" aria-label="Whose entries" title="My Tags: only entries about devices that carry one of your tags">' +
+            [["all", "All Tags"], ["mine", "My Tags"]].map(function (s) {
+              return '<option value="' + s[0] + '"' + (scope === s[0] ? " selected" : "") + ">" + s[1] + "</option>";
+            }).join("") +
+          "</select>" +
+          '<span class="hint maint-cal-hint">' +
+            (create ? "Click a day to schedule a maintenance window, or an item to open it." : "Click an item to open it.") + "</span>" +
         "</div>" +
         '<div class="maint-cal-kinds" id="maint-cal-kinds" role="group" aria-label="Show"></div>' +
         '<div class="maint-cal-dow">' + DOW.map(function (d) { return "<div>" + d + "</div>"; }).join("") + "</div>" +
@@ -266,6 +278,14 @@
         x.classList.toggle("btn-primary", on);
         x.classList.toggle("btn-secondary", !on);
       });
+      render();
+    });
+    var scopeEl = host.querySelector("#maint-cal-scope");
+    scopeEl.addEventListener("change", function () {
+      var next = scopeEl.value === "mine" ? "mine" : "all";
+      if (next === scope) return;
+      scope = next;
+      try { localStorage.setItem("polaris.opsCalScope", scope); } catch (err) { /* per-browser convenience only */ }
       render();
     });
     host.querySelector("#maint-cal-kinds").addEventListener("change", function (e) {
@@ -361,7 +381,7 @@
 
     var res;
     try {
-      res = await api.calendar.get(dayKey(gridStart), dayKey(gridEnd));
+      res = await api.calendar.get(dayKey(gridStart), dayKey(gridEnd), { mine: scope === "mine" });
     } catch (err) {
       if (seq !== renderSeq) return;
       grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1">' +
@@ -372,7 +392,10 @@
     KINDS.forEach(function (k) { available[k] = Array.isArray(res[k]); });
     var kindsEl = document.getElementById("maint-cal-kinds");
     if (kindsEl) kindsEl.innerHTML = kindsHTML();
-    noteEl.textContent = res.truncated ? "Too many items to show them all here — some are omitted." : "";
+    noteEl.textContent = [
+      res.mine && res.callerHasTags === false ? "Your account has no tags, so My Tags shows nothing. Choose All Tags, or ask an administrator to tag your account." : "",
+      res.truncated ? "Too many items to show them all here — some are omitted." : "",
+    ].filter(Boolean).join(" ");
 
     var all = itemsOf(res, hiddenKinds);
     itemsByKey = {};

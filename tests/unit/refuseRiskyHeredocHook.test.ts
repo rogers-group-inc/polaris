@@ -49,10 +49,24 @@ describe("refuse-risky-heredoc hook — refuses what the error log recorded", ()
     expect(run(`tee out.txt <<'EOF'\ncafé\nEOF`).status).toBe(2);
   });
 
-  it("a heredoc appended to a repo file (LF into a CRLF working copy)", () => {
+  it("a heredoc appended to a repo file", () => {
     const r = run(`cat >> tests/unit/resolveMonitorSettings.test.ts <<'EOF'\nit("x", () => {});\nEOF`);
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/appended to tests\/unit\/resolveMonitorSettings\.test\.ts/);
+  });
+
+  it.each([
+    ["a leftover `python -` stub chained before a check", `python - && grep -c x file`],
+    ["a bare python", `python`],
+    ["python3 with only flags", `cd /d/x && python3 -u`],
+    ["node with only flags", `node --input-type=module`],
+    ["an env-prefixed python -", `PYTHONIOENCODING=utf-8 python -`],
+    ["a path-qualified python.exe", `/c/Python312/python.exe -`],
+    ["npx tsx with no script", `npx tsx`],
+  ])("an interpreter left waiting on stdin: %s", (_label, cmd) => {
+    const r = run(cmd);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/reads its program from stdin/);
   });
 });
 
@@ -68,6 +82,17 @@ describe("refuse-risky-heredoc hook — lets the ordinary shapes through", () =>
     ["no heredoc at all", `git status --short`],
     ["a here-string", `grep x <<< "a${BS}b"`],
     ["a plain-ASCII file write", `cat > "$TEMP/burn.js" <<'EOF'\nconst end = Date.now() + 9000; while (Date.now() < end) {}\nEOF`],
+    ["python running a script", `python "$TEMP/fix.py" src/a.ts`],
+    ["python -c", `python -c "print(1)"`],
+    ["python -m", `python -m json.tool a.json`],
+    ["node --version", `node --version`],
+    ["node --check on a file", `node --check public/js/app.js`],
+    ["python fed by a pipe", `cat a.json | python -m json.tool`],
+    ["python - fed by a pipe", `cat fix.py | python -`],
+    ["python - fed by a redirect", `python - < "$TEMP/fix.py"`],
+    ["the word python inside a quoted commit message", `git commit -m "drop the python; it hung"`],
+    ["which python", `which python`],
+    ["grep for node", `grep -rn node src`],
   ])("%s", (_label, cmd) => {
     expect(run(cmd).status).toBe(0);
   });

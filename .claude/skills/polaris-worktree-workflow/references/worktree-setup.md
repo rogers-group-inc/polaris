@@ -72,10 +72,15 @@ A fresh worktree has no `.env`, no `node_modules` and no `src/generated/prisma`.
 
 ## Line endings and the docs
 
-`core.autocrlf=true` here, so files check out CRLF and commit LF (`text=auto`). New files
-written with LF are fine. Check the diffstat per file before committing: a whole-file CRLF flip
-or a stray NUL byte turns a one-line change into thousands of lines and makes git treat the
-file as binary (`grep -n` then prints "Binary file … matches"; use `grep -a`).
+Since 2026-12-11 `.gitattributes` says `* text=auto eol=lf`: every text file is LF in the index
+AND the working copy, whatever `core.autocrlf` is. Before that, `core.autocrlf=true` checked
+files out CRLF, and that was the error log's largest edit-trap source (anchors spanning `\r\n`,
+`sed -i` rewriting endings, LF heredocs appended into CRLF files). A worktree or checkout made
+before the change can still be CRLF (`git ls-files --eol` shows `w/crlf`): refresh it on a
+CLEAN tree with `git rm -rq --cached . && git reset -q --hard`. `worktree-start.mjs` warns
+when a new worktree comes out CRLF. Still check the diffstat per file before committing: a
+stray NUL byte turns a one-line change into a binary-file diff (`grep -n` then prints "Binary
+file … matches"; use `grep -a`).
 
 ## Committing beside other sessions
 

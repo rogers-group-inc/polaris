@@ -192,6 +192,20 @@ export async function eventDeviceFilter(
 }
 
 /**
+ * Rule 141 (h) — the Events log's "My entries": a where-fragment keeping the
+ * events ABOUT one of these assets (`Event.assetId`, stamped by logEvent) or
+ * filed on one of these networks (`resourceType` "subnet"). Pure. With nothing
+ * to match it matches nothing (`id IN ()`), never everything.
+ */
+export function eventMineFilter(assetIds: readonly string[], subnetIds: readonly string[]): Record<string, unknown> {
+  const arms: Record<string, unknown>[] = [];
+  if (assetIds.length) arms.push({ assetId: { in: [...assetIds] } });
+  if (subnetIds.length) arms.push({ resourceType: "subnet", resourceId: { in: [...subnetIds] } });
+  if (!arms.length) return { id: { in: [] } };
+  return arms.length === 1 ? arms[0] : { OR: arms };
+}
+
+/**
  * Distinct resourceType values inside the retention window — feeds the Events
  * page Resource-column multi-select. Low cardinality, so groupBy is cheap.
  */

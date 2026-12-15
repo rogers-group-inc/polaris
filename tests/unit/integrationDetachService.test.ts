@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   syncAzureTagRegistry: vi.fn(),
   releaseAssetsForDecommission: vi.fn(),
   releaseInfraReservationsForAssets: vi.fn(),
+  releaseDhcpDecom: vi.fn(async () => ({ released: 0, deferred: 0, skipped: 0, failed: 0 })),
   recomputeDependencyTree: vi.fn(),
   warn: vi.fn(),
 }));
@@ -26,7 +27,7 @@ vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 vi.mock("../../src/services/eventLogService.js", (orig) => import("./_eventLogStub.js").then((s) => s.withEventLogStubs(orig)));
 vi.mock("../../src/services/tagAssignmentService.js", () => ({ syncAzureTagRegistry: h.syncAzureTagRegistry }));
 vi.mock("../../src/services/maintenanceScheduleService.js", () => ({ releaseAssetsForDecommission: h.releaseAssetsForDecommission }));
-vi.mock("../../src/services/reservationService.js", () => ({ releaseInfraReservationsForAssets: h.releaseInfraReservationsForAssets }));
+vi.mock("../../src/services/reservationService.js", () => ({ releaseInfraReservationsForAssets: h.releaseInfraReservationsForAssets, releaseInterfaceIpsOfRetiredGates: vi.fn(async () => 0), releaseDhcpReservationsOfDecommissionedAssets: h.releaseDhcpDecom }));
 vi.mock("../../src/services/dependencyTreeService.js", () => ({ recomputeDependencyTree: h.recomputeDependencyTree }));
 vi.mock("../../src/utils/logger.js", () => ({ logger: { info: vi.fn(), warn: h.warn, error: vi.fn(), debug: vi.fn() } }));
 
@@ -356,6 +357,11 @@ describe("detachIntegration — decommission (B-D1)", () => {
     expect(ids).toEqual(["sw", "ap", "srv"]);
     expect(opts).toMatchObject({ actor: "alice", statusChangedBy: "alice", reason: 'its only source, the integration "Corp vCenter", was deleted' });
     expect(h.releaseAssetsForDecommission.mock.invocationCallOrder[0]).toBeLessThan(asset.updateMany.mock.invocationCallOrder[0]);
+    // Rule 40(n): every retired asset's DHCP reservations, after the status write.
+    expect(h.releaseDhcpDecom).toHaveBeenCalledWith({
+      assetIds: ["sw", "ap", "srv"], reason: 'its only source, the integration "Corp vCenter", was deleted', actor: "alice",
+    });
+    expect(asset.updateMany.mock.invocationCallOrder[0]).toBeLessThan(h.releaseDhcpDecom.mock.invocationCallOrder[0]);
   });
 
   it("skips the infra release when no switch or AP is retired", async () => {

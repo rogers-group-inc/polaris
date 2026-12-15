@@ -63,7 +63,7 @@ function varSrc(name: string): string {
 const FN_NAMES = [
   "_storageStreamDelivers", "_streamSwitchedOff", "_showSystemSection", "_renderStorageTable", "_storageDetailsFor", "_storageHealthCell", "_setStorageDetailsFromVirtualization",
   "_poolLayoutsHTML", "_poolMemberUnhealthy", "_poolScanText", "_isWorkloadPlatform",
-  "_storageMonToggleHTML", "_storageMonSet", "_ifaceMonIsOn",
+  "_storageMonToggleHTML", "_storageMonSet", "_ifaceMonIsOn", "_rowMonToggleMenuItem",
 ];
 const SRC = varSrc("_STORAGE_DELIVERING_METHODS") + "\n" +
   varSrc("_STORAGE_MON_TITLE_ON") + "\n" + varSrc("_STORAGE_MON_TITLE_OFF") + "\n" +
@@ -237,6 +237,66 @@ describe("the Monitored / Unmonitored buttons", () => {
     const el = renderWith(["/"]);
     expect((el.querySelector("#storage-poll-all") as HTMLButtonElement).disabled).toBe(true);
     expect(Array.from(el.querySelectorAll(".asset-storage-toggle")).every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+  });
+});
+
+// Row gestures (app-modals.js): a row marked data-row-menu-row replays a
+// double click / right click on its [data-row-menu] name, whose handler hands
+// showRowMenu an Open primary item plus Monitor / Unmonitor.
+describe("the row menu", () => {
+  let menuCalls: { anchor: Element; items: any[] }[];
+  let opened: string | null;
+  function renderWith(monitoredStorage: string[]) {
+    withStreams({ storage: "snmp" });
+    document.body.innerHTML = '<div data-shot-section="storage" id="sec"><div id="storage"></div></div>';
+    const el = document.getElementById("storage")!;
+    const rows = [{ mountPath: "/", usedBytes: 1, totalBytes: 2 }, { mountPath: "/data", usedBytes: 1, totalBytes: 2 }];
+    g._renderStorageTable(el, { storage: rows, monitoredStorage }, { id: "A1", assetType: "server" });
+    return el;
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  beforeEach(() => {
+    menuCalls = [];
+    opened = null;
+    g.showRowMenu = (anchor: Element, items: any[]) => { menuCalls.push({ anchor, items }); };
+    g.openStorageDetailPanel = (_a: any, mount: string) => { opened = mount; };
+    g.showToast = () => {};
+  });
+
+  it("marks each row and its mount name for the row gestures", () => {
+    const el = renderWith([]);
+    const trs = Array.from(el.querySelectorAll("tbody tr"));
+    expect(trs.every((tr) => tr.hasAttribute("data-row-menu-row"))).toBe(true);
+    expect(trs.every((tr) => tr.querySelector(".asset-storage-link[data-row-menu]"))).toBe(true);
+  });
+
+  it("offers Open volume (primary) and the row's Monitor / Unmonitor", () => {
+    const el = renderWith(["/"]);
+    (el.querySelectorAll(".asset-storage-link")[0] as HTMLElement).click();
+    (el.querySelectorAll(".asset-storage-link")[1] as HTMLElement).click();
+    expect(menuCalls[0].items.map((i) => i.label)).toEqual(["Open volume", "Unmonitor"]);
+    expect(menuCalls[0].items[0].primary).toBe(true);
+    expect(menuCalls[1].items.map((i) => i.label)).toEqual(["Open volume", "Monitor"]);
+    menuCalls[1].items[0].onSelect();
+    expect(opened).toBe("/data");
+  });
+
+  it("Monitor presses the row's switch, which writes monitoredStorage", async () => {
+    const calls: any[] = [];
+    g.api = { assets: { update: async (_id: string, patch: any) => { calls.push(patch); } } };
+    const el = renderWith([]);
+    (el.querySelectorAll(".asset-storage-link")[1] as HTMLElement).click();
+    menuCalls[0].items[1].onSelect();
+    await tick();
+    expect(calls).toEqual([{ monitoredStorage: ["/data"] }]);
+    expect(el.querySelectorAll(".asset-storage-toggle")[1].textContent).toBe("Monitored");
+  });
+
+  it("greys Monitor out without asset write access", () => {
+    g.canManageAssets = () => false;
+    const el = renderWith([]);
+    (el.querySelectorAll(".asset-storage-link")[0] as HTMLElement).click();
+    expect(menuCalls[0].items[1].disabled).toBe(true);
   });
 });
 

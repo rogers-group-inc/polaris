@@ -289,6 +289,8 @@ function requestOnce(
           if (cert && cert.valid_to) {
             const na = new Date(cert.valid_to);
             if (!Number.isNaN(na.getTime())) s.tlsNotAfter = na.toISOString();
+            const nb = cert.valid_from ? new Date(cert.valid_from) : null;
+            if (nb && !Number.isNaN(nb.getTime())) s.tlsNotBefore = nb.toISOString();
             const issuer = cert.issuer as Record<string, string | string[]> | undefined;
             const cn = issuer?.CN;
             s.tlsIssuer = (Array.isArray(cn) ? cn[0] : cn) || (issuer ? Object.entries(issuer).map(([k, v]) => `${k}=${v}`).join(", ") : null);

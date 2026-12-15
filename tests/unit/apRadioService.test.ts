@@ -113,6 +113,24 @@ describe("persistApRadioInventory — radios", () => {
     expect(calls.radioUpdates()[0].data).toEqual({ channel: 11, txPowerConfig: 17, source: "snmp", lastSeen: NOW });
   });
 
+  it("a band guessed from a channel 6 GHz shares never overwrites a stored band; a named one does", async () => {
+    // The controller named this radio 6 GHz from "802.11be-6G"; SNMP sees
+    // channel 153 on an unnamed Wi-Fi 7 type and can only guess 5 GHz.
+    given([storedRadio({ band: "6GHz", channel: 153 })], []);
+    await persistApRadioInventory("ap1", [radio({ band: "5GHz", bandGuessed: true, channel: 153 })], "snmp", NOW);
+    expect(calls.radioUpdates()[0].data).toEqual({ source: "snmp", lastSeen: NOW });
+
+    given([storedRadio({ band: "6GHz", channel: 153 })], []);
+    await persistApRadioInventory("ap1", [radio({ band: "5GHz", channel: 153 })], "fortios", NOW);
+    expect(calls.radioUpdates().at(-1).data).toEqual({ band: "5GHz", source: "fortios", lastSeen: NOW });
+  });
+
+  it("a guessed band still fills a radio that has none", async () => {
+    given([storedRadio({ band: null, channel: 1 })], []);
+    await persistApRadioInventory("ap1", [radio({ band: "2.4GHz", bandGuessed: true, channel: 1 })], "snmp", NOW);
+    expect(calls.radioUpdates()[0].data).toEqual({ band: "2.4GHz", source: "snmp", lastSeen: NOW });
+  });
+
   it("writes a zero (a falsy but real value)", async () => {
     given([storedRadio({ clientCount: 4 })], []);
     await persistApRadioInventory("ap1", [radio({ clientCount: 0 })], "fortios", NOW);

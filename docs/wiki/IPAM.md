@@ -338,6 +338,15 @@ The table works like the Assets list:
 - **Several rows.** Select them, then right-click one of them: **Release (N)**
   releases every selected reservation you are allowed to release and leaves the
   rest alone. **Copy IP addresses** copies the whole selection.
+- **Interface rows.** **Interface** means the address is configured on one of
+  a FortiGate's own interfaces. Only FortiGates produce it. A switch, server or
+  access point whose address is on its own interface shows how the gate hands
+  that address out instead (DHCP reservation, lease, or Active). You cannot
+  release an Interface row while its gate still reports it. It goes by itself
+  when its FortiGate is decommissioned ([rule 40(l)](Business-Rules#rule-40)).
+  If the FortiGate is deleted, or the address is removed from its interface,
+  the row turns **Active** and you can release it
+  ([rule 40(m)](Business-Rules#rule-40)).
 
 The table holds a whole network up to a /18 (16,384 addresses). A larger
 network shows one range at a time, with **Previous range** / **Next range**

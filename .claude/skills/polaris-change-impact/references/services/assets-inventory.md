@@ -443,11 +443,11 @@ Also `carryRegionRename(from, to)` / `rewriteRegionRefs` (rule 169(a)): the `reg
 
 **What it owns:** Asset IP history reads, Settings-backed retention policy, pruning sweep, and the batch writer for *associated* interface IPs (`recordIpHistoryEntries`). The primary-IP rows are still written by the Prisma query extension in `src/db.ts` (`recordIpHistory`).
 
-**Public API:** `getIpHistory(), recordIpHistoryEntries(), prepareIpHistoryEntries(), pruneOldHistory(), getHistorySettings(), updateHistorySettings()`
+**Public API:** `getIpHistory(), recordIpHistoryEntries(), prepareIpHistoryEntries(), pruneOldHistory(), getHistorySettings(), updateHistorySettings(), releasedAddressesOf(), pickReleasedAddresses()`
 
 **Cross-service deps:** None. (`recordIpHistoryEntries` is called by `monitoringService.recordSystemInfoResult`.)
 
-**Used by:** `src/api/routes/assets.ts — fetch IP history for asset detail modal`, `src/api/routes/assets.ts — prune endpoint (manual trigger)`, `src/services/monitoringService.ts — recordIpHistoryEntries() after the asset_associated_ips persist`
+**Used by:** `src/api/routes/assets.ts — fetch IP history for asset detail modal`, `src/api/routes/assets.ts — prune endpoint (manual trigger)`, `src/services/monitoringService.ts — recordIpHistoryEntries() after the asset_associated_ips persist`, `src/services/reservationService.ts — releasedAddressesOf() to resolve a decommissioned asset's address (releaseInfraReservationsForAssets, reconcileOrphanedInfraReservations)`
 
 **Invariants:**
 - History has two writers: (1) the `src/db.ts` Prisma extension on every Asset write that touches the primary `ipAddress`; (2) `recordIpHistoryEntries()`, called from the systemInfo scrape persist with the asset's interface IPs (incl. public WAN / secondary addresses). The batch writer **skips the asset's primary `ipAddress`** (already owned by writer 1) so the two never flip `source` back and forth and churn `firstSeen`.
@@ -456,6 +456,7 @@ Also `carryRegionRename(from, to)` / `rewriteRegionRefs` (rule 169(a)): the `reg
 - `pruneOldHistory()` is a manual operation (not yet hooked to a background job); operator triggers via Server Settings → Maintenance → Prune old IP history.
 - Setting persists across app restarts; read-time filtering is applied client-side by `getIpHistory()` calls.
 
+- `releasedAddressesOf(assetIds)` answers "which address did this asset hold when it was decommissioned" — rule 40(k) clears `ipAddress` on that very write, so code acting after it cannot read the row. Newest `asset.ip_released` Event's `details.previousIpAddress` per asset, else the asset's most recently seen history row (an install whose event retention level drops info Events writes no such Event); two reads per 1000 ids. `pickReleasedAddresses` is its pure half. agentHostPinService's single-asset `releasedAddressOf` (rule 123(g)) reads the Event only.
 - `refreshIpHistoryLastSeen(rows)` is db.ts `recordIpHistory`'s upsert for many (asset, ip, source) rows per statement (chunks of 1000, joined to `assets` so a deleted asset is skipped). It exists for the discovery writes that no longer stage an unchanged IP (utils/assetWritePrune.ts): their history must still advance. Keep its ON CONFLICT clause identical to `recordIpHistory`'s and `recordIpHistoryEntries`' — three writers, one semantics.
 
 **When changing this:**

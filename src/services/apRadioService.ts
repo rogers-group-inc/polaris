@@ -189,6 +189,9 @@ export async function persistApRadioInventory(
     seenRadios.add(radio.radioIndex);
     const stored = storedRadioByIndex.get(radio.radioIndex);
     const merged = mergeFields(radio as unknown as Record<string, unknown>, stored ?? undefined, RADIO_MERGE_FIELDS);
+    // A band guessed from a channel 6 GHz shares never replaces one already
+    // stored: on a Wi-Fi 6E/7 radio the controller named it from the type.
+    if (radio.bandGuessed && stored?.band) delete merged.band;
     if (stored) {
       writes.push(prisma.assetApRadio.update({
         where: { id: stored.id },

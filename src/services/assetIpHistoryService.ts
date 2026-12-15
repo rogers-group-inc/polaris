@@ -48,6 +48,72 @@ export async function getIpHistory(assetId: string) {
   return prisma.assetIpHistory.findMany({ where, orderBy: { lastSeen: "desc" } });
 }
 
+/** Ids per `IN` list when reading the release Events / history of many assets. */
+const RELEASED_ADDRESS_CHUNK = 1000;
+
+/**
+ * Pure picker behind releasedAddressesOf: per asset, the `previousIpAddress`
+ * of its newest `asset.ip_released` Event, else its most recently seen
+ * history address. Inputs may arrive in any order.
+ */
+export function pickReleasedAddresses(
+  events: ReadonlyArray<{ assetId: string | null; timestamp: Date; details: unknown }>,
+  history: ReadonlyArray<{ assetId: string; ip: string; lastSeen: Date }>,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const eventAt = new Map<string, number>();
+  for (const e of events) {
+    if (!e.assetId) continue;
+    const d = e.details;
+    const raw = d && typeof d === "object" && !Array.isArray(d) ? (d as Record<string, unknown>).previousIpAddress : null;
+    const ip = typeof raw === "string" ? raw.trim() : "";
+    if (!ip) continue;
+    const at = e.timestamp.getTime();
+    if ((eventAt.get(e.assetId) ?? -Infinity) >= at) continue;
+    eventAt.set(e.assetId, at);
+    out.set(e.assetId, ip);
+  }
+  const historyAt = new Map<string, number>();
+  for (const h of history) {
+    if (eventAt.has(h.assetId) || !h.ip) continue;
+    const at = h.lastSeen.getTime();
+    if ((historyAt.get(h.assetId) ?? -Infinity) >= at) continue;
+    historyAt.set(h.assetId, at);
+    out.set(h.assetId, h.ip);
+  }
+  return out;
+}
+
+/**
+ * The address each of these assets held when it was decommissioned. Business
+ * rule 40(k) clears `ipAddress` on the decommissioning write itself, so a
+ * caller that acts AFTER that write (giving a decommissioned device's
+ * reservations back) cannot read the address off the row. The write records
+ * it twice: an `asset.ip_released` Event (`details.previousIpAddress`) and an
+ * AssetIpHistory row. The Event is preferred; history is the fallback for an
+ * install whose event retention level drops info Events. Assets with neither
+ * are absent from the map. Two reads per chunk of 1000 ids.
+ */
+export async function releasedAddressesOf(assetIds: readonly string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(assetIds)];
+  const out = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += RELEASED_ADDRESS_CHUNK) {
+    const chunk = ids.slice(i, i + RELEASED_ADDRESS_CHUNK);
+    const [events, history] = await Promise.all([
+      prisma.event.findMany({
+        where: { assetId: { in: chunk }, action: "asset.ip_released" },
+        select: { assetId: true, timestamp: true, details: true },
+      }),
+      prisma.assetIpHistory.findMany({
+        where: { assetId: { in: chunk } },
+        select: { assetId: true, ip: true, lastSeen: true },
+      }),
+    ]);
+    for (const [k, v] of pickReleasedAddresses(events, history)) out.set(k, v);
+  }
+  return out;
+}
+
 /**
  * Pure helper: turn a batch of candidate (ip, source) entries into the deduped
  * row set to upsert. Drops blank IPs, drops the asset's primary `ipAddress`
