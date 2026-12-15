@@ -2918,13 +2918,25 @@ function _wirelessChip(text, title) {
     (title ? ' title="' + escapeHtml(title) + '"' : "") + '>' + escapeHtml(text) + '</span>';
 }
 
+/** The muted em dash every empty Wireless cell shows (as subnetUtilCellHTML's). */
+var _WL_DASH = '<span style="color:var(--color-text-tertiary)">&mdash;</span>';
+
 /**
- * Transmit power as the SOURCES reported it (PolarisAssetShared.radioPowerLabel
- * — the controller's percentage, the MIB's unit-less integers, never
- * converted); an em dash when neither reported anything.
+ * A radio's Power cell: transmit power as the SOURCES reported it, never
+ * converted, in the compact form (PolarisAssetShared.radioPowerShort — "17 ·
+ * 50%") with the transmit-power mode after it, and the full form
+ * (radioPowerLabel — "17 (cfg 1, max 20) · 50%", the MIB's integers unit-less)
+ * in the tooltip. A muted em dash when neither source reported anything.
  */
-function _radioPowerLabel(r) {
-  return PolarisAssetShared.radioPowerLabel(r) || "—";
+function _radioPowerCellHTML(r) {
+  var AS = PolarisAssetShared;
+  var short = AS.radioPowerShort(r);
+  var mode = r && r.txPowerMode ? String(r.txPowerMode) : "";
+  if (!short && !mode) return _WL_DASH;
+  var full = AS.radioPowerLabel(r);
+  var title = (full ? "Transmit power " + full : "") + (mode ? (full ? " — " : "") + mode + " power mode" : "");
+  return '<span title="' + escapeHtml(title) + '">' + (short ? escapeHtml(short) : _WL_DASH) +
+    (mode ? ' <span class="wl-sub wl-power-mode">' + escapeHtml(mode) + '</span>' : "") + '</span>';
 }
 
 /**
@@ -2966,19 +2978,30 @@ function _radioChannelUtilHTML(r) {
 // OPENED access points under "childwireless-open" (the tree starts collapsed).
 // A filter opens everything it kept and writes neither set.
 
+// Column widths. Every column but Name is DECLARED (data-col-no-resize + an
+// inline px width, the canon's static-width tier), so the layout never
+// depends on what the first paint happened to draw: a FortiGate's tab first
+// paints nothing but colspan AP headings, and a measured seed then froze IP
+// and Power at their header widths for good. Name is the one resizable
+// column, so it is the auto-fill one and takes the slack (its declared width
+// is its floor). The widths sum to fit the default slide-over (~670px) with
+// VLAN off by default (the gear turns it on): a client's VLAN follows its
+// SSID, and eight columns at that width leave Name ~110px.
+var _WIRELESS_COL_W = { name: 150, ssid: 76, vlan: 52, band: 64, channel: 84, util: 76, ip: 112, power: 100 };
+
 function _wirelessHeadHTML(controller) {
-  return '<th data-sf-key="name" data-sf-type="natural" data-col-id="name" data-col-required="true" ' +
-      'data-sf-placeholder="' + (controller ? "AP, radio, client name or MAC" : "Radio, client name or MAC") + '">' +
-      (controller ? "Access point / Radio / Client" : "Radio / Client") + '</th>' +
-    '<th data-sf-key="ssid" data-sf-options="" data-col-id="ssid">SSID</th>' +
-    '<th data-sf-key="vlan" data-sf-type="number" data-col-id="vlan" data-sf-placeholder="e.g. 30">VLAN</th>' +
-    '<th data-sf-key="band" data-sf-options="" data-col-id="band" title="A client counts as its radio\'s band">Band</th>' +
-    '<th data-sf-key="channel" data-sf-type="number" data-col-id="channel" data-sf-placeholder="e.g. 36">Channel</th>' +
-    '<th data-sf-key="util" data-sf-type="number" data-col-id="util" data-sf-placeholder="e.g. >70" ' +
-      'title="Share of airtime the radio found its channel busy, from its latest CPU &amp; memory poll">Channel utilization</th>' +
-    '<th data-sf-key="ip" data-sf-type="ip" data-col-id="ip">IP</th>' +
-    '<th data-sf-key="power" data-sf-type="number" data-col-id="power" data-sf-placeholder="e.g. <-70" ' +
-      'style="text-align:right" title="A radio\'s transmit power, or a client\'s signal">Power / Signal</th>';
+  function w(k) { return 'data-col-id="' + k + '" style="width:' + _WIRELESS_COL_W[k] + 'px' + (k === "power" ? ";text-align:right" : "") + '"' + (k === "name" ? "" : ' data-col-no-resize="true"'); }
+  return '<th data-sf-key="name" data-sf-type="natural" ' + w("name") + ' data-col-required="true" ' +
+      'data-sf-placeholder="Name or MAC" title="' + (controller ? "Access point, radio or client" : "Radio or client") + '">Name</th>' +
+    '<th data-sf-key="ssid" data-sf-options="" ' + w("ssid") + '>SSID</th>' +
+    '<th data-sf-key="vlan" data-sf-type="number" ' + w("vlan") + ' data-col-default-hidden="true" data-sf-placeholder="30">VLAN</th>' +
+    '<th data-sf-key="band" data-sf-options="" ' + w("band") + ' title="A client counts as its radio\'s band">Band</th>' +
+    '<th data-sf-key="channel" data-sf-type="number" ' + w("channel") + ' data-sf-placeholder="36">Channel</th>' +
+    '<th data-sf-key="util" data-sf-type="number" ' + w("util") + ' data-sf-placeholder="&gt;70" ' +
+      'title="Channel utilization: the share of airtime the radio found its channel busy, from its latest CPU &amp; memory poll">Ch. util</th>' +
+    '<th data-sf-key="ip" data-sf-type="ip" ' + w("ip") + '>IP</th>' +
+    '<th data-sf-key="power" data-sf-type="number" ' + w("power") + ' data-sf-placeholder="&lt;-70" ' +
+      'title="A radio\'s transmit power, or a client\'s signal">Power</th>';
 }
 
 var _WIRELESS_COLS = 8;
@@ -3023,19 +3046,22 @@ function _wirelessRadioRow(rn, ai, ri, o) {
         ? ' title="These clients name a radio or BSSID no radio in the inventory reports — usually radios and clients read a cycle apart."'
         : "") + '>' + escapeHtml(rn.label) + '</strong>';
   var title = rn.synthetic ? ' title="No radio inventory yet — grouped from the clients that name it"' : "";
+  var band = _radioBandLabel(rn.band);
+  var chan = PolarisAssetShared.radioChannelLabel(rn);
+  // The name cell wraps (cell-wrap) rather than ellipsizing: "Radio 3 ·
+  // Monitor · 0 clients" is wider than Name at the default panel width, and
+  // the count is what the row is read for. The sub-line wraps as one piece.
   return '<tr class="wl-radio-row"' + (linked ? " data-row-menu-row" : "") + title + '>' +
-    '<td style="padding-left:' + (o.controller ? "1.4rem" : "0.6rem") + '">' +
+    '<td class="cell-wrap" style="padding-left:' + (o.controller ? "1rem" : "0.4rem") + '">' +
       (o.filtered ? "" : _wirelessToggleHTML(rn.key, o.open)) + name +
       ' <span class="wl-sub">· ' + (mode ? escapeHtml(mode) + " · " : "") + escapeHtml(count) + '</span>' +
     '</td>' +
     '<td></td><td></td>' +
-    '<td' + (rn.radioType ? ' title="' + escapeHtml(rn.radioType) + '"' : "") + '>' + escapeHtml(_radioBandLabel(rn.band) || "—") + '</td>' +
-    '<td>' + escapeHtml(PolarisAssetShared.radioChannelLabel(rn) || "—") + '</td>' +
-    '<td style="min-width:7rem">' + (rn.unmatched ? "" : _radioChannelUtilHTML(rn)) + '</td>' +
+    '<td' + (rn.radioType ? ' title="' + escapeHtml(rn.radioType) + '"' : "") + '>' + (band ? escapeHtml(band) : _WL_DASH) + '</td>' +
+    '<td' + (chan ? ' title="Channel ' + escapeHtml(chan) + '"' : "") + '>' + (chan ? escapeHtml(chan) : _WL_DASH) + '</td>' +
+    '<td>' + (rn.unmatched ? "" : _radioChannelUtilHTML(rn)) + '</td>' +
     '<td></td>' +
-    '<td style="text-align:right">' + (rn.unmatched ? "" : escapeHtml(_radioPowerLabel(rn.radio)) +
-      (rn.radio && rn.radio.txPowerMode ? _wirelessChip(rn.radio.txPowerMode, "Transmit-power mode") : "")) +
-    '</td>' +
+    '<td style="text-align:right">' + (rn.unmatched ? "" : _radioPowerCellHTML(rn.radio)) + '</td>' +
   '</tr>';
 }
 
@@ -3046,19 +3072,20 @@ function _wirelessRadioRow(rn, ai, ri, o) {
  * verbs either way.
  */
 function _wirelessStationRow(c, ai, ri, ci, o) {
-  var dash = '<span style="color:var(--color-text-tertiary)">—</span>';
+  var dash = _WL_DASH;
   var attrs = 'data-wl-ap="' + ai + '" data-wl-radio="' + ri + '" data-wl-client="' + ci + '" aria-haspopup="menu" aria-expanded="false"';
   var name = c.name
     ? '<span class="wl-client-name"><button type="button" class="row-menu-trigger wl-menu" ' + attrs +
         ' title="Open ' + escapeHtml(c.name) + '">' + escapeHtml(c.name) + '</button>' +
-        '<span class="mono wl-mac">' + escapeHtml(c.mac) + '</span></span>'
-    : '<button type="button" class="row-menu-trigger wl-menu mono" ' + attrs + '>' + escapeHtml(c.mac) + '</button>';
+        '<span class="wl-mac">' + escapeHtml(c.mac) + '</span></span>'
+    : '<button type="button" class="row-menu-trigger wl-menu wl-mac-trigger" ' + attrs + '>' + escapeHtml(c.mac) + '</button>';
+  var band = _radioBandLabel(c.band);
   return '<tr class="wl-client-row" data-row-menu-row>' +
-    '<td style="padding-left:' + (o.controller ? "2.8rem" : "1.4rem") + '">' +
+    '<td style="padding-left:' + (o.controller ? "1.8rem" : "1rem") + '">' +
       '<span class="wl-client-cell">' + _treeElbow(o.isLast) + name + '</span></td>' +
-    '<td>' + (c.ssid ? escapeHtml(c.ssid) : dash) + '</td>' +
+    '<td' + (c.ssid ? ' title="' + escapeHtml(c.ssid) + '"' : "") + '>' + (c.ssid ? escapeHtml(c.ssid) : dash) + '</td>' +
     '<td>' + (c.vlanId != null ? escapeHtml(String(c.vlanId)) : dash) + '</td>' +
-    '<td>' + escapeHtml(_radioBandLabel(c.band) || "—") + '</td>' +
+    '<td>' + (band ? escapeHtml(band) : dash) + '</td>' +
     '<td></td><td></td>' +
     '<td class="mono">' + (c.ip ? escapeHtml(c.ip) : dash) + '</td>' +
     '<td style="text-align:right">' + (c.signal != null ? escapeHtml(c.signal + " dBm") : dash) + '</td>' +
@@ -3080,7 +3107,7 @@ function _wirelessRowsHTML(view, state) {
     if (controller) html += _wirelessApRow(apn, ai, apOpen, filtered);
     if (!apOpen) return;
     if (apn.radios.length === 0) {
-      html += '<tr class="wl-note-row"><td colspan="' + _WIRELESS_COLS + '" style="padding-left:' + (controller ? "1.4rem" : "0.6rem") +
+      html += '<tr class="wl-note-row"><td colspan="' + _WIRELESS_COLS + '" style="padding-left:' + (controller ? "1rem" : "0.4rem") +
         ';color:var(--color-text-tertiary);font-size:0.78rem">No radios or clients reported.</td></tr>';
       return;
     }

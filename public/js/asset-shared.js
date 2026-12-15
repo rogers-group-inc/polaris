@@ -217,6 +217,21 @@
     return bits.join(" · ");
   }
 
+  /**
+   * The compact form for a narrow cell: the operating figure and the
+   * percentage, each as its source reported it ("17 · 50%"), or the ceiling
+   * alone ("max 20") when that is all there is; radioPowerLabel's full form
+   * belongs in the cell's tooltip. "" when nothing was reported.
+   */
+  function radioPowerShort(r) {
+    if (!r) return "";
+    var bits = [];
+    if (r.txPowerOper != null) bits.push(String(r.txPowerOper));
+    if (r.txPowerPct != null) bits.push(r.txPowerPct + "%");
+    if (!bits.length && r.txPowerMax != null) bits.push("max " + r.txPowerMax);
+    return bits.join(" · ");
+  }
+
   /** "36 · 40 MHz" — the Channel cell; "" when the radio states neither. */
   function radioChannelLabel(r) {
     if (!r) return "";
@@ -661,6 +676,7 @@
     WIRELESS_COLUMN_KINDS: WIRELESS_COLUMN_KINDS,
     wirelessBandLabel: wirelessBandLabel,
     radioPowerLabel: radioPowerLabel,
+    radioPowerShort: radioPowerShort,
     radioChannelLabel: radioChannelLabel,
     radioModeLabel: radioModeLabel,
     wirelessCountText: wirelessCountText,
