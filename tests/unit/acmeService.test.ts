@@ -26,7 +26,7 @@ const m = vi.hoisted(() => ({
   present: vi.fn(async () => {}),
   cleanup: vi.fn(async () => {}),
   waitForTxt: vi.fn(async () => {}),
-  checkChallengeAlias: vi.fn(async () => ({ ok: true, found: "x", message: "ok" })),
+  checkChallengeAlias: vi.fn(async (): Promise<{ ok: boolean; found: string | null; message: string }> => ({ ok: true, found: "x", message: "ok" })),
   createDnsLookup: vi.fn((mode: string, servers: string[]) => ({ mode, servers })),
   createAccount: vi.fn(async () => ({})),
   auto: vi.fn(),

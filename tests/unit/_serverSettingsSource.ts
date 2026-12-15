@@ -10,8 +10,9 @@
  * evaluates. A function moving between the split files then breaks no test.
  *
  * `SERVER_SETTINGS_FILES` is the load order tests/unit/serverSettingsSplit.test.ts
- * holds the page to. server-settings-ha.js and server-settings-firmware.js are
- * self-contained modules (`window.PolarisHaTab` / `PolarisFirmwareTab`), not
+ * holds the page to. server-settings-ha.js, server-settings-firmware.js and
+ * server-settings-cert-renewal.js are self-contained modules
+ * (`window.PolarisHaTab` / `PolarisFirmwareTab` / `PolarisCertRenewal`), not
  * part of this split, and are read by their own tests directly.
  */
 

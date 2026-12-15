@@ -4449,6 +4449,40 @@ a note about the upgrade to the device's own Notes (asset details → General),
 under a line naming the upgrade, you and the time. See
 [Server Settings](Server-Settings#recent-upgrades).
 
+### Rule 222
+
+**A renewed HTTPS certificate reaches the agents as a pin first, then goes live at a fixed time.**
+Two settings, both counted in days before the live certificate expires, control the timing.
+
+- **Renewal Threshold** (default 14): a new certificate is expected by this point.
+- **Rollover Threshold** (default 7): the new certificate goes live at this point.
+
+The days between the two thresholds are the agents' window. Each agent picks up the new
+certificate's pin while the old certificate still serves. The rollover never happens early, even
+when every agent already has the pin. A load balancer in front of Polaris binds the certificate
+on its own schedule, and a fixed time gives an agent that is offline today the whole window to
+come back. The old pin is retired when the old certificate expires. An agent that was offline for
+the whole change cannot connect afterwards and must be reinstalled.
+
+The certificate comes from one of two sources:
+
+- **A watched folder** that another system fills, such as a load balancer that renews the
+  certificate itself, or your PKI's automation. Polaris reads a `cert.pem` and `key.pem` pair. A
+  pair that does not cover every name the live certificate serves is set aside, not used. A
+  `status.json` beside the files tells the delivering script how the change is going.
+- **An ACME certificate authority**, such as Let's Encrypt or any ACME server. Polaris proves it
+  owns the names over HTTP-01 or DNS-01.
+  - A DNS host with no API, such as Namecheap, can delegate only the challenge record with a CNAME
+    to a zone Polaris can write to.
+  - A failed attempt is a warning Event and is retried with a growing delay, up to every 12 hours.
+
+The certificate and its key are kept, encrypted, in the database. Every web node of an HA pair
+installs the same certificate.
+
+Uploading a certificate by hand turns automatic renewal off. Polaris asks first, so that the next
+renewal cannot silently replace your certificate. See
+[Server Settings](Server-Settings#automatic-renewal).
+
 ### Rule 219
 
 **Raw monitoring data is stored in one-day pieces and compressed once it is a day

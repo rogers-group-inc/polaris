@@ -12,7 +12,7 @@ only to an administrator.
 | **Credentials** | `credentials` | stored SNMP / SSH / WinRM / REST / HTTP secrets, plus the MIB Database (`mibDatabase`) and Manufacturer Profiles (`manufacturerProfiles`) cards |
 | **Repository** | `firmware` | firmware images for switches, access points and FortiGates, and the device logins or API tokens that apply them |
 | **Customization** | `serverSettingsSystem` | application name and subtitle, logo, display units, satellite imagery, the default theme |
-| **Web Server** | `serverSettingsSystem` | HTTPS certificate, nginx, Dash wallboard, IPv6, the server timezone, trusted CAs |
+| **Web Server** | `serverSettingsSystem` | HTTPS certificate and its automatic renewal, nginx, Dash wallboard, IPv6, the server timezone, trusted CAs |
 | **Maintenance** | `serverSettingsSystem` to look; `serverSettingsData` for backup, restore, download, updates and restart | database and capacity, updates, lifecycle, backups |
 | **Retention** | `serverSettingsSystem` | sample retention and agent OS event-log collection |
 | **API Tokens** | `apiTokens` | bearer tokens + the API-docs IP scope |
@@ -455,11 +455,72 @@ A reflowing three-column deck of cards.
 
 ### HTTPS Certificate
 
-The certificate nginx terminates TLS with — path, common name, SANs and expiry
-(amber under 30 days, red under 7). **Rotate certificate** walks the dual-pin
-**stage → swap → retire** workflow, which is zero-downtime as long as every
-agent is online to receive the new pin; see
-[certificate pin rotation](Polaris-Agent#rotating-the-certificate-without-breaking-the-fleet).
+The certificate nginx terminates TLS with: its path, common name, SANs, expiry and
+fingerprint.
+
+- **The expiry pill.**
+  - With automatic renewal off, the pill is amber under 30 days and red under 7.
+  - With automatic renewal on, short-lived certificates are normal, so the pill turns amber only
+    once the Rollover Threshold passes with no new certificate live, and red in the last three
+    days.
+- **Rotate certificate.** This walks the dual-pin **stage → swap → retire** workflow, which is
+  zero-downtime as long as every agent is online to receive the new pin. See
+  [certificate pin rotation](Polaris-Agent#rotating-the-certificate-without-breaking-the-fleet).
+  While automatic renewal is on, Rotate first asks **Turn off automatic renewal?**. A certificate
+  uploaded by hand turns renewal off, so that the next renewal cannot replace it.
+
+### Automatic renewal
+
+Renews the HTTPS certificate and moves the Polaris Agents to it with no hand steps
+([rule 222](Business-Rules#rule-222)). This card needs nginx in front of Polaris
+(`POLARIS_PROXY_CERT_PATH`). Without nginx, the card says it is unavailable. The setup for each
+install type is in `docs/INSTALL.md`, under
+[Automatic certificate renewal](https://github.com/rogers-group-inc/polaris/blob/main/docs/INSTALL.md#automatic-certificate-renewal):
+the import folder's location, opening port 80, and `nsupdate`.
+
+**Source.** Choose one of three:
+
+- **Off.**
+- **Watched folder.** Another system delivers the certificate, for example a load balancer that
+  renews it over ACME, or your PKI's automation.
+  - Drop `cert.pem` (the leaf, then its chain) and an unencrypted `key.pem` into the import folder.
+    Polaris checks the folder every five minutes, or at once with **Check folder now**.
+  - A pair that is not valid, does not match, or does not cover every name the live certificate
+    serves is kept as `rejected-<time>-cert.pem`, and its key is deleted.
+  - Polaris writes `status.json` beside the files. It holds the phase, the go-live time and the
+    pin uptake, for the script that delivers the certificate.
+- **ACME.** Polaris orders the certificate itself, from any ACME certificate authority:
+  - **Certificate authority.** Let's Encrypt, Let's Encrypt staging (test certificates), or a
+    custom directory URL, with optional External Account Binding.
+  - **Names on the certificate.** These default to the live certificate's DNS names. A wildcard
+    needs DNS-01. An IP address cannot be on an ACME certificate.
+  - **DNS record (DNS-01).** Supported providers are Cloudflare, Azure DNS, Amazon Route 53, and
+    RFC 2136 (BIND or Windows DNS, with a TSIG key). Give the provider's credentials a scope of
+    only the zone involved. Secrets are encrypted and write-only: leave a secret field blank to
+    keep the stored one.
+    - **Challenge alias domain.** Use this when the names' DNS host has no usable API, such as
+      Namecheap. Create the CNAMEs the card lists, once, at that host. Polaris then writes only to
+      the alias zone.
+    - **ACME DNS lookups.** This chooses the resolvers that ACME's own checks use. No other DNS
+      lookup in Polaris changes.
+  - **Web request on port 80 (HTTP-01).** The certificate authority must reach this server on port
+    80 from the internet. Open the port in your firewall; Polaris does not. Polaris adds the
+    port-80 listener to nginx itself, and the card shows its state on this node.
+  - **Test.** This proves the challenge for each name without ordering a certificate.
+  - **Renew now.** This orders a certificate at once. The CA's rate limits apply.
+
+**Renewal Threshold and Rollover Threshold.** Both are counted in days before expiry. The defaults
+are 14 and 7.
+
+- At the Renewal Threshold, a new certificate is expected, and every agent is given its pin.
+- At the Rollover Threshold, the new certificate goes live on every web node.
+- The old pin is retired when the old certificate expires.
+- A line under the fields shows the agents' window, the days between the two thresholds. An agent
+  offline for that entire window must be reinstalled.
+
+**While a change is under way,** the card shows its four steps and **Agents with the new pin**
+*n / m*. **Renewal failing** (yellow) means the last attempt failed. The card shows the error and
+when Polaris will try again. Every failure is also an Event.
 
 ### nginx Proxy
 

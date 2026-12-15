@@ -1,0 +1,118 @@
+<!-- @dsCard group="Forms" page width=1280 -->
+<!DOCTYPE html>
+<html lang="en" data-theme="nightfall">
+<head>
+<meta charset="UTF-8">
+<title>Automatic certificate renewal</title>
+<style>
+  body { padding: 24px; }
+  .demo-deck { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; align-items: start; margin-top: 1rem; }
+  .demo-panel { border: 1px solid var(--color-border); border-radius: 8px; padding: 0.9rem 1rem; background: var(--color-bg-tertiary); margin-bottom: 1rem; }
+  .demo-row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+  .demo-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; }
+  .demo-foot { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--color-border-light); padding-top: 0.9rem; }
+  .demo-err { font-size: 0.8rem; padding: 0.5rem 0.6rem; border-radius: 4px; background: var(--color-bg-primary); border: 1px solid var(--color-border-light); }
+  .demo-note { font-size: 0.72rem; color: var(--color-text-tertiary); }
+  .demo-chip { text-transform: none; }
+  .demo-rec { padding: 0.35rem 0; border-top: 1px solid var(--color-border-light); font-size: 0.78rem; word-break: break-all; }
+  .demo-warn { color: var(--color-warning); }
+  .demo-steps { justify-content: flex-start; flex-wrap: wrap; row-gap: 0.4rem; margin-bottom: 0.7rem; }
+</style>
+</head>
+<body>
+  <div class="page-header"><h2>Automatic certificate renewal</h2></div>
+  <p class="demo-note" style="max-width:760px">
+    Server Settings › Web Server (business rule 222). One card beside HTTPS Certificate in the
+    settings deck: the source (Off, Watched folder, ACME), the two thresholds, the change in progress,
+    and the ACME settings. Left: renewing over ACME DNS-01 with a challenge alias. Middle: renewal failing.
+    Right: a watched folder another system fills.
+  </p>
+
+  <div class="demo-deck">
+    <!-- ACME, renewal in progress -->
+    <div class="settings-card severity-edge severity-edge-ok">
+      <div class="demo-row" style="margin-bottom:0.4rem"><h4 style="margin:0;flex:1">Automatic renewal</h4><span class="badge badge-active">On: ACME</span></div>
+      <p class="demo-note" style="margin:0 0 1rem">Polaris takes a new certificate at the Renewal Threshold, gives every Polaris Agent its pin, and puts it live at the Rollover Threshold.</p>
+      <div class="demo-panel">
+        <div class="demo-row" style="margin-bottom:0.7rem"><strong style="font-size:0.9rem">Renewal in progress</strong><span class="demo-note">received Dec 14 from the CA</span></div>
+        <div class="stepper demo-steps">
+          <div class="stepper-step done"><span class="stepper-num">1</span> New certificate</div>
+          <div class="stepper-line done" style="width:12px"></div>
+          <div class="stepper-step active"><span class="stepper-num">2</span> Pin to agents</div>
+          <div class="stepper-line" style="width:12px"></div>
+          <div class="stepper-step"><span class="stepper-num">3</span> Live</div>
+          <div class="stepper-line" style="width:12px"></div>
+          <div class="stepper-step"><span class="stepper-num">4</span> Old pin retired</div>
+        </div>
+        <div class="demo-row" style="font-size:0.85rem"><span>Agents with the new pin</span>
+          <div class="util-bar-track"><div class="util-bar-fill" style="width:98.6%;background:var(--color-success)"></div></div>
+          <span class="mono">412 / 418</span></div>
+        <p class="demo-note" style="margin:0.6rem 0 0">Goes live Dec 21. The old pin is retired when the old certificate expires.</p>
+      </div>
+      <div class="form-group"><label>Source</label><div class="demo-row" style="gap:1.5rem">
+        <label><input type="radio" name="s1"> Off</label><label><input type="radio" name="s1"> Watched folder</label><label><input type="radio" name="s1" checked> ACME</label></div></div>
+      <div class="demo-two">
+        <div class="form-group"><label>Renewal Threshold (days before expiry)</label><input type="number" value="14"></div>
+        <div class="form-group"><label>Rollover Threshold (days before expiry)</label><input type="number" value="7"><div class="demo-note">Recommended: half the Renewal Threshold.</div></div>
+      </div>
+      <p class="demo-note demo-warn" style="margin:-0.4rem 0 1rem">Agents have the 7 days between renewal and rollover to pick up the new pin; one offline for all of them must be reinstalled.</p>
+      <div class="demo-two">
+        <div class="form-group"><label>Certificate authority</label><select><option>Let's Encrypt</option></select></div>
+        <div class="form-group"><label>Contact email</label><input type="text" value="ops@example.com"></div>
+      </div>
+      <div class="form-group"><label>Names on the certificate</label>
+        <div class="dr-chips"><span class="badge dr-chip demo-chip">polaris.example.com <button type="button" aria-label="Remove">&times;</button></span>
+          <input type="text" placeholder="Add a name" style="width:12rem"></div></div>
+      <div class="form-group"><label>How the CA checks you own the names</label><div class="demo-row" style="gap:1.5rem">
+        <label><input type="radio" name="c1" checked> DNS record (DNS-01)</label><label><input type="radio" name="c1"> Web request on port 80 (HTTP-01)</label></div></div>
+      <div class="demo-two">
+        <div class="form-group"><label>DNS provider</label><select><option>Cloudflare</option></select></div>
+        <div class="form-group"><label>API token</label><input type="password" placeholder="Saved. Leave blank to keep it"></div>
+      </div>
+      <div class="form-group"><label>Challenge alias domain (optional)</label><input type="text" value="acme.example-dns.net"></div>
+      <div class="demo-panel" style="background:none;padding:0.6rem 0.8rem"><div style="font-size:0.78rem;font-weight:600;margin-bottom:0.3rem">Create at your DNS host</div><div class="demo-rec"><span class="mono">_acme-challenge.polaris.example.com</span><div class="demo-note">CNAME pointing to <span class="mono">polaris-example-com.acme.example-dns.net</span></div></div></div>
+      <div class="form-group"><label>ACME DNS lookups</label><select><option>Public resolvers, then this server's</option></select>
+        <div class="demo-note">Which resolvers ACME's own checks use. No other DNS lookup in Polaris changes.</div></div>
+      <div class="demo-foot"><button type="button" class="btn btn-sm btn-secondary">Test</button><span style="flex:1"></span>
+        <button type="button" class="btn btn-sm btn-secondary">Renew now</button><button type="button" class="btn btn-sm btn-primary">Save</button></div>
+    </div>
+
+    <!-- Failing -->
+    <div class="settings-card severity-edge severity-edge-amber">
+      <div class="demo-row" style="margin-bottom:0.4rem"><h4 style="margin:0;flex:1">Automatic renewal</h4><span class="badge badge-level-warning">Renewal failing</span></div>
+      <p class="demo-note" style="margin:0 0 1rem">The edge and the pill are the warning colour while a source is on and its last attempt failed.</p>
+      <div class="demo-panel">
+        <strong style="font-size:0.9rem">The current certificate expires in 9 days</strong>
+        <p style="font-size:0.84rem;margin:0.4rem 0 0.5rem">The last 3 attempts failed. Latest, Dec 15 04:00:</p>
+        <div class="mono demo-err">DNS problem: NXDOMAIN looking up TXT for _acme-challenge.polaris.example.com</div>
+        <p class="demo-note" style="margin:0.5rem 0 0">Polaris tries again at Dec 15 16:00, or press Renew now. Each failure is in Events.</p>
+      </div>
+      <div class="demo-panel">
+        <strong style="font-size:0.88rem">Test result</strong> <span class="demo-note">no certificate was ordered</span>
+        <ul class="tr-list">
+          <li><svg class="tr-ok" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg><span><strong>account:</strong> registered with the CA</span></li>
+          <li><svg class="tr-no" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg><span><strong>alias:</strong> _acme-challenge.polaris.example.com has no CNAME</span></li>
+        </ul>
+      </div>
+      <div class="demo-foot"><button type="button" class="btn btn-sm btn-secondary">Test</button><span style="flex:1"></span>
+        <button type="button" class="btn btn-sm btn-secondary">Renew now</button><button type="button" class="btn btn-sm btn-primary">Save</button></div>
+    </div>
+
+    <!-- Watched folder -->
+    <div class="settings-card severity-edge severity-edge-ok">
+      <div class="demo-row" style="margin-bottom:0.4rem"><h4 style="margin:0;flex:1">Automatic renewal</h4><span class="badge badge-active">On: watched folder</span></div>
+      <p class="demo-note" style="margin:0 0 1rem">For a certificate another system renews, such as a load balancer's ACME or your PKI's automation.</p>
+      <div class="form-group"><label>Source</label><div class="demo-row" style="gap:1.5rem">
+        <label><input type="radio" name="s3"> Off</label><label><input type="radio" name="s3" checked> Watched folder</label><label><input type="radio" name="s3"> ACME</label></div></div>
+      <div class="demo-two">
+        <div class="form-group"><label>Renewal Threshold (days before expiry)</label><input type="number" value="14"></div>
+        <div class="form-group"><label>Rollover Threshold (days before expiry)</label><input type="number" value="7"></div>
+      </div>
+      <div class="form-group"><label>Import folder</label><input type="text" class="mono" placeholder="/opt/polaris/data/cert-import">
+        <div class="demo-note">Drop cert.pem and key.pem here; Polaris checks every five minutes and writes status.json beside them.</div></div>
+      <div class="demo-foot"><button type="button" class="btn btn-sm btn-secondary">Check folder now</button><span style="flex:1"></span>
+        <button type="button" class="btn btn-sm btn-primary">Save</button></div>
+    </div>
+  </div>
+</body>
+</html>
