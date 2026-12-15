@@ -63,6 +63,14 @@
 // caller re-renders on a tap through `wireMaxToggle(host, onToggle)` and
 // keeps the choice. A max point may carry `rec` (the response-time chart's
 // recovering bucket) and takes that verdict colour like its average does.
+//
+// Severity bands (opt-in, `tiers`): the automation ladder from
+// GET /assets/:id/metric-thresholds. Each UPWARD band (`>` / `>=` a positive
+// threshold) draws as a dashed line in its `--md-sev-*` colour, captioned at
+// the right ("warning > 70%") in the HTML overlay, and the FIRST series (or
+// `tierSeries`) is repainted in that colour above the line, so the stretch
+// that would alert reads at a glance — barChart's band drawing on a line. An
+// auto axis reaches the lowest band. Without `tiers` nothing changes.
 
 (function () {
   // Gutter widths chosen so axis labels fit without crowding the plot at
@@ -324,6 +332,13 @@
       if (opts.yMin == null) yMin = 0;
       if (opts.yMax == null) yMax = 1;
     }
+    // Severity bands: an auto axis reaches the lowest one, so a quiet chart
+    // still shows how far it is from alerting.
+    var bandTiers = upTiers(opts.tiers);
+    if (opts.yMax == null && bandTiers.length) {
+      var lowestTier = Math.min.apply(null, bandTiers.map(function (t) { return t.threshold; }));
+      if (lowestTier * 1.15 > yMax) yMax = lowestTier * 1.15;
+    }
     if (yMin === yMax) { yMin -= 1; yMax += 1; }
     if (opts.yMin == null) yMin = Math.min(yMin, 0);
 
@@ -377,7 +392,25 @@
       var seg = failureAwareSegments(plot, color, idPrefix + "-s" + si, e.s.width, e.s.opacity);
       defs += seg.defs;
       body.push(seg.segments);
+      if (bandTiers.length && si === (opts.tierSeries || 0)) {
+        var shade = tierShading(plot, bandTiers, y, viewWidth, idPrefix + "-t", e.s.width);
+        defs += shade.defs;
+        body.push(shade.svg);
+      }
       body.push(failureDots(plot));
+    });
+
+    // Severity band lines (non-scaling dash) and their HTML captions.
+    var tierCaptions = "";
+    bandTiers.forEach(function (t, ti) {
+      if (t.threshold >= yMax || t.threshold <= yMin) return;
+      var ty = y(t.threshold);
+      var col = sevColor(t.severity);
+      body.push('<line class="tier-line" x1="0" x2="' + viewWidth + '" y1="' + ty.toFixed(1) + '" y2="' + ty.toFixed(1) +
+        '" stroke="' + col + '" stroke-width="1.2" stroke-dasharray="4,4" opacity="0.8" vector-effect="non-scaling-stroke"/>');
+      var dup = bandTiers.slice(0, ti).some(function (o) { return Math.abs(y(o.threshold) - ty) < 12; });
+      tierCaptions += '<span class="chart-tier-label" style="right:2px;top:calc(' + ((ty / plotHeight) * 100).toFixed(2) + '% - ' + (dup ? 24 : 12) + 'px);color:' + col + ';">' +
+        escapeAttr(t.severity + " > " + formatRate(t.threshold) + yUnit) + '</span>';
     });
 
     var svgParts = [];
@@ -408,7 +441,7 @@
       + '<div class="chart-wrap" style="height:' + totalHeight + 'px;padding:' + TOP_GUTTER + 'px ' + RIGHT_GUTTER + 'px ' + BOTTOM_GUTTER + 'px ' + LEFT_GUTTER + 'px;">'
       +   yLabels
       +   svgParts.join("")
-      +   (maintLabels ? '<div class="chart-maint-labels">' + maintLabels + '</div>' : '')
+      +   (maintLabels || tierCaptions ? '<div class="chart-maint-labels">' + maintLabels + tierCaptions + '</div>' : '')
       +   xLabels
       + '</div>'
       + (opts.legend ? stateLegend(prepared, edge, bands.length > 0, opts.legend) : '')
@@ -466,6 +499,34 @@
     });
     emit(run);
     return out;
+  }
+
+  // The series repainted in a band's colour above that band's line: every run
+  // of good points as one polyline, clipped to the plot above the threshold.
+  // Lowest band first, so a higher band's colour paints over it. Failed polls
+  // are left alone — they keep their red dive under the shading.
+  function tierShading(plot, tiers, y, viewWidth, idPrefix, width) {
+    var runs = [], run = [];
+    plot.forEach(function (p) {
+      if (p.ok) { run.push(p); return; }
+      if (run.length > 1) runs.push(run);
+      run = [];
+    });
+    if (run.length > 1) runs.push(run);
+    var defs = "", svg = "";
+    if (!runs.length) return { defs: defs, svg: svg };
+    var sw = width > 0 ? width : 1.6;
+    tiers.slice().sort(function (a, b) { return a.threshold - b.threshold; }).forEach(function (t, i) {
+      var top = y(t.threshold);
+      if (!(top > 0)) return;
+      var cid = idPrefix + i;
+      defs += '<clipPath id="' + cid + '"><rect x="0" y="0" width="' + viewWidth + '" height="' + top.toFixed(1) + '"/></clipPath>';
+      svg += '<g class="tier-shade" clip-path="url(#' + cid + ')">' + runs.map(function (r) {
+        return '<polyline points="' + r.map(function (p) { return p.x.toFixed(1) + "," + p.y.toFixed(1); }).join(" ") +
+          '" fill="none" stroke="' + sevColor(t.severity) + '" stroke-width="' + sw + '" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+      }).join("") + '</g>';
+    });
+    return { defs: defs, svg: svg };
   }
 
   // The Max chip — a `.chip` like the CPU chart's series chips, with a dashed
