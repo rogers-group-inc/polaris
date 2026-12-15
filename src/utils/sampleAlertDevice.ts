@@ -87,6 +87,9 @@ const SAMPLE_MOUNT_PATH = "/data";
 /** The cores a TEST of a per-core CPU automation names. Core numbers only — a
  *  percentage beside them would read as a measurement of a real device. */
 const SAMPLE_CPU_CORES = "Core 3, Core 7";
+/** The FortiAP radio a test of a channel utilization automation names, in the
+ *  shape `apRadioDimLabel` gives a real one. */
+const SAMPLE_AP_RADIO = "Radio 2 (5 GHz, ch 36)";
 
 /** The path check a test of a path* automation names (a made-up check,
  *  business rule 65 — never one from this install). */
@@ -112,5 +115,8 @@ export function sampleDimensionFor(metric: string | null | undefined): string | 
   // A per-core CPU alert is keyed per device, but its component row names the
   // cores over the line — so a test names some, or the row would vanish.
   if (metric === "cpuCorePct") return SAMPLE_CPU_CORES;
+  // A radio alert (rule 204): the label a real one's component row reads,
+  // which alertChartService parses back to the radio it charts.
+  if (metric === "apChannelUtilPct") return SAMPLE_AP_RADIO;
   return null;
 }

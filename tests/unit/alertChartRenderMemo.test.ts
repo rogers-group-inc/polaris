@@ -80,6 +80,8 @@ vi.mock("../../src/services/alertChartService.js", () => ({
   storageThresholdFromTrigger: () => null,
   isMemoryForecastAlert: () => false,
   memoryForecastTargetFromRule: () => null,
+  isApRadioScopedAlert: () => false,
+  apRadioThresholdLinesFromRule: () => [],
 }));
 
 vi.mock("../../src/services/alertInterfaceService.js", () => ({
