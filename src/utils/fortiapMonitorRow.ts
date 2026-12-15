@@ -295,6 +295,11 @@ export interface ApRadioSample {
   radioIndex:    number;
   radioType:     string | null;
   band:          string | null;
+  /** True when `band` was read off a channel a 6 GHz radio also uses, with
+   *  no radio type naming the band (SNMP on a Wi-Fi 6/6E/7 radio). The
+   *  persist layer then keeps a band already stored instead of overwriting
+   *  it, so the controller's "802.11be-6G" is not undone every SNMP pass. */
+  bandGuessed?:  boolean;
   mode:          string | null;
   channel:       number | null;
   bandwidthMhz:  number | null;

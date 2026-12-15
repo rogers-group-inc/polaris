@@ -20,7 +20,21 @@ import {
   decodeRadioType,
   parseStationInfoCount,
   parseVapSuffix,
+  snmpRadioIndexOffset,
 } from "../../src/utils/fortiapRadioSnmp.js";
+
+describe("snmpRadioIndexOffset", () => {
+  // The MIB counts radios from 0 (FAP-231K: 0, 1, 2); the controller's
+  // radio_id from 1. Shifting puts both on the controller's number.
+  it("shifts a 0-based table by one", () => {
+    expect(snmpRadioIndexOffset(["0", "1", "2"])).toBe(1);
+    expect(snmpRadioIndexOffset([2, 0])).toBe(1);
+  });
+  it("leaves a table that already numbers from 1 alone, and an empty one", () => {
+    expect(snmpRadioIndexOffset(["1", "2", "3"])).toBe(0);
+    expect(snmpRadioIndexOffset([])).toBe(0);
+  });
+});
 
 describe("column OIDs", () => {
   // The two columns the station collector already used since before this

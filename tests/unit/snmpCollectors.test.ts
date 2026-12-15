@@ -49,6 +49,7 @@ vi.mock("../../src/services/monitoring/lldpMatchIndex.js", async (orig) => ({
 import { prisma } from "../../src/db.js";
 import { resetDbStub, stubbed } from "./_dbStub.js";
 import { OID } from "../../src/services/monitoring/snmpCore.js";
+import { FAP_VAP_OID } from "../../src/utils/fortiapRadioSnmp.js";
 import { pickDbProfile } from "../../src/services/profileResolver.js";
 import {
   profileSubjectFor,
@@ -512,6 +513,46 @@ function twoPortSwitch() {
   set(`${OID.dot3StatsDuplexStatus}.1`, int(3));
   set(`${OID.dot3StatsDuplexStatus}.2`, int(3)); // stale on a down link
 }
+
+describe("collectSystemInfoSnmp — FortiAP radios on the controller's numbering", () => {
+  // A FAP-231K's MIB numbers its radios 0, 1, 2; the controller's radio_id
+  // 1, 2, 3. Radios, their SSIDs and the stations must all land on the
+  // controller's number, or each source's columns end up on the wrong radio.
+  const R = "1.3.6.1.4.1.12356.120.4.1.1";
+  function fap231k() {
+    for (const [i, mode, ch] of [[0, 0, 1], [1, 0, 153], [2, 2, 0]] as const) {
+      set(`${R}.2.${i}`, int(mode));
+      set(`${R}.6.${i}`, int(13)); // a Wi-Fi 7 type outside the MIB's enum
+      set(`${R}.14.${i}`, int(ch));
+    }
+    set(`${FAP_VAP_OID.ssid}.0.1`, str("CORPGuest"));
+    set(`${FAP_VAP_OID.bssid}.0.1`, bytes([0xb4, 0xb2, 0xe9, 0x6d, 0x1b, 0x09]));
+    set(`${FAP_VAP_OID.status}.0.1`, int(1));
+    set(`${OID.fapStaSSID}.0.1.6.34.197.89.105.249.94`, str("CORPGuest"));
+  }
+
+  it("shifts radios, VAPs and stations from the MIB's 0-based index to radio 1..N", async () => {
+    fap231k();
+    const s = await collectSystemInfoSnmp(host(), {}, { includeLldp: false, assetType: "access_point" });
+    expect(s.apRadios?.map((r) => r.radioIndex)).toEqual([1, 2, 3]);
+    expect(s.apRadios?.[0]?.vaps?.map((v) => v.ssid)).toEqual(["CORPGuest"]);
+    expect(s.apRadios?.[1]?.vaps).toEqual([]);
+    expect(s.wirelessStations?.map((w) => w.radioId)).toEqual([1]);
+  });
+
+  it("marks a band read off a channel 6 GHz also uses as a guess, and names none for a radio with no channel", async () => {
+    fap231k();
+    const s = await collectSystemInfoSnmp(host(), {}, { includeLldp: false, assetType: "access_point" });
+    expect(s.apRadios?.map((r) => [r.band, r.bandGuessed])).toEqual([["2.4GHz", true], ["5GHz", true], [null, false]]);
+  });
+
+  it("leaves an agent that already numbers from 1 alone", async () => {
+    set(`${R}.2.1`, int(0)); set(`${R}.14.1`, int(36));
+    set(`${R}.2.2`, int(0)); set(`${R}.14.2`, int(6));
+    const s = await collectSystemInfoSnmp(host(), {}, { includeLldp: false, assetType: "access_point" });
+    expect(s.apRadios?.map((r) => [r.radioIndex, r.band, r.bandGuessed])).toEqual([[1, "5GHz", false], [2, "2.4GHz", false]]);
+  });
+});
 
 describe("collectSystemInfoSnmp", () => {
   it("assembles interfaces: HC counters and ifHighSpeed preferred, duplex only while up, nameless rows dropped", async () => {
