@@ -58,6 +58,13 @@ type Client struct {
 	// this agent reboot it (Polaris business rule 115) and the host's boot
 	// time in unix seconds (0 = unknown). Set by main.go.
 	RebootInfo func() (capable bool, bootTime uint64)
+
+	// CertPins is the server-cert pin set this process trusts, comma-joined,
+	// reported on every /heartbeat (agent ≥0.32.1). The server counts an agent
+	// as holding a new pin only when it says so here — storing the pin for it
+	// proves nothing about what the agent applied. Set once by main.go: a
+	// changed set restarts the process, so it is fixed for its life.
+	CertPins string
 }
 
 // NewClient builds a Client that pins TLS to ANY fingerprint in certPins.
@@ -520,6 +527,9 @@ func (c *Client) Heartbeat() (*HeartbeatResponse, error) {
 		if bootTime > 0 {
 			body["bootTime"] = strconv.FormatUint(bootTime, 10)
 		}
+	}
+	if c.CertPins != "" {
+		body["certPins"] = c.CertPins
 	}
 	var out HeartbeatResponse
 	if err := c.do("POST", "/api/v1/agents/heartbeat", body, &out, true); err != nil {

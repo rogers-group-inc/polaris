@@ -305,6 +305,21 @@ else
   warn "  To fix later:  apt-get install -y traceroute"
 fi
 
+# ─── 1f. Install nsupdate (OPTIONAL — ACME over RFC 2136 DNS) ─────────────
+# Automatic certificate renewal (Server Settings → Web Server, business rule
+# 222) can prove a DNS-01 challenge by writing the TXT record to your own DNS
+# server with a TSIG key, through nsupdate. Only that one DNS provider needs
+# it; Cloudflare, Azure DNS and Route 53 are plain HTTPS. In the base
+# repositories; best-effort and never fatal.
+if command -v nsupdate &>/dev/null; then
+  info "nsupdate already installed"
+elif apt-get install -y bind9-dnsutils &>/dev/null; then
+  info "nsupdate installed (bind9-dnsutils)"
+else
+  warn "nsupdate not installed — ACME's RFC 2136 DNS provider will report itself unavailable."
+  warn "  To fix later:  apt-get install -y bind9-dnsutils"
+fi
+
 # ─── 2. Install PostgreSQL 17 (PGDG, not the distro metapackage) ─────────────
 # This used to be `apt-get install -y postgresql postgresql-contrib` — the
 # distro metapackage, whose major is whatever the release froze on: PostgreSQL

@@ -1405,7 +1405,9 @@ curl -sH "Authorization: Bearer $METRICS_TOKEN" https://polaris.example.com/metr
 
 ### Operational notes
 
-- **Cert rotation requires the dual-pin window.** Existing agents pin the
+- **Cert rotation requires the dual-pin window.** With
+  [automatic renewal](#automatic-certificate-renewal) on, Polaris runs that
+  window itself; what follows is the manual path. Existing agents pin the
   current leaf cert's SHA-256. Before rolling nginx's cert, stage the new
   leaf's fingerprint via Server Settings → Maintenance → "Cert pin rotation"
   → bulk-add. Once every agent has applied the staged pin (visible in the
@@ -1424,6 +1426,77 @@ curl -sH "Authorization: Bearer $METRICS_TOKEN" https://polaris.example.com/metr
   speak HTTP/3 — agent traffic (heartbeat, samples, enroll, config) uses
   the TCP listener, which carries the same cert and same auth. HTTP/3
   benefits only browser traffic.
+
+### Automatic certificate renewal
+
+Server Settings → Web Server → **Automatic renewal** keeps the certificate nginx
+serves current, and moves every Polaris Agent's pin with it (business rule 222).
+A new certificate's pin is staged on every agent first. The certificate goes
+live at the **Rollover Threshold** (default 7 days before the old one expires),
+and the old pin is retired when the old certificate expires. Two sources:
+
+- **Watched folder.** Something else obtains the certificate (a load balancer
+  that renews over ACME, or your PKI's automation) and drops `cert.pem` and
+  `key.pem` (PEM; the key unencrypted) into the import folder. Polaris picks
+  the pair up within five minutes. A pair that fails a check is kept as
+  `rejected-<time>-cert.pem` (its key is deleted) and logged as an Event.
+  Polaris writes `status.json` into the same folder for the delivering script:
+  phase, rollover time and agent pin uptake, never a secret.
+- **ACME.** Polaris orders the certificate itself, at the **Renewal
+  Threshold** (default 14 days before expiry), from Let's Encrypt or any ACME
+  CA (a custom directory URL, optionally with external account binding).
+
+| Install | Import folder |
+|---|---|
+| RHEL / Ubuntu (systemd) | `/opt/polaris/data/cert-import`, created on first use, owner `polaris`, mode `0770` |
+| Docker compose | `./state/data/cert-import` on the host |
+| HA (two nodes) | each node's own `/opt/polaris/data/cert-import`. Deliver to every node: the first one to see the pair takes it, and the copy on the other node is removed as already known. Every node then installs the certificate itself. |
+
+Automatic renewal needs nginx in front of Polaris (`POLARIS_PROXY_CERT_PATH`
+set), so the [single container](#single-container-unraid) cannot use it:
+renew in the reverse proxy you put in front of that container instead.
+
+**ACME over HTTP-01** is for names this server answers on the internet. The
+CA always connects to **port 80**. While HTTP-01 is selected, Polaris adds a
+plain-HTTP server block for the certificate's names to its nginx config. That
+block hands `/.well-known/acme-challenge/` to Polaris and redirects everything
+else to HTTPS. It is removed again when you switch HTTP-01 off. Each HA node
+updates its own nginx within five minutes. If nginx has not been adopted into
+managed mode yet, the card says so and Polaris leaves the config alone. If a
+router forwards port 80 to another port on this server, set that port as the
+HTTP-01 port. Polaris never opens a firewall port, so open port 80 (or the
+forwarded one) yourself:
+
+```bash
+sudo firewall-cmd --permanent --add-service=http && sudo firewall-cmd --reload   # RHEL
+sudo ufw allow 80/tcp                                                              # Ubuntu
+```
+
+On the compose stack the block ships as `deploy/nginx/polaris-acme-http.conf`,
+and `docker-compose.yml` publishes `80:80`.
+
+**ACME over DNS-01** works for internal names and wildcards, and needs no
+inbound port. Polaris writes the `_acme-challenge` TXT record through
+**Cloudflare**, **Azure DNS** or **Route 53** (plain HTTPS), or through your
+own DNS server over **RFC 2136** with a TSIG key. RFC 2136 runs `nsupdate`,
+which the setup scripts install (`bind-utils` on RHEL, `bind9-dnsutils` on
+Ubuntu and in the image). On an older install, add the package yourself, or the
+card reports that provider unavailable. If your public DNS host has no API
+(Namecheap, a registrar's DNS), set a **challenge alias domain** hosted on one
+of those providers. Then create the CNAME the card shows for each name, once.
+**ACME DNS lookups** chooses the resolvers Polaris uses to check that the
+record is visible: public resolvers first, then this server's (the default),
+this server's only, or up to four addresses of your own. That setting governs
+ACME's checks only, not any other DNS lookup Polaris makes.
+
+The DNS provider's secret and the ACME account and certificate keys are stored
+sealed with `POLARIS_SECRET_KEY` (see [Secrets at rest](#secrets-at-rest)).
+Give the DNS credential rights to the one zone, and to TXT records where the
+provider allows it.
+
+A manual **Rotate certificate** upload still works. It asks first, then switches
+automatic renewal off, so a later renewal cannot replace the certificate you
+uploaded.
 
 ---
 

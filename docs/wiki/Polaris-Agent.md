@@ -466,7 +466,11 @@ agent carries a canonical pin plus a list of staged additional pins; the **union
 is its trust set**.
 
 1. **Stage** the new pin. It propagates fleet-wide; online agents apply within
-   seconds over the WebSocket, offline agents on their next config poll.
+   seconds over the WebSocket. An agent that was offline gets it within about a
+   minute of reconnecting: Polaris pushes the staged pin again on every
+   reconnect, and agent 0.32.0 and later also apply it on their 5-minute
+   heartbeat. An agent that stays offline until after you rotate the
+   certificate can no longer connect and must be reinstalled.
 2. **Rotate** the server certificate. Agents keep working — both pins are
    trusted.
 3. **Retire** the old pin. If the canonical one is removed and a staged pin
@@ -478,6 +482,15 @@ is its trust set**.
 
 `agent.conf` always carries both the multi-pin key and a single-pin key, so a
 downgrade to an older binary keeps working.
+
+**Automatic renewal** ([Server Settings](Server-Settings#automatic-renewal),
+[rule 222](Business-Rules#rule-222)) runs these three steps on a schedule:
+
+- It stages the new pin at the Renewal Threshold.
+- It swaps the certificate at the Rollover Threshold.
+- It retires the old pin when the old certificate expires.
+
+An agent that missed the whole change is marked as needing a reinstall.
 
 ---
 

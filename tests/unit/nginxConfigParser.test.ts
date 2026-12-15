@@ -143,6 +143,18 @@ describe("parseNginxConfigText — drift detection", () => {
     const { drift } = parseNginxConfigText(contents);
     expect(drift).toEqual([]);
   });
+
+  // Rule 222: the HTTP-01 server block adds two locations and a plain
+  // `listen 80;` — neither is drift, and the HTTPS port is still the ssl one.
+  it("returns empty drift and the HTTPS port with the ACME HTTP-01 listener rendered", () => {
+    const { contents } = renderNginxConfig({
+      config: cfg({ httpsPort: 8443, acmeHttp: { port: 80, names: ["polaris.example.com"] } }),
+      ...ENV,
+    });
+    const { config, drift } = parseNginxConfigText(contents);
+    expect(drift).toEqual([]);
+    expect(config.httpsPort).toBe(8443);
+  });
 });
 
 describe("parseNginxConfigText — missing pieces", () => {

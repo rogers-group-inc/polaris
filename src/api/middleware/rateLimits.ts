@@ -143,6 +143,17 @@ export const agentApiLimiter = makeRateLimiter({
   message: "Rate limit exceeded — retry shortly.",
 });
 
+/**
+ * GET /.well-known/acme-challenge/:token (rule 222) — unauthenticated by
+ * design: a CA validates from a handful of addresses a few times per order.
+ * Bounds token guessing and scraping.
+ */
+export const acmeChallengeLimiter = makeRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 120,
+  message: "Rate limit exceeded — retry shortly.",
+});
+
 /** Agent binary downloads — one per agent per upgrade; bounds scraping. */
 export const agentBinaryLimiter = makeRateLimiter({
   windowMs: 5 * 60 * 1000,

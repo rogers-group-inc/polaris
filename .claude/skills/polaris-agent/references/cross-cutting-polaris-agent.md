@@ -42,9 +42,9 @@
 - `additionalServerCertFingerprints` is a SET semantically — bulk-add is idempotent (no duplicates); bulk-remove takes one pin at a time.
 
 **Operator workflow** (Maintenance card → Polaris Agent → "Cert pin rotation"):
-1. Stage new pin → `bulk-add` propagates fleet-wide → online agents apply via WS push within seconds, offline agents apply on next /config poll then exit-for-restart.
+1. Stage new pin → `bulk-add` propagates fleet-wide → online agents apply via WS push within seconds; an agent offline at staging applies it on reconnect (`agentChannelService.attach` re-sends `refresh-config` while `additionalServerCertFingerprints` is non-empty) and, from agent 0.32.0, on its heartbeat config refresh too (`applyServerPins`), then exits for restart. Before that fix an agent offline at staging fetched the set on its heartbeat but never applied it, and was stranded by the rotation.
 2. Rotate the server cert (nginx reload OR Polaris HTTPS hot-rotate). Agents keep working — both pins are trusted.
-3. Wait for every agent to heartbeat. The Maintenance UI shows per-pin canonical/staged counts so the operator can confirm uptake.
+3. Wait for every agent to heartbeat. The Maintenance UI shows per-pin canonical/staged counts so the operator can confirm uptake. Staged is only what the server stored: from agent 0.32.1 every heartbeat carries `certPins` (the set the process trusts), stored as `ManagedAgent.reportedCertPins`, and the summary's `reported` count is the real uptake (`agentCertPinService`). Agents older than 0.32.1 never report (`reportingAgents` counts who does).
 4. Retire old pin → `bulk-remove` promotes a staged pin to canonical on every agent → agents apply, restart, re-narrow trust to the new pin only.
 
 **When changing this:**

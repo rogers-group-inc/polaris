@@ -1129,6 +1129,12 @@ const HeartbeatSchema = z.object({
   // agent's heartbeat body is a flat string map.
   rebootCapable: z.enum(["true", "false"]).optional(),
   bootTime: z.string().regex(/^\d{9,11}$/, "bootTime is unix seconds").optional(),
+  // The server-cert pin set the agent process trusts, comma-joined (agent
+  // ≥0.32.1). The only proof an agent applied a staged pin; counted before an
+  // automatic certificate rollover (agentCertPinService).
+  certPins: z.string().max(2000)
+    .regex(/^sha256:[0-9a-f]{64}(,sha256:[0-9a-f]{64}){0,15}$/i, "certPins is a comma list of sha256:<hex> pins")
+    .optional(),
 });
 
 agentsRouter.post("/heartbeat", async (req, res, next) => {
@@ -1136,17 +1142,22 @@ agentsRouter.post("/heartbeat", async (req, res, next) => {
     const body = HeartbeatSchema.parse(req.body ?? {});
     const managedAgentId = req.managedAgent!.managedAgentId;
     const bootTime = body.bootTime ? new Date(Number(body.bootTime) * 1000) : null;
-    if (body.agentVersion || body.capEff || body.rebootCapable || bootTime) {
-      await prisma.managedAgent.update({
-        where: { id: managedAgentId },
-        data: {
-          ...(body.agentVersion ? { agentVersion: body.agentVersion } : {}),
-          ...(body.capEff ? { reportedCapEff: body.capEff } : {}),
-          ...(body.rebootCapable ? { rebootCapable: body.rebootCapable === "true" } : {}),
-          ...(bootTime ? { bootTime } : {}),
-        },
-      });
-    }
+    // A heartbeat proves the agent completed a TLS handshake with the cert
+    // being served, so whatever rollover it was marked as having missed, it
+    // did not (missedCertChangeAt cleared unconditionally).
+    await prisma.managedAgent.update({
+      where: { id: managedAgentId },
+      data: {
+        ...(body.agentVersion ? { agentVersion: body.agentVersion } : {}),
+        ...(body.capEff ? { reportedCapEff: body.capEff } : {}),
+        ...(body.rebootCapable ? { rebootCapable: body.rebootCapable === "true" } : {}),
+        ...(bootTime ? { bootTime } : {}),
+        ...(body.certPins
+          ? { reportedCertPins: body.certPins.toLowerCase().split(","), reportedCertPinsAt: new Date() }
+          : {}),
+        missedCertChangeAt: null,
+      },
+    });
     // verifyBearer already bumped lastSeenAt/lastSeenIp opportunistically.
     res.json({ ok: true, configEtag: await computeConfigEtag(req.managedAgent!.assetId) });
   } catch (err) { next(err); }

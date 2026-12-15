@@ -20,6 +20,7 @@ underneath the app rather than the app itself.
 | put an existing HA cluster's Patroni REST API on TLS | *Patroni REST API over TLS* |
 | run `update-linux.sh` / `setup-rhel-ha.sh` safely | *Run the manual updater's reviewed copy* |
 | turn on IPv6 for an existing Docker / podman install | *Turning on IPv6 in an existing container install* |
+| turn on automatic certificate renewal (ACME or a watched folder) | *Automatic certificate renewal on an existing install* |
 | update an install last updated before June 2026 | *Updating an install older than June 2026* |
 
 Each one stops the service, so each one wants a maintenance window. None of them
@@ -1076,3 +1077,43 @@ picks the change up within a minute, and IPv6 then fills in at its own pace: net
 integration's next discovery run, interface addresses on each device's next
 interfaces poll, and each asset's primary IPv6 within ten minutes of that.
 `docker compose down` without `-v` keeps the database and `./state`.
+
+---
+
+## Automatic certificate renewal on an existing install
+
+Automatic renewal (Server Settings → Web Server, business rule 222) arrives
+with the update itself on a systemd install. The HTTP-01 server block appears
+in nginx only while HTTP-01 is selected, and the import folder is created on
+first use. Two things the updater does not do:
+
+- **`nsupdate`**, for ACME's RFC 2136 DNS provider only:
+  `sudo dnf install -y bind-utils` (RHEL) or
+  `sudo apt-get install -y bind9-dnsutils` (Ubuntu). Fresh installs get it
+  from the setup scripts.
+- **Port 80**, for ACME over HTTP-01 only: open it in firewalld or ufw
+  ([INSTALL.md → Automatic certificate renewal](INSTALL.md#automatic-certificate-renewal)).
+
+A **compose stack** created from an older `docker-compose.yml` needs its
+`nginx` service changed by hand before a renewed certificate is ever served,
+because its single-file certificate mounts keep showing the old file after
+Polaris renames a new one into place:
+
+```yaml
+  nginx:
+    ports:
+      - "443:443/tcp"
+      - "443:443/udp"
+      - "80:80/tcp"            # only for ACME over HTTP-01
+    volumes:
+      - ./deploy/nginx/polaris.conf:/etc/nginx/conf.d/polaris.conf:ro
+      - ./deploy/nginx/polaris-acme-http.conf:/etc/nginx/conf.d/polaris-acme-http.conf:ro
+      # replaces the two lines for ./state/nginx/cert.pem and key.pem
+      - ./state/nginx:/etc/polaris-nginx:ro
+      - ./deploy/nginx/docker-entrypoint.d/40-polaris-cert-reload.sh:/docker-entrypoint.d/40-polaris-cert-reload.sh:ro
+```
+
+Then `docker compose up -d nginx`. The reload script must stay executable
+(`git` keeps the bit; a copy made some other way may need `chmod +x`), or the
+nginx image skips it with "Ignoring … not executable" in its log, and a renewed
+certificate is served only after the next nginx restart.

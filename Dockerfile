@@ -58,6 +58,12 @@ ENV NODE_ENV=production \
 # server falls back to iputils' tracepath (not in this image either) and then
 # records traces with no hops and a note saying which package is missing.
 #
+# bind9-dnsutils carries nsupdate, which ACME's RFC 2136 DNS provider runs to
+# write the DNS-01 challenge record (src/services/acmeDnsService.ts, business
+# rule 222). Without it that one provider reports itself unavailable on the
+# Web Server card; the API providers (Cloudflare, Azure DNS, Route 53) need
+# nothing installed.
+#
 # postgresql-client-17 by NAME, not the unversioned `postgresql-client`
 # metapackage. src/utils/pgClientTools.ts resolves pg_dump/psql by the SERVER's
 # major (rule 47), so a client that silently follows the base image's default
@@ -74,6 +80,7 @@ RUN apt-get update \
       iputils-ping \
       fping \
       traceroute \
+      bind9-dnsutils \
       ca-certificates \
       tini \
  && rm -rf /var/lib/apt/lists/*

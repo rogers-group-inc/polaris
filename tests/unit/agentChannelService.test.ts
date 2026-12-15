@@ -93,7 +93,9 @@ describe("attach", () => {
     svc.attach("ma-1", "asset-1", ws as never);
     expect(svc.isAttached("ma-1")).toBe(true);
     expect(frames(ws)).toEqual([{ type: "hello", id: "", payload: { managedAgentId: "ma-1" } }]);
-    expect(stubbed(prisma.managedAgent.update).mock.calls[0][0]).toEqual({ where: { id: "ma-1" }, data: { wsConnectedAt: expect.any(Date) } });
+    expect(stubbed(prisma.managedAgent.update).mock.calls[0][0]).toEqual({
+      where: { id: "ma-1" }, data: { wsConnectedAt: expect.any(Date) }, select: { additionalServerCertFingerprints: true },
+    });
     await settle();
     expect(eventLog.logEvent).toHaveBeenCalledWith(expect.objectContaining({ action: "agent.connected", resourceId: "asset-1", level: "info" }));
     svc.detach("ma-1", "test");
@@ -107,6 +109,37 @@ describe("attach", () => {
     await settle();
     expect(svc.isAttached("ma-1")).toBe(true);
     expect(h.logger.warn).toHaveBeenCalledWith(expect.anything(), "Agent WS send failed");
+    svc.detach("ma-1", "test");
+  });
+
+  it("an agent with a staged cert pin is sent refresh-config on attach, so one offline at staging still gets it", async () => {
+    stubbed(prisma.managedAgent.update).mockResolvedValue({ additionalServerCertFingerprints: ["sha256:new"] });
+    const ws = fakeWs();
+    svc.attach("ma-1", "asset-1", ws as never);
+    await settle();
+    expect(frames(ws).map((f) => f.type)).toEqual(["hello", "refresh-config"]);
+    svc.detach("ma-1", "test");
+  });
+
+  it("no staged pin, no refresh-config: a plain reconnect sends only hello", async () => {
+    stubbed(prisma.managedAgent.update).mockResolvedValue({ additionalServerCertFingerprints: [] });
+    const ws = fakeWs();
+    svc.attach("ma-1", "asset-1", ws as never);
+    await settle();
+    expect(frames(ws).map((f) => f.type)).toEqual(["hello"]);
+    svc.detach("ma-1", "test");
+  });
+
+  it("a session replaced before the read settles is not sent the staged-pin push", async () => {
+    let release!: (v: unknown) => void;
+    stubbed(prisma.managedAgent.update).mockReturnValueOnce(new Promise((r) => { release = r; })).mockResolvedValue({ additionalServerCertFingerprints: [] });
+    const a = fakeWs();
+    const b = fakeWs();
+    svc.attach("ma-1", "asset-1", a as never);
+    svc.attach("ma-1", "asset-1", b as never);
+    release({ additionalServerCertFingerprints: ["sha256:new"] });
+    await settle();
+    expect(frames(a).map((f) => f.type)).toEqual(["hello"]);
     svc.detach("ma-1", "test");
   });
 

@@ -485,6 +485,29 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 ---
 
+## services/agentCertPinService.ts
+
+**What it owns:** The fleet's server-cert pin sets on `ManagedAgent`: staging a pin before a cert rotation, retiring one after, the per-pin tally the swap waits on, and the list of agents a swap would strand. Moved 2026-12-11 out of inline Prisma in `routes/serverSettings.ts` so the manual Rotate modal and the automatic ACME rollover run the same code.
+
+**Public API:** `getCertPinSummary()` → `{totalActiveAgents, reportingAgents, pins:[{pin, canonical, staged, reported}]}`, `stageCertPin(pin, actor)`, `retireCertPin(pin, actor, {rollover?: {liveAt, livePin}})`, `listAgentsMissingPin(pin, limit=500)`.
+
+**Cross-service deps:** `prisma.managedAgent`, `utils/chunk.chunkArray`, `eventLogService.logEvent` (`agent.cert_pin_staged_bulk`, `agent.cert_pin_retired_bulk`, `agent.cert_change_missed`), `agentCommandWake.publishConfigRefresh`.
+
+**Used by:** `routes/serverSettings.ts` (`/agents/cert-pins/summary`, `/bulk-add`, `/bulk-remove`).
+
+**Invariants:**
+- **Stored is not applied.** `serverCertFingerprint` + `additionalServerCertFingerprints` are what the server wants the agent to trust; `reportedCertPins` (heartbeat `certPins`, agent ≥0.32.1) is what it does. Anything that decides a swap is safe counts `reported`, never `staged`. An agent with `reportedCertPinsAt = null` is a non-reporter (older binary), not an agent with no pins.
+- **Never leave an agent with zero pins.** Retiring an agent's last pin is skipped (`lastPinSkipped`) — it could never connect again.
+- **The nudge is cross-process.** `publishConfigRefresh` (pg_notify) reaches whichever web process holds the agent's socket; the route's old in-process `refreshConfig` missed every agent attached to another node on an HA install. An agent offline at staging is covered by `agentChannelService.attach` re-sending `refresh-config` while a pin is staged.
+- **The missed-change mark is automatic-rollover only.** `retireCertPin` with `rollover` marks active agents not seen since `liveAt` whose reported set lacks `livePin` — one SELECT + one `updateMany`, no loop. A heartbeat clears it (routes/agents.ts), so a pre-0.32.1 agent that held the pin but could not report it un-marks itself on connect. The manual flow records no go-live time and marks nobody.
+- Writes are chunked `$transaction`s of 200 (2,000 agents = 10 round trips), never an await per agent.
+
+**When changing this:**
+- The heartbeat `certPins` field (`HeartbeatSchema` in routes/agents.ts) and `agent/internal/transport/client.go` `CertPins` are one wire contract; an agent change bumps `agent/VERSION`.
+- Pinned by `tests/unit/agentCertPinService.test.ts`, `tests/unit/agentsHeartbeatCertPins.test.ts`, `tests/integration/agent-cert-pins.test.ts`.
+
+---
+
 ## services/agentChannelService.ts
 
 **What it owns:** In-memory `managedAgentId → WebSocket` registry for live agents: attach/detach lifecycle, heartbeat ping/pong, config-refresh frames, command-dispatch wake frames, AND the cross-process command-wake LISTENer.
@@ -499,6 +522,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - **A frame is agent-controlled JSON (business rule 119(d), re-scan F8).** `asFrame` accepts only an object with a string `type` (`null`, numbers and arrays parse fine and used to throw on `frame.type`); the `ws.on("message")` body is wrapped so any throw detaches THAT session (`malformed frame`) — an uncaught exception in a ws listener exits the web role. Pinned by `tests/unit/agentChannelMalformedFrame.test.ts`.
 - **`agent.connected` / `agent.disconnected` must NAME the asset.** An `asset` Event with no `resourceName` gives an event automation an empty subject (`utils/alertSubject.eventSubjectLabel` returns "" for one), so every alert about an agent dropping rendered a widget row and an email that could not say WHICH host — the one fact those alerts carry. `attach` resolves `hostname || ipAddress` once and parks it on the Session so `detach` can name the device without a database read on a path that runs when the socket is already dead, and so both events agree on the label. A detach that lands before that lookup settles waits on the same lookup promise (no second read); a device with no readable name is named by its managed-agent id. Every other `agent.*` Event that names an asset does the same (`agentInstallService`'s runners pass the row they hold; its `fail*` helpers use `assetLabel`).
 - **A reattach is what ENDS an upgrade or reinstall hold** (business rule 80), not the installer returning: the WS teardown trails the service stop by up to a heartbeat interval, so a hold released when the script exited lets the lagging `agent.disconnected` through. `attach` releases `agent-upgrade` and `agent-reinstall` — an `agent-uninstall` hold ends with the uninstall, since nothing is meant to come back from one, and a `device-reboot` hold is NOT released here (business rule 115(a)): the reboot run owns that window and ends it only once monitoring has recorded the reboot, because the agent reattaches before its first uptime-bearing sample and a release on reattach put the `device.reboot` Event just outside the window. The release is best-effort: its failure must not break the attach, and the hold's expiry covers it.
+- **A staged cert pin is re-pushed on every attach.** The `wsConnectedAt` stamp selects `additionalServerCertFingerprints` back, and when it is non-empty (and the session is still the live one) `attach` sends `refresh-config`. The stage-time push reaches only agents connected at that moment; before this an agent offline then fetched the new set on its heartbeat but never applied it (agent < 0.32.0 applied pins only from the WS frame) and was stranded when the cert rotated. Free for an agent that already holds the set: `applyServerPins` sees no change and does not restart, so there is no reconnect loop. Pinned in `tests/unit/agentChannelService.test.ts`.
 - Attach replaces any existing session for the same agentId (idempotent).
 - **A socket's close / error / heartbeat detach is scoped to ITS session** (`detach(id, reason, session)`), never to the agent id alone. A replaced socket's close event lands after the closing handshake — after the replacement took the map slot — and an id-keyed detach from it tore down the live replacement and wrote a warning `agent.disconnected`, paging "Agent disconnected" for a connection that was fine. It fired after every in-app update: the restart's reconnect herd queues every agent's argon2 bearer verify, the agent's 10s handshake timeout runs out, it redials, and both dials complete. An unscoped `detach(id, reason)` (revoke, operator action) still ends whatever is attached.
 - **An upgrade the agent abandoned is never attached.** `agentsWs.ts` watches the raw socket for `close` / `end` while `verifyBearer` runs and drops the upgrade when `upgradeAbandoned` says the agent hung up; `attach` itself refuses a socket whose `readyState` is not OPEN, BEFORE it can displace the live session, and writes no event for it.

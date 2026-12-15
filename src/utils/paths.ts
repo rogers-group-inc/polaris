@@ -53,6 +53,15 @@ export const UPLOADS_DIR = resolve(STATE_DIR, "public", "uploads");
  */
 export const SIGNING_DIR = resolve(STATE_DIR, "data", "signing");
 
+/**
+ * Default watched folder for automatic certificate import: an outside
+ * process (a NetScaler / load-balancer renewal script) drops cert.pem +
+ * key.pem here and the certRenewal job takes them into the rotation engine.
+ * Under data/ for the same reason as SIGNING_DIR — it briefly holds a private
+ * key and must never be served. The operator can point the setting elsewhere.
+ */
+export const CERT_IMPORT_DIR = resolve(STATE_DIR, "data", "cert-import");
+
 // Polaris Agent binaries. The release tarball ships per-version directories
 // under data/agents/<version>/ (one binary per OS×arch) plus manifest.json
 // that names the current default version. The in-app updater preserves

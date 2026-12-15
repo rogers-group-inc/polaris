@@ -381,3 +381,51 @@ describe("renderNginxConfig — sha256 stability across irrelevant call shape", 
     expect(quicOff).not.toBe(portChange);
   });
 });
+
+// Business rule 222: the ACME HTTP-01 listener.
+describe("renderNginxConfig — ACME HTTP-01 listener", () => {
+  const acmeHttp = { port: 80, names: ["polaris.example.com", "ipam.example.com"] };
+
+  it("renders nothing while HTTP-01 is off, byte-identical to a template without the token", () => {
+    const { contents } = renderNginxConfig({ config: cfg(), ...ENV });
+    expect(contents).not.toMatch(/acme-challenge/);
+    expect(contents).not.toMatch(/\{\{HTTP_CHALLENGE_SERVER\}\}/);
+    const template = "a {\n}{{HTTP_CHALLENGE_SERVER}}\nb\n";
+    expect(renderNginxConfig({ config: cfg(), ...ENV }, template).contents).toBe("a {\n}\nb\n");
+  });
+
+  it("renders a port-80 server for the certificate's names that proxies challenges and redirects the rest", () => {
+    const { contents } = renderNginxConfig({ config: cfg({ acmeHttp }), ...ENV });
+    const block = contents.split("# ACME HTTP-01 challenges (business rule 222)")[1]!.split("\nserver {\n  # TCP listener")[0]!;
+    expect(block).toMatch(/^ {2}listen 80;$/m);
+    expect(block).toMatch(/^ {2}server_name polaris\.example\.com ipam\.example\.com;$/m);
+    expect(block).toMatch(/location \^~ \/\.well-known\/acme-challenge\/ \{\s+[^}]*proxy_pass http:\/\/127\.0\.0\.1:3000;/);
+    expect(block).toMatch(/return 301 https:\/\/\$host\$request_uri;/);
+    expect(block).not.toMatch(/\bssl\b/);
+  });
+
+  it("keeps a non-default HTTPS port in the redirect", () => {
+    const { contents } = renderNginxConfig({ config: cfg({ acmeHttp, httpsPort: 8443 }), ...ENV });
+    expect(contents).toMatch(/return 301 https:\/\/\$host:8443\$request_uri;/);
+  });
+
+  it("listens on a forwarded port when one is set", () => {
+    const { contents } = renderNginxConfig({ config: cfg({ acmeHttp: { ...acmeHttp, port: 8080 } }), ...ENV });
+    expect(contents).toMatch(/^ {2}listen 8080;$/m);
+  });
+
+  it("changes the hash when the listener is added", () => {
+    expect(renderNginxConfig({ config: cfg({ acmeHttp }), ...ENV }).sha256)
+      .not.toBe(renderNginxConfig({ config: cfg(), ...ENV }).sha256);
+  });
+
+  it.each([
+    ["a directive smuggled in a name", { port: 80, names: ["a.example.com; include /etc/shadow"] }],
+    ["a wildcard", { port: 80, names: ["*.example.com"] }],
+    ["no names", { port: 80, names: [] }],
+    ["the HTTPS port", { port: 443, names: ["a.example.com"] }],
+    ["a port out of range", { port: 70000, names: ["a.example.com"] }],
+  ])("refuses %s", (_what, bad) => {
+    expect(() => renderNginxConfig({ config: cfg({ acmeHttp: bad }), ...ENV })).toThrow(/acmeHttp/);
+  });
+});
