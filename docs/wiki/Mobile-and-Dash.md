@@ -289,17 +289,24 @@ and all — without reloading. The refresh button re-reads.
 
 | Device | View | What it shows |
 |---|---|---|
-| Firewall managing FortiAPs | **Wireless** | every managed AP's clients, one group per AP (name, IP, model, last poll and an **Open access point** link), as the desktop firewall's Wireless tab. The filter also matches an AP's hostname, IP or model |
+| Firewall managing FortiAPs | **Wireless** | every managed AP's radios and clients, one collapsed group per AP (its name opens the AP), as the desktop firewall's Wireless tab. The filter also matches an AP's hostname, IP or model |
 | Firewall managing FortiSwitches | **MAC Table** | every managed switch's forwarding database, one group per switch, each entry's port followed by its configured Native / Tagged VLANs, trunk / LAG pseudo-port entries hidden until you tap **Show**. The filter also matches a switch's hostname, IP or model |
 | Firewall | **ARP Table** | the neighbour cache by interface, with the same **Current / Last hour … Last 30 days** range as the desktop tab (ranges past retention are greyed) and a filter over IP, MAC, interface and hostname |
 | Switch | **MAC Table** | the forwarding database by port, each port marked access port or uplink / trunk, with the port's configured **Native** / **Tagged** VLANs as its first line; entries on trunk / LAG pseudo-ports are hidden until you tap **Show** |
-| Monitored access point | **Wireless** | each radio (band, channel, width), the SSIDs it broadcasts, and the clients on each. Clients that match no broadcast SSID are listed under their own heading, not dropped. An AP in a wireless mesh is labelled above the radios: **Mesh root** with the leaf APs it serves, **Mesh leaf** with its parent AP's serial (both on a mesh hop) — the desktop Wireless tab's labels |
+| Monitored access point | **Wireless** | each radio (band, channel, how busy the channel is, client count) with the clients on it: name or MAC, then MAC, SSID, VLAN, IP and signal. A radio shows its first 10 clients and an **N more clients** row. Clients that name no known radio are listed under their own heading, not dropped. An AP in a wireless mesh is labelled above the radios: **Mesh root** with the leaf APs it serves, **Mesh leaf** with its parent AP's serial (both on a mesh hop) — the desktop Wireless tab's labels |
 
 Every one of these pages has a **filter box**, even when its table is empty. It matches
 partial text: middle octets of an IP (`41.30`), and part of a MAC with or
 without separators (`a0:12`, `a0-12`, `a012`). The filter is kept when you tap
 refresh or change the ARP range. The firewall's Wireless / MAC Table views
 appear only when it manages at least one AP / switch.
+
+On both **Wireless** pages, the *Sort & filter* chip narrows the clients by
+**SSID**, **Band** and **VLAN** (chips built from the values present) and sorts
+the clients inside each radio; the sort is remembered. Tap a radio's name for its
+**graphs**: channel utilization, lined at the thresholds of the automations that
+would alert on that radio, and connected clients, over 1h to 30d. **Back**
+returns to the Wireless page as you left it, filters and open groups included.
 
 A client or neighbour Polaris matched to a known device links to it, and tapping
 it opens that asset as the next page. The tables are read-only; the refresh
