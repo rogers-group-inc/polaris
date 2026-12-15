@@ -3979,6 +3979,8 @@ model AssetPathCheckSample {
   bodyExcerpt String?   @db.Text
   error       String?
   resolvedIp  String?
+  // Start of the leaf certificate's validity period (null before agent 0.31.1).
+  tlsNotBefore DateTime?
   tlsNotAfter DateTime?
   tlsIssuer   String?
   hopCount    Int?

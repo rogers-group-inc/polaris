@@ -383,6 +383,7 @@ const PathCheckSampleSchema = z.object({
   bodyExcerpt:   z.string().max(16_384).nullable().optional(),
   error:         z.string().max(2048).nullable().optional(),
   resolvedIp:    z.string().max(64).nullable().optional(),
+  tlsNotBefore:  z.string().datetime({ offset: true }).nullable().optional(),
   tlsNotAfter:   z.string().datetime({ offset: true }).nullable().optional(),
   tlsIssuer:     z.string().max(512).nullable().optional(),
   tracerouteRan: z.boolean().optional(),
