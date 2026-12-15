@@ -1368,6 +1368,13 @@ function _childFilterMatches(textParts, macParts, filter) {
   return PolarisAssetShared.childFilterMatches(textParts, macParts, filter);
 }
 
+// A FortiGate's Wireless tab: the SAME table as an AP's own (_renderWirelessTree
+// in assets-system.js), with one heading row per access point the gate
+// controls — the tab only aggregates. `radios` (every AP's radios with their
+// latest channel utilization) is optional: without it each AP's clients are
+// grouped under the radio they name, with no utilization. The strip states
+// the NEWEST child poll (the gate writes none of these rows) and each AP
+// heading its own; no Poll button — polling the gate re-reads none of them.
 async function _loadAssetChildWireless(assetId) {
   var mount = document.getElementById("asset-childwireless-mount-" + assetId);
   if (!mount) return;
@@ -1375,59 +1382,37 @@ async function _loadAssetChildWireless(assetId) {
     var data = await api.assets.childWireless(assetId);
     var aps = (data && data.accessPoints) || [];
     var stations = (data && data.stations) || [];
-    var byAp = {};
-    stations.forEach(function (s) { (byAp[s.apAssetId] = byAp[s.apAssetId] || []).push(s); });
-    var dash = '<span style="color:var(--color-text-secondary)">—</span>';
-
-    _childTabShell(mount, "childwireless", assetId, "Wireless clients",
-      "Filter by client MAC, IP, SSID or hostname, or access point name, IP or model", aps,
-      function (filter, bodyEl, countsEl) {
-        var shownTotal = 0;
-        var rows = aps.map(function (ap) {
-          var own = byAp[ap.id] || [];
-          // An AP whose own name or address matches keeps all its clients.
-          var apHit = filter && _childFilterMatches([ap.hostname, ap.ipAddress, ap.serialNumber, ap.model], [], filter);
-          var shown = (!filter || apHit) ? own : own.filter(function (s) {
-            var m = s.matchedAsset || {};
-            return _childFilterMatches([s.staIpAddr, s.ssid, m.hostname, m.ipAddress], [s.staMacAddr, s.bssid], filter);
-          });
-          if (filter && !apHit && shown.length === 0) return "";
-          shownTotal += shown.length;
-          var head = _childGroupHeadHTML(ap,
-            own.length + (own.length === 1 ? " client" : " clients"), 6);
-          if (shown.length === 0) {
-            return head + '<tr class="childtab-entry" data-group="' + escapeHtml(ap.id) + '">' +
-              '<td colspan="6" style="padding-left:1.4rem;color:var(--color-text-tertiary);font-size:0.78rem">' +
-              'No clients connected.</td></tr>';
-          }
-          return head + shown.map(function (s, i) {
-            var signal = (s.signalStrength != null) ? (s.signalStrength + " dBm") : "—";
-            return '<tr class="childtab-entry" data-group="' + escapeHtml(ap.id) + '">' +
-              '<td class="mono" style="padding-left:1.4rem;white-space:nowrap">' + _treeElbow(i === shown.length - 1) + escapeHtml(s.staMacAddr) + '</td>' +
-              '<td style="white-space:nowrap">' + (s.ssid ? escapeHtml(s.ssid) : dash) + '</td>' +
-              '<td class="mono" style="white-space:nowrap">' + (s.staIpAddr ? escapeHtml(s.staIpAddr) : dash) + '</td>' +
-              '<td>' + (s.matchedAsset
-                ? '<a href="#" class="asset-link" data-asset-id="' + escapeHtml(s.matchedAsset.id) + '">' +
-                    escapeHtml(s.matchedAsset.hostname || s.matchedAsset.ipAddress || s.matchedAsset.id) + '</a>'
-                : '<span style="color:var(--color-text-tertiary);white-space:nowrap">(not in inventory)</span>') + '</td>' +
-              '<td>' + escapeHtml(_wirelessBandLabel(s.band)) + '</td>' +
-              '<td style="text-align:right;white-space:nowrap">' + escapeHtml(signal) + '</td>' +
-            '</tr>';
-          }).join("");
-        }).join("");
-        if (countsEl) {
-          countsEl.textContent = filter
-            ? "(" + shownTotal + " of " + stations.length + " clients match)"
-            : "(" + stations.length + " client" + (stations.length === 1 ? "" : "s") + " on " +
-              aps.length + " access point" + (aps.length === 1 ? "" : "s") + ")";
-        }
-        bodyEl.innerHTML = !rows
-          ? '<div class="empty-state">No access points or clients match that filter.</div>'
-          : '<div class="table-wrapper"><table class="data-table" style="font-size:0.82rem"><thead><tr>' +
-              '<th>Access point / Client</th><th>SSID</th><th>IP</th><th>Endpoint</th><th style="white-space:nowrap">Band</th>' +
-              '<th style="text-align:right;white-space:nowrap">Signal</th>' +
-            '</tr></thead><tbody>' + rows + '</tbody></table></div>';
-      });
+    var radios = data && Array.isArray(data.radios) ? data.radios : null;
+    var newest = null;
+    aps.forEach(function (c) {
+      if (c.lastSystemInfoAt && (!newest || c.lastSystemInfoAt > newest)) newest = c.lastSystemInfoAt;
+    });
+    var countsId = "childwireless-counts-" + assetId;
+    var bodyId = "childwireless-body-" + assetId;
+    mount.innerHTML =
+      _currentStateStripHTML({
+        title: "Wireless",
+        suffixHTML: '<span id="' + escapeHtml(countsId) + '" style="font-weight:400;color:var(--color-text-secondary)"></span>',
+        lastAt: newest,
+        neverText: "no access point polled yet",
+      }) +
+      '<div id="' + escapeHtml(bodyId) + '"></div>';
+    var countsEl = document.getElementById(countsId);
+    var gate = typeof _currentAssetForRefresh !== "undefined" && _currentAssetForRefresh && _currentAssetForRefresh.id === assetId
+      ? _currentAssetForRefresh : null;
+    _renderWirelessTree(document.getElementById(bodyId), { accessPoints: aps, radios: radios, stations: stations }, {
+      asset: { id: assetId },
+      prefsKey: "asset-childwireless",
+      layoutKey: "asset-childwireless",
+      controllerName: gate ? (gate.hostname || gate.ipAddress || "") : "",
+      onCounts: function (view) {
+        if (!countsEl) return;
+        countsEl.textContent = view.filtered
+          ? "(" + view.shownClientCount + " of " + view.clientCount + " client" + (view.clientCount === 1 ? "" : "s") + " match)"
+          : "(" + view.clientCount + " client" + (view.clientCount === 1 ? "" : "s") + " on " +
+            aps.length + " access point" + (aps.length === 1 ? "" : "s") + ")";
+      },
+    });
   } catch (err) {
     mount.innerHTML = '<span class="empty-state">Error: ' + escapeHtml(err.message || "failed to load") + '</span>';
   }

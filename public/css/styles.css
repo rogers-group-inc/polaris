@@ -3167,6 +3167,29 @@ html[data-page-top-curtain]::after {
   outline-offset: 2px;
   border-radius: 2px;
 }
+
+/* ─── The Wireless table (an AP's and a FortiGate's Wireless tab) ─────────
+   Access point heading → radio row → client row (assets-system.js →
+   _renderWirelessTree). The AP heading takes the tertiary ground, a radio the
+   subtle fill, so the three levels read apart without indentation alone. */
+.wl-table tr.wl-ap-row > td { background: var(--color-bg-tertiary); }
+.wl-table tr.wl-radio-row > td { background: var(--color-fill-subtle); }
+.wl-table .wl-name-strong { font-weight: 600; }
+.wl-table .wl-sub { font-weight: 400; color: var(--color-text-secondary); }
+.wl-table .wireless-expand-toggle {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--color-text-secondary);
+  padding: 0 3px 0 0;
+  font-size: 0.75rem;
+  vertical-align: middle;
+  line-height: 1;
+}
+/* A known client: its name over its MAC, beside the tree elbow. */
+.wl-table .wl-client-cell { display: inline-flex; align-items: flex-start; gap: 0; max-width: 100%; }
+.wl-table .wl-client-name { display: inline-flex; flex-direction: column; min-width: 0; }
+.wl-table .wl-mac { display: block; font-size: 0.72rem; color: var(--color-text-secondary); }
 /* ─── List-page view tabs (Assets page tab strip) ──────────────────────────
    Per-user tabs, each holding its own filter + sort state. Visually a lighter
    sibling of .page-tabs (which navigates between whole sections) — these sit
