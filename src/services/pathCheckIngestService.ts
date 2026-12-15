@@ -80,6 +80,7 @@ export interface PathCheckSampleInput {
   bodyExcerpt?: string | null;
   error?: string | null;
   resolvedIp?: string | null;
+  tlsNotBefore?: string | null;
   tlsNotAfter?: string | null;
   tlsIssuer?: string | null;
   tracerouteRan?: boolean;
@@ -260,7 +261,7 @@ async function sourcesFor(assetId: string, checkIds: readonly string[]): Promise
   return new Map(rows.map((r) => [r.checkId, r]));
 }
 
-function parseTlsNotAfter(raw: string | null | undefined): Date | null {
+function parseTlsDate(raw: string | null | undefined): Date | null {
   if (!raw) return null;
   const d = new Date(raw);
   return Number.isNaN(d.getTime()) ? null : d;
@@ -342,7 +343,8 @@ export async function ingestPathCheckSamples(
       bodyExcerpt: excerptToKeep(s, src.check.keepBodyExcerpt),
       error: s.error ? s.error.slice(0, 512) : null,
       resolvedIp: s.resolvedIp ?? null,
-      tlsNotAfter: parseTlsNotAfter(s.tlsNotAfter),
+      tlsNotBefore: parseTlsDate(s.tlsNotBefore),
+      tlsNotAfter: parseTlsDate(s.tlsNotAfter),
       tlsIssuer: s.tlsIssuer ?? null,
       hopCount: null,
     };

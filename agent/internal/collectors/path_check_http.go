@@ -161,6 +161,7 @@ func applyLeaf(leaf *x509.Certificate, s *transport.PathCheckSample) {
 	if leaf == nil {
 		return
 	}
+	s.TLSNotBefore = leaf.NotBefore.UTC().Format(time.RFC3339)
 	s.TLSNotAfter = leaf.NotAfter.UTC().Format(time.RFC3339)
 	if leaf.Issuer.CommonName != "" {
 		s.TLSIssuer = leaf.Issuer.CommonName

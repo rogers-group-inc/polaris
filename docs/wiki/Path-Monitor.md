@@ -198,7 +198,8 @@ The host's **Paths** tab shows:
   host was off), not that the check failed;
 - **HTTP status** — one cell per run, green for a pass and red for a failure;
 - **Latest result** — including the body fingerprint and size, the TLS issuer
-  and how many days are left on the certificate, and the error text;
+  and the certificate's validity period (valid from, expires) with how many
+  days are left, and the error text;
 - **Path** — the traceroute, as a graph and a table. Pick an earlier trace
   from the list to compare. Hops that changed since the previous trace are
   marked in the table. A hop that is a device Polaris monitors links to it,
