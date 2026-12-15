@@ -368,16 +368,18 @@
     var renewDays = st.config.renewalThresholdDays, rollDays = st.config.rolloverThresholdDays;
 
     return '<div class="settings-card severity-edge severity-edge-' + (failing(st) ? "amber" : "ok") + '" id="cr-card">' +
-      '<div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:0.4rem"><h4 style="margin:0;flex:1">Automatic renewal</h4>' + headerBadge(st) + "</div>" +
-      '<p style="font-size:0.82rem;color:var(--color-text-secondary);margin:0 0 1rem">Polaris takes a new certificate at the Renewal Threshold, gives every Polaris Agent its pin, ' +
-        "and puts it live at the Rollover Threshold. Each HA node installs the same certificate. The certificate comes from a folder another system fills " +
-        "(a load balancer that renews it, your PKI's automation) or from an ACME certificate authority Polaris asks itself.</p>" +
-      installWarn + progressHtml(st) + failureHtml(st) +
+      '<div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:0.8rem"><h4 style="margin:0;flex:1">Automatic renewal</h4>' + headerBadge(st) + "</div>" +
+      // Source first: with Off chosen the card is only this choice and Save.
       '<div class="form-group"><label>Source</label><div style="display:flex;gap:1.5rem;flex-wrap:wrap">' +
         [["off", "Off"], ["folder", "Watched folder"], ["acme", "ACME"]].map(function (o) {
           return '<label><input type="radio" name="cr-source" value="' + o[0] + '"' + (src === o[0] ? " checked" : "") + "> " + o[1] + "</label>";
         }).join("") + "</div></div>" +
-      '<div id="cr-thresholds" style="' + (src === "off" ? "display:none" : "") + '">' +
+      '<div id="cr-body" style="' + (src === "off" ? "display:none" : "") + '">' +
+      '<p style="font-size:0.82rem;color:var(--color-text-secondary);margin:0 0 1rem">Polaris takes a new certificate at the Renewal Threshold, gives every Polaris Agent its pin, ' +
+        "and puts it live at the Rollover Threshold. Each HA node installs the same certificate. The certificate comes from a folder another system fills " +
+        "(a load balancer that renews it, your PKI's automation) or from an ACME certificate authority Polaris asks itself.</p>" +
+      installWarn + progressHtml(st) + failureHtml(st) +
+      '<div id="cr-thresholds">' +
         '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 1rem">' +
           '<div class="form-group"><label for="cr-renew">Renewal Threshold (days before expiry)</label><input type="number" id="cr-renew" min="2" max="60" value="' + esc(renewDays) + '">' +
             '<div class="hint">A new certificate is due with this many days left on the current one, and agents start picking up its pin.</div></div>' +
@@ -387,10 +389,12 @@
         '<p id="cr-threshold-note" style="' + NOTE + 'margin:-0.4rem 0 1rem;color:var(--color-warning)">' + esc(thresholdNoteText(renewDays, rollDays)) + "</p>" +
       "</div>" +
       folderSectionHtml(st) + acmeSectionHtml(st) +
+      "</div>" +
       '<div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;border-top:1px solid var(--color-border-light);padding-top:0.9rem">' +
         '<button type="button" class="btn btn-sm btn-secondary" id="cr-test-btn" style="' + (src === "acme" ? "" : "display:none") + '">Test</button>' +
         '<button type="button" class="btn btn-sm btn-secondary" id="cr-check-btn" style="' + (src === "folder" ? "" : "display:none") + '">Check folder now</button>' +
         '<span id="cr-busy" style="' + NOTE + 'flex:1"></span>' +
+        // Renew now orders with the SAVED ACME settings, so it exists only when ACME is saved, and shows only while ACME is chosen.
         (src === "acme" ? '<button type="button" class="btn btn-sm btn-secondary" id="cr-renew-btn">Renew now</button>' : "") +
         '<button type="button" class="btn btn-sm btn-primary" id="cr-save-btn">Save</button>' +
       "</div>" +
@@ -499,11 +503,12 @@
     card.addEventListener("change", function (ev) {
       var t = ev.target;
       if (t.name === "cr-source") {
-        show("cr-thresholds", t.value !== "off");
+        show("cr-body", t.value !== "off");
         show("cr-folder", t.value === "folder");
         show("cr-acme", t.value === "acme");
         show("cr-test-btn", t.value === "acme");
         show("cr-check-btn", t.value === "folder");
+        show("cr-renew-btn", t.value === "acme");
       } else if (t.name === "cr-challenge") {
         show("cr-http", t.value === "http-01");
         show("cr-dns", t.value === "dns-01");
