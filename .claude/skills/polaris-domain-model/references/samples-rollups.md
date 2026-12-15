@@ -258,7 +258,7 @@ AssetPathCheckSample         -- asset_path_check_samples, hypertable, NO FK. One
   latencyMs / dnsMs / connectMs / tlsMs / ttfbMs   Float?   -- null = not measured (never 0); dnsMs null for an IP-literal target
   httpStatus    Int?   bodyMatched Boolean?   bodySha256 String?   bodyBytes Int?   -- hash over the first 64 KB, always
   bodyExcerpt   Text?          -- ≤4 KB, ONLY on a failed run or keepBodyExcerpt — enforced at ingest, never trusted from the wire
-  error / resolvedIp / tlsNotAfter / tlsIssuer / hopCount
+  error / resolvedIp / tlsNotBefore / tlsNotAfter / tlsIssuer / hopCount
   cadence       "fast"         -- rollups filter on it
   @@index([assetId, timestamp]) @@index([assetId, checkId, timestamp]) @@index([checkId, timestamp])
 AssetPathCheckSampleHourly / AssetPathCheckSampleDaily  -- @@unique([bucketStart, assetId, checkId]); sampleCount, okCount, failCount, avg/min/max latency, avg phases, avg/max hopCount, modeHttpStatus, lastBucketSampleAt

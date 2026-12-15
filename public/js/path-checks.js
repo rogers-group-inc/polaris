@@ -605,6 +605,7 @@
     if (sm.resolvedIp) facts.push("Resolved " + esc(sm.resolvedIp));
     if (res && res.finalUrl) facts.push("Redirected to <code>" + esc(res.finalUrl) + "</code>");
     if (sm.tlsIssuer) facts.push("TLS issuer " + esc(sm.tlsIssuer));
+    if (sm.tlsNotBefore) facts.push("TLS valid from " + esc(fmtDay(sm.tlsNotBefore)));
     if (sm.tlsNotAfter) facts.push("TLS expires " + esc(fmtDay(sm.tlsNotAfter)));
     if (sm.bodyBytes != null) facts.push(esc(sm.bodyBytes) + " bytes" + (sm.bodyBytes >= 65536 ? " (first 64 KB read)" : ""));
     var html = '<div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.5rem">' + pill +
