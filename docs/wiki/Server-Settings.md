@@ -467,7 +467,8 @@ fingerprint.
   zero-downtime as long as every agent is online to receive the new pin. See
   [certificate pin rotation](Polaris-Agent#rotating-the-certificate-without-breaking-the-fleet).
   While automatic renewal is on, Rotate first asks **Turn off automatic renewal?**. A certificate
-  uploaded by hand turns renewal off, so that the next renewal cannot replace it.
+  uploaded by hand turns renewal off, so that the next renewal cannot replace it. Rotate works on
+  every install type, Docker, podman and Unraid included.
 
 ### Automatic renewal
 
@@ -508,6 +509,9 @@ the import folder's location, opening port 80, and `nsupdate`.
     port-80 listener to nginx itself, and the card shows its state on this node.
   - **Test.** This proves the challenge for each name without ordering a certificate.
   - **Renew now.** This orders a certificate at once. The CA's rate limits apply.
+  - **A private ACME CA** (step-ca, an internal Boulder, and others) must be trusted first. Add
+    its CA certificate under **Trusted Certificate Authorities** on this tab. Until you do, Test
+    and every order stop at once with "Polaris does not trust the CA's TLS certificate".
 
 **Renewal Threshold and Rollover Threshold.** Both are counted in days before expiry. The defaults
 are 14 and 7.
@@ -517,6 +521,8 @@ are 14 and 7.
 - The old pin is retired when the old certificate expires.
 - A line under the fields shows the agents' window, the days between the two thresholds. An agent
   offline for that entire window must be reinstalled.
+- Changing the Rollover Threshold also moves a certificate that is already waiting to go live.
+  If the new threshold has already passed, the certificate goes live at once.
 
 **While a change is under way,** the card shows its four steps and **Agents with the new pin**
 *n / m*. **Renewal failing** (yellow) means the last attempt failed. The card shows the error and
