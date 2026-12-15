@@ -48,6 +48,9 @@ import { resetDeviceGateSettingsForTests } from "../../src/services/deviceGateSe
 const GATE_SETTING_KEY = "deviceGate";
 let savedGate: unknown = undefined;
 let secondBrowser: Map<string, string> | null = null;
+// The browser the main cookie jar belongs to. Later the second browser turns
+// active too, so "the user's active device" stops naming one row.
+let firstDeviceId = "";
 import { dbDescribe, dbReachable } from "./_helpers.js";
 
 const d = dbDescribe;
@@ -181,6 +184,7 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
     const renewed = rs.flatMap((r) => absorb(r)).filter((c) => c.startsWith("__Host-polaris_device="));
     expect(renewed).toHaveLength(1);
     const row = await prisma.userDevice.findFirstOrThrow({ where: { userId, status: "active" } });
+    firstDeviceId = row.id;
     expect(row.previousTokenHashes as unknown[]).toHaveLength(1);
     // Old token (in grace) and new token both work.
     expect((await get("/api/v1/assets", cookies)).status).toBe(200);
@@ -315,7 +319,10 @@ d("registered-device gate (rule 212(b)) against the real app", () => {
   });
 
   it("revoking the device ends its sessions at once", async () => {
-    const row = await prisma.userDevice.findFirstOrThrow({ where: { userId, status: "active" } });
+    // The jar's own browser, not "an active one": the self-approved second
+    // browser is active too, and an unordered lookup picked it at random —
+    // revoking it left the jar's session alive (a 200 where 401 was due).
+    const row = await prisma.userDevice.findUniqueOrThrow({ where: { id: firstDeviceId } });
     const before = await prisma.$queryRaw<{ n: bigint }[]>`
       SELECT count(*) AS n FROM session WHERE (sess::jsonb)->>'deviceId' = ${row.id}`;
     expect(Number(before[0].n)).toBeGreaterThan(0);
