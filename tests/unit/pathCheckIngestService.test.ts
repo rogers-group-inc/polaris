@@ -166,8 +166,17 @@ describe("ingestPathCheckSamples", () => {
     expect(row).toEqual({
       assetId: ASSET, timestamp: new Date(iso(1000)), cadence: "fast", checkId: "c1", ok: false, latencyMs: 12,
       dnsMs: null, connectMs: null, tlsMs: null, ttfbMs: null, httpStatus: 503, bodyMatched: false, bodySha256: "abcdef",
-      bodyBytes: 10, bodyExcerpt: null, error: "e".repeat(512), resolvedIp: "1.2.3.4", tlsNotAfter: null, tlsIssuer: "R3", hopCount: null,
+      bodyBytes: 10, bodyExcerpt: null, error: "e".repeat(512), resolvedIp: "1.2.3.4", tlsNotBefore: null, tlsNotAfter: null, tlsIssuer: "R3", hopCount: null,
     });
+  });
+
+  it("stores the certificate's validity start; a junk one is null", async () => {
+    sources(src("c1"));
+    await ingestPathCheckSamples(ASSET, [sample({ tlsNotBefore: "2026-11-12T00:00:00Z", tlsNotAfter: "2027-02-10T00:00:00Z" })], NOW);
+    expect(enqueued()[0].tlsNotBefore).toEqual(new Date("2026-11-12T00:00:00Z"));
+    h.enqueue.mockClear();
+    await ingestPathCheckSamples(ASSET, [sample({ tlsNotBefore: "garbage" })], NOW);
+    expect(enqueued()[0].tlsNotBefore).toBeNull();
   });
 
   it("a junk tlsNotAfter is stored as null and never moves the baseline", async () => {

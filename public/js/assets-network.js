@@ -3803,6 +3803,7 @@ function _pathSampleRows(s, row) {
   if (s.bodySha256) out += row("Body SHA-256", '<code class="copy-cell" style="font-size:0.75rem;word-break:break-all">' + escapeHtml(s.bodySha256) + "</code>");
   if (s.bodyBytes != null) out += row("Body size", s.bodyBytes + " bytes" + (s.bodyBytes >= 65536 ? " (first 64 KB read)" : ""));
   if (s.tlsIssuer) out += row("TLS issuer", escapeHtml(s.tlsIssuer));
+  if (s.tlsNotBefore) out += row("TLS valid from", _pathTlsNotBeforeHTML(s.tlsNotBefore));
   if (s.tlsNotAfter) out += row("TLS expires", _pathTlsExpiryHTML(s.tlsNotAfter));
   return out;
 }
@@ -3814,6 +3815,16 @@ function _pathTlsExpiryHTML(notAfter) {
   var days = Math.floor((d.getTime() - Date.now()) / 86400000);
   var color = days <= 7 ? MONITOR_STATE_COLORS.down : days <= 30 ? MONITOR_STATE_COLORS.warning : MONITOR_STATE_COLORS.up;
   return escapeHtml(formatDate(notAfter)) + ' <span style="color:' + color + ';font-weight:600">(' + (days < 0 ? "expired" : days + " days") + ")</span>";
+}
+
+/** A certificate whose validity period has not started yet (clock skew, or one
+ *  deployed early) fails verification, so it is marked in the failure colour. */
+function _pathTlsNotBeforeHTML(notBefore) {
+  var d = new Date(notBefore);
+  if (isNaN(d.getTime())) return "—";
+  var html = escapeHtml(formatDate(notBefore));
+  if (d.getTime() > Date.now()) html += ' <span style="color:' + MONITOR_STATE_COLORS.down + ';font-weight:600">(not yet valid)</span>';
+  return html;
 }
 
 function _pathExcerptHTML(s) {
