@@ -34,7 +34,9 @@ const m = vi.hoisted(() => ({
   // What the directory probe sees: an HTTP status, a socket error, or no answer at all.
   probe: { status: 200 } as { status?: number; error?: { code?: string; message: string }; hang?: boolean },
   probeCalls: [] as Array<{ url: string; opts: any }>,
+  guardedFetch: vi.fn(async () => new Response("nope", { status: 404 })),
 }));
+vi.mock("../../src/utils/guardedFetch.js", () => ({ guardedFetch: m.guardedFetch }));
 // The directory probe goes through node:https / node:http; never let a test reach the network.
 const fakeGet = (url: URL, opts: any, cb: (res: any) => void) => {
   m.probeCalls.push({ url: String(url), opts });
@@ -122,6 +124,21 @@ describe("settings", () => {
     expect(JSON.stringify(masked)).not.toContain("cf-token");
     expect(JSON.stringify(masked)).not.toContain("sealed:");
     expect(masked).toMatchObject({ eabHmacSet: true, dns: { provider: "cloudflare", secretSet: true } });
+  });
+
+  it("looksLikeEmail: one @, a dotted domain, no whitespace, at most 254 characters", () => {
+    for (const ok of ["ops@example.com", "a.b+c@sub.example.co.uk", "x@y.z"]) expect(svc.looksLikeEmail(ok)).toBe(true);
+    for (const bad of ["", "ops", "@example.com", "ops@", "ops@example", "ops@.com", "ops@example.", "a@b@c.com", "ops @example.com", "ops@exa\tmple.com", `${"a".repeat(250)}@b.com`]) {
+      expect(svc.looksLikeEmail(bad)).toBe(false);
+    }
+  });
+
+  it("looksLikeEmail stays linear on the input that made the regex polynomial (CodeQL #149)", () => {
+    const evil = "a@" + "!.".repeat(50_000) + " ";
+    const t = performance.now();
+    expect(svc.looksLikeEmail(evil)).toBe(false);
+    expect(svc.looksLikeEmail("a@" + "!.".repeat(100) + "x")).toBe(true);
+    expect(performance.now() - t).toBeLessThan(50);
   });
 
   it("validates what an order needs", () => {
@@ -358,5 +375,13 @@ describe("testAcmeSetup", () => {
     const r = await svc.testAcmeSetup({ ...DNS_CFG(), names: ["polaris.example.com"], challenge: "http-01" }, { fetchFn: fetchFn as any });
     expect(r.ok).toBe(false);
     expect(r.steps.at(-1)!.message).toMatch(/port 80/);
+  });
+
+  it("HTTP-01: without an injected fetch, goes through the rule 110 guard (CodeQL #151)", async () => {
+    m.guardedFetch.mockClear();
+    const r = await svc.testAcmeSetup({ ...DNS_CFG(), names: ["polaris.example.com"], challenge: "http-01" });
+    expect(m.guardedFetch).toHaveBeenCalledTimes(1);
+    expect((m.guardedFetch.mock.calls[0] as unknown[])[1]).toMatchObject({ redirect: "manual" });
+    expect(r.ok).toBe(false);
   });
 });
