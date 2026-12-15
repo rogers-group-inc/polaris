@@ -163,14 +163,28 @@ describe("agent deploy offer on the System tab", () => {
     expect(host.querySelector("#asset-agent-panel")).not.toBeNull();
   });
 
+  const activeAgent = (over: Record<string, unknown> = {}) => ({
+    id: "ma-1", installStatus: "active", agentVersion: "0.17.3",
+    osPlatform: "windows", arch: "amd64", lastSeenAt: new Date().toISOString(),
+    wsConnectedAt: new Date().toISOString(), wsDisconnectedAt: null,
+    ...over,
+  });
+
   it("shows the installed agent's diagnostics instead of the offer once it is active", () => {
-    const host = render(asset(), {
-      id: "ma-1", installStatus: "active", agentVersion: "0.17.3",
-      osPlatform: "windows", arch: "amd64", lastSeenAt: new Date().toISOString(),
-      wsConnectedAt: new Date().toISOString(), wsDisconnectedAt: null,
-    });
+    // Upgrade is drawn only when the agent card says one is available
+    // (GET /assets/:id/agent → upgradeAvailable, commit 0ca62bcad).
+    const host = render(asset(), activeAgent({ upgradeAvailable: true }));
     expect(host.querySelector("#btn-agent-install")).toBeNull();
     expect(host.querySelector("#btn-agent-upgrade")).not.toBeNull();
+    expect(host.querySelector("#btn-agent-uninstall")).not.toBeNull();
     expect(host.textContent).toContain("0.17.3");
+  });
+
+  it("offers no Upgrade on an agent already running the built version", () => {
+    for (const upgradeAvailable of [false, undefined]) {
+      const host = render(asset(), activeAgent({ upgradeAvailable }));
+      expect(host.querySelector("#btn-agent-upgrade")).toBeNull();
+      expect(host.querySelector("#btn-agent-uninstall")).not.toBeNull();
+    }
   });
 });
