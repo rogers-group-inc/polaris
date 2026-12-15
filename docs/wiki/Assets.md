@@ -1884,9 +1884,14 @@ integers with no unit, because that MIB publishes none.
 
 Radios are numbered the way the controller numbers them, from **Radio 1**, even
 on an AP Polaris also polls over SNMP (whose MIB counts from 0), so both sources
-describe the same radio. A radio's band comes from its type when the type names
-it (`802.11be-6G` is 6 GHz), so a 6 GHz radio on a channel that 2.4 or 5 GHz also
-uses, or one in monitor mode with no channel, still reads 6 GHz.
+describe the same radio. Radio slots the controller reports as **Not Exist** are
+not listed. A radio's band comes from its type when the type names it
+(`802.11be-6G` is 6 GHz), so a 6 GHz radio on a channel that 2.4 or 5 GHz also
+uses still reads 6 GHz. A radio in **Monitor** mode or **Disabled** has no type
+and no channel; it still reads 6 GHz when its hardware supports only 6 GHz, as
+the third radio of a FortiAP 231K or 244K does. A 6 GHz radio set to Monitor
+scans and serves no clients: to put SSIDs on it, set that radio to **AP** in
+the FortiAP profile on the FortiGate.
 
 **Channel utilization** is how much of the time the radio found its channel busy —
 its own traffic, neighbouring networks and interference together — as a bar with the

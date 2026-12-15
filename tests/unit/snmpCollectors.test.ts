@@ -519,10 +519,12 @@ describe("collectSystemInfoSnmp — FortiAP radios on the controller's numbering
   // 1, 2, 3. Radios, their SSIDs and the stations must all land on the
   // controller's number, or each source's columns end up on the wrong radio.
   const R = "1.3.6.1.4.1.12356.120.4.1.1";
-  function fap231k() {
-    for (const [i, mode, ch] of [[0, 0, 1], [1, 0, 153], [2, 2, 0]] as const) {
+  // Defaults are a real FAP-231K walk (FortiAP 7.6.5): mode AP, AP, Monitor;
+  // type 12 (be-2G), 13 (be-5G), 255; channel 6, 36, 0.
+  function fap231k(radios: ReadonlyArray<readonly [number, number, number, number]> = [[0, 0, 12, 6], [1, 0, 13, 36], [2, 2, 255, 0]]) {
+    for (const [i, mode, type, ch] of radios) {
       set(`${R}.2.${i}`, int(mode));
-      set(`${R}.6.${i}`, int(13)); // a Wi-Fi 7 type outside the MIB's enum
+      set(`${R}.6.${i}`, int(type));
       set(`${R}.14.${i}`, int(ch));
     }
     set(`${FAP_VAP_OID.ssid}.0.1`, str("CORPGuest"));
@@ -540,8 +542,14 @@ describe("collectSystemInfoSnmp — FortiAP radios on the controller's numbering
     expect(s.wirelessStations?.map((w) => w.radioId)).toEqual([1]);
   });
 
-  it("marks a band read off a channel 6 GHz also uses as a guess, and names none for a radio with no channel", async () => {
+  it("names the 802.11be bands from the type, and none for the monitor radio with no channel", async () => {
     fap231k();
+    const s = await collectSystemInfoSnmp(host(), {}, { includeLldp: false, assetType: "access_point" });
+    expect(s.apRadios?.map((r) => [r.band, r.bandGuessed])).toEqual([["2.4GHz", false], ["5GHz", false], [null, false]]);
+  });
+
+  it("marks a band read off a channel 6 GHz also uses as a guess when the type is unknown", async () => {
+    fap231k([[0, 0, 99, 1], [1, 0, 99, 153], [2, 2, 99, 0]]);
     const s = await collectSystemInfoSnmp(host(), {}, { includeLldp: false, assetType: "access_point" });
     expect(s.apRadios?.map((r) => [r.band, r.bandGuessed])).toEqual([["2.4GHz", true], ["5GHz", true], [null, false]]);
   });

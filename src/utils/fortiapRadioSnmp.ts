@@ -104,6 +104,13 @@ export function decodeRadioType(raw: unknown): { label: string | null; band: "2.
     case 5: return { label: "802.11n 2.4GHz", band: "2.4GHz" };
     case 6: return { label: "802.11n 5GHz", band: "5GHz" };
     case 7: return { label: "802.11n", band: null };
+    // Past the published enum. Seen on a FAP-231K (FortiAP 7.6.5), matched to
+    // the controller's radios by BSSID: 12 is its 802.11be-2G radio on channel
+    // 6 and 13 its 802.11be-5G radio on channel 36. 255 is its Monitor radio.
+    // Other out-of-enum values (the ax members, a 6 GHz be radio) are not yet
+    // seen and fall through to the default.
+    case 12: return { label: "802.11be 2.4GHz", band: "2.4GHz" };
+    case 13: return { label: "802.11be 5GHz", band: "5GHz" };
     default: return { label: null, band: null };
   }
 }
