@@ -72,10 +72,15 @@ describe("timescaleService managed-table inventory", () => {
     // this count diverges. Detail-only streams with no rollups live in
     // STANDALONE_SAMPLE_TABLES instead. (SD-WAN rules became a current-state
     // plain table — asset_sdwan_rules — and are NOT a managed hypertable.)
-    expect(SAMPLE_TABLES.length).toBe(RETENTION_ENTITIES.length);
-    expect(ROLLUP_TABLES.length).toBe(RETENTION_ENTITIES.length * 2);
+    //
+    // One tiered source table is NOT an entity of its own:
+    // asset_ap_radio_samples (FortiAP radios, 2026-12) rides the cpuMem
+    // windows on every tier, because the CPU & memory poll writes it.
+    const TIERED_WITHOUT_OWN_ENTITY = ["asset_ap_radio_samples"];
+    expect(SAMPLE_TABLES.length).toBe(RETENTION_ENTITIES.length + TIERED_WITHOUT_OWN_ENTITY.length);
+    expect(ROLLUP_TABLES.length).toBe(SAMPLE_TABLES.length * 2);
     expect(ALL_HYPERTABLE_CANDIDATES.length).toBe(
-      RETENTION_ENTITIES.length * 3 + STANDALONE_SAMPLE_TABLES.length,
+      SAMPLE_TABLES.length * 3 + STANDALONE_SAMPLE_TABLES.length,
     );
   });
 

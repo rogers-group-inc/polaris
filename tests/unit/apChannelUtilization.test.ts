@@ -31,9 +31,20 @@ describe("parseFortiapRadioUtilization", () => {
       ],
     });
     expect(out).toEqual([
-      { radioIndex: 1, band: "2.4GHz", channel: 6, channelUtilPct: 41 },
-      { radioIndex: 2, band: "5GHz", channel: 36, channelUtilPct: 87 },
+      { radioIndex: 1, band: "2.4GHz", channel: 6, channelUtilPct: 41, clientCount: null },
+      { radioIndex: 2, band: "5GHz", channel: 36, channelUtilPct: 87, clientCount: null },
     ]);
+  });
+
+  it("carries the radio's client count from the same row, null when the row has none", () => {
+    const out = parseFortiapRadioUtilization({
+      radio: [
+        { radio_id: 1, oper_chan: 6, channel_utilization_percent: 41, client_count: 9 },
+        { radio_id: 2, oper_chan: 36, channel_utilization_percent: 87, sta_count: "14" },
+        { radio_id: 3, oper_chan: 1, channel_utilization_percent: 5 },
+      ],
+    });
+    expect(out?.map((r) => [r.radioIndex, r.clientCount])).toEqual([[1, 9], [2, 14], [3, null]]);
   });
 
   it("accepts the other spellings FortiOS releases use", () => {
@@ -80,7 +91,7 @@ describe("parseFortiapRadioUtilization", () => {
   it("rides the telemetry snapshot the controller cache stores", () => {
     const snap = parseFortiapTelemetrySnapshot({ cpu_usage: 4, radio: [{ radio_id: 2, oper_chan: 149, channel_utilization_percent: 55 }] });
     expect(snap.cpuPct).toBe(4);
-    expect(snap.radioUtilization).toEqual([{ radioIndex: 2, band: "5GHz", channel: 149, channelUtilPct: 55 }]);
+    expect(snap.radioUtilization).toEqual([{ radioIndex: 2, band: "5GHz", channel: 149, channelUtilPct: 55, clientCount: null }]);
   });
 });
 

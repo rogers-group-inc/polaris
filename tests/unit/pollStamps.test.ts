@@ -11,11 +11,12 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const buf = vi.hoisted(() => ({ telemetry: vi.fn(), sensors: vi.fn() }));
+const buf = vi.hoisted(() => ({ telemetry: vi.fn(), sensors: vi.fn(), apRadio: vi.fn() }));
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 vi.mock("../../src/services/sampleWriteBuffer.js", () => ({
   enqueueTelemetrySample: buf.telemetry,
   enqueueHardwareSensorSamples: buf.sensors,
+  enqueueApRadioSamples: buf.apRadio,
 }));
 
 import {
@@ -43,6 +44,7 @@ beforeEach(() => {
   resetDbStub();
   buf.telemetry.mockReset();
   buf.sensors.mockReset();
+  buf.apRadio.mockReset();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
 });
@@ -154,6 +156,44 @@ describe("recordTelemetryResult", () => {
   it("stores a non-finite cpuPct / memPct as null", async () => {
     await recordTelemetryResult("a1", { supported: true, data: { cpuPct: Number.NaN, memPct: Number.POSITIVE_INFINITY } });
     expect(buf.telemetry.mock.calls[0][0]).toMatchObject({ cpuPct: null, memPct: null });
+  });
+});
+
+describe("recordTelemetryResult — FortiAP radio samples (rule 204)", () => {
+  it("enqueues one row per radio with the utilization and client count, at the telemetry timestamp", async () => {
+    await recordTelemetryResult("ap1", {
+      supported: true,
+      data: {
+        cpuPct: 3,
+        apRadioUtilization: [
+          { radioIndex: 1, band: "2.4GHz", channel: 6, channelUtilPct: 41, clientCount: 9 },
+          { radioIndex: 2, band: "5GHz", channel: 36, channelUtilPct: 87, clientCount: 14.6 },
+          { radioIndex: 3, band: null, channel: null, channelUtilPct: 5, clientCount: null },
+        ],
+      },
+    });
+    expect(buf.apRadio).toHaveBeenCalledTimes(1);
+    expect(buf.apRadio.mock.calls[0]![0]).toEqual([
+      { assetId: "ap1", timestamp: NOW, radioIndex: 1, band: "2.4GHz", channel: 6, channelUtilPct: 41, clientCount: 9 },
+      { assetId: "ap1", timestamp: NOW, radioIndex: 2, band: "5GHz", channel: 36, channelUtilPct: 87, clientCount: 15 },
+      { assetId: "ap1", timestamp: NOW, radioIndex: 3, band: null, channel: null, channelUtilPct: 5, clientCount: null },
+    ]);
+  });
+
+  it("a negative or non-finite client count is floored or dropped, never stored as reported", async () => {
+    await recordTelemetryResult("ap1", {
+      supported: true,
+      data: { apRadioUtilization: [
+        { radioIndex: 1, band: null, channel: null, channelUtilPct: 1, clientCount: -2 },
+        { radioIndex: 2, band: null, channel: null, channelUtilPct: 1, clientCount: Number.NaN },
+      ] },
+    });
+    expect(buf.apRadio.mock.calls[0]![0].map((r: { clientCount: number | null }) => r.clientCount)).toEqual([0, null]);
+  });
+
+  it("enqueues nothing when the AP reported no radio utilization", async () => {
+    await recordTelemetryResult("ap1", { supported: true, data: { cpuPct: 3 } });
+    expect(buf.apRadio).not.toHaveBeenCalled();
   });
 });
 

@@ -87,6 +87,17 @@ export { scopeMatchesAsset, type ScopeAsset } from "./notificationTypes.js";
  * alert on an agent host, and listing it on every asset claimed otherwise.
  */
 export async function findRulesMatchingAsset(assetId: string, opts: { carveOut?: boolean } = {}) {
+  const { rules, shadowedIds } = await loadRulesMatchingAsset(assetId);
+  return (opts.carveOut ? rules.filter((r) => !shadowedIds.has(r.id)) : rules).map(withV2);
+}
+
+/**
+ * The scope-matching enabled asset rules for one asset, plus the ids among
+ * them a more-specific same-signature peer has carved this asset out of
+ * (business rule 18). One read serves both answers, so a caller that needs
+ * the full list AND the precedence (getMetricSeverityTierResolver) reads once.
+ */
+async function loadRulesMatchingAsset(assetId: string) {
   const asset = await prisma.asset.findUnique({
     where: { id: assetId },
     // managedAgent: the `agentInstalled` condition field reads it on this
@@ -94,32 +105,33 @@ export async function findRulesMatchingAsset(assetId: string, opts: { carveOut?:
     // than walking every rule's tree first).
     select: { id: true, assetType: true, tags: true, discoveredByIntegrationId: true, manufacturer: true, model: true, ipAddress: true, hostname: true, os: true, status: true, managedAgent: { select: { installStatus: true } } },
   });
-  if (!asset) return [];
+  if (!asset) return { rules: [], shadowedIds: new Set<string>() };
 
-  const rules = await prisma.notificationRule.findMany({
+  const all = await prisma.notificationRule.findMany({
     where: { enabled: true },
     orderBy: { name: "asc" },
   });
 
-  const views = rules.map((r) => ({ id: r.id, trigger: r.trigger as unknown as Trigger, scope: (r.scope ?? {}) as RuleScope }));
+  const views = all.map((r) => ({ id: r.id, trigger: r.trigger as unknown as Trigger, scope: (r.scope ?? {}) as RuleScope }));
   // Subnet-NAME leaves read the registry; a no-op (no query) without one.
   await decorateSubnetNameHits([asset], views.map((v) => v.scope.condition));
   // Indexed over the whole enabled set, as the engine does — a peer need not
-  // be listed to supersede.
-  const shadowIndex = opts.carveOut ? buildShadowIndex(views) : null;
-  return rules
-    .filter((_r, i) => {
-      const v = views[i];
-      if (!isAssetScopedTrigger(v.trigger)) return false;
-      // The EFFECTIVE scope, as the engine evaluates it (business rule 85(f)):
-      // a Path Monitor automation's pool is its scope AND "Polaris Agent
-      // installed", so one stored as All assets lists on agent hosts only.
-      if (!scopeMatchesAsset(scopeForTrigger(v.scope, v.trigger), asset)) return false;
-      if (!shadowIndex) return true;
-      const sig = triggerSignature(v.trigger);
-      return !(sig && isAssetShadowed(shadowIndex, v, sig, scopeRank(v.scope), asset));
-    })
-    .map(withV2);
+  // be listed to supersede. In-memory over a small rule set, so it is built
+  // whether or not the caller asked for the carve-out.
+  const shadowIndex = buildShadowIndex(views);
+  const shadowedIds = new Set<string>();
+  const rules = all.filter((_r, i) => {
+    const v = views[i];
+    if (!isAssetScopedTrigger(v.trigger)) return false;
+    // The EFFECTIVE scope, as the engine evaluates it (business rule 85(f)):
+    // a Path Monitor automation's pool is its scope AND "Polaris Agent
+    // installed", so one stored as All assets lists on agent hosts only.
+    if (!scopeMatchesAsset(scopeForTrigger(v.scope, v.trigger), asset)) return false;
+    const sig = triggerSignature(v.trigger);
+    if (sig && isAssetShadowed(shadowIndex, v, sig, scopeRank(v.scope), asset)) shadowedIds.add(v.id);
+    return true;
+  });
+  return { rules, shadowedIds };
 }
 
 /** One severity threshold that applies to a charted metric on one asset. */
@@ -159,6 +171,9 @@ function orderedOperator(op: string): MetricSeverityTier["operator"] | null {
  * Deliberately does NOT apply the rule-18 carve-out: precedence decides which
  * automation NOTIFIES, and a carved-out asset still crosses the same value. The
  * chart answers "what does this reading mean", not "which rule pages someone".
+ * The exception is PRECEDENCE_METRICS (apChannelUtilPct): there the carve-out
+ * IS applied, because per-model overrides are how those thresholds are set
+ * and the radio chart must show the ones that alert.
  */
 export async function getMetricSeverityTiers(
   assetId: string,
@@ -182,7 +197,20 @@ export interface MetricSeverityDimension {
    *  not draw its bands on it. `alias` is matched as the engine does. */
   ifName?: string;
   alias?: string | null;
+  /** One FortiAP radio's band (apChannelUtilPct): a rule filtered to another
+   *  band must not shade this radio's chart. */
+  radioBand?: string;
 }
+
+/**
+ * Metrics whose chart shading DOES apply the rule-18 carve-out, unlike the
+ * rest (see getMetricSeverityTiers). apChannelUtilPct: operators set per-model
+ * utilization thresholds by scoping a more specific automation to a model, and
+ * the radio chart must show the thresholds that will actually alert for that
+ * radio — drawing the superseded fleet-wide rule's line beside the model's own
+ * would show a threshold that never pages anyone on this AP.
+ */
+const PRECEDENCE_METRICS = new Set<string>(["apChannelUtilPct"]);
 
 /**
  * getMetricSeverityTiers with the rule + asset reads hoisted: load once, then
@@ -194,7 +222,19 @@ export interface MetricSeverityDimension {
 export async function getMetricSeverityTierResolver(
   assetId: string,
 ): Promise<(metric: string, dimension?: MetricSeverityDimension) => MetricSeverityTier[]> {
-  const rules = await findRulesMatchingAsset(assetId);
+  const loaded = await loadRulesMatchingAsset(assetId);
+  const rules = loaded.rules.map(withV2);
+  // Metrics whose shading applies the rule-18 carve-out after all (see
+  // PRECEDENCE_METRICS). Everything else keeps the superseded rules.
+  const carvedOut = (metric: string, ruleId: string): boolean =>
+    PRECEDENCE_METRICS.has(metric) && loaded.shadowedIds.has(ruleId);
+  // A FortiAP radio chart is ONE radio on ONE band: a rule filtered to another
+  // band never reads it (readings.ts narrows on `band` the same way).
+  const radioBandSelects = (metric: string, df: unknown, dimension?: MetricSeverityDimension): boolean => {
+    if (metric !== "apChannelUtilPct" || !dimension?.radioBand) return true;
+    const want = (df as { radioBand?: string } | undefined)?.radioBand;
+    return !want || want === dimension.radioBand;
+  };
   // A trigger carrying device-identifier dimensions (hostname / IP / MAC /
   // manufacturer / model) only evaluates devices it matches — shading this
   // asset's chart with a rule that filters it out would paint thresholds that
@@ -240,7 +280,9 @@ export async function getMetricSeverityTierResolver(
       };
 
       if (trigger.type === "asset_metric" && trigger.metric === metric) {
+        if (carvedOut(metric, row.id)) continue;
         if (!deviceFilterSelects(trigger.dimensionFilter)) continue;
+        if (!radioBandSelects(metric, trigger.dimensionFilter, dimension)) continue;
         if (metric === "hwSensorValue" && dimension && !hwSensorFilterMatches(trigger.dimensionFilter, dimension)) continue;
         // A path-check chart is ONE check's series: a rule filtered to another
         // check must not shade it.
@@ -257,6 +299,7 @@ export async function getMetricSeverityTierResolver(
         for (const leaf of collectCompositeMetricLeaves(trigger)) {
           if (leaf.type !== "asset_metric" || leaf.metric !== metric) continue;
           if (!deviceFilterSelects(leaf.dimensionFilter)) continue;
+          if (!radioBandSelects(metric, leaf.dimensionFilter, dimension)) continue;
           if (metric === "hwSensorValue" && dimension && !hwSensorFilterMatches(leaf.dimensionFilter, dimension)) continue;
           if (metric.startsWith("path") && dimension?.checkId && !pathCheckFilterMatches(leaf.dimensionFilter, dimension)) continue;
           if (!sdwanSelects(metric, leaf.dimensionFilter, dimension)) continue;

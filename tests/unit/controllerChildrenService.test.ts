@@ -15,6 +15,8 @@ const { prisma, getVlanNamesForAsset } = vi.hoisted(() => ({
     assetWirelessStation: { findMany: vi.fn() },
     assetMacTableEntry: { findMany: vi.fn() },
     assetInterface: { findMany: vi.fn() },
+    assetApRadio: { findMany: vi.fn() },
+    $queryRawUnsafe: vi.fn(),
   },
   getVlanNamesForAsset: vi.fn(),
 }));
@@ -41,6 +43,8 @@ function child(id: string, hostname: string, assetType = "switch") {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prisma.assetApRadio.findMany.mockResolvedValue([]);
+  prisma.$queryRawUnsafe.mockResolvedValue([]);
   getVlanNamesForAsset.mockResolvedValue({ "30": "Users_VL30" });
 });
 
@@ -97,8 +101,49 @@ describe("getControllerWireless", () => {
   it("skips the station query when the gate controls no AP", async () => {
     prisma.asset.findUnique.mockResolvedValue(GATE);
     prisma.asset.findMany.mockResolvedValue([]);
-    expect(await getControllerWireless("GATE")).toEqual({ accessPoints: [], stations: [] });
+    expect(await getControllerWireless("GATE")).toEqual({ accessPoints: [], stations: [], radios: [] });
     expect(prisma.assetWirelessStation.findMany).not.toHaveBeenCalled();
+    expect(prisma.assetApRadio.findMany).not.toHaveBeenCalled();
+    expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
+  });
+});
+
+describe("getControllerWireless radios", () => {
+  it("returns every AP's radios with the latest fresh utilization, from ONE inventory read and ONE DISTINCT ON", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-15T12:00:00Z"));
+    try {
+      prisma.asset.findUnique.mockResolvedValue(GATE);
+      prisma.asset.findMany.mockResolvedValue([child("ap1", "ap-1", "access_point"), child("ap2", "ap-2", "access_point")]);
+      prisma.assetWirelessStation.findMany.mockResolvedValue([]);
+      prisma.assetApRadio.findMany.mockResolvedValue([
+        { assetId: "ap1", radioIndex: 1, band: "2.4GHz", mode: "ap", channel: 6, bandwidthMhz: 20, txPowerPct: 50, txPowerOper: null, clientCount: 4 },
+        { assetId: "ap1", radioIndex: 2, band: "5GHz", mode: "ap", channel: 36, bandwidthMhz: 80, txPowerPct: 100, txPowerOper: 17, clientCount: 14 },
+        { assetId: "ap2", radioIndex: 3, band: null, mode: "monitor", channel: null, bandwidthMhz: null, txPowerPct: null, txPowerOper: null, clientCount: null },
+      ]);
+      const at = new Date("2026-12-15T11:59:00Z");
+      prisma.$queryRawUnsafe.mockResolvedValue([{ assetId: "ap1", radioIndex: 2, channelUtilPct: 78, timestamp: at }]);
+
+      const out = await getControllerWireless("GATE");
+      expect(out.radios).toEqual([
+        { apAssetId: "ap1", radioIndex: 1, band: "2.4GHz", mode: "ap", channel: 6, bandwidthMhz: 20, txPowerPct: 50, txPowerOper: null, clientCount: 4, channelUtilPct: null, channelUtilAt: null },
+        { apAssetId: "ap1", radioIndex: 2, band: "5GHz", mode: "ap", channel: 36, bandwidthMhz: 80, txPowerPct: 100, txPowerOper: 17, clientCount: 14, channelUtilPct: 78, channelUtilAt: at },
+        { apAssetId: "ap2", radioIndex: 3, band: null, mode: "monitor", channel: null, bandwidthMhz: null, txPowerPct: null, txPowerOper: null, clientCount: null, channelUtilPct: null, channelUtilAt: null },
+      ]);
+      expect(prisma.assetApRadio.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.assetApRadio.findMany.mock.calls[0][0].where).toEqual({ assetId: { in: ["ap1", "ap2"] } });
+      // A tight select, never the whole row.
+      expect(Object.keys(prisma.assetApRadio.findMany.mock.calls[0][0].select)).not.toContain("baseBssid");
+      expect(prisma.$queryRawUnsafe).toHaveBeenCalledTimes(1);
+      const [sql, ids, since] = prisma.$queryRawUnsafe.mock.calls[0];
+      expect(sql).toContain('DISTINCT ON ("assetId", "radioIndex")');
+      expect(sql).toContain('"asset_ap_radio_samples"');
+      expect(ids).toEqual(["ap1", "ap2"]);
+      // Bounded by the one-hour freshness window.
+      expect(since).toEqual(new Date("2026-12-15T11:00:00Z"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

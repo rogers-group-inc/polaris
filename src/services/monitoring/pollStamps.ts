@@ -20,6 +20,11 @@ function finiteOrNull(v: number | null | undefined): number | null {
   return v != null && Number.isFinite(v) ? v : null;
 }
 
+/** Count figure → non-negative integer, keeping null as null. */
+function countOrNull(v: number | null | undefined): number | null {
+  return v != null && Number.isFinite(v) ? Math.max(0, Math.round(v)) : null;
+}
+
 // ─── Attempt vs success stamps (business rule 118) ──────────────────────────
 //
 // Each heavy stream keeps the last ATTEMPT (the scheduler's due anchor) apart
@@ -162,6 +167,9 @@ export async function recordTelemetryResult(
       band:           r.band,
       channel:        r.channel,
       channelUtilPct: finiteOrNull(r.channelUtilPct),
+      // A count: a negative or fractional figure is not one, so it is
+      // rounded and floored rather than stored as reported.
+      clientCount:    countOrNull(r.clientCount),
     })));
   }
   await prisma.asset.update({ where: { id: assetId }, data: { ...telemetrySuccessStamps(now), ...(sensorStamps ?? {}) } });

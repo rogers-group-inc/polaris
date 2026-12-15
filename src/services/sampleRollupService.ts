@@ -60,7 +60,8 @@ type SourceTable =
   | "ipsec"
   | "perfSla"
   | "pathCheck"
-  | "process";
+  | "process"
+  | "apRadio";
 
 interface RollupDef {
   source:        SourceTable;
@@ -82,6 +83,7 @@ const DEFS: RollupDef[] = [
   { source: "perfSla",     detailTable: "asset_perf_sla_samples",      hourlyTable: "asset_perf_sla_samples_hourly",      dailyTable: "asset_perf_sla_samples_daily"      },
   { source: "pathCheck", detailTable: "asset_path_check_samples", hourlyTable: "asset_path_check_samples_hourly", dailyTable: "asset_path_check_samples_daily" },
   { source: "process",     detailTable: "asset_process_samples",       hourlyTable: "asset_process_samples_hourly",       dailyTable: "asset_process_samples_daily"       },
+  { source: "apRadio",     detailTable: "asset_ap_radio_samples",      hourlyTable: "asset_ap_radio_samples_hourly",      dailyTable: "asset_ap_radio_samples_daily"      },
 ];
 
 export interface RollupResult {
@@ -210,7 +212,78 @@ function buildSql(def: RollupDef, tier: RollupTier, bounded: boolean): string {
     case "perfSla":      return tier === "hourly" ? sqlPerfSlaHourly()      : sqlPerfSlaDaily();
     case "pathCheck": return tier === "hourly" ? sqlPathCheckHourly() : sqlPathCheckDaily();
     case "process":      return tier === "hourly" ? sqlProcessHourly()      : sqlProcessDaily();
+    case "apRadio":      return tier === "hourly" ? sqlApRadioHourly()      : sqlApRadioDaily();
   }
+}
+
+// ─── FortiAP radio (gauges — channel utilization %, client count) ───────────
+//
+// Keyed by radio. `band` / `channel` are the bucket's LAST non-null value, so
+// a radio DARRP moved mid-hour is labelled where it ended up. The daily tier
+// weights the hourly averages by sampleCount and takes the max of the maxes.
+
+function sqlApRadioHourly(): string {
+  return `
+    INSERT INTO "asset_ap_radio_samples_hourly" (
+      "id", "assetId", "bucketStart", "radioIndex", "band", "channel", "sampleCount",
+      "avgChannelUtilPct", "maxChannelUtilPct", "avgClientCount", "maxClientCount"
+    )
+    SELECT
+      gen_random_uuid()::text,
+      "assetId",
+      date_trunc('hour', "timestamp") AS bucket_start,
+      "radioIndex",
+      (ARRAY_AGG("band" ORDER BY "timestamp" DESC) FILTER (WHERE "band" IS NOT NULL))[1],
+      (ARRAY_AGG("channel" ORDER BY "timestamp" DESC) FILTER (WHERE "channel" IS NOT NULL))[1],
+      COUNT(*)::int,
+      AVG("channelUtilPct"),
+      MAX("channelUtilPct"),
+      AVG("clientCount")::double precision,
+      MAX("clientCount")
+    FROM "asset_ap_radio_samples"
+    WHERE "timestamp" >= $1
+    GROUP BY "assetId", bucket_start, "radioIndex"
+    ON CONFLICT ("bucketStart", "assetId", "radioIndex") DO UPDATE SET
+      "band"              = EXCLUDED."band",
+      "channel"           = EXCLUDED."channel",
+      "sampleCount"       = EXCLUDED."sampleCount",
+      "avgChannelUtilPct" = EXCLUDED."avgChannelUtilPct",
+      "maxChannelUtilPct" = EXCLUDED."maxChannelUtilPct",
+      "avgClientCount"    = EXCLUDED."avgClientCount",
+      "maxClientCount"    = EXCLUDED."maxClientCount"
+  `;
+}
+
+function sqlApRadioDaily(): string {
+  return `
+    INSERT INTO "asset_ap_radio_samples_daily" (
+      "id", "assetId", "bucketStart", "radioIndex", "band", "channel", "sampleCount",
+      "avgChannelUtilPct", "maxChannelUtilPct", "avgClientCount", "maxClientCount"
+    )
+    SELECT
+      gen_random_uuid()::text,
+      "assetId",
+      date_trunc('day', "bucketStart") AS bucket_start,
+      "radioIndex",
+      (ARRAY_AGG("band" ORDER BY "bucketStart" DESC) FILTER (WHERE "band" IS NOT NULL))[1],
+      (ARRAY_AGG("channel" ORDER BY "bucketStart" DESC) FILTER (WHERE "channel" IS NOT NULL))[1],
+      SUM("sampleCount")::int,
+      SUM("avgChannelUtilPct" * "sampleCount") / NULLIF(SUM("sampleCount") FILTER (WHERE "avgChannelUtilPct" IS NOT NULL), 0),
+      MAX("maxChannelUtilPct"),
+      SUM("avgClientCount" * "sampleCount") / NULLIF(SUM("sampleCount") FILTER (WHERE "avgClientCount" IS NOT NULL), 0),
+      MAX("maxClientCount")
+    FROM "asset_ap_radio_samples_hourly"
+    WHERE "bucketStart" >= $1
+    GROUP BY "assetId", bucket_start, "radioIndex"
+    ON CONFLICT ("bucketStart", "assetId", "radioIndex") DO UPDATE SET
+      "band"              = EXCLUDED."band",
+      "channel"           = EXCLUDED."channel",
+      "sampleCount"       = EXCLUDED."sampleCount",
+      "avgChannelUtilPct" = EXCLUDED."avgChannelUtilPct",
+      "maxChannelUtilPct" = EXCLUDED."maxChannelUtilPct",
+      "avgClientCount"    = EXCLUDED."avgClientCount",
+      "maxClientCount"    = EXCLUDED."maxClientCount"
+  `;
 }
 
 // ─── Process (gauges — cpu%, rss bytes — keyed by program name) ──────────────

@@ -547,7 +547,8 @@ const SAMPLE_TABLES: Array<{
   { name: "asset_custom_widget_samples", entity: "interfaces",  tier: "detail", countKey: null         },
   { name: "asset_state_samples",         entity: "interfaces",  tier: "detail", countKey: null         },
   // FortiAP per-radio channel utilization (business rule 204): written by the
-  // CPU & memory poll and pruned on its window. countKey null — rows are per
+  // CPU & memory poll and pruned on its window (a tiered source since the
+  // radio graphs, rollups below, but not an entity). countKey null — rows are per
   // radio on controller-managed FortiAPs only, which no per-asset multiplier
   // models honestly, so it projects measured-only like the tables above.
   { name: "asset_ap_radio_samples",      entity: "cpuMem",      tier: "detail", countKey: null         },
@@ -569,6 +570,10 @@ const SAMPLE_TABLES: Array<{
   { name: "asset_perf_sla_samples_hourly",      entity: "perfSla",     tier: "hourly", countKey: "systemInfo" },
   { name: "asset_process_samples_hourly",       entity: "process",     tier: "hourly", countKey: "telemetry"  },
   { name: "asset_path_check_samples_hourly",  entity: "pathCheck", tier: "hourly", countKey: null      },
+  // FortiAP radio rollups ride the CPU & memory windows, measured-only like
+  // their detail table (per radio on controller-managed FortiAPs only).
+  { name: "asset_ap_radio_samples_hourly",    entity: "cpuMem",    tier: "hourly", countKey: null      },
+  { name: "asset_ap_radio_samples_daily",     entity: "cpuMem",    tier: "daily",  countKey: null      },
   // Daily rollups
   { name: "asset_monitor_samples_daily",        entity: "assets",      tier: "daily",  countKey: "all"        },
   { name: "asset_telemetry_samples_daily",      entity: "cpuMem",      tier: "daily",  countKey: "telemetry"  },
@@ -675,6 +680,12 @@ const DEFAULT_ROWS_PER_ASSET_PER_DAY: Record<string, (c: WorkloadModelInputs) =>
   asset_path_check_samples:         () => 1440,
   asset_path_check_samples_hourly:  () => 24,
   asset_path_check_samples_daily:   () => 1,
+  // FortiAP radios project measured-only (countKey null) too; the models
+  // exist for the same no-fallback reason. ~3 radios per AP at the
+  // telemetry cadence.
+  asset_ap_radio_samples:           (c) => (86400 / c.telemetry) * 3,
+  asset_ap_radio_samples_hourly:    () => 24 * 3,
+  asset_ap_radio_samples_daily:     () => 3,
 };
 
 // Defaults used only when a table has zero rows (so avg bytes/row is unknown).
@@ -725,6 +736,9 @@ const DEFAULT_BYTES_PER_ROW: Record<string, number> = {
   asset_path_check_samples_hourly: 360,
   asset_path_check_samples_daily:  360,
   asset_path_check_traceroutes:    2048,
+  asset_ap_radio_samples:          200,
+  asset_ap_radio_samples_hourly:   220,
+  asset_ap_radio_samples_daily:    220,
 };
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
