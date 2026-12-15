@@ -1352,8 +1352,11 @@ function _loadMaintWindowsCache(assetId) {
 // series group so the data line stays on top. Each band carries a native
 // <title> tooltip (name + entry → exit), which works uniformly across all
 // chart types without touching their custom hover handlers.
-function _maintenanceBandLayer(t0, t1, padL, padT, innerW, innerH) {
-  var windows = _maintWindowsCache.windows;
+// `windowsOverride` (optional) draws another asset's windows: a nested panel
+// charting a DIFFERENT asset than the open slide-over (an AP's radio opened
+// from its FortiGate's Wireless tab) must not borrow the FortiGate's bands.
+function _maintenanceBandLayer(t0, t1, padL, padT, innerW, innerH, windowsOverride) {
+  var windows = Array.isArray(windowsOverride) ? windowsOverride : _maintWindowsCache.windows;
   if (!windows || !windows.length) return "";
   var out = "";
   for (var i = 0; i < windows.length; i++) {
@@ -1409,6 +1412,10 @@ function _loadMetricSeverityTiers(assetId, metric, dim) {
   if (dim && dim.checkId)     params.checkId     = dim.checkId;
   if (dim && dim.ifName)      params.ifName      = dim.ifName;
   if (dim && dim.alias)       params.alias       = dim.alias;
+  // An AP radio's band (apChannelUtilPct): only the automations that would
+  // alert for THIS band contribute tiers (a 2.4 GHz-only rule never shades a
+  // 5 GHz radio's chart).
+  if (dim && dim.radioBand)   params.radioBand   = dim.radioBand;
   return api.assets.metricThresholds(assetId, params)
     .then(function (res) { return (res && res.tiers) || []; })
     .catch(function () { return []; }); // no shading rather than no chart
