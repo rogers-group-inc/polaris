@@ -22,12 +22,26 @@ interface ProxyConfigHsts {
   preload: boolean;
 }
 
+/**
+ * The plain-HTTP listener that answers ACME HTTP-01 challenges (business rule
+ * 222). Written ONLY by certRotationService from the certRenewal Setting — the
+ * proxy routes refuse it — and rendered as a second nginx server block. The
+ * names are the certificate's: the stock nginx port-80 default server would
+ * answer any Host not listed, so the block names every one.
+ */
+export interface ProxyConfigAcmeHttp {
+  port: number;
+  names: string[];
+}
+
 export interface ProxyConfig {
   httpsPort: number;
   hsts: ProxyConfigHsts;
   tlsProtocols: TlsProtocol[];
   http3Enabled: boolean;
   prometheusAllowIps: string[];
+  /** null = no HTTP-01 listener (the default). */
+  acmeHttp: ProxyConfigAcmeHttp | null;
   managedMode: boolean;
   lastAppliedAt: string | null;
   lastAppliedHash: string | null;
@@ -45,6 +59,7 @@ export function defaultProxyConfig(): ProxyConfig {
     tlsProtocols: ["TLSv1.2", "TLSv1.3"],
     http3Enabled: true,
     prometheusAllowIps: [],
+    acmeHttp: null,
     managedMode: false,
     lastAppliedAt: null,
     lastAppliedHash: null,

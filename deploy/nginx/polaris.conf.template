@@ -6,7 +6,10 @@
 #
 # Settings managed by the Polaris UI (Server Settings -> Certificates):
 # the HTTPS listen port, HTTP/3 (QUIC) on/off, TLS protocols allow-list,
-# HSTS, and the Prometheus IP allow-list. The /api docs allow-block is also
+# HSTS, and the Prometheus IP allow-list. The plain-HTTP server block for
+# ACME HTTP-01 challenges is rendered after the map block only while ACME
+# renews over HTTP-01 (Server Settings -> Web Server -> automatic renewal,
+# business rule 222); otherwise it renders as nothing. The /api docs allow-block is also
 # rendered, but from a DIFFERENT source: the `apiDocsConfig` Setting (Server
 # Settings -> API Tokens), not proxyConfig — see src/services/
 # apiDocsAccessService.ts.
@@ -30,7 +33,7 @@
 map $http_upgrade $connection_upgrade {
   default upgrade;
   '' close;
-}
+}{{HTTP_CHALLENGE_SERVER}}
 
 server {
   # TCP listener — HTTP/2 (with HTTP/1.1 fallback for old clients)

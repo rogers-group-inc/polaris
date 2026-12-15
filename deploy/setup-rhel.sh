@@ -335,6 +335,21 @@ else
   warn "  To fix later:  dnf install -y traceroute"
 fi
 
+# ─── 1f. Install nsupdate (OPTIONAL — ACME over RFC 2136 DNS) ─────────────
+# Automatic certificate renewal (Server Settings → Web Server, business rule
+# 222) can prove a DNS-01 challenge by writing the TXT record to your own DNS
+# server with a TSIG key, through nsupdate. Only that one DNS provider needs
+# it; Cloudflare, Azure DNS and Route 53 are plain HTTPS. In the base
+# repositories; best-effort and never fatal.
+if command -v nsupdate &>/dev/null; then
+  info "nsupdate already installed"
+elif dnf install -y bind-utils &>/dev/null; then
+  info "nsupdate installed (bind-utils)"
+else
+  warn "nsupdate not installed — ACME's RFC 2136 DNS provider will report itself unavailable."
+  warn "  To fix later:  dnf install -y bind-utils"
+fi
+
 # ─── 2. Install PostgreSQL 17 (PGDG, not AppStream) ─────────────────────────
 # PGDG rather than RHEL's AppStream module, and the reason is load-bearing
 # rather than preference: the TimescaleDB package requires `postgresql17-server`,

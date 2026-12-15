@@ -87,7 +87,18 @@ describe("cert-renewal routes", () => {
     expect((await request(app()).put("/cert-renewal").send({ acme: { dns: { provider: "cloudflare", apiToken: "t", extra: 1 } } })).status).toBe(400);
     expect((await request(app()).put("/cert-renewal").send({ acme: { dnsLookups: "google" } })).status).toBe(400);
     expect((await request(app()).put("/cert-renewal").send({ acme: { dnsLookups: "custom", dnsLookupServers: ["1", "2", "3", "4", "5"] } })).status).toBe(400);
+    expect((await request(app()).put("/cert-renewal").send({ acme: { httpPort: 0 } })).status).toBe(400);
+    expect((await request(app()).put("/cert-renewal").send({ acme: { httpPort: "80" } })).status).toBe(400);
     expect(m.saveCertRenewalConfig).not.toHaveBeenCalled();
+  });
+
+  // The HTTP-01 listener follows the renewal settings; the proxy routes may not set it.
+  it("refuses acmeHttp on the proxy save and apply routes", async () => {
+    for (const [method, path] of [["put", "/"], ["post", "/apply"]] as const) {
+      const r = await request(app())[method](path).send({ acmeHttp: { port: 80, names: ["a.example.com"] } });
+      expect(r.status).toBe(400);
+      expect(r.body.error ?? r.text).toMatch(/acmeHttp/);
+    }
   });
 
   it("PUT passes an ACME block through", async () => {

@@ -26,11 +26,30 @@ const preflight = vi.fn((certPem: string, _keyPem: string) => {
   return { newFingerprint: c.fp, newCn: c.cn ?? null, newDnsSans: c.sans ?? [], newExpiresAt: c.notAfter, currentFingerprint: null };
 });
 const installServerCert = vi.fn(async () => ({ ok: true, wrapperOutput: "", method: "wrapper" as const }));
+const applyProxyConfig = vi.fn(async () => ({ ok: true, hash: "h", wrapperOutput: "" }));
 vi.mock("../../src/services/nginxApplyService.js", () => ({
   preflightCertRotation: (c: string, k: string) => preflight(c, k),
   installServerCert: (...a: unknown[]) => installServerCert(...(a as [])),
   serverCertInstallMethod: () => "wrapper",
+  applyProxyConfig: (...a: unknown[]) => applyProxyConfig(...(a as [])),
 }));
+// The live nginx file the HTTP-01 sync reads; every other path is the real fs.
+const liveNginx: { text: string | null } = { text: null };
+vi.mock("node:fs", async (orig) => {
+  const real = await orig<typeof import("node:fs")>();
+  return {
+    ...real,
+    readFileSync: ((p: unknown, ...rest: unknown[]) => {
+      if (p === "/etc/nginx/conf.d/polaris.conf") {
+        if (liveNginx.text === null) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        return liveNginx.text;
+      }
+      return (real.readFileSync as (...a: unknown[]) => unknown)(p, ...rest);
+    }) as typeof real.readFileSync,
+  };
+});
+const wrapper = { available: false };
+vi.mock("../../src/services/privilegedSysadmin.js", () => ({ isWrapperAvailable: () => wrapper.available }));
 
 const live = { fp: "sha256:old", notAfter: "2027-02-15T00:00:00.000Z", sans: ["*.example.com"] };
 vi.mock("../../src/services/certInfo.js", () => ({
@@ -62,6 +81,7 @@ vi.mock("../../src/services/acmeService.js", async (orig) => ({
 
 const svc = await import("../../src/services/certRotationService.js");
 const { AppError } = await import("../../src/utils/errors.js");
+const { invalidateProxyConfigCache } = await import("../../src/services/proxyConfigService.js");
 
 const NEW_CERT = JSON.stringify({ fp: "sha256:new", sans: ["*.example.com"], notAfter: "2027-04-01T00:00:00.000Z" });
 
@@ -361,6 +381,108 @@ describe("acme source", () => {
   it("Renew now is refused for another source", async () => {
     settings.set("certRenewal", { ...acmeCfg, source: "folder", folderPath: dir });
     await expect(svc.requestRenewNow("alice")).rejects.toMatchObject({ httpStatus: 409 });
+  });
+});
+
+describe("ACME HTTP-01 listener", () => {
+  const httpCfg = { source: "acme", renewalThresholdDays: 14, rolloverThresholdDays: 7, folderPath: null,
+    acme: { email: "ops@example.com", names: ["polaris.example.com"], termsAgreed: true, challenge: "http-01" } };
+  const listenerActions = () => actions().filter((a) => a.startsWith("cert_renewal.http_listener"));
+  beforeEach(() => {
+    settings.set("certRenewal", httpCfg);
+    settings.set("proxyConfig", { httpsPort: 443, managedMode: true });
+    invalidateProxyConfigCache();
+    wrapper.available = true;
+    applyProxyConfig.mockResolvedValue({ ok: true, hash: "h", wrapperOutput: "" });
+  });
+  afterEach(() => { wrapper.available = false; liveNginx.text = null; });
+
+  it("wants a listener only for ACME over HTTP-01 with names", () => {
+    const base = { source: "acme" as const, renewalThresholdDays: 14, rolloverThresholdDays: 7, folderPath: null };
+    expect(svc.desiredAcmeHttp({ ...base, acme: { ...httpCfg.acme, httpPort: 8080 } } as any)).toEqual({ port: 8080, names: ["polaris.example.com"] });
+    expect(svc.desiredAcmeHttp({ ...base, acme: { ...httpCfg.acme, challenge: "dns-01" } } as any)).toBeNull();
+    expect(svc.desiredAcmeHttp({ ...base, source: "folder", acme: httpCfg.acme } as any)).toBeNull();
+    expect(svc.desiredAcmeHttp({ ...base, acme: { ...httpCfg.acme, names: [] } } as any)).toBeNull();
+  });
+
+  it("reads whether a live file carries the listener", () => {
+    const want = { port: 80, names: ["a.example.com"] };
+    const text = "server {\n  listen 80;\n  server_name a.example.com;\n  location ^~ /.well-known/acme-challenge/ {\n";
+    expect(svc.liveConfigCarries(text, want)).toBe(true);
+    expect(svc.liveConfigCarries(text, { ...want, port: 8080 })).toBe(false);
+    expect(svc.liveConfigCarries(text, null)).toBe(false);
+    expect(svc.liveConfigCarries("server { listen 443 ssl; }", null)).toBe(true);
+  });
+
+  it("records the listener in proxyConfig and applies nginx on a wrapper node", async () => {
+    await svc.runCertRenewalTick(new Date("2027-01-01T00:00:00Z"));
+    expect((settings.get("proxyConfig") as any).acmeHttp).toEqual({ port: 80, names: ["polaris.example.com"] });
+    expect(applyProxyConfig).toHaveBeenCalledTimes(1);
+    expect(listenerActions()).toEqual(["cert_renewal.http_listener_applied"]);
+    expect((await svc.getCertRenewalStatus()).acme.httpListener).toBe("active");
+  });
+
+  it("takes the listener away when ACME is switched off", async () => {
+    settings.set("proxyConfig", { httpsPort: 443, managedMode: true, acmeHttp: { port: 80, names: ["polaris.example.com"] } });
+    settings.set("certRenewal", { ...httpCfg, source: "off" });
+    liveNginx.text = "server {\n  listen 80;\n  server_name polaris.example.com;\n  location ^~ /.well-known/acme-challenge/ {\n";
+    await svc.runCertRenewalTick(new Date("2027-01-01T00:00:00Z"));
+    expect((settings.get("proxyConfig") as any).acmeHttp).toBeNull();
+    expect(applyProxyConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a node alone whose nginx already carries the listener", async () => {
+    liveNginx.text = "server {\n  listen 80;\n  server_name polaris.example.com;\n  location ^~ /.well-known/acme-challenge/ {\n";
+    await svc.runCertRenewalTick(new Date("2027-01-01T00:00:00Z"));
+    expect(applyProxyConfig).not.toHaveBeenCalled();
+    expect((await svc.getCertRenewalStatus()).acme.httpListener).toBe("active");
+  });
+
+  it("only records it where nginx is not Polaris's to render", async () => {
+    wrapper.available = false;
+    await svc.runCertRenewalTick(new Date("2027-01-01T00:00:00Z"));
+    expect((settings.get("proxyConfig") as any).acmeHttp).toEqual({ port: 80, names: ["polaris.example.com"] });
+    expect(applyProxyConfig).not.toHaveBeenCalled();
+    expect((await svc.getCertRenewalStatus()).acme.httpListener).toBe("static");
+  });
+
+  it("does not rewrite an nginx config the operator has not adopted", async () => {
+    settings.set("proxyConfig", { httpsPort: 443, managedMode: false });
+    await svc.runCertRenewalTick(new Date("2027-01-01T00:00:00Z"));
+    expect(applyProxyConfig).not.toHaveBeenCalled();
+    expect((await svc.getCertRenewalStatus()).acme.httpListener).toBe("needs-adopt");
+  });
+
+  it("reports a failed apply once and retries hourly, not every tick", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2027-01-01T00:00:00Z"));
+      applyProxyConfig.mockResolvedValue({ ok: false, hash: "h", wrapperOutput: "nginx -t failed" });
+      await svc.runCertRenewalTick(new Date());
+      vi.setSystemTime(new Date("2027-01-01T00:05:00Z"));
+      await svc.runCertRenewalTick(new Date());
+      expect(applyProxyConfig).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(new Date("2027-01-01T01:01:00Z"));
+      await svc.runCertRenewalTick(new Date());
+      expect(applyProxyConfig).toHaveBeenCalledTimes(2);
+      expect(listenerActions()).toEqual(["cert_renewal.http_listener_failed"]);
+      expect((await svc.getCertRenewalStatus()).acme.httpListener).toBe("failed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses an HTTP-01 port that is the HTTPS port", async () => {
+    settings.set("certRenewal", { ...httpCfg, source: "off" });
+    await expect(svc.saveCertRenewalConfig({ source: "acme", acme: { challenge: "http-01", httpPort: 443 } }, "alice"))
+      .rejects.toMatchObject({ httpStatus: 400, message: expect.stringMatching(/HTTPS port/) });
+  });
+
+  it("applies the listener as part of the save", async () => {
+    settings.set("certRenewal", { ...httpCfg, source: "off" });
+    await svc.saveCertRenewalConfig({ source: "acme" }, "alice");
+    expect(applyProxyConfig).toHaveBeenCalledTimes(1);
+    expect((settings.get("proxyConfig") as any).acmeHttp).toEqual({ port: 80, names: ["polaris.example.com"] });
   });
 });
 

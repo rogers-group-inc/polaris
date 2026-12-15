@@ -33,7 +33,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, 
 import { isAbsolute, join } from "node:path";
 import { hostname } from "node:os";
 import { createSettingStore } from "./settingsStore.js";
-import { preflightCertRotation, installServerCert, serverCertInstallMethod } from "./nginxApplyService.js";
+import { applyProxyConfig, preflightCertRotation, installServerCert, serverCertInstallMethod } from "./nginxApplyService.js";
 import { getServerCertExpiry, getServerCertFingerprint, getServerCertHostnames, invalidateCache as invalidateCertInfoCache } from "./certInfo.js";
 import { getCertPinSummary, retireCertPin, stageCertPin } from "./agentCertPinService.js";
 import { logEvent } from "./eventLogService.js";
@@ -53,6 +53,9 @@ import {
   type AcmeConfig,
 } from "./acmeService.js";
 import { nsupdateAvailable } from "./acmeDnsService.js";
+import { getProxyConfig, saveProxyConfig } from "./proxyConfigService.js";
+import { isWrapperAvailable } from "./privilegedSysadmin.js";
+import type { ProxyConfigAcmeHttp } from "../types/proxyConfig.js";
 import { AppError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 
@@ -139,6 +142,11 @@ export async function saveCertRenewalConfig(patch: CertRenewalConfigPatch, actor
   if (next.source !== "off" && !isProxyMode()) {
     throw new AppError(409, "Automatic certificate rotation needs nginx in front of Polaris (POLARIS_PROXY_CERT_PATH)");
   }
+  const wantHttp = desiredAcmeHttp(next);
+  if (wantHttp) {
+    const { httpsPort } = await getProxyConfig();
+    if (wantHttp.port === httpsPort) throw new AppError(400, `The HTTP-01 port cannot be the HTTPS port (${httpsPort})`);
+  }
   await configStore.save(next);
   await logEvent({
     action: "cert_renewal.config_changed",
@@ -149,6 +157,14 @@ export async function saveCertRenewalConfig(patch: CertRenewalConfigPatch, actor
     message: `Automatic certificate rotation: source ${next.source}, renewal ${next.renewalThresholdDays} d, rollover ${next.rolloverThresholdDays} d`,
     details: { before: maskConfig(before), after: maskConfig(next) },
   });
+  if (isProxyMode()) {
+    try {
+      await syncHttpChallengeListener(next);
+    } catch (err) {
+      // The next tick retries; the card shows the listener's state.
+      logger.warn({ err: (err as Error).message }, "ACME HTTP-01: could not update the nginx listener");
+    }
+  }
   return next;
 }
 
@@ -612,6 +628,8 @@ export interface CertRenewalStatus {
     failures: number;
     nextAttemptAt: string | null;
     renewNowRequested: boolean;
+    /** This node's HTTP-01 listener, as of its last sync. */
+    httpListener: HttpListenerState;
   };
   live: { fingerprint: string | null; notAfter: string | null; names: string[] };
   pending: { fingerprint: string; notAfter: string; receivedAt: string; source: string; rolloverAt: string | null; agentsReported: number; agentsTotal: number } | null;
@@ -653,6 +671,7 @@ export async function getCertRenewalStatus(): Promise<CertRenewalStatus> {
       failures: state.acmeFailures,
       nextAttemptAt: state.acmeNextAttemptAt,
       renewNowRequested: state.renewNowRequested,
+      httpListener: lastHttpListener,
     },
     live: { fingerprint: live.fingerprint, notAfter: live.notAfter?.toISOString() ?? null, names: live.names },
     pending,
@@ -693,6 +712,102 @@ function writeStatusFile(dir: string, status: CertRenewalStatus): void {
   renameSync(tmp, join(dir, STATUS_FILE));
 }
 
+// ─── HTTP-01 listener ──────────────────────────────────────────────────────
+
+const LIVE_NGINX_CONF = "/etc/nginx/conf.d/polaris.conf";
+const CHALLENGE_LOCATION = "location ^~ /.well-known/acme-challenge/";
+
+/**
+ * This node's HTTP-01 listener, as the card shows it:
+ *   off         — not wanted, and nginx carries none
+ *   active      — nginx on this node carries it
+ *   static      — no wrapper: the nginx in front is not one Polaris renders
+ *                 (a container's shipped config, or the operator's own proxy)
+ *   needs-adopt — nginx is not in managed mode, so Polaris will not rewrite it
+ *   failed      — applying the config failed (see the Event)
+ */
+type HttpListenerState ="off" | "active" | "static" | "needs-adopt" | "failed";
+
+const LISTENER_RETRY_MS = 60 * 60 * 1000;
+let lastHttpListener: HttpListenerState = "off";
+let lastListenerFailure: { key: string; at: number } | null = null;
+
+/** The HTTP-01 listener a configuration wants nginx to carry, or null. */
+export function desiredAcmeHttp(cfg: CertRenewalConfig): ProxyConfigAcmeHttp | null {
+  if (cfg.source !== "acme" || cfg.acme.challenge !== "http-01" || cfg.acme.names.length === 0) return null;
+  return { port: cfg.acme.httpPort, names: [...cfg.acme.names] };
+}
+
+function sameAcmeHttp(a: ProxyConfigAcmeHttp | null, b: ProxyConfigAcmeHttp | null): boolean {
+  if (!a || !b) return a === b;
+  return a.port === b.port && a.names.join(" ") === b.names.join(" ");
+}
+
+/** Whether a rendered nginx file carries exactly this listener (or none, for null). */
+export function liveConfigCarries(text: string, want: ProxyConfigAcmeHttp | null): boolean {
+  const has = text.includes(CHALLENGE_LOCATION);
+  if (!want) return !has;
+  return has && text.includes(`listen ${want.port};`) && text.includes(`server_name ${want.names.join(" ")};`);
+}
+
+/**
+ * Keep nginx's HTTP-01 listener in step with the renewal settings (rule 222).
+ * proxyConfig.acmeHttp is the install-wide record, so the update-time render
+ * and every later apply keep the block; each node with the wrapper re-applies
+ * its own config when its live file disagrees, so HA nodes converge within a
+ * tick. A failed apply is reported once per wanted listener, not every tick.
+ */
+async function syncHttpChallengeListener(cfg: CertRenewalConfig): Promise<HttpListenerState> {
+  const want = desiredAcmeHttp(cfg);
+  const proxy = await getProxyConfig();
+  if (!sameAcmeHttp(proxy.acmeHttp, want)) await saveProxyConfig({ acmeHttp: want });
+
+  if (!isWrapperAvailable()) return (lastHttpListener = want ? "static" : "off");
+  if (!proxy.managedMode) return (lastHttpListener = want ? "needs-adopt" : "off");
+
+  let live = "";
+  try { live = readFileSync(LIVE_NGINX_CONF, "utf8"); } catch { /* unreadable: apply below */ }
+  if (liveConfigCarries(live, want)) {
+    lastListenerFailure = null;
+    return (lastHttpListener = want ? "active" : "off");
+  }
+
+  // Every apply leaves a polaris.conf.bak.<time> behind (the wrapper's
+  // rollback copy), so a failing one is retried hourly, not every tick.
+  const key = JSON.stringify(want);
+  if (lastListenerFailure?.key === key && Date.now() - lastListenerFailure.at < LISTENER_RETRY_MS) {
+    return (lastHttpListener = "failed");
+  }
+  const result = await applyProxyConfig();
+  if (result.ok) {
+    lastListenerFailure = null;
+    await logEvent({
+      action: "cert_renewal.http_listener_applied",
+      level: "info",
+      actor: "system",
+      resourceType: "setting",
+      resourceName: "proxyConfig",
+      message: want
+        ? `nginx on ${hostname()} now answers ACME HTTP-01 challenges on port ${want.port}`
+        : `nginx on ${hostname()} no longer answers ACME HTTP-01 challenges`,
+    });
+    return (lastHttpListener = want ? "active" : "off");
+  }
+  const repeat = lastListenerFailure?.key === key;
+  lastListenerFailure = { key, at: Date.now() };
+  if (!repeat) {
+    await logEvent({
+      action: "cert_renewal.http_listener_failed",
+      level: "warning",
+      actor: "system",
+      resourceType: "setting",
+      resourceName: "proxyConfig",
+      message: `Could not ${want ? "add" : "remove"} the ACME HTTP-01 listener on ${hostname()}: ${result.wrapperOutput}`.slice(0, 1000),
+    });
+  }
+  return (lastHttpListener = "failed");
+}
+
 // ─── The tick ──────────────────────────────────────────────────────────────
 
 /**
@@ -702,7 +817,14 @@ function writeStatusFile(dir: string, status: CertRenewalStatus): void {
  */
 export async function runCertRenewalTick(now: Date = new Date()): Promise<void> {
   const cfg = await configStore.get();
-  if (cfg.source === "off" || !isProxyMode()) return;
+  if (!isProxyMode()) return;
+  // Before the source check: switching ACME off must also take the listener away.
+  try {
+    await syncHttpChallengeListener(cfg);
+  } catch (err) {
+    logger.warn({ err: (err as Error).message }, "ACME HTTP-01: could not sync the nginx listener");
+  }
+  if (cfg.source === "off") return;
 
   await withTryAdvisoryLock(LOCK_CLASSID, LOCK_OBJID, async () => {
     if (cfg.source === "folder") await scanImportFolderLocked(cfg, now);
@@ -743,4 +865,6 @@ export function __resetCertRotationForTests(): void {
   configStore.invalidate();
   stateStore.invalidate();
   lastInstallFailureFp = null;
+  lastHttpListener = "off";
+  lastListenerFailure = null;
 }
