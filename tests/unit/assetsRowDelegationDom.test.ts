@@ -194,39 +194,53 @@ describe("group toggles — delegated, bound once per table body", () => {
 });
 
 describe("Wireless tab body — delegated, acting on the latest paint", () => {
-  it("records the collapse against the asset and set of the paint on screen, and stops the click there", () => {
-    const saved: Array<[string, string[]]> = [];
-    g._setCollapsedIfaces = (id: string, set: Set<string>) => { saved.push([id, Array.from(set)]); };
+  // The state object a _renderWirelessTree paint leaves on the container.
+  const stateFor = (ownerId: string, collapsed: Set<string>, paints: string[]) => ({
+    ownerId, controller: false, collapsed, opened: new Set<string>(), ctx: {},
+    view: { aps: [{ apId: null, label: "", radios: [{ label: "Radio 1", radioIndex: 1, clients: [
+      { name: "pc", mac: "AA:BB:CC:DD:EE:FF", ip: null, matchedAsset: { id: "pc-9" } },
+    ] }] }] },
+    paint: () => { paints.push(ownerId); },
+  });
+
+  it("records the collapse against the asset and set of the paint on screen, repaints, and stops the click there", () => {
+    const saved: Array<[string, string[], string]> = [];
+    g._setCollapsedIfaces = (id: string, set: Set<string>, scope: string) => { saved.push([id, Array.from(set), scope]); };
     document.body.innerHTML = '<div id="outer"><div id="w"></div></div>';
     let reachedOuter = 0;
     document.getElementById("outer")!.addEventListener("click", () => { reachedOuter++; });
     const w = document.getElementById("w")!;
-    const body =
-      '<table><tbody><tr><td><span class="wireless-expand-toggle" data-parent="radio-1">▼</span></td></tr>' +
-      '<tr class="wireless-child" data-parent="radio-1"><td>client</td></tr></tbody></table>';
+    const body = '<table><tbody><tr><td><button class="wireless-expand-toggle" data-wl-toggle="radio-1">▼</button></td></tr></tbody></table>';
+    const paints: string[] = [];
     const first = new Set<string>();
     w.innerHTML = body;
-    g._wireWirelessBody(w, { id: "ap-old" }, first);
+    g._wireWirelessBody(w, stateFor("ap-old", first, paints));
     const latest = new Set<string>();
     w.innerHTML = body;
-    g._wireWirelessBody(w, { id: "ap-1" }, latest);
+    g._wireWirelessBody(w, stateFor("ap-1", latest, paints));
     click(w.querySelector(".wireless-expand-toggle")!);
-    expect((w.querySelector(".wireless-child") as HTMLElement).style.display).toBe("none");
-    expect(saved).toEqual([["ap-1", ["radio-1"]]]);
+    expect(saved).toEqual([["ap-1", ["radio-1"], "wireless"]]);
+    expect(paints).toEqual(["ap-1"]);
     expect(first.size).toBe(0);
     expect(reachedOuter).toBe(0);
   });
 
-  it("opens a matched client's endpoint from the flat list without a second open after repaints", () => {
+  it("opens a matched client from its name without a second open after repaints", () => {
     const opened: string[] = [];
     g.openViewModal = (id: string) => { opened.push(id); };
+    g._wirelessRowMenuItems = (kind: string, _a: unknown, _r: unknown, c: any, _ctl: boolean, h: any) =>
+      kind === "client" ? [{ label: "Open device", primary: true, onSelect: () => h.openAsset(c.matchedAsset.id) }] : [];
+    g.showRowMenu = (_t: unknown, items: Array<{ primary?: boolean; onSelect: () => void }>) => {
+      const p = items.find((i) => i.primary);
+      if (p) p.onSelect();
+    };
     document.body.innerHTML = '<div id="w"></div>';
     const w = document.getElementById("w")!;
     for (let i = 0; i < 2; i++) {
-      w.innerHTML = '<a href="#" class="asset-station-link" data-asset-id="pc-9">pc</a>';
-      g._wireWirelessBody(w, { id: "ap-1" }, null);
+      w.innerHTML = '<button class="row-menu-trigger wl-menu" data-wl-ap="0" data-wl-radio="0" data-wl-client="0">pc</button>';
+      g._wireWirelessBody(w, stateFor("ap-1", new Set(), []));
     }
-    expect(click(w.querySelector(".asset-station-link")!).defaultPrevented).toBe(true);
+    expect(click(w.querySelector(".wl-menu")!).defaultPrevented).toBe(true);
     expect(opened).toEqual(["pc-9"]);
   });
 });
