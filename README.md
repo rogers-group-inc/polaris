@@ -134,6 +134,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the podman dev stack and demo data.
 ## Security
 
 - TLS 1.2+ with AEAD-only cipher suites and configurable certificates
+- Automatic HTTPS certificate renewal over ACME (HTTP-01 or DNS-01, any ACME CA) or from a watched folder, with the new certificate's pin delivered to every Polaris Agent before it goes live
 - Helmet Content Security Policy, HSTS, X-Frame-Options
 - Synchronizer-token CSRF protection on every state-changing call (`polaris_csrf` cookie + `X-CSRF-Token` header)
 - 10 login attempts / 15-minute window per IP; per-account temporary lockout after repeated failures
