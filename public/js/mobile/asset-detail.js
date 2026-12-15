@@ -2,8 +2,8 @@
 //
 // The sheet shows ONE PAGE at a time (see "Page history"): the asset, or a
 // page opened from it — the Dependency Tree, SD-WAN, IPsec, the ARP / MAC /
-// Wireless tables, an interface, the alerts list, a volume, a drive,
-// another asset.
+// Wireless tables, a wireless radio's graphs, an interface, the alerts list,
+// a volume, a drive, another asset.
 // Opening one goes forward; the header's back / forward walk the list. Back
 // shows the asset page exactly as it was left — kept, not redrawn (see
 // showAssetPage); the header's refresh is what re-reads.
@@ -68,6 +68,8 @@
 //   - Wireless / MAC Table for a gate's managed FortiAPs / FortiSwitches.
 //   - ARP Table on a firewall, MAC Table on a switch, Wireless on a monitored
 //     access point (the desktop's tabs): read-only pages, see renderTablePage.
+//     Both Wireless pages are the desktop's AP → radio → client table (see
+//     the Wireless pages block); a radio's name opens its graphs page.
 // A row whose check has not answered reads "Checking"; one that answers
 // "none" leaves the list.
 //
@@ -113,7 +115,11 @@
   var poolScanText = AS.poolScanText;
   var tableFilterMatches = AS.childFilterMatches;
   var arpAgeLabel = AS.arpAgeLabel;
-  var buildWirelessTree = AS.buildWirelessTree;
+  // The Wireless table's tree, filters, sort and labels — the desktop's own
+  // (asset-shared.js "The Wireless table"); see the Wireless pages block.
+  var wirelessBandLabel = AS.wirelessBandLabel;
+  var radioModeLabel = AS.radioModeLabel;
+  var wirelessCountText = AS.wirelessCountText;
   var fwLocalInputValue = AS.fwLocalInputValue;
   var fwWhenText = AS.fwWhenText;
   var fwParseEmails = AS.fwParseEmails;
@@ -1027,14 +1033,21 @@
     mac:      { render: function (el, p) { renderTablePage(el, "mac", p.assetId); loadMacSheet(p.assetId); },
                 refresh: function (p) { loadMacSheet(p.assetId); },
                 leave: function () { _tableSheet = null; } },
-    wireless: { render: function (el, p) { renderTablePage(el, "wireless", p.assetId); loadWirelessSheet(p.assetId); },
-                refresh: function (p) { loadWirelessSheet(p.assetId, true); },
-                leave: function () { _tableSheet = null; } },
+    // The Wireless table (AP → radio → client): an AP's own from its
+    // system-info, a FortiGate's from child-wireless. The page entry keeps
+    // the sheet's picks and the open groups across Refresh and Back.
+    wireless: { render: function (el, p) { renderTablePage(el, "wireless", p.assetId); loadWirelessSheet(p.assetId, false, p); },
+                refresh: function (p) { loadWirelessSheet(p.assetId, true, p); },
+                leave: function () { _tableSheet = null; closeWirelessSortSheet(); } },
     // A FortiGate's managed children: every FortiAP's clients and every
     // FortiSwitch's forwarding database, grouped by device.
-    childwireless: { render: function (el, p) { renderTablePage(el, "childwireless", p.assetId); loadChildWirelessSheet(p.assetId); },
-                     refresh: function (p) { loadChildWirelessSheet(p.assetId); },
-                     leave: function () { _tableSheet = null; } },
+    childwireless: { render: function (el, p) { renderTablePage(el, "childwireless", p.assetId); loadChildWirelessSheet(p.assetId, p); },
+                     refresh: function (p) { loadChildWirelessSheet(p.assetId, p); },
+                     leave: function () { _tableSheet = null; closeWirelessSortSheet(); } },
+    // One radio's channel utilization + connected clients over a range,
+    // opened from a radio's name on either Wireless page. `assetId` is the
+    // AP's (often not the asset the sheet was opened on).
+    apradio:  { render: function (el, p) { renderApRadioPage(el, p); } },
     childmac:      { render: function (el, p) { renderTablePage(el, "childmac", p.assetId); loadChildMacSheet(p.assetId); },
                      refresh: function (p) { loadChildMacSheet(p.assetId); },
                      leave: function () { _tableSheet = null; } },
@@ -4006,7 +4019,25 @@
     // One delegated listener for the whole page: group headers expand and
     // collapse in place. A matched device's link is the document-level
     // asset-link listener's (onAssetLinkClick), which opens it a page forward.
+    // The Wireless pages add a radio's name (its graphs page) and a radio's
+    // "N more clients" row; a group carrying `data-wl-key` records its
+    // open state so a repaint (a filter typed, a pick) keeps it.
     el.addEventListener("click", function (e) {
+      var radio = e.target.closest("[data-radio-page]");
+      if (radio) {
+        e.preventDefault();
+        e.stopPropagation();
+        openRadioFromTable(radio.getAttribute("data-radio-page"));
+        return;
+      }
+      var more = e.target.closest("[data-wl-more]");
+      if (more) {
+        if (_tableSheet && _tableSheet.wl) {
+          _tableSheet.wl.more[more.getAttribute("data-wl-more")] = true;
+          if (_tableSheet.repaint) _tableSheet.repaint();
+        }
+        return;
+      }
       var head = e.target.closest(".tbl-group-head");
       if (head) {
         var grp = head.parentNode;
@@ -4015,6 +4046,8 @@
         body.hidden = isOpen;
         var use = head.querySelector("use");
         if (use) use.setAttribute("href", isOpen ? "#i-chev-right" : "#i-chev-down");
+        var wk = grp.getAttribute("data-wl-key");
+        if (wk && _tableSheet && _tableSheet.wl) _tableSheet.wl.open[wk] = !isOpen;
       }
     });
   }
@@ -4351,29 +4384,340 @@
     });
   }
 
-  // ─── Wireless sheet ────────────────────────────────────────────────────
-  // The AP's radios → the SSIDs each broadcasts → the clients on each, from
-  // /system-info's apRadios + wirelessStations (the desktop Wireless tab's
-  // source). Stations file under their SSID by BSSID first, then by
-  // (radio, SSID name); anything unfiled is SHOWN under its own heading so
-  // the tree never disagrees with the client count. An AP with no radio
-  // inventory falls back to a flat client list.
-  function wirelessBandLabel(band) {
-    if (band === "2.4GHz") return "2.4 GHz";
-    if (band === "5GHz")   return "5 GHz";
-    if (band === "6GHz")   return "6 GHz";
-    return "";
+  // ─── Wireless pages ────────────────────────────────────────────────────
+  // ONE table on both — an AP's own page (its radios, then their clients)
+  // and a FortiGate's (an AP heading per access point it controls, collapsed
+  // until a filter matches, its name a link to the AP) — the desktop's
+  // Wireless table on a phone. The tree, the filters and the sort are
+  // PolarisAssetShared's (buildWirelessTable / filterWirelessTable /
+  // sortWirelessTable / wirelessNodeTest), the desktop's own, never a copy:
+  //   - a radio group head reads "Radio 2 · 5 GHz · ch 36 · 78% busy ·
+  //     14 clients", the radio's name a link to its graphs page (apradio);
+  //   - a client row is the endpoint's name (a link to its asset) or the
+  //     bare MAC, then MAC · SSID · VLAN · IP · dBm;
+  //   - the filter box matches a row's name (AP name / IP / model, "Radio 2",
+  //     a client's name or a MAC fragment) or a client's IP or SSID; a match
+  //     keeps its parents as headings and a parent match keeps its children;
+  //   - "Sort & filter" (PolarisListControls) holds SSID, Band and VLAN chip
+  //     groups built from the values present, then "Sort clients by": the
+  //     clients sort inside their radio, radios and APs keep their order.
+  // The sort persists per viewer (WL_PREFS_KEY). The picks, the typed text
+  // and the open groups live on the page entry (`p.wl`): they name this
+  // table's values, and Back from a radio's graphs finds the table as left.
+
+  var WL_PREFS_KEY = "polaris-mobile-wireless-list";
+  var WL_SORTS = [
+    { key: "name",  label: "Name",   defaultDir: "asc" },
+    { key: "power", label: "Signal", defaultDir: "desc" },
+    { key: "ip",    label: "IP",     defaultDir: "asc" },
+    { key: "ssid",  label: "SSID",   defaultDir: "asc" },
+  ];
+  var WL_PICK_KEYS = ["ssid", "band", "vlan"];
+  // A radio lists this many clients until its "N more clients" row is tapped.
+  var WL_CLIENT_PREVIEW = 10;
+
+  function wlState(p) {
+    if (!p.wl) p.wl = { picks: { ssid: [], band: [], vlan: [] }, open: {}, more: {}, text: "" };
+    return p.wl;
   }
 
-  function wirelessStationRow(s) {
+  function wlSortPrefs() {
+    var def = { sortKey: "name", sortDir: "asc" };
+    var pr = window.PolarisListControls ? PolarisListControls.loadPrefs(WL_PREFS_KEY, def) : def;
+    if (!WL_SORTS.some(function (o) { return o.key === pr.sortKey; })) return def;
+    return { sortKey: pr.sortKey, sortDir: pr.sortDir === "desc" ? "desc" : "asc" };
+  }
+
+  function wlPickCount(picks) {
+    return WL_PICK_KEYS.reduce(function (n, k) { return n + ((picks && picks[k]) || []).length; }, 0);
+  }
+
+  // "Sort & filter · 1" — the chip counts what the sheet is narrowing by.
+  function wlSortLabel(picks) {
+    var n = wlPickCount(picks);
+    return "Sort & filter" + (n ? " · " + n : "");
+  }
+
+  // The VLANs present among the clients, in number order.
+  function wlVlanOptions(tree) {
+    var seen = {};
+    tree.aps.forEach(function (a) {
+      a.radios.forEach(function (rn) {
+        rn.clients.forEach(function (c) { if (c.vlanId != null) seen[String(c.vlanId)] = true; });
+      });
+    });
+    return Object.keys(seen).sort(function (a, b) { return (Number(a) - Number(b)) || a.localeCompare(b); });
+  }
+
+  // The filter box over a tree: one term against a row's name, a client's IP
+  // or SSID (wirelessNodeTest, the desktop's column tests), with the table's
+  // rule — a match keeps its parents as headings, a parent match keeps all
+  // its children.
+  var WL_TEXT_COLUMNS = ["name", "ip", "ssid"];
+  function wlTextFilter(tree, q) {
+    if (!q) return tree;
+    function hit(n) {
+      return WL_TEXT_COLUMNS.some(function (col) { return AS.wirelessNodeTest(n, col, q) === "pass"; });
+    }
+    var shown = 0, aps = [];
+    tree.aps.forEach(function (apn) {
+      var apHit = !!apn.ap && hit(apn);
+      var radios = [], apShown = 0;
+      apn.radios.forEach(function (rn) {
+        var rHit = apHit || hit(rn);
+        var clients = rHit ? rn.clients : rn.clients.filter(hit);
+        if (!rHit && !clients.length) return;
+        apShown += clients.length;
+        radios.push(Object.assign({}, rn, { clients: clients, match: rHit }));
+      });
+      if (!apHit && !radios.length) return;
+      shown += apShown;
+      aps.push(Object.assign({}, apn, { radios: radios, match: apHit, shownClientCount: apShown }));
+    });
+    return Object.assign({}, tree, { aps: aps, filtered: true, shownClientCount: shown });
+  }
+
+  // "Sort clients by": the shared level-by-level sort, run one radio at a
+  // time so only the clients move — radios keep their index order and APs
+  // the controller's.
+  function wlSortClients(tree, key, dir) {
+    return Object.assign({}, tree, {
+      aps: tree.aps.map(function (apn) {
+        return Object.assign({}, apn, {
+          radios: apn.radios.map(function (rn) {
+            return AS.sortWirelessTable({ scope: "ap", aps: [{ radios: [rn] }] }, key, dir).aps[0].radios[0];
+          }),
+        });
+      }),
+    });
+  }
+
+  // The heading's "78% busy" in the desktop utilization bar's colour bands
+  // (app-rows.js subnetUtilBarColor: over 75 % / over 50 %).
+  function wlUtilHtml(pct) {
+    var n = Math.round(pct);
+    var sev = pct > 75 ? "critical" : pct > 50 ? "warning" : "";
+    return sev ? '<span style="color:var(--md-sev-' + sev + ');">' + n + '% busy</span>' : n + "% busy";
+  }
+
+  // "· 5 GHz · ch 36 · 78% busy · 14 clients" — a mode worth naming
+  // (Monitor) stands where the channel would.
+  function wlRadioSummary(rn) {
+    var bits = [];
+    var band = wirelessBandLabel(rn.band);
+    if (band) bits.push(escapeHtml(band));
+    var mode = radioModeLabel(rn.mode);
+    if (mode) bits.push(escapeHtml(mode));
+    else if (rn.channel != null) bits.push("ch " + escapeHtml(rn.channel));
+    if (rn.channelUtilPct != null) bits.push(wlUtilHtml(rn.channelUtilPct));
+    bits.push(escapeHtml(wirelessCountText(rn.clients.length, rn.clientTotal)));
+    return "· " + bits.join(" · ");
+  }
+
+  // A collapsible group whose head carries a name (a link, or plain) and a
+  // muted summary; `data-wl-key` lets the page remember it open or shut.
+  function wlGroupHtml(key, nameHtml, summaryHtml, innerHtml, expanded, indent) {
+    return ''
+      + '<div class="tbl-group wl-group" data-wl-key="' + escapeHtml(key) + '">'
+      + '  <div class="tbl-group-head wl-group-head" role="button"' + (indent ? ' style="padding-left:' + indent + 'px;"' : '') + '>'
+      + '    <svg viewBox="0 0 24 24" class="wl-chev" aria-hidden="true"><use href="#' + (expanded ? "i-chev-down" : "i-chev-right") + '"/></svg>'
+      + '    <span class="ty-title-s wl-group-name">' + nameHtml + '</span>'
+      + '    <span class="ty-body-s wl-group-sub">' + summaryHtml + '</span>'
+      + '  </div>'
+      + '  <div class="tbl-group-body"' + (expanded ? '' : ' hidden') + '>' + innerHtml + '</div>'
+      + '</div>';
+  }
+
+  function wlClientRowHtml(c, indent) {
+    var head = c.name
+      ? linkHtml(c.matchedAsset && c.matchedAsset.id, c.name)
+      : '<span class="mono">' + escapeHtml(c.mac || "—") + '</span>';
     var sub = [];
-    if (s.staIpAddr) sub.push('<span class="mono">' + escapeHtml(s.staIpAddr) + '</span>');
-    if (s.signalStrength != null) sub.push(escapeHtml(s.signalStrength + " dBm"));
-    var band = wirelessBandLabel(s.band);
-    if (band) sub.push(escapeHtml(band));
-    var dev = matchedDeviceHtml(s.matchedAsset);
-    sub.push(dev || '<span class="muted">not in inventory</span>');
-    return tableRowHtml(escapeHtml(s.staMacAddr || "—"), sub.join(" · "));
+    if (c.name && c.mac) sub.push('<span class="mono">' + escapeHtml(c.mac) + '</span>');
+    if (c.ssid) sub.push(escapeHtml(c.ssid));
+    if (c.vlanId != null) sub.push("VLAN " + escapeHtml(c.vlanId));
+    if (c.ip) sub.push('<span class="mono">' + escapeHtml(c.ip) + '</span>');
+    if (c.signal != null) sub.push(escapeHtml(c.signal + " dBm"));
+    return ''
+      + '<div class="list-item two-line wl-client" style="padding-left:' + indent + 'px;">'
+      + '  <div class="content">'
+      + '    <div class="headline">' + head + '</div>'
+      + (sub.length ? '    <div class="supporting">' + sub.join(" · ") + '</div>' : '')
+      + '  </div>'
+      + '</div>';
+  }
+
+  function wlNoneHtml(text, indent) {
+    return '<div class="muted wl-none" style="padding-left:' + indent + 'px;">' + escapeHtml(text) + '</div>';
+  }
+
+  // A radio group. Its name links to the radio's graphs when it has an index
+  // (an inventory radio, or one its clients name); the "Not matched to a
+  // radio" bucket and a band-only group have none. Past WL_CLIENT_PREVIEW
+  // clients the rest wait behind "N more clients" unless a filter is on.
+  function wlRadioHtml(rn, apn, wl, filtering, indent, links) {
+    var name = escapeHtml(rn.label);
+    if (!rn.unmatched && rn.radioIndex != null) {
+      links.push({ apn: apn, rn: rn });
+      name = '<a href="#" class="wl-radio-link" data-radio-page="' + (links.length - 1) + '">' + name + '</a>';
+    }
+    var shown = rn.clients;
+    var capped = !filtering && !wl.more[rn.key] && shown.length > WL_CLIENT_PREVIEW;
+    var rows = (capped ? shown.slice(0, WL_CLIENT_PREVIEW) : shown)
+      .map(function (c) { return wlClientRowHtml(c, indent + 24); }).join("");
+    if (capped) {
+      var rest = shown.length - WL_CLIENT_PREVIEW;
+      rows += '<button type="button" class="wl-more" data-wl-more="' + escapeHtml(rn.key) + '" style="padding-left:' + (indent + 24) + 'px;">'
+        + rest + (rest === 1 ? " more client" : " more clients") + '</button>';
+    }
+    if (!shown.length) rows = wlNoneHtml("No clients connected.", indent + 24);
+    var open = wl.open[rn.key];
+    var expanded = open != null ? open : (filtering || shown.length > 0);
+    return wlGroupHtml(rn.key, name, wlRadioSummary(rn), rows, expanded, indent);
+  }
+
+  // An access point's group on a FortiGate's page: its name opens the AP,
+  // its first line says where it is and when it was read.
+  function wlApHtml(apn, wl, filtering, links) {
+    var ap = apn.ap || {};
+    var info = [];
+    if (ap.ipAddress) info.push('<span class="mono">' + escapeHtml(ap.ipAddress) + '</span>');
+    if (ap.model) info.push(escapeHtml(ap.model));
+    info.push(ap.monitored
+      ? (ap.lastSystemInfoAt ? "read " + escapeHtml(timeAgo(ap.lastSystemInfoAt)) : "never collected")
+      : "not monitored");
+    var inner = '<div class="muted wl-ap-info">' + info.join(" · ") + '</div>'
+      + (apn.radios.length
+        ? apn.radios.map(function (rn) { return wlRadioHtml(rn, apn, wl, filtering, 24, links); }).join("")
+        : wlNoneHtml("No clients connected.", 24));
+    var open = wl.open[apn.key];
+    var expanded = open != null ? open : filtering;
+    return wlGroupHtml(apn.key, linkHtml(apn.apId, apn.label),
+      "· " + escapeHtml(wirelessCountText(apn.shownClientCount, apn.clientTotal)), inner, expanded, 0);
+  }
+
+  function closeWirelessSortSheet() {
+    if (window.PolarisListControls && PolarisListControls.closeSortSheet) PolarisListControls.closeSortSheet();
+  }
+
+  // Draw a Wireless page (either scope) from its unfiltered tree `base`:
+  // the toolbar, the count line and the body, repainted on every typed
+  // character and every pick. `o`: { page, current, placeholder, lead,
+  // empty, noMatch, meta(tree, base), radioCtx }.
+  function drawWirelessPage(key, base, o) {
+    var wl = wlState(o.page || {});
+    var controls = document.getElementById("table-sheet-controls");
+    var meta = document.getElementById("table-sheet-meta");
+    var body = document.getElementById("table-sheet-body");
+    if (!body || !_tableSheet) return;
+    _tableSheet.wl = wl;
+    if (wl.text && !_tableSheet.filterText) _tableSheet.filterText = wl.text;
+    var sortPr = wlSortPrefs();
+    var LC = window.PolarisListControls;
+
+    // A pick the table no longer holds (a refresh dropped that SSID) goes.
+    var fo = AS.wirelessFilterOptions(base);
+    var have = { ssid: fo.ssid, band: fo.band.map(function (b) { return b.value; }), vlan: wlVlanOptions(base) };
+    WL_PICK_KEYS.forEach(function (k) {
+      wl.picks[k] = (wl.picks[k] || []).filter(function (v) { return have[k].indexOf(v) !== -1; });
+    });
+
+    function refilter(text) {
+      if (!o.current()) return;
+      _tableSheet.filterText = text;
+      wl.text = text;
+      wl.open = {};
+      wl.more = {};
+      paint();
+    }
+
+    function openSheet() {
+      if (!LC || !o.current()) return;
+      var fl = AS.wirelessFilterOptions(base);
+      LC.openSortSheet({
+        filtersFirst: true,
+        sortHeading: "Sort clients by",
+        sortAsChips: true,
+        sortOptions: WL_SORTS,
+        sortKey: sortPr.sortKey,
+        sortDir: sortPr.sortDir,
+        filters: [
+          { key: "ssid", label: "SSID", multi: true, value: wl.picks.ssid,
+            options: fl.ssid.map(function (s) { return { value: s, label: s }; }) },
+          { key: "band", label: "Band", multi: true, value: wl.picks.band, options: fl.band },
+          { key: "vlan", label: "VLAN", multi: true, value: wl.picks.vlan,
+            options: wlVlanOptions(base).map(function (v) { return { value: v, label: v }; }) },
+        ].filter(function (f) { return f.options.length > 0; }),
+        onApply: function (r) {
+          if (!o.current()) return;
+          sortPr = { sortKey: r.sortKey, sortDir: r.sortDir === "desc" ? "desc" : "asc" };
+          LC.savePrefs(WL_PREFS_KEY, sortPr);
+          WL_PICK_KEYS.forEach(function (k) { if (Array.isArray(r.filters[k])) wl.picks[k] = r.filters[k].slice(); });
+          wl.open = {};
+          wl.more = {};
+          paint();
+        },
+      });
+    }
+
+    if (controls) {
+      if (LC) {
+        controls.innerHTML = LC.toolbarHTML({
+          id: key, placeholder: o.placeholder, value: _tableSheet.filterText || "",
+          sortLabel: wlSortLabel(wl.picks), dir: null, active: wlPickCount(wl.picks) > 0,
+        });
+        LC.wireToolbar(key, { debounceMs: 150, onFilter: refilter, onSort: openSheet });
+      } else {
+        controls.innerHTML = filterInputHtml(key + "-filter", o.placeholder);
+        wireFilterInput(key + "-filter", function () { refilter(_tableSheet ? _tableSheet.filterText : ""); });
+      }
+    }
+
+    function paint() {
+      if (!o.current()) return;
+      var q = tableFilter();
+      var tree = wlTextFilter(AS.filterWirelessTable(base, wl.picks), q);
+      tree = wlSortClients(tree, sortPr.sortKey, sortPr.sortDir);
+      var filtering = !!q || wlPickCount(wl.picks) > 0;
+      if (meta) meta.innerHTML = o.meta(tree, base);
+      var links = [];
+      var html;
+      var hasRows = tree.scope === "controller" ? tree.aps.length > 0 : !!(tree.aps[0] && tree.aps[0].radios.length);
+      if (!hasRows) {
+        html = tableMsg(escapeHtml(filtering && base.aps.some(function (a) { return a.radios.length || a.ap; }) ? o.noMatch : o.empty));
+      } else if (tree.scope === "controller") {
+        html = tree.aps.map(function (apn) { return wlApHtml(apn, wl, filtering, links); }).join("");
+      } else {
+        html = tree.aps[0].radios.map(function (rn) { return wlRadioHtml(rn, tree.aps[0], wl, filtering, 0, links); }).join("");
+      }
+      body.innerHTML = (o.lead || "") + html;
+      _tableSheet.radioLinks = links;
+      _tableSheet.radioCtx = o.radioCtx;
+      if (LC) LC.updateSortChip(key, wlSortLabel(wl.picks), null, wlPickCount(wl.picks) > 0);
+    }
+    _tableSheet.repaint = paint;
+    paint();
+  }
+
+  // A radio's name on either Wireless page → that radio's graphs, a page
+  // forward. Everything the page header shows is handed over, so it reads
+  // right before the history lands (which then refreshes it).
+  function openRadioFromTable(idx) {
+    var t = _tableSheet;
+    var hit = t && t.radioLinks ? t.radioLinks[Number(idx)] : null;
+    if (!hit) return;
+    var c = t.radioCtx || {};
+    var rn = hit.rn, apn = hit.apn;
+    var apId = c.controller ? apn.apId : c.assetId;
+    var apName = c.controller ? apn.label : (c.apName || "");
+    if (!apId || rn.radioIndex == null) return;
+    goToPage({
+      kind: "apradio", assetId: apId, radioIndex: rn.radioIndex,
+      band: rn.band, channel: rn.channel, bandwidthMhz: rn.bandwidthMhz, clientCount: rn.clientTotal,
+      hostname: apName, controllerName: c.controllerName || "",
+      title: apRadioTitle(rn.radioIndex, rn.band, rn.channel),
+      sub: apRadioSub(c.controllerName, rn.clientTotal),
+    });
   }
 
   // The AP's wireless-mesh role — the desktop Wireless strip's label
@@ -4402,118 +4746,45 @@
       : "";
   }
 
-  function loadWirelessSheet(assetId, refetch) {
+  // An access point's own Wireless page, from /system-info's apRadios +
+  // wirelessStations (the desktop tab's source).
+  function loadWirelessSheet(assetId, refetch, page) {
     var current = beginTableLoad("wireless", assetId);
     if (!current) return;
     // loadSystemInfo already fetched this snapshot for the sheet's sensor and
-    // interface sections — reuse it on open; Reload fetches a fresh one.
+    // interface sections — reuse it on open; Refresh fetches a fresh one.
     var cached = !refetch && _systemInfoCache[assetId];
-    var p = cached ? Promise.resolve(cached) : api.assets.systemInfo(assetId);
-    p.then(function (si) {
+    var read = cached ? Promise.resolve(cached) : api.assets.systemInfo(assetId);
+    read.then(function (si) {
       if (!current()) return;
       if (!cached) _systemInfoCache[assetId] = si;
       var stations = (si && si.wirelessStations) || [];
       var radios = (si && si.apRadios) || [];
-      var meta = document.getElementById("table-sheet-meta");
-      var body = document.getElementById("table-sheet-body");
-      if (!body) return;
-      var controls = document.getElementById("table-sheet-controls");
+      var asset = _assetCache[assetId] || {};
+      var topo = asset.fortinetTopology;
       var lastAt = (si && si.lastSystemInfoAt) || null;
-      var metaHead = (lastAt ? "read " + escapeHtml(timeAgo(lastAt)) : "never collected")
-        + " · " + radios.length + " radio" + (radios.length === 1 ? "" : "s");
-      var meshRole = wirelessMeshRoleHtml(_assetCache[assetId], stations);
-
-      if (!radios.length && !stations.length) {
-        if (controls) controls.innerHTML = filterInputHtml("wireless-filter", "Filter by MAC, IP, SSID, BSSID or hostname");
-        if (meta) meta.innerHTML = metaHead + " · 0 clients";
-        body.innerHTML = meshRole + tableMsg("No radios or wireless clients reported for this AP.");
-        return;
-      }
-
-      // The desktop Wireless tab's filter box: MAC (with or without
-      // separators), IP, SSID, BSSID or hostname. A radio or SSID that matches
-      // in its own right keeps everything under it; otherwise it stays only
-      // when a client beneath it matches, carrying just those.
-      var filter = tableFilter();
-      if (controls) {
-        controls.innerHTML = filterInputHtml("wireless-filter", "Filter by MAC, IP, SSID, BSSID or hostname");
-        wireFilterInput("wireless-filter", function (f) { filter = f; renderBody(); });
-      }
-      function stationMatches(s) {
-        var m = s.matchedAsset || {};
-        return tableFilterMatches([s.staIpAddr, s.ssid, m.hostname, m.ipAddress], [s.staMacAddr, s.bssid], filter);
-      }
-      function renderBody() {
-        if (!current()) return;
-        var shownCount = filter ? stations.filter(stationMatches).length : stations.length;
-        if (meta) meta.innerHTML = metaHead + " · " + (filter ? shownCount + " of " : "")
-          + stations.length + " client" + (stations.length === 1 ? "" : "s");
-        body.innerHTML = meshRole + (radios.length ? treeHtml() : flatHtml());
-      }
-      function flatHtml() {
-        var shown = stations.filter(stationMatches);
-        return shown.length
-          ? shown.map(wirelessStationRow).join('<div class="list-divider"></div>')
-          : tableMsg("No clients match that filter.");
-      }
-      function treeHtml() {
-        var tree = buildWirelessTree(radios, stations);
-        if (filter) {
-          tree.radios = tree.radios.map(function (rn) {
-            var r = rn.radio;
-            if (tableFilterMatches(["radio " + r.radioIndex], [r.baseBssid], filter)) return rn;
-            var vaps = rn.vaps.map(function (vn) {
-              var v = vn.vap;
-              if (tableFilterMatches([v.ssid, v.vapName, v.vlanId != null ? "vlan " + v.vlanId : ""], [v.bssid], filter)) return vn;
-              var hits = vn.stations.filter(stationMatches);
-              return hits.length ? { vap: v, stations: hits } : null;
-            }).filter(Boolean);
-            return vaps.length ? { radio: r, vaps: vaps } : null;
-          }).filter(Boolean);
-          tree.unplaced = tree.unplaced.filter(stationMatches);
-          if (!tree.radios.length && !tree.unplaced.length) return tableMsg("No radios, SSIDs or clients match that filter.");
-        }
-        return wirelessTreeHtml(tree, stations.length);
-      }
-      renderBody();
+      var readText = lastAt ? "read " + escapeHtml(timeAgo(lastAt)) : "never collected";
+      var base = AS.buildWirelessTable({ radios: radios, stations: stations });
+      drawWirelessPage("wireless", base, {
+        page: page, current: current,
+        placeholder: "Radio, client name, MAC or IP",
+        lead: wirelessMeshRoleHtml(asset, stations),
+        empty: "No radios or wireless clients reported for this AP.",
+        noMatch: "No radios or clients match that filter.",
+        meta: function (tree, b) {
+          return escapeHtml(wirelessCountText(tree.shownClientCount, b.clientCount))
+            + " on " + b.radioCount + (b.radioCount === 1 ? " radio" : " radios") + " · " + readText;
+        },
+        radioCtx: {
+          controller: false, assetId: assetId, apName: asset.hostname || asset.ipAddress || "",
+          controllerName: topo && typeof topo === "object" && typeof topo.controllerFortigate === "string" ? topo.controllerFortigate : "",
+        },
+      });
     }).catch(function (err) {
       if (!current()) return;
       var body = document.getElementById("table-sheet-body");
       if (body) body.innerHTML = tableMsg("Couldn’t load wireless data: " + escapeHtml(err && err.message ? err.message : "error"));
     });
-  }
-
-  function wirelessTreeHtml(tree, stationTotal) {
-      var html = tree.radios.map(function (rn) {
-        var r = rn.radio;
-        // Counted from the clients filed below, not the controller's tally —
-        // the two disagree mid-roam and a number next to a list must match it.
-        var clients = rn.vaps.reduce(function (n, vn) { return n + vn.stations.length; }, 0);
-        var bits = [];
-        var band = wirelessBandLabel(r.band);
-        if (band) bits.push(band);
-        if (r.channel != null) bits.push("ch " + r.channel + (r.bandwidthMhz != null ? " · " + r.bandwidthMhz + " MHz" : ""));
-        // Business rule 204: the desktop Wireless tab's Channel utilization
-        // column, as a figure in the heading (no fresh reading = left out).
-        if (r.channelUtilPct != null) bits.push(Math.round(r.channelUtilPct) + "% busy");
-        bits.push(clients + (clients === 1 ? " client" : " clients"));
-        var inner = rn.vaps.length ? rn.vaps.map(function (vn) {
-          var v = vn.vap;
-          var ssidBits = [vn.stations.length + (vn.stations.length === 1 ? " client" : " clients")];
-          if (v.vlanId != null) ssidBits.push("VLAN " + v.vlanId);
-          return ''
-            + '<div style="padding:6px 0 2px 24px;font-weight:500;">' + escapeHtml(v.ssid || v.vapName || "(SSID)")
-            + ' <span class="muted" style="font-weight:400;font-size:12px;">· ' + escapeHtml(ssidBits.join(" · ")) + '</span></div>'
-            + vn.stations.map(wirelessStationRow).join("");
-        }).join("") : '<div class="muted" style="padding:4px 0 8px 24px;font-size:13px;">No SSIDs reported for this radio.</div>';
-        return tableGroupHtml("Radio " + r.radioIndex, "· " + escapeHtml(bits.join(" · ")), inner, true);
-      }).join("");
-      if (tree.unplaced.length) {
-        html += tableGroupHtml("Not matched to an SSID",
-          "· " + tree.unplaced.length + " of " + stationTotal,
-          tree.unplaced.map(wirelessStationRow).join(""), true);
-      }
-      return html;
   }
 
   // ─── A FortiGate's Wireless / MAC Table pages ──────────────────────────
@@ -4556,59 +4827,242 @@
     return newest ? "newest read " + escapeHtml(timeAgo(newest)) : "no child polled yet";
   }
 
-  function loadChildWirelessSheet(assetId) {
+  // A FortiGate's Wireless page: every access point it controls, then each
+  // AP's radios and clients (GET /assets/:id/child-wireless, whose radios
+  // carry the latest channel utilization).
+  function loadChildWirelessSheet(assetId, page) {
     var current = beginTableLoad("childwireless", assetId);
     if (!current) return;
     api.assets.childWireless(assetId).then(function (data) {
       if (!current()) return;
       var aps = (data && data.accessPoints) || [];
-      var stations = (data && data.stations) || [];
-      var byAp = {};
-      stations.forEach(function (s) { (byAp[s.apAssetId] = byAp[s.apAssetId] || []).push(s); });
-      var controls = document.getElementById("table-sheet-controls");
-      var meta = document.getElementById("table-sheet-meta");
-      var body = document.getElementById("table-sheet-body");
-      if (!body) return;
-      var filter = tableFilter();
-      if (controls) {
-        controls.innerHTML = filterInputHtml("childwireless-filter", "Filter by client MAC, IP, SSID or hostname, or AP name, IP or model");
-        wireFilterInput("childwireless-filter", function (f) { filter = f; renderBody(); });
-      }
-      function stationMatches(s) {
-        var m = s.matchedAsset || {};
-        return tableFilterMatches([s.staIpAddr, s.ssid, m.hostname, m.ipAddress], [s.staMacAddr, s.bssid], filter);
-      }
-      function renderBody() {
-        if (!current()) return;
-        var shownTotal = 0, groups = [];
-        aps.forEach(function (ap) {
-          var own = byAp[ap.id] || [];
-          var shown = (!filter || childMatches(ap, filter)) ? own : own.filter(stationMatches);
-          if (filter && !childMatches(ap, filter) && !shown.length) return;
-          shownTotal += shown.length;
-          groups.push({ ap: ap, own: own, shown: shown });
-        });
-        if (meta) meta.innerHTML = newestChildRead(aps) + " · " + (filter ? shownTotal + " of " : "")
-          + stations.length + " client" + (stations.length === 1 ? "" : "s")
-          + " on " + aps.length + " access point" + (aps.length === 1 ? "" : "s");
-        if (!groups.length) { body.innerHTML = tableMsg("No access points or clients match that filter."); return; }
-        var expanded = filter || groups.length === 1 || stations.length <= 40;
-        body.innerHTML = groups.map(function (g) {
-          var rows = childOpenRowHtml(g.ap, "access point") + (g.shown.length
-            ? g.shown.map(function (s) {
-                var row = wirelessStationRow(s);
-                return s.ssid ? row.replace('<div class="supporting">', '<div class="supporting">' + escapeHtml(s.ssid) + ' · ') : row;
-              }).join("")
-            : '<div class="muted" style="padding:4px 0 8px 24px;font-size:13px;">No clients connected.</div>');
-          return tableGroupHtml(childName(g.ap),
-            childSummaryHtml(g.own.length + (g.own.length === 1 ? " client" : " clients")), rows, expanded);
-        }).join("");
-      }
-      renderBody();
+      var gate = _assetCache[assetId] || {};
+      var base = AS.buildWirelessTable({
+        accessPoints: aps,
+        radios: (data && data.radios) || [],
+        stations: (data && data.stations) || [],
+      });
+      drawWirelessPage("childwireless", base, {
+        page: page, current: current,
+        placeholder: "AP, radio, client name, MAC or IP",
+        empty: "No access points reported.",
+        noMatch: "No access points, radios or clients match that filter.",
+        meta: function (tree, b) {
+          return escapeHtml(wirelessCountText(tree.shownClientCount, b.clientCount))
+            + " on " + aps.length + " access point" + (aps.length === 1 ? "" : "s")
+            + " · " + newestChildRead(aps);
+        },
+        radioCtx: { controller: true, controllerName: gate.hostname || gate.ipAddress || "" },
+      });
     }).catch(function (err) {
       if (!current()) return;
       var body = document.getElementById("table-sheet-body");
       if (body) body.innerHTML = tableMsg("Couldn’t load wireless data: " + escapeHtml(err && err.message ? err.message : "error"));
+    });
+  }
+
+  // ─── A radio's graphs (PAGE_KINDS.apradio) ─────────────────────────────
+  // One FortiAP radio over a range: Channel utilization (the share of
+  // airtime it found its channel busy) with the severity lines of the
+  // automations that would alert for THIS radio's band, and Connected
+  // clients — the desktop's openApRadioDetailPanel on a phone. Both charts
+  // read one GET /assets/:id/ap-radio-history; the range lives on the page
+  // entry (never persisted, the phone's rule), 1h first as on the desktop.
+  // The samples ride the AP's CPU & memory poll, so the source label is
+  // that stream's polling method.
+  var APRADIO_DEFAULT_RANGE = "1h";
+
+  // "Radio 2 · 5 GHz · ch 36".
+  function apRadioTitle(radioIndex, band, channel) {
+    var bits = ["Radio " + radioIndex];
+    var b = wirelessBandLabel(band);
+    if (b) bits.push(b);
+    if (channel != null && channel !== "") bits.push("ch " + channel);
+    return bits.join(" · ");
+  }
+
+  // "FGT-SITE-01 · 14 clients" — under the title, after the AP's name.
+  function apRadioSub(controllerName, clientCount) {
+    var bits = [];
+    if (controllerName) bits.push(controllerName);
+    if (typeof clientCount === "number") bits.push(clientCount + (clientCount === 1 ? " client" : " clients"));
+    return bits.join(" · ");
+  }
+
+  // The utilization ladder for this AP + band (rule 18's most-specific
+  // automation wins server-side), cached a minute so a range change does not
+  // ask again. A failure is no lines, never no chart.
+  var _apRadioTierCache = {};
+  function apRadioTiersFor(apId, band) {
+    var key = apId + "|" + (band || "");
+    var hit = _apRadioTierCache[key];
+    if (hit && Date.now() - hit.at < 60000) return Promise.resolve(hit.tiers);
+    return Promise.resolve()
+      .then(function () { return api.assets.metricThresholds(apId, { metric: "apChannelUtilPct", radioBand: band || "" }); })
+      .then(function (r) { return (r && r.tiers) || []; })
+      .catch(function () { return []; })
+      .then(function (tiers) {
+        _apRadioTierCache[key] = { at: Date.now(), tiers: tiers };
+        return tiers;
+      });
+  }
+
+  // "- - warning > 70%" per upward band, in its colour — the key to the
+  // dashed lines.
+  function apRadioTierKeyHtml(tiers) {
+    return (tiers || []).filter(function (t) {
+      return t && (t.operator === ">" || t.operator === ">=") && typeof t.threshold === "number" && t.threshold > 0;
+    }).map(function (t) {
+      var sev = t.severity === "informational" ? "info" : t.severity;
+      return '<span style="color:var(--md-sev-' + escapeHtml(sev) + ');">- - ' + escapeHtml(t.severity) + ' &gt; ' + escapeHtml(Math.round(t.threshold * 10) / 10) + '%</span>';
+    }).join(" · ");
+  }
+
+  function apRadioCount(v) {
+    if (typeof v !== "number" || !isFinite(v)) return "—";
+    return String(v >= 10 ? Math.round(v) : Math.round(v * 10) / 10);
+  }
+
+  function apRadioChartHead(title, rightId) {
+    return '<div class="apradio-head"><span class="ty-title-s">' + escapeHtml(title) + '</span>'
+      + '<span class="ty-body-s muted" id="' + rightId + '"></span></div>';
+  }
+
+  function renderApRadioPage(el, p) {
+    var range = p.range || APRADIO_DEFAULT_RANGE;
+    el.innerHTML = ''
+      + '<div class="card-filled apradio-card">'
+      +   rangeSegHtml("apradio-range-seg", RANGES, range)
+      +   apRadioChartHead("Channel utilization", "apradio-util-src")
+      +   '<div id="apradio-util-chart" class="apradio-chart"></div>'
+      +   '<div class="ty-body-s muted apradio-sub" id="apradio-util-sub"></div>'
+      +   '<div class="apradio-rule"></div>'
+      +   apRadioChartHead("Connected clients", "apradio-clients-now")
+      +   '<div id="apradio-clients-chart" class="apradio-chart"></div>'
+      +   '<div class="ty-body-s muted apradio-sub" id="apradio-clients-sub"></div>'
+      + '</div>';
+    wireRangeSeg("apradio-range-seg", function (r) { p.range = r; loadApRadioCharts(p, r); });
+    loadApRadioCharts(p, range);
+    // Which method collects the stream these samples ride (CPU & memory).
+    var seq = _pageSeq;
+    var srcEl = document.getElementById("apradio-util-src");
+    effectiveSettingsFor(p.assetId).then(function (eff) {
+      if (seq !== _pageSeq || !srcEl || !eff || !eff.resolved) return;
+      var method = eff.resolved.cpuMemoryPolling;
+      if (method) srcEl.textContent = POLLING_LABELS[method] || method;
+    }).catch(function () { /* no label */ });
+  }
+
+  function loadApRadioCharts(p, range) {
+    var utilEl = document.getElementById("apradio-util-chart");
+    var clientsEl = document.getElementById("apradio-clients-chart");
+    var utilSub = document.getElementById("apradio-util-sub");
+    var clientsSub = document.getElementById("apradio-clients-sub");
+    var nowEl = document.getElementById("apradio-clients-now");
+    if (!utilEl || !clientsEl || !api.assets.apRadioHistory) return;
+    var seq = _pageSeq;
+    var spinner = '<div class="loading-screen" style="padding:24px 0;"><div class="spinner"></div></div>';
+    utilEl.innerHTML = clientsEl.innerHTML = spinner;
+    if (utilSub) utilSub.textContent = "";
+    if (clientsSub) clientsSub.textContent = "";
+    // The page belongs to one (radio, range): a reply for a page left, or a
+    // range tapped since, drops.
+    var current = function () {
+      return seq === _pageSeq && (p.range || APRADIO_DEFAULT_RANGE) === range
+        && document.getElementById("apradio-util-chart") === utilEl;
+    };
+    Promise.all([
+      api.assets.apRadioHistory(p.assetId, p.radioIndex, { range: range }),
+      maintWindowsFor(p.assetId),
+      apRadioTiersFor(p.assetId, p.band),
+    ]).then(function (got) {
+      if (!current()) return;
+      var data = got[0] || {}, maint = got[1], tiers = got[2] || [];
+      // The radio as it stands now: the header follows a channel change.
+      var r = data.radio;
+      if (r) {
+        if (r.band) p.band = r.band;
+        p.channel = r.channel;
+        if (typeof r.clientCount === "number") p.clientCount = r.clientCount;
+        p.title = apRadioTitle(p.radioIndex, p.band, p.channel);
+        p.sub = apRadioSub(p.controllerName, p.clientCount);
+        if (currentPage() === p) { paintTitleRow(p); paintNav(); }
+      }
+      var rollup = isRollup(data);
+      var util = [], utilMax = [], cl = [], clMax = [], clPeak = 0, lastCl = null;
+      var t0 = data.since != null ? +new Date(data.since) : NaN;
+      (data.samples || []).forEach(function (s) {
+        var counted = !(+new Date(s.timestamp) < t0);
+        if (s.channelUtilPct != null) util.push({ ts: s.timestamp, v: s.channelUtilPct });
+        if (s.clientCount != null) {
+          cl.push({ ts: s.timestamp, v: s.clientCount });
+          if (counted) { lastCl = s.clientCount; if (s.clientCount > clPeak) clPeak = s.clientCount; }
+        }
+        if (rollup) {
+          utilMax.push({ ts: s.timestamp, v: s.maxChannelUtilPct != null ? s.maxChannelUtilPct : null });
+          clMax.push({ ts: s.timestamp, v: s.maxClientCount != null ? s.maxClientCount : null });
+          if (counted && s.maxClientCount != null && s.maxClientCount > clPeak) clPeak = s.maxClientCount;
+        }
+      });
+      var bounds = rangeBounds(range);
+      var common = { maintenance: maint, from: bounds && bounds.from, to: bounds && bounds.to, outages: data.outages, height: 140 };
+      var st = mountState(p.assetId);
+      var stats = data.stats || {};
+      var empty = '<div class="muted" style="font-size:13px;padding:8px 0;">' + escapeHtml(emptyStatsLabel(maint, range)) + '</div>';
+      var name = "Radio " + p.radioIndex;
+
+      if (!util.length) {
+        utilEl.innerHTML = empty;
+      } else {
+        var drawUtil = function () {
+          utilEl.innerHTML = PolarisCharts.lineChart(Object.assign({}, common, {
+            series: [{ values: util, color: "var(--md-primary)", gapFade: true, max: rollup ? utilMax : null }],
+            showMax: maxShown(st, "apradio-util"),
+            maxToggle: rollup,
+            yMin: 0, yMax: 100, yUnit: "%",
+            tiers: tiers,
+            ariaLabel: name + " channel utilization over " + range,
+          }));
+        };
+        drawUtil();
+        wireMaxToggle(utilEl, function () { toggleMax(st, "apradio-util"); drawUtil(); });
+      }
+      var key = apRadioTierKeyHtml(tiers);
+      var utilBits = [];
+      if (stats.count > 0 && stats.avgChannelUtilPct != null) {
+        utilBits.push("avg " + escapeHtml(Math.round(stats.avgChannelUtilPct)) + "%");
+        if (stats.maxChannelUtilPct != null) utilBits.push("max " + escapeHtml(Math.round(stats.maxChannelUtilPct)) + "%");
+      }
+      if (key) utilBits.push(key);
+      if (utilSub) utilSub.innerHTML = utilBits.join(" · ");
+
+      if (!cl.length) {
+        clientsEl.innerHTML = empty;
+      } else {
+        var drawClients = function () {
+          var showMax = maxShown(st, "apradio-clients");
+          clientsEl.innerHTML = PolarisCharts.lineChart(Object.assign({}, common, {
+            series: [{ values: cl, color: "var(--md-primary)", gapFade: true, max: rollup ? clMax : null }],
+            showMax: showMax,
+            maxToggle: rollup,
+            // A radio nobody joined peaks at 0 — a 0–1 axis, not -1–1.
+            yMin: 0, yMax: clPeak > 0 ? undefined : 1,
+            ariaLabel: name + " connected clients over " + range,
+          }));
+        };
+        drawClients();
+        wireMaxToggle(clientsEl, function () { toggleMax(st, "apradio-clients"); drawClients(); });
+      }
+      var now = typeof p.clientCount === "number" ? p.clientCount : lastCl;
+      if (nowEl) nowEl.textContent = now != null ? now + " now" : "";
+      if (clientsSub && stats.count > 0 && stats.avgClientCount != null) {
+        clientsSub.textContent = "avg " + apRadioCount(stats.avgClientCount)
+          + (stats.maxClientCount != null ? " · max " + apRadioCount(stats.maxClientCount) : "");
+      }
+    }).catch(function (err) {
+      if (!current()) return;
+      utilEl.innerHTML = '<div class="muted" style="font-size:13px;padding:8px 0;">Couldn’t load radio history: ' + escapeHtml((err && err.message) || "error") + '</div>';
+      clientsEl.innerHTML = "";
     });
   }
 

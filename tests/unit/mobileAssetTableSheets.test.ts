@@ -12,7 +12,8 @@
  *
  *   • EACH SHEET READS ITS OWN ENDPOINT and draws it grouped the desktop's
  *     way: ARP by interface, MAC by port (trunk pseudo-ports hidden until
- *     asked for), Wireless as radio → SSID → client.
+ *     asked for), Wireless as radio → client (SSID a column; the full tree
+ *     and its Sort & filter sheet are pinned in mobileWirelessPages.test.ts).
  *
  *   • A MATCHED DEVICE OPENS THAT ASSET — the pivot the desktop tables offer.
  *
@@ -276,8 +277,9 @@ describe("Wireless sheet", () => {
     expect(sheetText()).toContain("Radio 1");
     expect(sheetText()).toContain("CORP");
     expect(sheetText()).toContain("de:ad:be:ef:00:01");
-    // The GUEST client matches no broadcast SSID — shown, not dropped.
-    expect(sheetText()).toContain("Not matched to an SSID");
+    // The GUEST client names a radio the AP does not report — shown under
+    // its own heading, not dropped.
+    expect(sheetText()).toContain("Not matched to a radio");
     expect(sheetText()).toContain("de:ad:be:ef:00:02");
   });
 
@@ -304,16 +306,19 @@ describe("Wireless sheet filter box", () => {
     await typeFilter("wireless-filter", "10.9.0");
     expect(sheetText()).toContain("de:ad:be:ef:00:01");
     await typeFilter("wireless-filter", "zzzz");
-    expect(sheetText()).toContain("No radios, SSIDs or clients match that filter.");
+    expect(sheetText()).toContain("No radios or clients match that filter.");
   });
 
-  it("an SSID that matches keeps its whole subtree", async () => {
+  it("an SSID matches the clients on it; a radio that matches keeps its clients", async () => {
     await openAsset("ap");
     btn("wireless")!.click();
     await flush();
     await typeFilter("wireless-filter", "corp");
     expect(sheetText()).toContain("de:ad:be:ef:00:01");
-    expect(sheetText()).not.toContain("Not matched to an SSID");
+    expect(sheetText()).not.toContain("Not matched to a radio");
+    await typeFilter("wireless-filter", "radio 1");
+    expect(sheetText()).toContain("de:ad:be:ef:00:01");
+    expect(sheetText()).not.toContain("de:ad:be:ef:00:02");
   });
 });
 
@@ -340,7 +345,7 @@ describe("a FortiGate's Wireless / MAC Table buttons", () => {
     btn("childwireless")!.click();
     await flush();
     expect(childWireless).toHaveBeenCalledWith("fw");
-    const heads = Array.from(document.querySelectorAll("#asset-host .asset-page .tbl-group-head .mono")).map((e) => e.textContent);
+    const heads = Array.from(document.querySelectorAll("#table-sheet-body > .wl-group > .wl-group-head .wl-group-name")).map((e) => e.textContent);
     expect(heads).toEqual(["AP-1", "AP-9"]);
     expect(sheetText()).toContain("No clients connected.");
     await typeFilter("childwireless-filter", "a012");
