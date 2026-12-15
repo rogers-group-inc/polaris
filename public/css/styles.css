@@ -3186,10 +3186,27 @@ html[data-page-top-curtain]::after {
   vertical-align: middle;
   line-height: 1;
 }
+/* Eight columns in a ~670px slide-over: a tighter side padding than the
+   global 1rem (which alone took 256px). The widths are declared on the th
+   (_WIRELESS_COL_W in assets-system.js), so these only move the text. */
+.wl-table > thead > tr > th,
+.wl-table > tbody > tr > td { padding-left: 0.4rem; padding-right: 0.4rem; }
+/* A wrapped radio name keeps its "· Monitor · 0 clients" sub-line whole. */
+.wl-table td.cell-wrap .wl-sub { white-space: nowrap; }
 /* A known client: its name over its MAC, beside the tree elbow. */
 .wl-table .wl-client-cell { display: inline-flex; align-items: flex-start; gap: 0; max-width: 100%; }
 .wl-table .wl-client-name { display: inline-flex; flex-direction: column; min-width: 0; }
+.wl-table .wl-client-name > *,
+.wl-table .wl-client-cell > .wl-mac-trigger { overflow: hidden; text-overflow: ellipsis; }
+/* MACs in the IP column's mono face (td.mono): under a client's name, and
+   as the name itself when Polaris does not know the device. */
+.wl-table .wl-mac,
+.wl-table .wl-mac-trigger { font-family: var(--font-mono); }
 .wl-table .wl-mac { display: block; font-size: 0.72rem; color: var(--color-text-secondary); }
+.wl-table .wl-mac-trigger { font-size: 0.82rem; }
+.wl-table .wl-power-mode { font-size: 0.72rem; }
+/* A narrower utilization bar than the network list's (the column is 76px). */
+.wl-table .util-row { gap: 4px; }
 /* ─── List-page view tabs (Assets page tab strip) ──────────────────────────
    Per-user tabs, each holding its own filter + sort state. Visually a lighter
    sibling of .page-tabs (which navigates between whole sections) — these sit

@@ -46,13 +46,21 @@ function fnSrc(name: string): string {
   return assetsLines.slice(start, end + 1).join("\n");
 }
 
+/** Slice a top-level `var NAME = …;` statement (one or more lines). */
+function varSrc(name: string): string {
+  const start = assetsLines.findIndex((l) => l.startsWith(`var ${name} =`));
+  if (start < 0) throw new Error(`assets page: var ${name} not found`);
+  const end = assetsLines.findIndex((l, i) => i >= start && /;\s*$/.test(l));
+  return assetsLines.slice(start, end + 1).join("\n");
+}
+
 const FN_NAMES = [
   "_getCollapsedIfaces",
   "_setCollapsedIfaces",
   "_radioBandLabel",
   "_wirelessChip",
   "_treeElbow",
-  "_radioPowerLabel",
+  "_radioPowerCellHTML",
   "_radioChannelUtilHTML",
   "_wirelessHeadHTML",
   "_wirelessToggleHTML",
@@ -122,7 +130,7 @@ beforeEach(() => {
 
   (0, eval)(tableSfSrc);
   g.PolarisPrefs = (globalThis as any).window.PolarisPrefs;
-  (0, eval)("var _WIRELESS_COLS = 8;");
+  (0, eval)(["_WIRELESS_COLS", "_WIRELESS_COL_W", "_WL_DASH"].map(varSrc).join("\n"));
   (0, eval)(FN_NAMES.map(fnSrc).join("\n\n"));
 
   document.body.innerHTML = '<div id="mount"></div>';
@@ -186,7 +194,7 @@ describe("an AP's Wireless tab", () => {
   it("draws a row per radio and per client, SSID a column", () => {
     renderAp();
     expect(headers()).toEqual(["name", "ssid", "vlan", "band", "channel", "util", "ip", "power"]);
-    expect(container.querySelector("thead th")!.textContent).toContain("Radio / Client");
+    expect(container.querySelector("thead th")!.textContent).toContain("Name");
     expect(radioRows().map((tr) => tr.querySelector("button.wl-menu, strong")!.textContent)).toEqual(["Radio 1", "Radio 2"]);
     expect(clientRows()).toHaveLength(3);
     const r2 = radioRows()[1]!;
@@ -210,12 +218,40 @@ describe("an AP's Wireless tab", () => {
     expect(container.textContent).not.toContain("99 clients");
   });
 
+  // Compact in the cell, the full form in its tooltip; never a unit the MIB
+  // does not state.
   it("shows power as each source reported it, never converted", () => {
     renderAp();
-    expect(cell(radioRows()[1]!, "power").textContent).toContain("17 (cfg 1, max 20) · 100%");
-    expect(cell(radioRows()[1]!, "power").textContent).toContain("auto");
+    const p2 = cell(radioRows()[1]!, "power");
+    expect(p2.textContent).toBe("17 · 100% auto");
+    expect(p2.querySelector("[title]")!.getAttribute("title")).toContain("17 (cfg 1, max 20) · 100%");
     expect(container.textContent).not.toContain("17 dBm");
     expect(cell(radioRows()[0]!, "power").textContent).toBe("70%");
+  });
+
+  // A FortiGate's tab first paints only colspan AP headings, so a width
+  // measured from the first paint froze IP and Power at their header widths.
+  it("declares every column's width, Name alone resizable, VLAN off by default", () => {
+    renderAp();
+    const ths = Array.from(container.querySelectorAll("thead th")) as HTMLElement[];
+    for (const th of ths) expect(parseFloat(th.style.width)).toBeGreaterThan(0);
+    expect(ths.filter((th) => th.getAttribute("data-col-no-resize") !== "true").map((th) => th.getAttribute("data-sf-key"))).toEqual(["name"]);
+    expect(ths.filter((th) => th.getAttribute("data-col-default-hidden") === "true").map((th) => th.getAttribute("data-sf-key"))).toEqual(["vlan"]);
+    const g2 = g as any;
+    const sum = Object.entries(g2._WIRELESS_COL_W).filter(([k]) => k !== "vlan").reduce((n, [, v]) => n + (v as number), 0);
+    // Fits the default slide-over's table wrapper (~669px).
+    expect(sum).toBeLessThanOrEqual(669);
+  });
+
+  it("draws empty cells as a muted dash, and MACs in the mono face", () => {
+    const radios = makeRadios();
+    Object.assign(radios[0], { mode: "monitor", channel: null, bandwidthMhz: null, txPowerPct: null });
+    renderAp({ apRadios: radios });
+    for (const k of ["channel", "util", "power"]) {
+      expect(cell(radioRows()[0]!, k).querySelector("span")!.getAttribute("style")).toContain("--color-text-tertiary");
+    }
+    expect(clientRows().some((tr) => tr.querySelector(".wl-menu.wl-mac-trigger"))).toBe(true);
+    expect(clientRows().some((tr) => tr.querySelector(".wl-client-name .wl-mac"))).toBe(true);
   });
 
   // Business rule 204: a reading on the radio row, an em dash (never 0%)
@@ -336,7 +372,7 @@ describe("header filters and sort", () => {
       .map((cb) => (cb as HTMLInputElement).value);
     expect(vals("ssid")).toEqual(["CORP", "GUEST"]);
     expect(vals("band")).toEqual(["2.4GHz", "5GHz"]);
-    expect((container.querySelector('th[data-sf-key="util"] input.sf-filter') as HTMLInputElement).placeholder).toBe("e.g. >70");
+    expect((container.querySelector('th[data-sf-key="util"] input.sf-filter') as HTMLInputElement).placeholder).toBe(">70");
   });
 
   it("narrows to a matching client, keeps its radio as a heading, and says how many", async () => {
@@ -427,7 +463,7 @@ describe("a FortiGate's Wireless tab", () => {
 
   it("starts with every access point collapsed to its heading", async () => {
     await loadGate();
-    expect(container.querySelector("thead th")!.textContent).toContain("Access point / Radio / Client");
+    expect(container.querySelector("thead th")!.getAttribute("title")).toBe("Access point, radio or client");
     expect(apRows().map((tr) => tr.querySelector(".wl-menu")!.textContent)).toEqual(["FAP-A", "FAP-B"]);
     expect(radioRows()).toHaveLength(0);
     expect(apRows()[0]!.textContent).toContain("2 clients");

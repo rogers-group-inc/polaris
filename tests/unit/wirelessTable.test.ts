@@ -76,6 +76,11 @@ describe("labels", () => {
     expect(AS.radioPowerLabel(radios()[1])).toBe("70%");
     expect(AS.radioPowerLabel({})).toBe("");
     expect(AS.radioPowerLabel(null)).toBe("");
+    // The narrow cell's form: both sources' headline figures, unconverted.
+    expect(AS.radioPowerShort(radios()[0])).toBe("17 · 100%");
+    expect(AS.radioPowerShort(radios()[1])).toBe("70%");
+    expect(AS.radioPowerShort({ txPowerMax: 20 })).toBe("max 20");
+    expect(AS.radioPowerShort(null)).toBe("");
   });
 });
 

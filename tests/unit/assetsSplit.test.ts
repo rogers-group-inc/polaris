@@ -78,7 +78,7 @@ describe("assets split — declarations", () => {
     const fns = perFile.flatMap((p) => p.fns);
     const vars = perFile.flatMap((p) => p.vars);
     expect(INVENTORY.functions.length).toBe(900);
-    expect(INVENTORY.vars.length).toBe(187);
+    expect(INVENTORY.vars.length).toBe(189);
     for (const n of INVENTORY.functions) expect(fns.filter((x) => x === n).length, n).toBe(1);
     for (const n of INVENTORY.vars) expect(vars.filter((x) => x === n).length, n).toBe(1);
     expect(fns.length).toBe(INVENTORY.functions.length);
