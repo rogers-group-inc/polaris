@@ -2899,99 +2899,44 @@ function _assetStationsTabHTML(a) {
 }
 
 
-// ─── Wireless tree (radio → SSID → station) ─────────────────────────────────
-//
-// The Stations tab used to be a flat list of clients, which answered "who is
-// connected" and nothing about the radio they are connected TO. The tree adds
-// the two levels above: each radio with its channel, width and power, then
-// the SSIDs that radio broadcasts, then the clients on each SSID.
+// ─── Wireless table (access point → radio → client) ─────────────────────────
 //
 // Radios come from GET /assets/:id/system-info's `apRadios` (AssetApRadio +
-// nested AssetApVap). An AP with no radio inventory — discovery has not run
-// since the feature shipped, or it is not controller-managed — falls back to
-// the flat station table, so nothing regresses while the tree fills in.
+// nested AssetApVap) on an AP's tab, and from GET /assets/:id/child-wireless's
+// `radios` on a FortiGate's. With no radio inventory yet, clients are grouped
+// under the radio (or band) each one names, so the tab never reads empty.
 
-/** "5 GHz" / "2.4 GHz" for a radio heading; the short form is for chips. */
+/** "5 GHz" / "2.4 GHz" — the shared module's word for a stored band. */
 function _radioBandLabel(band) {
-  if (band === "2.4GHz") return "2.4 GHz";
-  if (band === "5GHz")   return "5 GHz";
-  if (band === "6GHz")   return "6 GHz";
-  return "";
+  return PolarisAssetShared.wirelessBandLabel(band);
 }
 
-/** Small neutral chip used for a radio's channel / width / power facts. */
+/** Small neutral chip used for a radio's facts and the strip's mesh role. */
 function _wirelessChip(text, title) {
   return '<span style="display:inline-block;padding:0 6px;border-radius:3px;font-size:0.7rem;' +
     'background:var(--color-surface-2,#8881);color:var(--color-text-secondary);margin-left:6px"' +
     (title ? ' title="' + escapeHtml(title) + '"' : "") + '>' + escapeHtml(text) + '</span>';
 }
 
-/**
- * Transmit power as the SOURCES actually reported it. The controller states a
- * PERCENTAGE of the radio's ceiling and is labelled as one. The AP's own MIB
- * publishes fapRadioTxPowerConfig / Oper / Max as bare integers with no UNITS
- * clause at all, so those are rendered WITHOUT a unit — appending "dBm" to a
- * number the module never called dBm would read as a measurement. Shown as
- * "<oper> (cfg <config>, max <max>)": the gap between configured and operating
- * is what DARRP did to the radio.
- */
-function _radioPowerLabel(r) {
-  var bits = [];
-  if (r.txPowerOper != null) {
-    var parts = [];
-    if (r.txPowerConfig != null) parts.push("cfg " + r.txPowerConfig);
-    if (r.txPowerMax != null) parts.push("max " + r.txPowerMax);
-    bits.push(r.txPowerOper + (parts.length ? " (" + parts.join(", ") + ")" : ""));
-  } else if (r.txPowerMax != null) {
-    bits.push("max " + r.txPowerMax);
-  }
-  if (r.txPowerPct != null) bits.push(r.txPowerPct + "%");
-  if (!bits.length) return "—";
-  return bits.join(" · ");
-}
+/** The muted em dash every empty Wireless cell shows (as subnetUtilCellHTML's). */
+var _WL_DASH = '<span style="color:var(--color-text-tertiary)">&mdash;</span>';
 
 /**
- * Attach each station to the SSID it is actually on.
- *
- * BSSID first: it is the per-VAP radio address the client associated with, so
- * it identifies one SSID on one radio exactly. The (radio, SSID-name) pair is
- * the fallback for sources that publish no BSSID. A station's own `wlanId` is
- * deliberately NOT used — it is only as trustworthy as the source's VAP
- * numbering, and getting it wrong files a client under someone else's SSID.
- *
- * Anything left over is returned rather than dropped: a client Polaris cannot
- * file is still a client, and hiding it would make the tree quietly disagree
- * with the station count.
+ * A radio's Power cell: transmit power as the SOURCES reported it, never
+ * converted, in the compact form (PolarisAssetShared.radioPowerShort — "17 ·
+ * 50%") with the transmit-power mode after it, and the full form
+ * (radioPowerLabel — "17 (cfg 1, max 20) · 50%", the MIB's integers unit-less)
+ * in the tooltip. A muted em dash when neither source reported anything.
  */
-function _buildWirelessTree(radios, stations) {
-  return PolarisAssetShared.buildWirelessTree(radios, stations);
-}
-
-/** The matched-endpoint cell shared by the tree and the flat station table. */
-function _stationEndpointHTML(s) {
-  if (s.matchedAsset && s.matchedAsset.id) {
-    return '<a href="#" class="asset-station-link" data-asset-id="' + escapeHtml(s.matchedAsset.id) +
-      '" style="color:var(--color-accent);text-decoration:none">' +
-      escapeHtml(s.matchedAsset.hostname || s.matchedAsset.ipAddress || s.matchedAsset.id) +
-      '</a>';
-  }
-  return '<span style="color:var(--color-text-tertiary)">(not in inventory)</span>';
-}
-
-/** One client row of the tree, indented under its SSID. */
-function _wirelessStationRow(s, parentKey, hidden, isLast) {
-  var signal = (s.signalStrength != null) ? (s.signalStrength + " dBm") : "—";
-  return '<tr class="wireless-child" data-parent="' + escapeHtml(parentKey) + '"' + hidden + '>' +
-    '<td style="padding-left:2.8rem" class="mono">' +
-      _treeElbow(isLast) + escapeHtml(s.staMacAddr) +
-    '</td>' +
-    '<td class="mono" style="font-size:0.75rem">' + escapeHtml(s.bssid || "—") + '</td>' +
-    '<td class="mono">' + escapeHtml(s.staIpAddr || "—") + '</td>' +
-    '<td>' + _stationEndpointHTML(s) + '</td>' +
-    '<td>' + escapeHtml(_wirelessBandLabel(s.band)) + '</td>' +
-    '<td></td>' +
-    '<td style="text-align:right">' + escapeHtml(signal) + '</td>' +
-  '</tr>';
+function _radioPowerCellHTML(r) {
+  var AS = PolarisAssetShared;
+  var short = AS.radioPowerShort(r);
+  var mode = r && r.txPowerMode ? String(r.txPowerMode) : "";
+  if (!short && !mode) return _WL_DASH;
+  var full = AS.radioPowerLabel(r);
+  var title = (full ? "Transmit power " + full : "") + (mode ? (full ? " — " : "") + mode + " power mode" : "");
+  return '<span title="' + escapeHtml(title) + '">' + (short ? escapeHtml(short) : _WL_DASH) +
+    (mode ? ' <span class="wl-sub wl-power-mode">' + escapeHtml(mode) + '</span>' : "") + '</span>';
 }
 
 /**
@@ -3012,228 +2957,334 @@ function _radioChannelUtilHTML(r) {
   return '<span title="' + escapeHtml(title) + '">' + pct + '%</span>';
 }
 
-/** One radio's header row — the level that carries channel, width and power. */
-function _wirelessRadioRow(rn, key, isCollapsed) {
-  var r = rn.radio;
-  // A radio's client count is COUNTED from the stations filed under it rather
-  // than taken from the controller's own clientCount: the two disagree while a
-  // client is roaming, and a number next to a list has to match the list.
-  var clients = rn.vaps.reduce(function (n, vn) { return n + vn.stations.length; }, 0);
-  var bandLabel = _radioBandLabel(r.band);
-  var chips = "";
-  if (r.mode && r.mode.toLowerCase() !== "ap") chips += _wirelessChip(r.mode, "Radio mode");
-  if (r.radioType) chips += _wirelessChip(r.radioType, "PHY / radio type");
-  chips += _wirelessChip(clients + (clients === 1 ? " client" : " clients"),
-    "Counted from the clients listed below, not the controller's own tally");
+// ─── The Wireless table (Access point → Radio → Client) ─────────────────────
+//
+// ONE table on both Wireless tabs: an AP's own (it starts at the AP's radios)
+// and a FortiGate's (one AP heading row per access point it controls, each
+// collapsed until opened or until a filter matches inside it). The tree, the
+// filter rules and the level-by-level sort are pure functions on
+// PolarisAssetShared (buildWirelessTable / filterWirelessTable /
+// sortWirelessTable — the phone draws the same tree from them); this file only
+// draws rows. SSID is a column of a client row, not a level.
+//
+// Header filters + sort are TableSF's, but the table never calls sf.apply():
+// a tree cannot be filtered row by row (a match keeps its parents as headings,
+// a parent match keeps its children), so each paint reads sf.getPrefs() and
+// hands the filters to the shared module. Sort, filters and the column layout
+// persist per user and per TAB (an AP-name filter means nothing on an AP's own
+// tab): PolarisPrefs "asset-wireless" / "asset-childwireless", restored before
+// the first paint. Collapsed radios persist per asset under the "wireless"
+// collapse scope (an AP's tab) / "childwireless-radios" (a gate's); the gate's
+// OPENED access points under "childwireless-open" (the tree starts collapsed).
+// A filter opens everything it kept and writes neither set.
 
-  var channelCell = r.channel != null
-    ? ("ch " + r.channel + (r.bandwidthMhz != null ? " · " + r.bandwidthMhz + " MHz" : ""))
-    : (r.bandwidthMhz != null ? r.bandwidthMhz + " MHz" : "—");
+// Column widths. Every column but Name is DECLARED (data-col-no-resize + an
+// inline px width, the canon's static-width tier), so the layout never
+// depends on what the first paint happened to draw: a FortiGate's tab first
+// paints nothing but colspan AP headings, and a measured seed then froze IP
+// and Power at their header widths for good. Name is the one resizable
+// column, so it is the auto-fill one and takes the slack (its declared width
+// is its floor). The widths sum to fit the default slide-over (~670px) with
+// VLAN off by default (the gear turns it on): a client's VLAN follows its
+// SSID, and eight columns at that width leave Name ~110px.
+var _WIRELESS_COL_W = { name: 150, ssid: 76, vlan: 52, band: 64, channel: 84, util: 76, ip: 112, power: 100 };
 
-  return '<tr style="background:var(--color-surface-2,#8881)">' +
-    '<td>' +
-      '<button class="wireless-expand-toggle" data-parent="' + escapeHtml(key) + '" ' +
-        'style="background:none;border:none;cursor:pointer;color:var(--color-text-secondary);padding:0 3px 0 0;font-size:0.75rem;vertical-align:middle;line-height:1" ' +
-        'title="' + (isCollapsed ? "Expand" : "Collapse") + '">' + (isCollapsed ? "▶" : "▼") + '</button>' +
-      '<strong>Radio ' + escapeHtml(String(r.radioIndex)) + '</strong>' +
-      (bandLabel ? ' <span style="color:var(--color-text-secondary)">· ' + escapeHtml(bandLabel) + '</span>' : "") +
-      chips +
-    '</td>' +
-    '<td class="mono" style="font-size:0.75rem">' + escapeHtml(r.baseBssid || "—") + '</td>' +
-    '<td>—</td>' +
-    '<td>—</td>' +
-    '<td>' + escapeHtml(channelCell) + '</td>' +
-    '<td style="min-width:7rem">' + _radioChannelUtilHTML(r) + '</td>' +
-    '<td style="text-align:right">' + escapeHtml(_radioPowerLabel(r)) +
-      (r.txPowerMode ? _wirelessChip(r.txPowerMode, "Transmit-power mode") : "") +
-    '</td>' +
-  '</tr>';
+function _wirelessHeadHTML(controller) {
+  function w(k) { return 'data-col-id="' + k + '" style="width:' + _WIRELESS_COL_W[k] + 'px' + (k === "power" ? ";text-align:right" : "") + '"' + (k === "name" ? "" : ' data-col-no-resize="true"'); }
+  return '<th data-sf-key="name" data-sf-type="natural" ' + w("name") + ' data-col-required="true" ' +
+      'data-sf-placeholder="Name or MAC" title="' + (controller ? "Access point, radio or client" : "Radio or client") + '">Name</th>' +
+    '<th data-sf-key="ssid" data-sf-options="" ' + w("ssid") + '>SSID</th>' +
+    '<th data-sf-key="vlan" data-sf-type="number" ' + w("vlan") + ' data-col-default-hidden="true" data-sf-placeholder="30">VLAN</th>' +
+    '<th data-sf-key="band" data-sf-options="" ' + w("band") + ' title="A client counts as its radio\'s band">Band</th>' +
+    '<th data-sf-key="channel" data-sf-type="number" ' + w("channel") + ' data-sf-placeholder="36">Channel</th>' +
+    '<th data-sf-key="util" data-sf-type="number" ' + w("util") + ' data-sf-placeholder="&gt;70" ' +
+      'title="Channel utilization: the share of airtime the radio found its channel busy, from its latest CPU &amp; memory poll">Ch. util</th>' +
+    '<th data-sf-key="ip" data-sf-type="ip" ' + w("ip") + '>IP</th>' +
+    '<th data-sf-key="power" data-sf-type="number" ' + w("power") + ' data-sf-placeholder="&lt;-70" ' +
+      'title="A radio\'s transmit power, or a client\'s signal">Power</th>';
 }
 
-/** One SSID row, between its radio and the clients on it. */
-function _wirelessVapRow(vn, key, hidden, isLast) {
-  var v = vn.vap;
-  var label = v.ssid || v.vapName;
-  // The VAP object name is worth showing only when it is not simply the SSID
-  // under another name — otherwise it is noise on every row.
-  var sub = (v.ssid && v.vapName && v.vapName !== v.ssid)
-    ? '<span style="display:block;font-size:0.7rem;opacity:0.6">' + escapeHtml(v.vapName) + '</span>'
-    : "";
-  return '<tr class="wireless-child" data-parent="' + escapeHtml(key) + '"' + hidden + '>' +
-    '<td style="padding-left:1.4rem">' +
-      _treeElbow(isLast) + escapeHtml(label) +
-      _wirelessChip(vn.stations.length + (vn.stations.length === 1 ? " client" : " clients")) + sub +
+var _WIRELESS_COLS = 8;
+
+// The ▶ / ▼ on an AP heading or a radio row. Withheld while a filter is
+// active: everything the filter kept is open, and a toggle that did nothing
+// would read as broken.
+function _wirelessToggleHTML(key, open) {
+  return '<button type="button" class="wireless-expand-toggle" data-wl-toggle="' + escapeHtml(key) + '" ' +
+    'title="' + (open ? "Collapse" : "Expand") + '">' + (open ? "▼" : "▶") + '</button>';
+}
+
+/** A FortiGate tab's access-point heading: name (opens the AP), address, model, clients, freshness. */
+function _wirelessApRow(apn, ai, open, filtered) {
+  var ap = apn.ap || {};
+  var sub = [ap.ipAddress ? '<span class="mono">' + escapeHtml(ap.ipAddress) + '</span>' : "", ap.model ? escapeHtml(ap.model) : ""]
+    .filter(Boolean).join(" · ");
+  var count = PolarisAssetShared.wirelessCountText(filtered ? apn.shownClientCount : apn.clientTotal, apn.clientTotal);
+  return '<tr class="wl-ap-row" data-row-menu-row>' +
+    '<td colspan="' + _WIRELESS_COLS + '">' +
+      (filtered ? "" : _wirelessToggleHTML(apn.key, open)) +
+      '<button type="button" class="row-menu-trigger wl-menu wl-name-strong" data-wl-ap="' + ai + '" ' +
+        'aria-haspopup="menu" aria-expanded="false" title="Open this access point">' + escapeHtml(apn.label) + '</button>' +
+      ' <span class="wl-sub">' + (sub ? "· " + sub + " " : "") + "· " + escapeHtml(count) + ' · </span>' +
+      (ap.monitored
+        ? _freshnessStampHTML(ap.lastSystemInfoAt, null, "never collected")
+        : '<span style="font-size:0.72rem;color:var(--color-text-tertiary)">not monitored</span>') +
+    '</td></tr>';
+}
+
+/** One radio row — the level that carries band, channel, utilization and power. */
+function _wirelessRadioRow(rn, ai, ri, o) {
+  var mode = PolarisAssetShared.radioModeLabel(rn.mode);
+  var count = PolarisAssetShared.wirelessCountText(rn.clients.length, rn.clientTotal);
+  var linked = !rn.unmatched && (o.controller || (rn.radioIndex != null && typeof openApRadioDetailPanel === "function"));
+  var name = linked
+    ? '<button type="button" class="row-menu-trigger wl-menu wl-name-strong" data-wl-ap="' + ai + '" data-wl-radio="' + ri + '" ' +
+        'aria-haspopup="menu" aria-expanded="false" title="' +
+        (rn.radioIndex != null ? "Channel utilization and connected clients over time" : "Open this access point") + '">' +
+        escapeHtml(rn.label) + '</button>'
+    : '<strong' + (rn.unmatched
+        ? ' title="These clients name a radio or BSSID no radio in the inventory reports — usually radios and clients read a cycle apart."'
+        : "") + '>' + escapeHtml(rn.label) + '</strong>';
+  var title = rn.synthetic ? ' title="No radio inventory yet — grouped from the clients that name it"' : "";
+  var band = _radioBandLabel(rn.band);
+  var chan = PolarisAssetShared.radioChannelLabel(rn);
+  // The name cell wraps (cell-wrap) rather than ellipsizing: "Radio 3 ·
+  // Monitor · 0 clients" is wider than Name at the default panel width, and
+  // the count is what the row is read for. The sub-line wraps as one piece.
+  return '<tr class="wl-radio-row"' + (linked ? " data-row-menu-row" : "") + title + '>' +
+    '<td class="cell-wrap" style="padding-left:' + (o.controller ? "1rem" : "0.4rem") + '">' +
+      (o.filtered ? "" : _wirelessToggleHTML(rn.key, o.open)) + name +
+      ' <span class="wl-sub">· ' + (mode ? escapeHtml(mode) + " · " : "") + escapeHtml(count) + '</span>' +
     '</td>' +
-    '<td class="mono" style="font-size:0.75rem">' + escapeHtml(v.bssid || "—") + '</td>' +
-    '<td>—</td>' +
-    '<td>—</td>' +
-    '<td>' + (v.vlanId != null ? "VLAN " + escapeHtml(String(v.vlanId)) : "—") + '</td>' +
+    '<td></td><td></td>' +
+    '<td' + (rn.radioType ? ' title="' + escapeHtml(rn.radioType) + '"' : "") + '>' + (band ? escapeHtml(band) : _WL_DASH) + '</td>' +
+    '<td' + (chan ? ' title="Channel ' + escapeHtml(chan) + '"' : "") + '>' + (chan ? escapeHtml(chan) : _WL_DASH) + '</td>' +
+    '<td>' + (rn.unmatched ? "" : _radioChannelUtilHTML(rn)) + '</td>' +
     '<td></td>' +
-    '<td style="text-align:right">—</td>' +
+    '<td style="text-align:right">' + (rn.unmatched ? "" : _radioPowerCellHTML(rn.radio)) + '</td>' +
   '</tr>';
 }
 
-// Per-asset filter text, keyed by asset id like the ARP Table tab's, so a
-// Refresh (or the panel history landing back on this AP) keeps the filter.
-var _assetWirelessFilter = {};
-
-function _wirelessHaystackHas(parts, filter) {
-  return parts.join(" ").toLowerCase().indexOf(filter) !== -1;
-}
-
-/** Substring match across every identifying field of one client. */
-function _wirelessStationMatches(s, filter) {
-  if (!filter) return true;
-  var m = s.matchedAsset || {};
-  // MAC fragments match with or without separators (_childFilterMatches).
-  return _childFilterMatches([s.staIpAddr, s.ssid, m.hostname, m.ipAddress], [s.staMacAddr, s.bssid], filter);
+/**
+ * One client row: the endpoint's name (a link to its asset) with the MAC
+ * under it, or the bare MAC when Polaris does not know the device. The name
+ * (or MAC) is the row's menu trigger: Open device when matched, the copy
+ * verbs either way.
+ */
+function _wirelessStationRow(c, ai, ri, ci, o) {
+  var dash = _WL_DASH;
+  var attrs = 'data-wl-ap="' + ai + '" data-wl-radio="' + ri + '" data-wl-client="' + ci + '" aria-haspopup="menu" aria-expanded="false"';
+  var name = c.name
+    ? '<span class="wl-client-name"><button type="button" class="row-menu-trigger wl-menu" ' + attrs +
+        ' title="Open ' + escapeHtml(c.name) + '">' + escapeHtml(c.name) + '</button>' +
+        '<span class="wl-mac">' + escapeHtml(c.mac) + '</span></span>'
+    : '<button type="button" class="row-menu-trigger wl-menu wl-mac-trigger" ' + attrs + '>' + escapeHtml(c.mac) + '</button>';
+  var band = _radioBandLabel(c.band);
+  return '<tr class="wl-client-row" data-row-menu-row>' +
+    '<td style="padding-left:' + (o.controller ? "1.8rem" : "1rem") + '">' +
+      '<span class="wl-client-cell">' + _treeElbow(o.isLast) + name + '</span></td>' +
+    '<td' + (c.ssid ? ' title="' + escapeHtml(c.ssid) + '"' : "") + '>' + (c.ssid ? escapeHtml(c.ssid) : dash) + '</td>' +
+    '<td>' + (c.vlanId != null ? escapeHtml(String(c.vlanId)) : dash) + '</td>' +
+    '<td>' + (band ? escapeHtml(band) : dash) + '</td>' +
+    '<td></td><td></td>' +
+    '<td class="mono">' + (c.ip ? escapeHtml(c.ip) : dash) + '</td>' +
+    '<td style="text-align:right">' + (c.signal != null ? escapeHtml(c.signal + " dBm") : dash) + '</td>' +
+  '</tr>';
 }
 
 /**
- * Narrow a built tree to `filter`. A radio or SSID that matches in its own
- * right keeps everything under it (filtering on an SSID name means "show me
- * that SSID", not "show me the clients whose own fields spell it"); otherwise
- * it survives only when a client beneath it matches, carrying just those.
+ * The rows of one paint. Rows under a collapsed AP or radio are not drawn at
+ * all (not drawn hidden): a gate's tab starts with every AP collapsed and can
+ * hold hundreds of APs and thousands of clients. `state` carries the
+ * persisted sets; a filtered view opens everything it kept.
  */
-function _filterWirelessTree(tree, filter) {
-  var radios = tree.radios.map(function (rn) {
-    var r = rn.radio;
-    if (_wirelessHaystackHas(["radio " + r.radioIndex, r.baseBssid], filter)) return rn;
-    var vaps = rn.vaps.map(function (vn) {
-      var v = vn.vap;
-      if (_wirelessHaystackHas([v.ssid, v.vapName, v.bssid,
-          v.vlanId != null ? "vlan " + v.vlanId : ""], filter)) return vn;
-      var hits = vn.stations.filter(function (s) { return _wirelessStationMatches(s, filter); });
-      return hits.length ? { vap: v, stations: hits } : null;
-    }).filter(Boolean);
-    return vaps.length ? { radio: r, vaps: vaps } : null;
-  }).filter(Boolean);
-  return {
-    radios: radios,
-    unplaced: tree.unplaced.filter(function (s) { return _wirelessStationMatches(s, filter); }),
-  };
-}
-
-/**
- * Render the radio → SSID → client tree. Expand/collapse mirrors the System
- * tab's interface tree — a ▼/▶ toggle on the parent row, children carrying
- * data-parent — and the collapsed set persists per user per asset through the
- * same helper under its own "wireless" scope.
- */
-function _renderWirelessTree(container, radios, stations, asset, filter) {
-  var tree = _buildWirelessTree(radios, stations);
-  // Filtered AFTER the tree is built, so a client is still filed under the
-  // SSID it joined — filtering first would leave BSSID matching unchanged but
-  // make the counts on the radio and SSID rows describe the filtered list.
-  if (filter) tree = _filterWirelessTree(tree, filter);
-  var collapsed = _getCollapsedIfaces(asset && asset.id, "wireless");
-  var rows = "";
-
-  if (filter && tree.radios.length === 0 && tree.unplaced.length === 0) {
-    container.innerHTML = '<div class="empty-state">No radios, SSIDs or clients match that filter.</div>';
-    return;
-  }
-
-  tree.radios.forEach(function (rn) {
-    var key = "radio-" + rn.radio.radioIndex;
-    // A filter opens every radio it kept: a match hidden under a collapsed
-    // radio reads as no match at all.
-    var isCollapsed = !filter && collapsed.has(key);
-    var hidden = isCollapsed ? ' style="display:none"' : "";
-    rows += _wirelessRadioRow(rn, key, isCollapsed);
-    if (rn.vaps.length === 0) {
-      rows += '<tr class="wireless-child" data-parent="' + escapeHtml(key) + '"' + hidden + '>' +
-        '<td colspan="7" style="padding-left:1.4rem;color:var(--color-text-tertiary);font-size:0.78rem">' +
-          'No SSIDs reported for this radio.' +
-        '</td></tr>';
+function _wirelessRowsHTML(view, state) {
+  var controller = view.scope === "controller";
+  var filtered = !!view.filtered;
+  var html = "";
+  view.aps.forEach(function (apn, ai) {
+    var apOpen = !controller || filtered || state.opened.has(apn.key);
+    if (controller) html += _wirelessApRow(apn, ai, apOpen, filtered);
+    if (!apOpen) return;
+    if (apn.radios.length === 0) {
+      html += '<tr class="wl-note-row"><td colspan="' + _WIRELESS_COLS + '" style="padding-left:' + (controller ? "1rem" : "0.4rem") +
+        ';color:var(--color-text-tertiary);font-size:0.78rem">No radios or clients reported.</td></tr>';
+      return;
     }
-    rn.vaps.forEach(function (vn, vi) {
-      // Tee vs elbow says whether more rows follow at this level: an SSID is
-      // last only when it has no clients of its own and no sibling below it.
-      var lastVap = vi === rn.vaps.length - 1 && vn.stations.length === 0;
-      rows += _wirelessVapRow(vn, key, hidden, lastVap);
-      vn.stations.forEach(function (st, sti) {
-        rows += _wirelessStationRow(st, key, hidden,
-          sti === vn.stations.length - 1 && vi === rn.vaps.length - 1);
+    apn.radios.forEach(function (rn, ri) {
+      var rOpen = filtered || !state.collapsed.has(rn.key);
+      html += _wirelessRadioRow(rn, ai, ri, { controller: controller, filtered: filtered, open: rOpen });
+      if (!rOpen) return;
+      rn.clients.forEach(function (c, ci) {
+        html += _wirelessStationRow(c, ai, ri, ci, { controller: controller, isLast: ci === rn.clients.length - 1 });
       });
     });
   });
-
-  // Clients Polaris could not file under any SSID are SHOWN, not dropped: the
-  // alternative is a tree that quietly disagrees with the client count.
-  if (tree.unplaced.length > 0) {
-    rows += '<tr style="background:var(--color-surface-2,#8881)">' +
-      '<td colspan="7"><strong>Not matched to a broadcast SSID</strong>' +
-        _wirelessChip(tree.unplaced.length + " of " + stations.length,
-          "These clients reported a BSSID or SSID no radio in the inventory is broadcasting — usually radios and stations scraped by different sources a cycle apart.") +
-      '</td></tr>';
-    tree.unplaced.forEach(function (s, i) {
-      rows += _wirelessStationRow(s, "unplaced", "", i === tree.unplaced.length - 1);
-    });
-  }
-
-  container.innerHTML =
-    '<div class="table-wrapper"><table class="data-table" style="font-size:0.82rem"><thead><tr>' +
-      '<th>Radio / SSID / Client</th>' +
-      '<th>BSSID</th>' +
-      '<th>IP</th>' +
-      '<th>Endpoint</th>' +
-      '<th>Channel / VLAN / Band</th>' +
-      '<th title="Share of airtime the radio found its channel busy, from its latest CPU &amp; memory poll">Channel utilization</th>' +
-      '<th style="text-align:right">Power / Signal</th>' +
-    '</tr></thead><tbody>' + rows + '</tbody></table></div>';
-
-  _wireWirelessBody(container, asset, collapsed);
+  return html;
 }
 
-// The Wireless tab body's two verbs — a radio / SSID row's ▶ / ▼ and a
-// matched client's endpoint link — delegated from the body and bound once
-// (CQ-F042): the tree and the flat list repaint whole on every keystroke in the
-// tab's filter box. The latest paint's asset and collapsed set ride on the
-// element, so the one listener always acts on what is on screen.
-function _wireWirelessBody(container, asset, collapsed) {
+/**
+ * The row menus. Pure: `h` is { openAsset(id), openRadio(apnode, radionode)
+ * (absent until openApRadioDetailPanel is loaded), copy(text, what) }.
+ */
+function _wirelessRowMenuItems(kind, apn, rn, c, controller, h) {
+  var items = [];
+  if (kind === "ap") {
+    if (apn.apId) items.push({ label: "Open access point", primary: true, onSelect: function () { h.openAsset(apn.apId); } });
+    return items;
+  }
+  if (kind === "radio") {
+    var graphs = !!h.openRadio && rn.radioIndex != null && !rn.unmatched;
+    if (graphs) items.push({ label: "Open radio graphs", primary: true, onSelect: function () { h.openRadio(apn, rn); } });
+    if (controller && apn.apId) items.push({ label: "Open access point", primary: !graphs, onSelect: function () { h.openAsset(apn.apId); } });
+    return items;
+  }
+  if (c.matchedAsset) {
+    items.push({ label: "Open device", primary: true, onSelect: function () { h.openAsset(c.matchedAsset.id); } });
+    items.push({ separator: true });
+  }
+  if (c.mac) items.push({ label: "Copy MAC address", onSelect: function () { h.copy(c.mac, "MAC address"); } });
+  if (c.ip) items.push({ label: "Copy IP address", onSelect: function () { h.copy(c.ip, "IP address"); } });
+  return items;
+}
+
+/**
+ * Draw the Wireless table into `container`.
+ *   input — buildWirelessTable's input (accessPoints present on a gate's tab)
+ *   ctx   — { asset (the tab's own asset), prefsKey, layoutKey, apName,
+ *             controllerName, onCounts(view) }
+ * Returns the state object (its `paint()` redraws the body).
+ */
+function _renderWirelessTree(container, input, ctx) {
+  ctx = ctx || {};
+  var tree = PolarisAssetShared.buildWirelessTable(input);
+  var controller = tree.scope === "controller";
+  var ownerId = (ctx.asset && ctx.asset.id) || "";
+  var base = (controller ? "childwireless" : "asset-wireless") + "-" + ownerId;
+  var tbodyId = base + "-tbody";
+  container.innerHTML =
+    '<div class="table-wrapper"><table class="data-table wl-table" id="' + escapeHtml(base) + '-table" style="font-size:0.82rem">' +
+      '<thead><tr>' + _wirelessHeadHTML(controller) + '</tr></thead>' +
+      '<tbody id="' + escapeHtml(tbodyId) + '"></tbody>' +
+    '</table></div>';
+  var table = container.querySelector("table");
+  var tbody = container.querySelector("tbody");
+  var state = {
+    tree: tree, view: tree, ctx: ctx, controller: controller, sf: null, ownerId: ownerId,
+    collapsed: _getCollapsedIfaces(ownerId, controller ? "childwireless-radios" : "wireless"),
+    opened: controller ? _getCollapsedIfaces(ownerId, "childwireless-open") : new Set(),
+  };
+  state.paint = function () {
+    var st = state.sf ? state.sf.getPrefs() : { sfFilters: {}, sortKey: null, sortDir: "asc" };
+    var view = PolarisAssetShared.sortWirelessTable(
+      PolarisAssetShared.filterWirelessTable(tree, st.sfFilters), st.sortKey, st.sortDir);
+    state.view = view;
+    var rows = _wirelessRowsHTML(view, state);
+    tbody.innerHTML = rows || '<tr><td colspan="' + _WIRELESS_COLS + '" class="empty-state">' +
+      (view.filtered
+        ? (controller ? "No access points, radios or clients match the current filters." : "No radios or clients match the current filters.")
+        : (controller ? "No access points." : "No radios or clients reported.")) + '</td></tr>';
+    if (typeof ctx.onCounts === "function") ctx.onCounts(view);
+  };
+
+  if (typeof TableSF === "function") {
+    var sf = new TableSF(tbodyId, function () {
+      if (typeof PolarisPrefs !== "undefined" && ctx.prefsKey) PolarisPrefs.save(ctx.prefsKey, currentUsername, sf.getPrefs());
+      state.paint();
+    });
+    state.sf = sf;
+    sf.addClearButton();
+    // Options BEFORE the saved state: setColumnOptions drops a stored pick
+    // with no matching checkbox.
+    var opts = PolarisAssetShared.wirelessFilterOptions(tree);
+    sf.setColumnOptions("ssid", opts.ssid);
+    sf.setColumnOptions("band", opts.band);
+    var saved = typeof PolarisPrefs !== "undefined" && ctx.prefsKey ? PolarisPrefs.load(ctx.prefsKey, currentUsername) : null;
+    if (saved) {
+      sf.applyState({ sortKey: saved.sortKey, sortDir: saved.sortDir, sfFilters: saved.sfFilters || {} });
+      // A saved SSID / Band pick this table does not hold would filter
+      // everything out behind a button reading "All" — keep only the picks
+      // that have a checkbox here (in memory; the saved blob is untouched
+      // until the operator changes something).
+      [["ssid", opts.ssid], ["band", opts.band.map(function (b) { return b.value; })]].forEach(function (pair) {
+        var raw = sf._filters[pair[0]];
+        if (!Array.isArray(raw)) return;
+        var keep = raw.filter(function (v) { return pair[1].indexOf(v) !== -1; });
+        if (keep.length) sf._filters[pair[0]] = keep; else delete sf._filters[pair[0]];
+      });
+      sf._syncClearButton();
+    }
+  }
+  state.paint();
+  if (typeof applyTableLayout === "function" && ctx.layoutKey) {
+    applyTableLayout(table, ctx.layoutKey, {
+      onScreenshot: function (t) { _screenshotTableEl(t, "Wireless"); },
+    });
+  }
+  _wireWirelessBody(container, state);
+  return state;
+}
+
+// The table body's verbs — a ▶ / ▼ toggle and a row's name (its menu) —
+// delegated from the container and bound once (CQ-F042): the body repaints on
+// every filter keystroke, sort and toggle. The latest render's state rides on
+// the element, so the one listener always acts on what is on screen.
+function _wireWirelessBody(container, state) {
   if (!container) return;
-  container._wirelessState = { asset: asset, collapsed: collapsed };
+  container._wirelessState = state;
   if (container.getAttribute("data-wireless-wired") === "1") return;
   container.setAttribute("data-wireless-wired", "1");
   container.addEventListener("click", function (e) {
     var t = e.target;
     if (!t || typeof t.closest !== "function") return;
-    var st = container._wirelessState || {};
+    var st = container._wirelessState;
+    if (!st) return;
     var tog = t.closest(".wireless-expand-toggle");
     if (tog && container.contains(tog)) {
       e.stopPropagation();
-      var parentKey = tog.getAttribute("data-parent");
-      var expanded = tog.textContent.trim() === "▼";
-      tog.textContent = expanded ? "▶" : "▼";
-      tog.title = expanded ? "Expand" : "Collapse";
-      container.querySelectorAll(".wireless-child").forEach(function (row) {
-        if (row.getAttribute("data-parent") !== parentKey) return;
-        row.style.display = expanded ? "none" : "";
-      });
-      if (st.collapsed) {
-        if (expanded) st.collapsed.add(parentKey); else st.collapsed.delete(parentKey);
-        _setCollapsedIfaces(st.asset && st.asset.id, st.collapsed, "wireless");
+      var key = tog.getAttribute("data-wl-toggle");
+      if (st.controller && key.indexOf("ap:") === 0) {
+        if (st.opened.has(key)) st.opened.delete(key); else st.opened.add(key);
+        _setCollapsedIfaces(st.ownerId, st.opened, "childwireless-open");
+      } else {
+        if (st.collapsed.has(key)) st.collapsed.delete(key); else st.collapsed.add(key);
+        _setCollapsedIfaces(st.ownerId, st.collapsed, st.controller ? "childwireless-radios" : "wireless");
       }
+      st.paint();
       return;
     }
-    // Click-through on a matched endpoint opens that asset's own details.
-    var link = t.closest(".asset-station-link");
-    if (link && container.contains(link)) {
-      e.preventDefault();
-      var linkedId = link.getAttribute("data-asset-id");
-      if (linkedId) openViewModal(linkedId);
-    }
+    var trig = t.closest(".wl-menu");
+    if (!trig || !container.contains(trig)) return;
+    e.preventDefault();
+    var apn = st.view.aps[parseInt(trig.getAttribute("data-wl-ap"), 10)];
+    if (!apn) return;
+    var riAttr = trig.getAttribute("data-wl-radio");
+    var ciAttr = trig.getAttribute("data-wl-client");
+    var rn = riAttr != null ? apn.radios[parseInt(riAttr, 10)] : null;
+    var c = rn && ciAttr != null ? rn.clients[parseInt(ciAttr, 10)] : null;
+    var kind = c ? "client" : rn ? "radio" : "ap";
+    var ctx = st.ctx || {};
+    var items = _wirelessRowMenuItems(kind, apn, rn, c, st.controller, {
+      openAsset: function (id) { openViewModal(id); },
+      openRadio: typeof openApRadioDetailPanel === "function" ? function (a, r) {
+        var apId = st.controller ? a.apId : st.ownerId;
+        openApRadioDetailPanel(apId, r.radioIndex, {
+          apName: st.controller ? a.label : (ctx.apName || ""),
+          controllerName: ctx.controllerName || "",
+          band: r.band, channel: r.channel, bandwidthMhz: r.bandwidthMhz,
+          clientCount: r.clientTotal,
+        });
+      } : null,
+      copy: function (text, what) {
+        copyTextToClipboard(text).then(function (ok) {
+          showToast(ok ? what + " copied" : "Couldn't copy to the clipboard", ok ? "success" : "error");
+        });
+      },
+    });
+    if (!items.length) return;
+    var label = c ? (c.name || c.mac) : rn ? rn.label : apn.label;
+    showRowMenu(trig, items, { label: "Actions for " + label });
   });
-}
-
-// Short band label for the Stations table. The backend derives band from the
-// FortiAP's fapRadioTable ("2.4GHz" | "5GHz" | "6GHz"); render it compactly.
-function _wirelessBandLabel(band) {
-  if (band === "2.4GHz") return "2G";
-  if (band === "5GHz")   return "5G";
-  if (band === "6GHz")   return "6G";
-  return "—";
 }
 
 // The Wireless tab's cadence · freshness · Refresh strip. Same cadence source
@@ -3247,13 +3298,14 @@ function _wirelessBandLabel(band) {
 // controller object that decides these radios and SSIDs, so it belongs next
 // to them. Omitted until a discovery cycle has stamped it.
 // The mesh role chip follows the profile (see _wirelessMeshRoleChipHTML).
-function _wirelessStripHTML(asset, si) {
+// `countsHTML` (the table's "(17 clients on 3 radios)" slot) leads the suffix.
+function _wirelessStripHTML(asset, si, countsHTML) {
   var assetId = asset && asset.id;
   var topo = asset && asset.fortinetTopology;
   var profile = topo && typeof topo === "object" && typeof topo.profile === "string" ? topo.profile : "";
   return _currentStateStripHTML({
     title: "Wireless",
-    suffixHTML: (profile
+    suffixHTML: (countsHTML || "") + (profile
       ? '<span style="font-weight:400;color:var(--color-text-secondary)" ' +
           'title="AP profile this access point is bound to on its controller">' +
           'Profile: ' + escapeHtml(profile) + '</span>'
@@ -3314,11 +3366,12 @@ async function _reloadWirelessStations(assetId, asset) {
   }
 }
 
-// Render the wireless-station table from the system-info response.
-// Same shape as _renderLldpNeighborsCard — current-state list, no time
-// series. Stations matched to a Polaris asset surface the asset name
-// as a clickable link that opens the matched asset's details modal;
-// unmatched stations just show the MAC.
+// The AP's own Wireless tab: the cadence · freshness · Poll strip and the
+// stale banner, then the Wireless table (_renderWirelessTree) from the
+// system-info payload's radios and clients. An AP with no radio inventory yet
+// — discovery has not run since the feature shipped, or it is not
+// controller-managed — still lists its clients, grouped under the radio each
+// one names, so the tab never regresses to empty while the inventory fills in.
 function _renderWirelessStationsCard(container, si, asset) {
   if (!container) return;
   var stations = (si && si.wirelessStations) || [];
@@ -3343,105 +3396,28 @@ function _renderWirelessStationsCard(container, si, asset) {
     wireStrip();
     return;
   }
-  // The shell (strip + stale banner + filter box) renders ONCE and only the
-  // table below it re-renders as the operator types — the ARP Table tab's
-  // arrangement, for the same reason: rebuilding the input being typed into
-  // loses the caret.
-  var filter = _assetWirelessFilter[assetId] || "";
   var staleBanner = _staleBannerHTML(assetId, asset, "systemInfo", si && si.lastSystemInfoAt, _streamFailureError(si, "systemInfo"));
-  container.innerHTML = _wirelessStripHTML(asset, si) + staleBanner +
-    '<div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;margin:0 0 0.5rem">' +
-      '<input type="text" id="asset-wireless-filter" class="form-input" ' +
-        'placeholder="Filter by MAC, IP, SSID, BSSID or hostname" ' +
-        'style="max-width:22rem;font-size:0.82rem;flex:1 1 14rem" value="' + escapeHtml(filter) + '">' +
-      '<span id="asset-wireless-counts" style="font-size:0.82rem;color:var(--color-text-secondary)"></span>' +
-    '</div>' +
-    '<div id="asset-wireless-body"></div>';
-  var bodyEl = container.querySelector("#asset-wireless-body");
-  var countsEl = container.querySelector("#asset-wireless-counts");
-
-  function renderBody() {
-    if (countsEl) {
-      var shown = filter ? stations.filter(function (s) { return _wirelessStationMatches(s, filter); }).length : 0;
-      countsEl.textContent = filter
-        ? shown + " of " + stations.length + " client" + (stations.length === 1 ? "" : "s") + " match"
-        : "";
-    }
-    // With radio inventory, the clients hang off the SSID they joined on the
-    // radio broadcasting it. Without it — discovery has not run since the
-    // feature shipped, or this AP is not controller-managed — fall back to the
-    // flat list so the tab never regresses to empty while it fills in.
-    if (radios.length > 0) _renderWirelessTree(bodyEl, radios, stations, asset, filter);
-    else _renderWirelessFlatTable(bodyEl, stations, asset, filter);
-  }
-
-  var box = container.querySelector("#asset-wireless-filter");
-  if (box) {
-    // Debounced like the ARP box: a busy AP's client list re-renders whole.
-    box.addEventListener("input", debounce(function () {
-      filter = box.value.trim().toLowerCase();
-      _assetWirelessFilter[assetId] = filter;
-      renderBody();
-    }, 150));
-  }
-  renderBody();
-  wireStrip();
-}
-
-// The flat client list — the Wireless tab's fallback when the AP has no radio
-// inventory yet. `filter` is already lower-cased.
-function _renderWirelessFlatTable(container, stations, asset, filter) {
-  // Stable sort: SSID → MAC. Same order the backend returns, but
-  // re-establishing here lets the function stand on its own.
-  stations.sort(function (a, b) {
-    var sa = String(a.ssid || ""), sb = String(b.ssid || "");
-    if (sa !== sb) return sa.localeCompare(sb);
-    return String(a.staMacAddr).localeCompare(String(b.staMacAddr));
+  var countsId = "asset-wireless-counts";
+  container.innerHTML = _wirelessStripHTML(asset, si,
+      '<span id="' + countsId + '" style="font-weight:400;color:var(--color-text-secondary)"></span>') +
+    staleBanner + '<div id="asset-wireless-body"></div>';
+  var countsEl = container.querySelector("#" + countsId);
+  var topo = asset && asset.fortinetTopology;
+  _renderWirelessTree(container.querySelector("#asset-wireless-body"), { radios: radios, stations: stations }, {
+    asset: asset,
+    prefsKey: "asset-wireless",
+    layoutKey: _assetTableTypeKey("asset-wireless", asset),
+    apName: (asset && (asset.hostname || asset.ipAddress)) || "",
+    controllerName: topo && typeof topo === "object" && typeof topo.controllerFortigate === "string" ? topo.controllerFortigate : "",
+    onCounts: function (view) {
+      if (!countsEl) return;
+      countsEl.textContent = view.filtered
+        ? "(" + view.shownClientCount + " of " + view.clientCount + " client" + (view.clientCount === 1 ? "" : "s") + " match)"
+        : "(" + view.clientCount + " client" + (view.clientCount === 1 ? "" : "s") + " on " +
+          view.radioCount + " radio" + (view.radioCount === 1 ? "" : "s") + ")";
+    },
   });
-  var shown = stations.filter(function (s) { return _wirelessStationMatches(s, filter); });
-  if (shown.length === 0) {
-    container.innerHTML = '<div class="empty-state">No clients match that filter.</div>';
-    return;
-  }
-  var rows = shown.map(function (s) {
-    var endpointHtml;
-    if (s.matchedAsset && s.matchedAsset.id) {
-      endpointHtml = '<a href="#" class="asset-station-link" data-asset-id="' + escapeHtml(s.matchedAsset.id) +
-        '" style="color:var(--color-accent);text-decoration:none">' +
-        escapeHtml(s.matchedAsset.hostname || s.matchedAsset.ipAddress || s.matchedAsset.id) +
-        '</a>';
-    } else {
-      endpointHtml = '<span style="color:var(--color-text-tertiary)">(not in inventory)</span>';
-    }
-    var bandLabel   = _wirelessBandLabel(s.band);
-    var signalLabel = (s.signalStrength != null) ? (s.signalStrength + " dBm") : "—";
-    return '<tr>' +
-      '<td>' + escapeHtml(s.ssid || "—") + '</td>' +
-      '<td class="mono">' + escapeHtml(s.staMacAddr) + '</td>' +
-      '<td class="mono">' + escapeHtml(s.staIpAddr || "—") + '</td>' +
-      '<td>' + endpointHtml + '</td>' +
-      '<td>' + escapeHtml(bandLabel) + '</td>' +
-      '<td style="text-align:right">' + escapeHtml(signalLabel) + '</td>' +
-    '</tr>';
-  }).join("");
-  container.innerHTML =
-    '<div class="table-wrapper"><table class="data-table" style="font-size:0.82rem"><thead><tr>' +
-      '<th data-col-id="ssid">SSID</th>' +
-      '<th data-col-id="mac" data-col-required="true">MAC</th>' +
-      '<th data-col-id="ip">IP</th>' +
-      '<th data-col-id="endpoint" data-col-required="true">Endpoint</th>' +
-      '<th data-col-id="band">Band</th>' +
-      '<th style="text-align:right" data-col-id="signal">Signal</th>' +
-    '</tr></thead><tbody>' + rows + '</tbody></table></div>';
-  if (typeof applyTableLayout === "function") {
-    applyTableLayout(container.querySelector("table"), _assetTableTypeKey("asset-wireless-stations", asset), {
-      onScreenshot: function (t) { _screenshotTableEl(t, "Wireless Stations"); },
-    });
-  }
-
-  // Click-through on matched-endpoint links — opens the endpoint asset's
-  // own details modal directly; delegated with the tree's (_wireWirelessBody).
-  _wireWirelessBody(container, asset, null);
+  wireStrip();
 }
 
 // ─── Virtualization section (vCenter VMs + ESXi hosts) ─────────────────────

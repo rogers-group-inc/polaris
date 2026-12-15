@@ -203,6 +203,12 @@ export const DEFAULT_ALERT_TEXT = [
   // A custom widget's own chart (rule 181) — its line, or a state probe's
   // status strip; the same {chart.trigger} rule applies.
   "{chart.widget}",
+  // A FortiAP radio's channel utilization alert (rule 204): that radio's
+  // utilization with the automation's threshold lines — usually already drawn
+  // by {chart.trigger} — then its connected clients. The two replace the
+  // device charts below on such an alert and render away on every other one.
+  "{chart.radioUtil}",
+  "{chart.radioClients}",
   "{chart.cpu}",
   "{chart.memory}",
   "{chart.responseTime}",
@@ -443,6 +449,9 @@ export const DEFAULT_ALERT_HTML = [
   "{chart.interfaceOut}",
   // See the text body: a custom widget alert's own chart.
   "{chart.widget}",
+  // See the text body: a radio alert's utilization and clients charts.
+  "{chart.radioUtil}",
+  "{chart.radioClients}",
   "{chart.cpu}",
   "{chart.memory}",
   "{chart.responseTime}",

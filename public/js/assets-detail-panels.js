@@ -1,7 +1,8 @@
 /**
  * public/js/assets-detail-panels.js — the nested detail slide-overs: a temperature sensor, an interface
  * page (throughput, errors, addresses, VLANs, LLDP, transceiver history —
- * business rule 143 — and its screenshot), and an IPsec tunnel.
+ * business rule 143 — and its screenshot), an IPsec tunnel, and one FortiAP
+ * radio (channel utilization + connected clients).
  *
  * Part of the Assets page script (CQ-F050): plain browser scripts sharing
  * page globals, loaded right after assets.js on every page that carries it
@@ -2292,4 +2293,555 @@ function _renderIpsecBpsChart(container, derived, side, opts) {
   });
   _addChartScreenshotButton(container, side === "in" ? "IPsec incoming" : "IPsec outgoing", { yAxis: "Throughput (bits/s)", subject: opts.subject, getStats: _statsSummaryFrom("ipsec-stats") });
   _observeChartResize(container, function (c) { _renderIpsecBpsChart(c, derived, side, opts); });
+}
+
+// ─── Per-radio AP slide-over (channel utilization + connected clients) ──────
+//
+// One wireless radio of a FortiAP: its channel utilization (the share of
+// airtime the radio found its channel busy) and its connected-client count
+// over time. Opened from a radio's name on BOTH Wireless tabs — the AP's own
+// and its FortiGate's — so the AP is often NOT the asset the slide-over
+// underneath is showing. Everything here is therefore keyed by the AP id this
+// panel was opened with (`_apRadioState`), never by `_currentAssetForRefresh`:
+// its own asset fetch (for the polling badge and the stale banner), its own
+// maintenance windows, its own refresh gate.
+//
+// The radio samples ride the AP's CPU & memory poll (the controller's
+// managed-AP row), so the badge is the `telemetry` stream's and the silent
+// refresh runs on that cadence. Both charts share one range bar, one custom
+// window, one fetch and the `assetApRadio` range pref (and `assetApRadio:max`
+// for the rollup max line): they read the same rows.
+
+var _apRadioRefreshTimer = null;
+// { assetId, radioIndex, opts, asset, assetP, maint, maintP }
+var _apRadioState = null;
+// Severity ladder for the utilization chart, keyed by AP + radio + band, so a
+// range change or a silent tick never refetches it.
+var _apRadioSevTiers = { key: null, tiers: [] };
+// The last payload, so a Max-chip toggle re-renders both charts without a fetch.
+var _apRadioLastData = null;
+
+function _ensureApRadioPanelDOM() {
+  if (document.getElementById("ap-radio-panel-overlay")) return;
+  buildSlideover({
+    id: "ap-radio-panel",
+    overlayClass: "slideover-nested",
+    dialog: true,
+    title: "Radio",
+    bodyHTML: '<p class="empty-state" style="padding:1rem 1.25rem">Loading…</p>',
+    footer: true,
+    close: closeApRadioPanel,
+    resizeKey: "polaris.panel.width.apRadio",
+  });
+}
+
+function closeApRadioPanel() {
+  var ov = document.getElementById("ap-radio-panel-overlay");
+  if (ov) ov.classList.remove("open");
+  if (_apRadioRefreshTimer) { clearTimeout(_apRadioRefreshTimer); _apRadioRefreshTimer = null; }
+  _apRadioState = null;
+}
+
+// "5GHz" → "5 GHz" (the API's band values carry no space).
+function _apRadioBandLabel(band) {
+  if (!band) return "";
+  return String(band).replace(/\s*GHz$/i, " GHz");
+}
+
+// "Radio 2: 5 GHz · channel 36". A radio in monitor mode has no channel.
+function _apRadioTitle(radioIndex, band, channel) {
+  var t = "Radio " + radioIndex;
+  var b = _apRadioBandLabel(band);
+  if (b) t += ": " + b;
+  if (channel != null && channel !== "") t += (b ? " · " : ": ") + "channel " + channel;
+  return t;
+}
+
+// "AP-BLDG2-01 · Controller FGT-SITE-01 · 40 MHz · 14 clients now".
+function _apRadioSubtitle(o) {
+  o = o || {};
+  var parts = [];
+  if (o.apName) parts.push(o.apName);
+  if (o.controllerName) parts.push("Controller " + o.controllerName);
+  if (typeof o.bandwidthMhz === "number" && o.bandwidthMhz > 0) parts.push(o.bandwidthMhz + " MHz");
+  if (typeof o.clientCount === "number") parts.push(o.clientCount + (o.clientCount === 1 ? " client now" : " clients now"));
+  return parts.join(" · ");
+}
+
+async function openApRadioDetailPanel(assetId, radioIndex, opts) {
+  if (!assetId || radioIndex == null) return;
+  opts = opts || {};
+  _ensureApRadioPanelDOM();
+  if (_apRadioRefreshTimer) { clearTimeout(_apRadioRefreshTimer); _apRadioRefreshTimer = null; }
+  var overlay  = document.getElementById("ap-radio-panel-overlay");
+  var titleEl  = document.getElementById("ap-radio-panel-title");
+  var metaEl   = document.getElementById("ap-radio-panel-meta");
+  var bodyEl   = document.getElementById("ap-radio-panel-body");
+  var footerEl = document.getElementById("ap-radio-panel-footer");
+  titleEl.textContent = _apRadioTitle(radioIndex, opts.band, opts.channel);
+  metaEl.textContent = _apRadioSubtitle(opts);
+  footerEl.innerHTML =
+    '<button class="btn btn-sm btn-secondary" id="btn-ap-radio-panel-close-btn">Close</button>';
+  document.getElementById("btn-ap-radio-panel-close-btn").addEventListener("click", closeApRadioPanel);
+
+  // One fetch wave: the AP (badge + stale banner) and its maintenance windows
+  // go out beside the first history read, which awaits them (_loadApRadioHistoryFor).
+  // The open slide-over's cached windows are reused when they ARE this AP's.
+  var state = { assetId: assetId, radioIndex: radioIndex, opts: opts, asset: null, maint: null };
+  state.assetP = api.assets.get(assetId)
+    .then(function (a) { state.asset = a || null; return state.asset; })
+    .catch(function () { return null; });
+  if (_maintWindowsCache.assetId === assetId) {
+    state.maint = _maintWindowsCache.windows || [];
+    state.maintP = Promise.resolve(state.maint);
+  } else {
+    var to = new Date(Date.now() + 24 * 3600 * 1000);
+    var from = new Date(Date.now() - 90 * 24 * 3600 * 1000);
+    state.maintP = api.assets.maintenanceWindows(assetId, { from: from.toISOString(), to: to.toISOString() })
+      .then(function (res) { state.maint = (res && res.windows) || []; return state.maint; })
+      .catch(function () { state.maint = []; return state.maint; });
+  }
+  _apRadioState = state;
+  _apRadioLastData = null;
+
+  var rangeBtns = _chartRangeBtnsHTML("ap-radio-range-btn", [
+    { value: "1h",  label: "1h"  },
+    { value: "12h", label: "12h" },
+    { value: "24h", label: "24h" },
+    { value: "7d",  label: "7d"  },
+    { value: "30d", label: "30d" },
+    { value: "custom", label: "Custom", id: "btn-ap-radio-custom" },
+  ], "assetApRadio", "1h");
+  var customPanel =
+    '<div id="ap-radio-custom-panel" style="display:none;align-items:center;gap:6px;margin:0.5rem 0;padding:0.5rem;background:var(--color-bg-primary);border:1px solid var(--color-border);border-radius:6px;font-size:0.85rem">' +
+      '<label style="display:flex;align-items:center;gap:4px">From <input type="datetime-local" id="ap-radio-custom-from" class="form-input" style="padding:2px 6px"></label>' +
+      '<label style="display:flex;align-items:center;gap:4px">To <input type="datetime-local" id="ap-radio-custom-to" class="form-input" style="padding:2px 6px"></label>' +
+      '<button class="btn btn-sm btn-primary" id="btn-ap-radio-custom-apply">Apply</button>' +
+    '</div>';
+
+  bodyEl.innerHTML =
+    '<div style="padding:1rem 1.25rem">' +
+      // The range buttons stay on the title's row, on the right (the
+      // response-time chart's header); the title + badge wrap instead.
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:0.5rem">' +
+        '<div style="display:flex;align-items:baseline;gap:0.5rem;flex-wrap:wrap">' +
+          '<h4 style="margin:0">Channel utilization</h4>' +
+          // The badge needs the AP row; filled when the asset fetch lands.
+          '<span id="ap-radio-badge-slot"></span>' +
+        '</div>' +
+        '<div style="display:flex;gap:6px">' + rangeBtns + '</div>' +
+      '</div>' +
+      customPanel +
+      '<div id="ap-radio-util-stats" style="font-size:0.85rem;color:var(--color-text-secondary);margin-bottom:0.5rem">Loading…</div>' +
+      '<div id="ap-radio-util-chart" class="ap-radio-chart-box"></div>' +
+      '<h4 style="margin:1rem 0 0.25rem">Connected clients</h4>' +
+      '<div id="ap-radio-clients-stats" style="font-size:0.85rem;color:var(--color-text-secondary);margin-bottom:0.5rem">Loading…</div>' +
+      '<div id="ap-radio-clients-chart" class="ap-radio-chart-box"></div>' +
+    '</div>';
+  document.querySelectorAll(".ap-radio-chart-box").forEach(function (el) {
+    el.classList.add("chart-box");
+    el.style.minHeight = "200px";
+    el.style.display = "flex";
+    el.style.alignItems = "center";
+    el.style.justifyContent = "center";
+    el.style.color = "var(--color-text-secondary)";
+    el.style.fontSize = "0.85rem";
+  });
+
+  raiseSlideover(overlay);
+  revealOverlay(overlay);
+
+  state.assetP.then(function (a) {
+    if (_apRadioState !== state || !a) return;
+    if (!opts.apName && (a.hostname || a.ipAddress)) {
+      state.opts = Object.assign({}, state.opts, { apName: a.hostname || a.ipAddress });
+      var m = document.getElementById("ap-radio-panel-meta");
+      if (m && !_apRadioLastData) m.textContent = _apRadioSubtitle(state.opts);
+    }
+    var slot = document.getElementById("ap-radio-badge-slot");
+    if (slot) slot.innerHTML = _streamSourceBadgeHTML(a, "telemetry");
+    // Authoritative resolved method + tier (class / integration overrides).
+    _updateStreamSourceBadgesFromEffective(a.id, a);
+  });
+
+  function applyRange(sel) { _loadApRadioHistoryFor(assetId, radioIndex, sel); }
+  document.querySelectorAll(".ap-radio-range-btn").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var range = b.getAttribute("data-range");
+      var panel = document.getElementById("ap-radio-custom-panel");
+      if (range === "custom") {
+        if (!panel) return;
+        var willOpen = panel.style.display === "none";
+        panel.style.display = willOpen ? "flex" : "none";
+        if (willOpen) {
+          var toInput   = document.getElementById("ap-radio-custom-to");
+          var fromInput = document.getElementById("ap-radio-custom-from");
+          if (toInput && !toInput.value) toInput.value = _toLocalDatetimeInput(new Date());
+          if (fromInput && !fromInput.value) fromInput.value = _toLocalDatetimeInput(new Date(Date.now() - 24 * 3600 * 1000));
+        }
+        return;
+      }
+      if (panel) panel.style.display = "none";
+      document.querySelectorAll(".ap-radio-range-btn").forEach(function (x) { x.classList.remove("btn-primary"); x.classList.add("btn-secondary"); });
+      b.classList.remove("btn-secondary"); b.classList.add("btn-primary");
+      _setChartRangePref("assetApRadio", range);
+      applyRange(range);
+    });
+  });
+  var customApply = document.getElementById("btn-ap-radio-custom-apply");
+  if (customApply) {
+    customApply.addEventListener("click", function () {
+      var fromInput = document.getElementById("ap-radio-custom-from");
+      var toInput   = document.getElementById("ap-radio-custom-to");
+      if (!fromInput.value || !toInput.value) { showToast("Enter both From and To", "error"); return; }
+      var fromIso = new Date(fromInput.value).toISOString();
+      var toIso   = new Date(toInput.value).toISOString();
+      if (new Date(fromIso) >= new Date(toIso)) { showToast("From must be before To", "error"); return; }
+      document.querySelectorAll(".ap-radio-range-btn").forEach(function (x) { x.classList.remove("btn-primary"); x.classList.add("btn-secondary"); });
+      var customBtn = document.getElementById("btn-ap-radio-custom");
+      if (customBtn) { customBtn.classList.remove("btn-secondary"); customBtn.classList.add("btn-primary"); }
+      applyRange({ from: fromIso, to: toIso });
+    });
+  }
+  // Drag-select on either chart applies the custom range to both.
+  ["ap-radio-util-chart", "ap-radio-clients-chart"].forEach(function (cid) {
+    _wireChartDragSelect(document.getElementById(cid), function (fromIso, toIso) {
+      _applyCustomRangeSelection({
+        btnClass: "ap-radio-range-btn", customBtnId: "btn-ap-radio-custom",
+        panelId: "ap-radio-custom-panel", fromId: "ap-radio-custom-from", toId: "ap-radio-custom-to",
+      }, fromIso, toIso);
+      applyRange({ from: fromIso, to: toIso });
+    });
+  });
+
+  await _loadApRadioHistoryFor(assetId, radioIndex, _getChartRangePref("assetApRadio", "1h"));
+}
+
+function _apRadioIsCurrent(assetId, radioIndex) {
+  return !!(_apRadioState && _apRadioState.assetId === assetId && _apRadioState.radioIndex === radioIndex &&
+    _isOverlayOpen("ap-radio-panel-overlay"));
+}
+
+function _fmtApRadioCount(v) {
+  if (typeof v !== "number" || !isFinite(v)) return "—";
+  return String(Math.round(v * 10) / 10);
+}
+function _fmtApRadioPct(v) {
+  if (typeof v !== "number" || !isFinite(v)) return "—";
+  return (Math.round(v * 10) / 10) + "%";
+}
+
+async function _loadApRadioHistoryFor(assetId, radioIndex, range, callOpts) {
+  if (_apRadioRefreshTimer) { clearTimeout(_apRadioRefreshTimer); _apRadioRefreshTimer = null; }
+  var state = _apRadioState;
+  if (!state || state.assetId !== assetId || state.radioIndex !== radioIndex) return;
+  var silent = !!(callOpts && callOpts.silent);
+  var utilEl    = document.getElementById("ap-radio-util-chart");
+  var clientsEl = document.getElementById("ap-radio-clients-chart");
+  var utilStats    = document.getElementById("ap-radio-util-stats");
+  var clientsStats = document.getElementById("ap-radio-clients-stats");
+  if (!utilEl || !clientsEl) return;
+  if (!silent) {
+    utilEl.textContent = clientsEl.textContent = "Loading samples…";
+    if (utilStats) utilStats.textContent = "Loading…";
+    if (clientsStats) clientsStats.textContent = "Loading…";
+  }
+  var panelBody = silent ? document.getElementById("ap-radio-panel-body") : null;
+  var savedScroll = panelBody ? panelBody.scrollTop : 0;
+  var opts = (typeof range === "string" || !range) ? { range: range || "1h" } : range;
+  try {
+    var res = await Promise.all([
+      api.assets.apRadioHistory(assetId, radioIndex, opts),
+      state.assetP,
+      state.maintP,
+    ]);
+    if (_apRadioState !== state) return; // panel moved on to another radio
+    var data = res[0] || {};
+    _apRadioLastData = data;
+    // The current AssetApRadio row is authoritative for the header: the
+    // opener's figures were the table row it was clicked from.
+    var radio = data.radio || null;
+    var head = Object.assign({}, state.opts);
+    if (radio) {
+      if (radio.band) head.band = radio.band;
+      if (radio.channel != null) head.channel = radio.channel;
+      if (typeof radio.bandwidthMhz === "number") head.bandwidthMhz = radio.bandwidthMhz;
+      if (typeof radio.clientCount === "number") head.clientCount = radio.clientCount;
+    }
+    var titleEl = document.getElementById("ap-radio-panel-title");
+    var metaEl  = document.getElementById("ap-radio-panel-meta");
+    if (titleEl) titleEl.textContent = _apRadioTitle(radioIndex, head.band, head.channel);
+    if (metaEl) metaEl.textContent = _apRadioSubtitle(head);
+    state.band = head.band || null;
+    state.channel = head.channel != null ? head.channel : null;
+
+    _renderApRadioStats(data);
+    _renderApRadioCharts(data);
+
+    // Severity ladder for THIS radio's band — fetched once per (AP, radio,
+    // band); thresholds do not move with the window. Applied by re-rendering,
+    // so the chart never waits on the lookup.
+    var sevKey = assetId + "|" + radioIndex + "|" + (state.band || "");
+    if (_apRadioSevTiers.key !== sevKey) {
+      _apRadioSevTiers = { key: sevKey, tiers: [] };
+      _loadMetricSeverityTiers(assetId, "apChannelUtilPct", { radioBand: state.band || undefined })
+        .then(function (tiers) {
+          if (_apRadioSevTiers.key !== sevKey || !tiers || !tiers.length) return;
+          _apRadioSevTiers = { key: sevKey, tiers: tiers };
+          if (_apRadioState !== state || _apRadioLastData !== data) return;
+          _renderApRadioCharts(data);
+        });
+    }
+
+    [utilEl, clientsEl].forEach(function (el) {
+      if (opts.from && opts.to) {
+        el.dataset.from = opts.from;
+        el.dataset.to   = opts.to;
+        delete el.dataset.range;
+      } else {
+        el.dataset.range = opts.range || "1h";
+        delete el.dataset.from;
+        delete el.dataset.to;
+      }
+    });
+  } catch (err) {
+    if (!silent) {
+      utilEl.textContent = clientsEl.textContent = "Error: " + (err.message || "failed to load");
+      if (utilStats) utilStats.textContent = "";
+      if (clientsStats) clientsStats.textContent = "";
+    }
+    // Silent ticks leave stale content on transient errors.
+  }
+  if (panelBody) {
+    panelBody.scrollTop = savedScroll;
+    requestAnimationFrame(function () {
+      if (panelBody.scrollTop !== savedScroll) panelBody.scrollTop = savedScroll;
+    });
+  }
+  // Custom date ranges are fixed historical windows — do not auto-refresh.
+  if (opts.from && opts.to) return;
+  // The radio samples ride the AP's CPU & memory poll: refresh on that cadence.
+  var settings = _monitorSettingsCache || {};
+  var ap = state.asset;
+  var ms = _refreshIntervalMs(ap && ap.cpuMemoryIntervalSec, settings.cpuMemoryIntervalSeconds, 60);
+  _apRadioRefreshTimer = setTimeout(function tick() {
+    if (!_apRadioIsCurrent(assetId, radioIndex)) { _apRadioRefreshTimer = null; return; }
+    if (document.hidden) { _apRadioRefreshTimer = setTimeout(tick, 30000); return; }
+    _loadApRadioHistoryFor(assetId, radioIndex, opts.range || "1h", { silent: true });
+  }, ms);
+}
+
+// Each chart owns its stats line (canon): server stats, sample counts from the
+// visible window only (_inChartWindow drops the lookback row).
+function _renderApRadioStats(data) {
+  var samples = (data && data.samples) || [];
+  var st = (data && data.stats) || {};
+  var tierPart = _tierStatsPart(data);
+  function withTier(parts) { if (tierPart) parts.unshift(tierPart); return parts; }
+  var utilN = _inChartWindow(samples.filter(function (s) { return typeof s.channelUtilPct === "number"; }), data && data.since).length;
+  var cliN  = _inChartWindow(samples.filter(function (s) { return typeof s.clientCount === "number"; }), data && data.since).length;
+  _renderChartStats(document.getElementById("ap-radio-util-stats"), utilN, withTier([
+    { label: "Avg", value: _fmtApRadioPct(st.avgChannelUtilPct) },
+    { label: "Min", value: _fmtApRadioPct(st.minChannelUtilPct) },
+    { label: "Max", value: _fmtApRadioPct(st.maxChannelUtilPct) },
+  ]));
+  _renderChartStats(document.getElementById("ap-radio-clients-stats"), cliN, withTier([
+    { label: "Avg", value: _fmtApRadioCount(st.avgClientCount) },
+    { label: "Min", value: _fmtApRadioCount(st.minClientCount) },
+    { label: "Max", value: _fmtApRadioCount(st.maxClientCount) },
+  ]));
+}
+
+// Both charts from one payload. The Max chip on either toggles the shared
+// `assetApRadio:max` pref and re-renders both, so they never disagree.
+function _renderApRadioCharts(data) {
+  var state = _apRadioState;
+  var ap = state && state.asset;
+  var maint = (state && state.maint) || [];
+  var subject = _apRadioTitle(state ? state.radioIndex : "", state && state.band, state && state.channel);
+  var rerenderBoth = function () { _renderApRadioCharts(data); };
+  var utilEl = document.getElementById("ap-radio-util-chart");
+  var cliEl  = document.getElementById("ap-radio-clients-chart");
+  if (utilEl) {
+    _renderApRadioChart(utilEl, data, {
+      valueKey: "channelUtilPct", maxKey: "maxChannelUtilPct", fixedMax: 100, unit: "%",
+      label: "Channel utilization", yTitle: "Channel utilization (%)", statsId: "ap-radio-util-stats",
+      subject: subject, maint: maint, onMaxToggle: rerenderBoth,
+      tiers: state && _apRadioSevTiers.key === state.assetId + "|" + state.radioIndex + "|" + (state.band || "") ? _apRadioSevTiers.tiers : [],
+      // One stale banner for the section — the clients chart reads the same
+      // rows off the same lastTelemetryAt, so it draws none (canon: memory chart).
+      bannerHTML: ap ? _staleBannerHTML(ap.id, ap, "telemetry", ap.lastTelemetryAt) : "",
+      emptyText: "No channel utilization samples in this range yet.",
+    });
+  }
+  if (cliEl) {
+    _renderApRadioChart(cliEl, data, {
+      valueKey: "clientCount", maxKey: "maxClientCount", fixedMax: null, unit: "",
+      label: "Connected clients", yTitle: "Connected clients", statsId: "ap-radio-clients-stats",
+      subject: subject, maint: maint, onMaxToggle: rerenderBoth, tiers: [],
+      bannerHTML: "",
+      emptyText: "No client counts in this range yet.",
+    });
+  }
+}
+
+// One radio series on the response-time chart's frame: rotated y-axis title,
+// five gridlines with bare numbers, clock-aligned x ticks with the date under
+// the first on a <=24h window, a "Time" title, the camera top-right. Missed
+// polls dive to the baseline from the probe's own outage record; a rollup tier
+// adds the dashed bucket-peak line + its chip; `spec.tiers` shades the line by
+// automation severity (utilization only). `spec.fixedMax` pins the axis
+// (utilization 0–100 %); without it the axis is a whole-number count ceiling.
+function _renderApRadioChart(container, data, spec) {
+  spec = spec || {};
+  var samples = ((data && data.samples) || []).filter(function (s) { return typeof s[spec.valueKey] === "number"; });
+  if (samples.length === 0) {
+    container.innerHTML = (spec.bannerHTML || "") +
+      '<div style="text-align:center">' + escapeHtml(spec.emptyText || "No samples in this range yet.") + '</div>';
+    container.style.flexDirection = "column";
+    container.style.alignItems = "stretch";
+    container.style.justifyContent = "center";
+    return;
+  }
+  var since = data && data.since, until = data && data.until;
+  var W = container.clientWidth || 600, H = 200;
+  var padL = 56, padR = 10, padT = 10, padB = 56;
+  var innerW = W - padL - padR, innerH = H - padT - padB;
+  var bounds = _chartTimeBounds(samples, since, until);
+  var t0 = bounds.t0, t1 = bounds.t1;
+  var spanMs = t1 - t0, oneDayMs = 86400000;
+
+  var rollupTier = _chartRollupTier(data);
+  var showMax = !!rollupTier && _getMaxLinePref("assetApRadio");
+  function maxOf(s) { var m = s[spec.maxKey]; return typeof m === "number" && isFinite(m) ? m : null; }
+  var yMax;
+  if (typeof spec.fixedMax === "number") {
+    yMax = spec.fixedMax;
+  } else {
+    // A count axis: quarters stay whole numbers (the quarter step is a whole
+    // 1 / 1.5 / 2 / 2.5 / 3 / 4 / 5 / 6 / 8 × 10ⁿ), and the peaks join the
+    // domain while their line is shown.
+    var top = 0;
+    _inChartWindow(samples, since).forEach(function (s) {
+      if (s[spec.valueKey] > top) top = s[spec.valueKey];
+      var m = showMax ? maxOf(s) : null;
+      if (m != null && m > top) top = m;
+    });
+    var q = Math.max(1, Math.ceil(top / 4));
+    var exp = Math.pow(10, Math.floor(Math.log10(q)));
+    var ladder = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+    for (var li = 0; li < ladder.length; li++) {
+      var step = ladder[li] * exp;
+      if (step >= q && step === Math.round(step)) { q = step; break; }
+    }
+    yMax = q * 4;
+  }
+  var xFor = _chartXScale(padL, innerW, t0, t1);
+  var yFor = _chartYScale(padT, innerH, 0, yMax);
+  var baselineY = padT + innerH;
+
+  var clipId = _chartClipId("apRadio");
+  var tiers = spec.tiers || [];
+  var sev = _severityChartLayer("apRadio", tiers, 0, yMax, {
+    padL: padL, padT: padT, innerW: innerW, innerH: innerH, W: W, padR: padR, yFor: yFor, unit: spec.unit || "",
+  });
+  // Where the line leaves for (or climbs back from) a missed poll, the fade
+  // starts from the severity colour at that reading — a gradient reference is
+  // not a colour a gradient stop can take.
+  var CS = window.PolarisChartSeverity;
+  function flatColorAt(v) {
+    return (tiers.length && CS) ? CS.colorOf(CS.severityAt(tiers, v)) : sev.stroke;
+  }
+
+  var markers = _outageMarkers(data && data.outages, samples.map(function (s) { return +new Date(s.timestamp); }));
+  var pts = samples.map(function (s) {
+    return { t: +new Date(s.timestamp), x: xFor(s.timestamp), y: yFor(s[spec.valueKey]), v: s[spec.valueKey], ok: true };
+  });
+  _outagePts(markers, xFor, baselineY).forEach(function (p) { pts.push(p); });
+  pts.sort(function (a, b) { return a.t - b.t; });
+  var line;
+  if (!/^url\(/.test(sev.stroke)) {
+    line = _failureAwareSeriesSVG(pts, sev.stroke, clipId);
+  } else {
+    line = { defs: "", segments: "" };
+    for (var i = 1; i < pts.length; i++) {
+      var a = pts[i - 1], b = pts[i];
+      var both = a.ok && b.ok;
+      var seg = _failureAwareSeriesSVG([a, b], both ? sev.stroke : flatColorAt(a.ok ? a.v : b.v), clipId + "-p" + i);
+      line.defs += seg.defs;
+      line.segments += seg.segments;
+    }
+  }
+  var dots = pts.filter(function (p) { return p.ok; }).map(function (p) {
+    return '<circle cx="' + p.x + '" cy="' + p.y + '" r="1.5" fill="' + sev.stroke + '"/>';
+  }).join("");
+  var maxSvg = showMax
+    ? _maxLineSVG(samples.map(function (s) {
+        var m = maxOf(s);
+        return m == null ? null : { x: xFor(s.timestamp), y: yFor(Math.min(m, yMax)) };
+      }), sev.stroke)
+    : "";
+  var fmt = spec.unit === "%" ? _fmtApRadioPct : _fmtApRadioCount;
+  var hits = samples.map(function (s) {
+    var m = maxOf(s);
+    return '<circle class="chart-hit" cx="' + xFor(s.timestamp) + '" cy="' + yFor(s[spec.valueKey]) + '" r="6" fill="transparent" style="cursor:crosshair"' +
+      ' data-ts="' + escapeHtml(String(s.timestamp)) + '" data-v="' + s[spec.valueKey] + '"' +
+      (rollupTier ? ' data-vmax="' + (m != null ? m : "") + '"' : '') + '/>';
+  }).join("");
+
+  var ticks = "";
+  for (var k = 0; k <= 4; k++) {
+    var tv = yMax * k / 4;
+    var ty = padT + innerH - (k / 4) * innerH;
+    ticks +=
+      '<line x1="' + padL + '" y1="' + ty + '" x2="' + (W - padR) + '" y2="' + ty + '" stroke="rgba(127,127,127,0.15)"/>' +
+      '<text x="' + (padL - 4) + '" y="' + (ty + 3) + '" text-anchor="end" font-size="10" fill="currentColor">' + Math.round(tv) + '</text>';
+  }
+  var xTicks = _chartXTicksSVG(t0, t1, padL, padT, innerW, innerH, { dateLine: spanMs <= oneDayMs });
+  var yTitleX = 14, yTitleY = padT + innerH / 2;
+  var titles =
+    '<text class="chart-axis-title" x="' + yTitleX + '" y="' + yTitleY + '" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.85" transform="rotate(-90 ' + yTitleX + ' ' + yTitleY + ')">' + escapeHtml(spec.yTitle || "") + '</text>' +
+    '<text class="chart-axis-title" x="' + (padL + innerW / 2) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.85">Time</text>';
+
+  container.innerHTML =
+    (spec.bannerHTML || "") +
+    _maxLineLegendRowHTML("assetApRadio", rollupTier, sev.stroke) +
+    '<svg width="100%" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" style="display:block">' +
+      _chartClipDefs(clipId, padL, padT, innerW, innerH) +
+      sev.defs +
+      '<defs>' + line.defs + '</defs>' +
+      ticks + xTicks +
+      _dateChangeMarkers(t0, t1, padL, padT, innerW, innerH) +
+      _maintenanceBandLayer(t0, t1, padL, padT, innerW, innerH, spec.maint) +
+      titles +
+      '<g ' + _chartClipAttr(clipId) + '>' +
+        sev.lines +
+        maxSvg +
+        line.segments +
+        dots +
+        _outageDotsSVG(markers, xFor, baselineY) +
+        hits +
+        _outageHitsSVG(markers, xFor, padT, innerH) +
+      '</g>' +
+      sev.labels +
+    '</svg>' + CHART_TOOLTIP_HTML;
+  container.style.position = "relative";
+  container.style.flexDirection = "column";
+  container.style.alignItems = "stretch";
+  container.style.justifyContent = "flex-start";
+  _stashChartGeometry(container, t0, t1, padL, innerW, W);
+  if (rollupTier) {
+    _wireMaxLineChip(container, "assetApRadio", spec.onMaxToggle || function () { _renderApRadioChart(container, data, spec); });
+  }
+  _wireChartTooltip(container, function (target) {
+    if (target.getAttribute("data-miss") === "1") return _missTooltipHTML(target);
+    var v = Number(target.getAttribute("data-v"));
+    var vmax = target.getAttribute("data-vmax");
+    return '<div style="font-weight:600;margin-bottom:2px">' + escapeHtml(_fmtTooltipTs(target.getAttribute("data-ts"))) + '</div>' +
+      '<div>' + escapeHtml(spec.label || "") + ': ' + (vmax != null
+        ? _avgMaxText(fmt(v), vmax !== "" ? fmt(Number(vmax)) : null)
+        : escapeHtml(fmt(v))) + '</div>';
+  });
+  _addChartScreenshotButton(container, spec.label || "Radio", { yAxis: spec.yTitle, subject: spec.subject, getStats: _statsSummaryFrom(spec.statsId) });
+  _observeChartResize(container, function (c) { _renderApRadioChart(c, data, spec); });
 }

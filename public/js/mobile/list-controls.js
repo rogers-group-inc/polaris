@@ -67,8 +67,10 @@
       + '</div>';
   }
 
+  // `dir: null` draws the label alone — a chip that names the sheet ("Sort &
+  // filter · 1", the Wireless page) rather than one sort column.
   function sortChipInner(label, dir) {
-    return '<svg viewBox="0 0 24 24" class="list-sort-dir' + (dir === "desc" ? " desc" : "") + '" aria-hidden="true"><use href="#i-down-arrow"/></svg>'
+    return (dir === null ? '' : '<svg viewBox="0 0 24 24" class="list-sort-dir' + (dir === "desc" ? " desc" : "") + '" aria-hidden="true"><use href="#i-down-arrow"/></svg>')
       + '<span>' + escapeHtml(label || "Sort") + '</span>';
   }
 
@@ -128,6 +130,15 @@
    * the list is always the first thing read. An option whose value is ""
    * ("Any") is the clear button: it reads selected while nothing is picked and
    * empties the pick when tapped.
+   *
+   * Three layout options for a list whose sort is secondary to its filters
+   * (the Wireless page: SSID / Band / VLAN, then "Sort clients by"):
+   *   sortHeading  — the sort section's heading (default "Sort by");
+   *   sortAsChips  — the sort columns as one chip row instead of list rows,
+   *                  the picked one carrying the direction arrow (tap it
+   *                  again to flip), with no separate Ascending / Descending
+   *                  chips;
+   *   filtersFirst — the filter groups above the sort section.
    */
   function openSortSheet(opts) {
     closeSortSheet();
@@ -147,15 +158,20 @@
     document.body.appendChild(scrim);
     document.body.appendChild(sheet);
 
-    function paint() {
-      var html = ''
-        + '<div class="sheet-handle"></div>'
-        + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">'
-        + '  <h3 class="sheet-title" style="margin:0;">Sort &amp; filter</h3>'
-        + '  <button class="icon-btn" id="list-sort-close" aria-label="Close"><svg viewBox="0 0 24 24"><use href="#i-close"/></svg></button>'
-        + '</div>'
-        + '<div class="section-head" style="padding-left:0;padding-right:0;">Sort by</div>'
-        + '<div class="sort-options">';
+    function sortHtml() {
+      var html = '<div class="section-head" style="padding-left:0;padding-right:0;">' + escapeHtml(opts.sortHeading || "Sort by") + '</div>';
+      if (opts.sortAsChips) {
+        html += '<div class="chip-row wrap sort-chips" style="padding-left:0;padding-right:0;">';
+        opts.sortOptions.forEach(function (o) {
+          var sel = o.key === state.sortKey;
+          html += '<button type="button" class="chip' + (sel ? ' selected' : '') + '" data-sort="' + escapeHtml(o.key) + '" aria-pressed="' + (sel ? "true" : "false") + '"'
+            + (sel ? ' aria-label="' + escapeHtml(o.label + (state.sortDir === "desc" ? ", descending" : ", ascending")) + '"' : '') + '>'
+            + (sel ? '<svg viewBox="0 0 24 24" class="list-sort-dir' + (state.sortDir === "desc" ? " desc" : "") + '" aria-hidden="true"><use href="#i-down-arrow"/></svg>' : '')
+            + escapeHtml(o.label) + '</button>';
+        });
+        return html + '</div>';
+      }
+      html += '<div class="sort-options">';
       opts.sortOptions.forEach(function (o) {
         var sel = o.key === state.sortKey;
         html += ''
@@ -164,13 +180,17 @@
           + (sel ? '  <div class="trailing"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></div>' : '')
           + '</button>';
       });
-      html += '</div>'
+      return html + '</div>'
         + '<div class="chip-row" style="padding-left:0;padding-right:0;">'
         + '  <button type="button" class="chip' + (state.sortDir === "asc" ? ' selected' : '') + '" data-dir="asc">'
         +      (state.sortDir === "asc" ? '<svg viewBox="0 0 24 24"><use href="#i-check"/></svg>' : '') + 'Ascending</button>'
         + '  <button type="button" class="chip' + (state.sortDir === "desc" ? ' selected' : '') + '" data-dir="desc">'
         +      (state.sortDir === "desc" ? '<svg viewBox="0 0 24 24"><use href="#i-check"/></svg>' : '') + 'Descending</button>'
         + '</div>';
+    }
+
+    function filtersHtml() {
+      var html = "";
       (opts.filters || []).forEach(function (f) {
         html += '<div class="section-head" style="padding-left:0;padding-right:0;">' + escapeHtml(f.label) + '</div>'
           + '<div class="chip-row wrap" style="padding-left:0;padding-right:0;">';
@@ -181,6 +201,17 @@
         });
         html += '</div>';
       });
+      return html;
+    }
+
+    function paint() {
+      var html = ''
+        + '<div class="sheet-handle"></div>'
+        + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">'
+        + '  <h3 class="sheet-title" style="margin:0;">Sort &amp; filter</h3>'
+        + '  <button class="icon-btn" id="list-sort-close" aria-label="Close"><svg viewBox="0 0 24 24"><use href="#i-close"/></svg></button>'
+        + '</div>'
+        + (opts.filtersFirst ? filtersHtml() + sortHtml() : sortHtml() + filtersHtml());
       sheet.innerHTML = html;
       // Re-pinned after every paint — paint() replaces the sheet's innerHTML.
       if (window.PolarisTabs && PolarisTabs.pinSheetHead) PolarisTabs.pinSheetHead(sheet);

@@ -26,7 +26,9 @@ import { Prisma } from "../generated/prisma/client.js";
 import { fcErrorsFrom, type FcErrorCounters } from "../utils/fibreChannel.js";
 import { foldProbeOutages, foldProbeRecoveries, replayProbeStates, type OutageKind } from "./probeOutageService.js";
 import { describeDownDetectionFor, recoveryPollsFor } from "./downDetectionService.js";
-import { downSeverityCss } from "../utils/severityStyle.js";
+import { downSeverityCss, severityCss } from "../utils/severityStyle.js";
+import { readApRadioHistory } from "./sampleHistoryService.js";
+import { apRadioDimLabel } from "./notifications/readings.js";
 import { resolveMonitorSettings } from "./monitoringService.js";
 import { logger } from "../utils/logger.js";
 import { sparklineSvg, seriesStats, formatReading, timeAxisLabel, type SparkPoint } from "../utils/sparklineSvg.js";
@@ -55,6 +57,7 @@ export const CHART_TOKENS = [
   "chart.sdwanLatency", "chart.sdwanJitter", "chart.sdwanLoss",
   "chart.cpu", "chart.memory", "chart.responseTime",
   "chart.storage", "chart.interface", "chart.interfaceIn", "chart.interfaceOut", "chart.widget",
+  "chart.radioUtil", "chart.radioClients",
 ] as const;
 export type ChartToken = (typeof CHART_TOKENS)[number];
 
@@ -258,6 +261,10 @@ export function chartTokenForMetric(metric: string | null | undefined): ChartTok
     case "customWidgetLevel":
     case "customStateValue":
       return "chart.widget";
+    // A FortiAP radio's channel utilization (rule 204) charts THAT radio: its
+    // utilization, then its connected clients (`chart.radioClients`).
+    case "apChannelUtilPct":
+      return "chart.radioUtil";
     default:
       // Throughput has no chart of its own yet, so the trigger token renders
       // away and the generic charts below it still tell the device's story.
@@ -439,6 +446,69 @@ export function isMemoryForecastAlert(metric: string | null | undefined): boolea
   return !!metric && MEMORY_FORECAST_METRICS.has(metric);
 }
 
+/**
+ * Metrics whose alert is about ONE FortiAP RADIO (business rule 204). The
+ * PORT_SCOPED_METRICS argument again: an AP with a congested 5 GHz channel is
+ * answering its controller and idling, so its CPU, memory, response-time and
+ * loss graphs describe a healthy box under "Channel utilization on Radio 2 is
+ * 78%". Those are dropped, with the sensor chart (delivery hands the radio
+ * index over as a "sensor name"), and the radio's own two charts take their
+ * place — its utilization with the automation's threshold lines, then its
+ * connected clients, which say whether the channel is busy with this AP's own
+ * users or with a neighbour's. Keyed on `Notification.dimension`, the radio
+ * index (readings.ts: dimKey = String(radioIndex)).
+ */
+const AP_RADIO_SCOPED_METRICS: ReadonlySet<string> = new Set(["apChannelUtilPct"]);
+
+export function isApRadioScopedAlert(metric: string | null | undefined): boolean {
+  return !!metric && AP_RADIO_SCOPED_METRICS.has(metric);
+}
+
+/** A radio alert's two charts: utilization, then connected clients. */
+const AP_RADIO_CHART_TOKENS: readonly ChartToken[] = ["chart.radioUtil", "chart.radioClients"];
+
+/**
+ * The radio a radio alert names, from `Notification.dimension`: the bare
+ * index a real alert stores ("2"), or a label that starts with it ("Radio 2
+ * (5 GHz, ch 36)" — the wizard's test alert, which has no radio row to read
+ * the band and channel from). `label` is set only in the second case. Null
+ * when neither shape matches. Pure.
+ */
+export function parseApRadioDimension(dimension: string | null | undefined): { radioIndex: number; label: string | null } | null {
+  const d = (dimension ?? "").trim();
+  if (/^\d{1,4}$/.test(d)) return { radioIndex: Number(d), label: null };
+  const m = /^Radio (\d{1,4})\b/.exec(d);
+  return m ? { radioIndex: Number(m[1]), label: d } : null;
+}
+
+/** One dashed line on a radio utilization chart: a threshold and its severity. */
+export interface RadioThresholdLine {
+  value: number;
+  severity: string;
+}
+
+/**
+ * The automation's threshold lines for a radio utilization chart: the
+ * trigger's own threshold at the rule's severity, then each severity band's,
+ * de-duplicated by value. Empty when the trigger is not a plain
+ * `apChannelUtilPct` condition (a composite's leaf is not recoverable from
+ * the alert, and a line from the wrong leaf is worse than none). Pure.
+ */
+export function apRadioThresholdLinesFromRule(
+  rule: { trigger: unknown; severity: string; severityBands: SeverityBand[] | null | undefined },
+): RadioThresholdLine[] {
+  const t = rule.trigger as { type?: unknown; metric?: unknown; threshold?: unknown } | null;
+  if (!t || t.type !== "asset_metric" || t.metric !== "apChannelUtilPct") return [];
+  const out: RadioThresholdLine[] = [];
+  const add = (value: unknown, severity: string) => {
+    if (typeof value !== "number" || !Number.isFinite(value) || out.some((l) => l.value === value)) return;
+    out.push({ value, severity });
+  };
+  add(t.threshold, rule.severity);
+  for (const b of rule.severityBands ?? []) add(b.threshold, b.severity);
+  return out;
+}
+
 /** The SD-WAN health-check charts. The default body asks for all three, so a
  *  failover email shows every side of the SLA rather than whichever one the
  *  automation happened to watch; they all read one loaded `SdwanSeries`. */
@@ -481,11 +551,22 @@ function isStreamFailedPollsAlert(metric: string | null | undefined): boolean {
 export function chartTokensForAlert(
   tokens: Iterable<ChartToken>,
   metric: string | null | undefined,
-  has: { port: boolean; sensor: boolean; mount: boolean; ratePort?: boolean; widget?: boolean },
+  has: { port: boolean; sensor: boolean; mount: boolean; ratePort?: boolean; widget?: boolean; radio?: boolean },
 ): Set<ChartToken> {
   const wanted = new Set(tokens);
   const primary = chartTokenForMetric(metric);
   if (wanted.delete("chart.trigger") && primary) wanted.add(primary);
+  // A radio alert (rule 204) draws its radio's two charts and nothing else —
+  // see AP_RADIO_SCOPED_METRICS. `radio` absent counts as present (the
+  // wizard's variable list asks what CAN render); buildAlertCharts passes
+  // false when the dimension names no radio, and such an alert keeps the
+  // device charts rather than going graphless, as a rate alert with no port
+  // does. Every other alert loses the two tokens, no query.
+  if (isApRadioScopedAlert(metric) && has.radio !== false) {
+    for (const t of Array.from(wanted)) if (!AP_RADIO_CHART_TOKENS.includes(t)) wanted.delete(t);
+    return wanted;
+  }
+  for (const t of AP_RADIO_CHART_TOKENS) wanted.delete(t);
   // A stream that stopped answering (rule 118(b)): its own chart + response
   // time, and only what the body asked for. The sensor / mount / port chart
   // needs the representative buildAlertCharts resolved; with none (nothing
@@ -644,6 +725,11 @@ const META: Record<ChartToken, { label: string; unit: string; color: string; per
   // Label, unit and lines come from the widget (alertWidgetChartService); the
   // orange is the approved canvas's widget line.
   "chart.widget": { label: "Custom widget", unit: "", color: "#ea580c", percent: false },
+  // A FortiAP radio's two charts (rule 204); the radio rides in the label
+  // ("Channel utilization: Radio 2 (5 GHz, ch 36)"). The approved canvas's
+  // blue for both — they are one radio, read together.
+  "chart.radioUtil": { label: "Channel utilization", unit: "%", color: "#1565c0", percent: true },
+  "chart.radioClients": { label: "Connected clients", unit: "", color: "#1565c0", percent: false },
 };
 
 /** Even-ish downsample that always keeps the newest point (the alerting one). */
@@ -2056,6 +2142,98 @@ async function renderWidgetChart(chart: WidgetChart): Promise<RenderedChart> {
   };
 }
 
+/** One radio's last hour, both charts' points. */
+export interface ApRadioSeries {
+  /** "Radio 2 (5 GHz, ch 36)" — apRadioDimLabel over the radio's current row. */
+  label: string;
+  util: SparkPoint[];
+  clients: SparkPoint[];
+}
+
+/** Pure half of loadApRadioSeries, exported for the tests. Rows with no reading are skipped per series. */
+export function apRadioSeriesFrom(
+  rows: ReadonlyArray<{ timestamp: Date; channelUtilPct: number | null; clientCount: number | null }>,
+  label: string,
+): ApRadioSeries {
+  const util: SparkPoint[] = [];
+  const clients: SparkPoint[] = [];
+  for (const r of rows) {
+    const t = r.timestamp.getTime();
+    if (r.channelUtilPct != null && Number.isFinite(r.channelUtilPct)) util.push({ t, v: r.channelUtilPct });
+    if (r.clientCount != null && Number.isFinite(r.clientCount)) clients.push({ t, v: r.clientCount });
+  }
+  return { label, util: thin(util), clients: thin(clients) };
+}
+
+/**
+ * One radio's last hour (rule 204): the detail samples through the shared
+ * history reader, and the radio's current row for the band and channel its
+ * label names. Two indexed reads, only on a radio alert's email.
+ */
+async function loadApRadioSeries(assetId: string, radioIndex: number, since: Date, until: Date): Promise<ApRadioSeries> {
+  const [hist, radio] = await Promise.all([
+    readApRadioHistory(assetId, since, until, "detail", radioIndex),
+    prisma.assetApRadio.findFirst({ where: { assetId, radioIndex }, select: { band: true, channel: true } }),
+  ]);
+  return apRadioSeriesFrom(hist.samples, apRadioDimLabel({ radioIndex, band: radio?.band ?? null, channel: radio?.channel ?? null }));
+}
+
+/**
+ * A test alert's radio: a busy hour on a shared channel climbing past the
+ * highest threshold line near the end, and the clients that came with it.
+ */
+function sampleApRadioSeries(label: string, lines: readonly RadioThresholdLine[], from: number, to: number): ApRadioSeries {
+  const top = lines.length ? Math.max(...lines.map((l) => l.value)) : 70;
+  return {
+    label,
+    util: sampleWave(from, to, (f, i) => clamp(28 + 7 * Math.sin(f * 5.3) + 3 * Math.sin(i * 1.4) + (f > 0.8 ? (f - 0.8) * 5 * (top + 8 - 28) : 0), 0, 100)),
+    clients: sampleWave(from, to, (f, i) => Math.round(clamp(5 + 2 * Math.sin(f * 4.1) + Math.sin(i * 0.9) + (f > 0.75 ? (f - 0.75) * 36 : 0), 0, 64))),
+  };
+}
+
+/**
+ * A radio chart (rule 204): utilization with the automation's threshold lines,
+ * each in its severity's colour — "Threshold" when there is one, "<Severity>
+ * threshold" when bands add more — or connected clients with none. Labelled
+ * with the radio, since an AP has two or three and a FortiGate email names
+ * none of them.
+ */
+async function renderApRadioChart(
+  token: "chart.radioUtil" | "chart.radioClients",
+  series: ApRadioSeries,
+  o: { lines: readonly RadioThresholdLine[]; from: number; to: number },
+): Promise<RenderedChart> {
+  const meta = META[token];
+  const isUtil = token === "chart.radioUtil";
+  const points = isUtil ? series.util : series.clients;
+  const label = `${meta.label}: ${series.label}`;
+  const levels = isUtil
+    ? o.lines.map((l) => ({
+        value: l.value,
+        color: severityCss(l.severity),
+        legend: o.lines.length === 1 ? "Threshold" : `${l.severity.charAt(0).toUpperCase()}${l.severity.slice(1)} threshold`,
+      }))
+    : [];
+  const svg = sparklineSvg(points, {
+    label,
+    unit: meta.unit,
+    color: meta.color,
+    ...(meta.percent ? { yMin: 0, yMax: 100 } : { yMin: 0 }),
+    ...(levels.length ? { levels, seriesLegend: "Utilization" } : {}),
+    from: o.from,
+    to: o.to,
+  });
+  const png = points.length > 0 ? await rasterize(svg) : null;
+  const cid = `polaris-${token.replace(".", "-")}@polaris`;
+  return {
+    token,
+    cid,
+    hasData: points.length > 0,
+    summary: summaryLine(label, meta.unit, points),
+    attachment: png ? { cid, filename: `${token.replace(".", "-")}.png`, contentType: "image/png", content: png } : null,
+  };
+}
+
 /** A test alert's port series: quiet, then a climb past the threshold. */
 function sampleInterfaceRateSeries(metric: string, threshold: number | null, now: Date): SparkPoint[] {
   const spec = INTERFACE_RATE_CHART[metric];
@@ -2420,6 +2598,13 @@ export async function buildAlertCharts(
      * notificationDeliveryService (`widgetChartThresholdFromRule`).
      */
     widgetThreshold?: WidgetChartThreshold | null;
+    /**
+     * A radio utilization alert's threshold lines (rule 204) — the trigger's
+     * threshold and its severity bands, resolved per rule by
+     * notificationDeliveryService (`apRadioThresholdLinesFromRule`). Absent
+     * draws the chart with no line.
+     */
+    radioThresholds?: readonly RadioThresholdLine[] | null;
   },
 ): Promise<Map<ChartToken, RenderedChart>> {
   // Resolve the alias up front: from here on it's an ordinary token request,
@@ -2449,6 +2634,8 @@ export async function buildAlertCharts(
   // The port an interface RATE alert fired on (rule 159a) — its dimension.
   const ratePort = isInterfaceRateAlert(opts?.metric) ? (opts?.dimension ?? opts?.sensorName ?? null)
     : opts?.metric === "systemInfoFailedPolls" ? failedStreamDim : null;
+  // The radio a radio alert fired on (rule 204) — its dimension, the index.
+  const radio = isApRadioScopedAlert(opts?.metric) ? parseApRadioDimension(opts?.dimension ?? opts?.sensorName ?? null) : null;
   const wanted = chartTokensForAlert(tokens, opts?.metric, {
     // A test alert (sampleData) has an invented device, so whether its port is
     // a WAN member is not a question with an answer.
@@ -2457,8 +2644,34 @@ export async function buildAlertCharts(
     mount: !!mountPath,
     ratePort: !!ratePort,
     widget: isWidgetScopedAlert(opts?.metric) && !!(opts?.dimension ?? opts?.sensorName),
+    radio: !!radio,
   });
   if (wanted.size === 0) return out;
+
+  // The radio's two charts (rule 204) are built on their own, like the port's:
+  // one read of its samples serves both, and on a radio alert they are the
+  // only charts, so there is nothing to run them alongside.
+  if (radio && AP_RADIO_CHART_TOKENS.some((t) => wanted.has(t))) {
+    const to = (opts?.now ?? new Date()).getTime();
+    const from = to - CHART_WINDOW_MS;
+    const lines = opts?.radioThresholds ?? [];
+    let series: ApRadioSeries | null = null;
+    if (opts?.sampleData) {
+      series = sampleApRadioSeries(radio.label ?? apRadioDimLabel({ radioIndex: radio.radioIndex, band: null, channel: null }), lines, from, to);
+    } else if (assetId) {
+      series = await loadApRadioSeries(assetId, radio.radioIndex, new Date(from), new Date(to)).catch((err) => {
+        logger.warn({ err: (err as Error)?.message, assetId, radioIndex: radio.radioIndex }, "alert radio chart load failed — sending without it");
+        return null;
+      });
+    }
+    if (series) {
+      for (const token of AP_RADIO_CHART_TOKENS) {
+        if (wanted.has(token)) out.set(token, await renderApRadioChart(token as "chart.radioUtil" | "chart.radioClients", series, { lines, from, to }));
+      }
+    }
+    if (aliasWanted && primary && out.has(primary)) out.set("chart.trigger", { ...out.get(primary)!, token: "chart.trigger" });
+    return out;
+  }
 
   // The widget's own chart (rule 181) is built on its own, like the port's.
   let widgetChart: WidgetChart | null = null;
@@ -2656,6 +2869,8 @@ export async function buildAlertCharts(
     "chart.interfaceIn": [],
     "chart.interfaceOut": [],
     "chart.widget": [],
+    "chart.radioUtil": [],
+    "chart.radioClients": [],
   };
 
   /** The health check's own SLA target for a chart, when it configures one. */

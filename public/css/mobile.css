@@ -2528,6 +2528,15 @@ button, .list-item, .chip { touch-action: manipulation; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A severity band's caption on a line chart (charts.js lineChart `tiers`),
+   at the right just above its dashed line, in the band's colour. */
+.chart-wrap .chart-tier-label {
+  position: absolute;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
 .chart-wrap .chart-empty {
   position: absolute;
   inset: 0;
@@ -3560,6 +3569,61 @@ html:active-view-transition-type(polaris-theme)::view-transition-new(polaris-the
    direction the values climb. */
 .list-sort-dir { transform: rotate(180deg); transition: transform .15s ease; }
 .list-sort-dir.desc { transform: none; }
+
+/* The asset sheet's Wireless pages (asset-detail.js "Wireless pages"): the
+   list toolbar inside a sheet page (the sheet pads its own sides), then the
+   access point → radio → client tree — a group head of chevron, name (a link
+   to the AP or to the radio's graphs) and a muted summary that truncates
+   before the row wraps. */
+.asset-page .list-toolbar { padding: 0 0 8px; }
+.wl-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 0;
+  cursor: pointer;
+  border-top: 1px solid var(--md-outline-variant, var(--md-outline));
+}
+.wl-chev { width: 18px; height: 18px; flex: none; fill: currentColor; }
+.wl-group-name { flex: none; }
+.wl-group-sub {
+  min-width: 0;
+  color: var(--md-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wl-radio-link { color: var(--md-primary); text-decoration: none; }
+.list-item.wl-client { padding-right: 0; min-height: 0; }
+.wl-ap-info, .wl-none { font-size: 13px; padding: 2px 0 6px 24px; }
+.wl-more {
+  display: block;
+  width: 100%;
+  padding: 4px 0 8px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--md-on-surface-variant);
+  cursor: pointer;
+}
+
+/* A radio's graphs page (asset-detail.js renderApRadioPage): one opaque card,
+   the range control, then Channel utilization and Connected clients, each
+   with its title, a right-aligned note and a muted summary under the plot. */
+.apradio-card { padding: 16px; margin-bottom: 8px; }
+.apradio-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.apradio-chart { min-height: 140px; }
+.apradio-sub { margin-top: 8px; }
+.apradio-rule { height: 1px; margin: 16px 0 14px; background: var(--md-outline-variant); }
 
 .chip-row.wrap { flex-wrap: wrap; overflow-x: visible; }
 .sort-options .list-item { min-height: 48px; padding-left: 0; padding-right: 0; }

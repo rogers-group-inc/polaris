@@ -88,7 +88,13 @@ router.get("/:id/metric-thresholds", requirePermission("assets", "read"), async 
     // Interface charts are one port's series (if* / fc* metrics, rule 159a).
     const ifName = req.query.ifName ? String(req.query.ifName).slice(0, 255) : undefined;
     const alias = req.query.alias ? String(req.query.alias).slice(0, 255) : undefined;
-    const dimension = sensorName || sensorClass || checkId || ifName ? { sensorName, sensorClass, checkId, ifName, alias } : undefined;
+    // A FortiAP radio chart is one radio's band (apChannelUtilPct).
+    const radioBandQ = req.query.radioBand ? String(req.query.radioBand) : undefined;
+    const radioBand = radioBandQ === "2.4GHz" || radioBandQ === "5GHz" || radioBandQ === "6GHz" ? radioBandQ : undefined;
+    if (radioBandQ && !radioBand) throw new AppError(400, "radioBand must be 2.4GHz, 5GHz or 6GHz");
+    const dimension = sensorName || sensorClass || checkId || ifName || radioBand
+      ? { sensorName, sensorClass, checkId, ifName, alias, radioBand }
+      : undefined;
     res.json({ metric, tiers: await getMetricSeverityTiers(id, metric, dimension) });
   } catch (err) {
     next(err);

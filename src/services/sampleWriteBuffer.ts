@@ -166,6 +166,8 @@ export interface ApRadioSampleRow {
   band: string | null;
   channel: number | null;
   channelUtilPct: number | null;
+  /** The controller's client count for the radio on the same poll. */
+  clientCount: number | null;
 }
 
 /** Selection cadence for system-info samples (interface / storage / ipsec).

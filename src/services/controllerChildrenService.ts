@@ -25,6 +25,7 @@ import { EXCLUDED_LIFECYCLE_STATUSES } from "../utils/assetInvariants.js";
 import { controllerStampWhereOr, readFirewallDeviceName } from "../utils/fortinetParentKey.js";
 import { fillAccessPortVlans, type PortVlanState } from "../utils/macForwarding.js";
 import { getVlanNamesForAsset, portVlansFor, readPortVlans } from "./vlanNameService.js";
+import { CHANNEL_UTIL_FRESH_MS } from "./apRadioService.js";
 
 export type ControllerChildType = "access_point" | "switch";
 
@@ -114,16 +115,85 @@ function byHostname(a: ControllerChild, b: ControllerChild): number {
  */
 export async function getControllerWireless(gateId: string) {
   const aps = await listControllerChildren(gateId, "access_point");
-  const stations = aps.length === 0 ? [] : await prisma.assetWirelessStation.findMany({
-    where: { apAssetId: { in: aps.map((a) => a.id) } },
-    orderBy: [{ ssid: "asc" }, { staMacAddr: "asc" }],
-    select: {
-      apAssetId: true, staMacAddr: true, staIpAddr: true, ssid: true, radioId: true,
-      band: true, vlanId: true, bssid: true, signalStrength: true, lastSeen: true,
-      matchedAsset: { select: MATCHED_SELECT },
-    },
+  if (aps.length === 0) return { accessPoints: aps, stations: [], radios: [] as ControllerApRadio[] };
+  const apIds = aps.map((a) => a.id);
+  const [stations, radios] = await Promise.all([
+    prisma.assetWirelessStation.findMany({
+      where: { apAssetId: { in: apIds } },
+      orderBy: [{ ssid: "asc" }, { staMacAddr: "asc" }],
+      select: {
+        apAssetId: true, staMacAddr: true, staIpAddr: true, ssid: true, radioId: true,
+        band: true, vlanId: true, bssid: true, signalStrength: true, lastSeen: true,
+        matchedAsset: { select: MATCHED_SELECT },
+      },
+    }),
+    readControllerApRadios(apIds),
+  ]);
+  return { accessPoints: aps, stations, radios };
+}
+
+/** One radio of one of the gate's FortiAPs, the middle level of the Wireless tree. */
+export interface ControllerApRadio {
+  apAssetId: string;
+  radioIndex: number;
+  band: string | null;
+  mode: string | null;
+  channel: number | null;
+  bandwidthMhz: number | null;
+  txPowerPct: number | null;
+  txPowerOper: number | null;
+  clientCount: number | null;
+  /** Latest channel-utilization reading inside CHANNEL_UTIL_FRESH_MS, else null. */
+  channelUtilPct: number | null;
+  channelUtilAt: Date | null;
+}
+
+/**
+ * Every radio of the given APs with its latest channel utilization. Two reads
+ * however many APs the gate has (~780 APs / ~2,300 radios at the large end):
+ * the inventory rows with a tight select, and ONE DISTINCT ON over the sample
+ * hypertable for the newest reading per (AP, radio), bounded to the freshness
+ * window so it touches only the last hour's chunk(s) and rides the
+ * (assetId, radioIndex, timestamp) index.
+ */
+async function readControllerApRadios(apIds: string[]): Promise<ControllerApRadio[]> {
+  if (apIds.length === 0) return [];
+  const freshSince = new Date(Date.now() - CHANNEL_UTIL_FRESH_MS);
+  const [rows, util] = await Promise.all([
+    prisma.assetApRadio.findMany({
+      where: { assetId: { in: apIds } },
+      orderBy: [{ assetId: "asc" }, { radioIndex: "asc" }],
+      select: {
+        assetId: true, radioIndex: true, band: true, mode: true, channel: true,
+        bandwidthMhz: true, txPowerPct: true, txPowerOper: true, clientCount: true,
+      },
+    }),
+    prisma.$queryRawUnsafe<Array<{ assetId: string; radioIndex: number; channelUtilPct: number; timestamp: Date }>>(
+      `SELECT DISTINCT ON ("assetId", "radioIndex") "assetId", "radioIndex", "channelUtilPct", "timestamp"
+         FROM "asset_ap_radio_samples"
+        WHERE "assetId" = ANY($1::text[]) AND "timestamp" >= $2 AND "channelUtilPct" IS NOT NULL
+        ORDER BY "assetId", "radioIndex", "timestamp" DESC`,
+      apIds, freshSince,
+    ),
+  ]);
+  const latest = new Map<string, { pct: number; at: Date }>();
+  for (const u of util) latest.set(`${u.assetId}|${u.radioIndex}`, { pct: u.channelUtilPct, at: u.timestamp });
+  return rows.map((r) => {
+    const u = latest.get(`${r.assetId}|${r.radioIndex}`);
+    return {
+      apAssetId: r.assetId,
+      radioIndex: r.radioIndex,
+      band: r.band,
+      mode: r.mode,
+      channel: r.channel,
+      bandwidthMhz: r.bandwidthMhz,
+      txPowerPct: r.txPowerPct,
+      txPowerOper: r.txPowerOper,
+      clientCount: r.clientCount,
+      channelUtilPct: u?.pct ?? null,
+      channelUtilAt: u?.at ?? null,
+    };
   });
-  return { accessPoints: aps, stations };
 }
 
 /**

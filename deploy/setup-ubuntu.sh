@@ -353,7 +353,7 @@ else
 fi
 
 # ─── 2b. TimescaleDB (REQUIRED) ─────────────────────────────────────────────
-# Not optional and not "recommended": Polaris's thirty monitoring sample
+# Not optional and not "recommended": Polaris's thirty-six monitoring sample
 # and rollup tables are hypertables, and without the extension the retention
 # prune degrades to row-by-row deleteMany over tables that reach tens of
 # millions of rows, compression never runs, and the restore path's

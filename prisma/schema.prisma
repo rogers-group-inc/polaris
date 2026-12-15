@@ -3159,11 +3159,60 @@ model AssetApRadioSample {
   // 0-100: the share of airtime the radio found the channel busy (its own
   // traffic, other BSSs and non-Wi-Fi energy together), as FortiOS reports it.
   channelUtilPct Float?
+  // The controller's client count for this radio on the same managed_ap row
+  // and the same poll. NULL on rows written before the column existed and
+  // when the controller does not report one.
+  clientCount    Int?
 
   @@id([id, timestamp])
   @@index([assetId, timestamp])
   @@index([assetId, radioIndex, timestamp])
   @@map("asset_ap_radio_samples")
+}
+
+// FortiAP per-radio rollups (gauge aggregates + sampleCount), keyed by radio,
+// the "apRadio" source of sampleRollupService. `band` / `channel` are the
+// LAST value in the bucket (a DFS move mid-hour shows where the radio ended
+// up). Retention rides the CPU & memory entity's hourly / daily windows, the
+// stream that writes the detail rows. Hypertables on bucketStart, no FK.
+model AssetApRadioSampleHourly {
+  id                String   @default(uuid())
+  assetId           String
+  bucketStart       DateTime
+  radioIndex        Int
+  band              String?
+  channel           Int?
+  sampleCount       Int
+  avgChannelUtilPct Float?
+  maxChannelUtilPct Float?
+  avgClientCount    Float?
+  maxClientCount    Int?
+
+  @@id([id, bucketStart])
+  @@unique([bucketStart, assetId, radioIndex])
+  @@index([assetId, bucketStart])
+  @@index([assetId, radioIndex, bucketStart])
+  @@map("asset_ap_radio_samples_hourly")
+}
+
+model AssetApRadioSampleDaily {
+  id                String   @default(uuid())
+  assetId           String
+  bucketStart       DateTime
+  radioIndex        Int
+  band              String?
+  channel           Int?
+  sampleCount       Int
+  avgChannelUtilPct Float?
+  maxChannelUtilPct Float?
+  avgClientCount    Float?
+  maxClientCount    Int?
+
+  @@id([id, bucketStart])
+  @@unique([bucketStart, assetId, radioIndex])
+  @@index([assetId, bucketStart])
+  @@index([assetId, radioIndex, bucketStart])
+  @@map("asset_ap_radio_samples_daily")
 }
 
 // One row per VAP (broadcast SSID) on a FortiAP radio — the middle level of

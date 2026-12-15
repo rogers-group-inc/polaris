@@ -26,7 +26,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { logger } from "../utils/logger.js";
 import { notificationsPageUrl, pushDeepLinkUrl, ackUrlForEmail, ackUrlForPush, assetUrlForPush } from "../utils/notificationTemplate.js";
 import { isWidgetScopedAlert, widgetChartThresholdFromRule, type WidgetChartThreshold } from "./alertWidgetChartService.js";
-import { buildAlertCharts, chartTokensIn, substituteChartTokens, attachmentsFor, isStorageScopedAlert, isInterfaceRateAlert, storageThresholdFromTrigger, isMemoryForecastAlert, memoryForecastTargetFromRule, type ChartToken, type RenderedChart, type MemoryForecastTarget } from "./alertChartService.js";
+import { buildAlertCharts, chartTokensIn, substituteChartTokens, attachmentsFor, isStorageScopedAlert, isInterfaceRateAlert, storageThresholdFromTrigger, isMemoryForecastAlert, memoryForecastTargetFromRule, isApRadioScopedAlert, apRadioThresholdLinesFromRule, type ChartToken, type RenderedChart, type MemoryForecastTarget, type RadioThresholdLine } from "./alertChartService.js";
 import { buildInterfaceLldpBlocks, interfaceTokensIn, substituteInterfaceTokens } from "./alertInterfaceService.js";
 import { buildTopProcessBlocks, processTokensIn, substituteProcessTokens } from "./alertProcessService.js";
 import { buildDependencyPathBlocks, dependencyPathTokensIn, substituteDependencyPathTokens } from "./alertDependencyPathService.js";
@@ -152,6 +152,8 @@ interface RenderMemo {
   memoryForecast: Map<string, Promise<MemoryForecastTarget | null>>;
   /** Per (rule, severity): the line a custom widget value chart draws (rule 181). */
   widgetThreshold: Map<string, Promise<WidgetChartThreshold | null>>;
+  /** Per rule: a radio utilization chart's threshold lines (rule 204). */
+  radioThresholds: Map<string, Promise<RadioThresholdLine[]>>;
   /** Keyed by notification AND dispatch: the recipient lines describe one
    *  fan-out, so the two email rows of a single fire share an entry while a
    *  reminder drained in the same pass gets its own. Both transports resolve
@@ -166,7 +168,7 @@ interface RenderMemo {
 }
 
 function newRenderMemo(): RenderMemo {
-  return { charts: new Map(), lossWindow: new Map(), storageThreshold: new Map(), memoryForecast: new Map(), widgetThreshold: new Map(), recipients: new Map(), processes: new Map(), dependencyPath: new Map(), pathGraph: new Map() };
+  return { charts: new Map(), lossWindow: new Map(), storageThreshold: new Map(), memoryForecast: new Map(), widgetThreshold: new Map(), radioThresholds: new Map(), recipients: new Map(), processes: new Map(), dependencyPath: new Map(), pathGraph: new Map() };
 }
 
 /** Memoized read-through: one build per (alert, exact chart set) per drain. */
@@ -260,6 +262,23 @@ async function widgetChartThreshold(ruleId: string | null, severity: string): Pr
   }
 }
 
+/**
+ * A radio utilization alert's threshold lines (rule 204): the trigger's
+ * threshold and its severity bands. One indexed read per drain per rule, only
+ * for an alert that draws the radio chart; empty on any failure, which draws
+ * no line.
+ */
+async function radioChartThresholds(ruleId: string | null): Promise<RadioThresholdLine[]> {
+  if (!ruleId) return [];
+  try {
+    const rule = await prisma.notificationRule.findUnique({ where: { id: ruleId }, select: { trigger: true, severity: true, severityBands: true } });
+    return rule ? apRadioThresholdLinesFromRule({ trigger: rule.trigger, severity: rule.severity, severityBands: rule.severityBands as unknown as SeverityBand[] | null }) : [];
+  } catch (err) {
+    logger.debug({ err: (err as Error)?.message, ruleId }, "radio chart threshold lookup failed — drawing without it");
+    return [];
+  }
+}
+
 function titleFor(n: DeliveryRow["notification"], meta?: Record<string, unknown>): string {
   const sev = severityFor(n, meta).toUpperCase();
   return n.assetHostname ? `[${sev}] ${n.assetHostname}` : `[${sev}] Polaris notification`;
@@ -329,6 +348,11 @@ async function emailMessageFor(d: DeliveryRow, meta: Record<string, unknown>, ur
         ? await memoize(memo.widgetThreshold, `${d.notification.ruleId ?? ""}|${d.notification.severity}`,
             () => widgetChartThreshold(d.notification.ruleId, d.notification.severity))
         : null;
+      // A radio utilization alert's chart draws the automation's threshold
+      // and its severity bands (rule 204).
+      const radioThresholds = isApRadioScopedAlert(d.notification.metric) && (wanted.has("chart.radioUtil") || wanted.has("chart.trigger"))
+        ? await memoize(memo.radioThresholds, d.notification.ruleId ?? "", () => radioChartThresholds(d.notification.ruleId))
+        : null;
       // A test alert has no asset and no telemetry — it is about an invented
       // device — so its charts are GENERATED. Same memo key shape, same
       // pruning afterwards: the operator is testing what the email looks like,
@@ -347,6 +371,7 @@ async function emailMessageFor(d: DeliveryRow, meta: Record<string, unknown>, ur
                 ruleThreshold,
                 memoryForecast,
                 widgetThreshold,
+                radioThresholds,
               }),
           )
         : assetId
@@ -369,6 +394,7 @@ async function emailMessageFor(d: DeliveryRow, meta: Record<string, unknown>, ur
                 ruleThreshold,
                 memoryForecast,
                 widgetThreshold,
+                radioThresholds,
                 // The loss chart follows the automation's own History window; only
                 // resolved when the body embeds one, and only meaningful there.
                 lossWindowMs: wanted.has("chart.probeLoss") || wanted.has("chart.trigger")

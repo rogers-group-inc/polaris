@@ -1,49 +1,56 @@
 /**
- * tests/unit/assetWirelessTreeDom.test.ts — the asset-details Wireless tab's
- * radio → SSID → client tree (public/js/assets.js).
+ * tests/unit/assetWirelessTreeDom.test.ts — the Wireless table on the asset
+ * slide-over: an AP's own Wireless tab (`_renderWirelessStationsCard`) and a
+ * FortiGate's (`_loadAssetChildWireless`), both drawn by `_renderWirelessTree`
+ * against the real TableSF.
  *
- * The tab used to be a flat list of connected clients, which answered "who is
- * connected" and nothing about the radio they are connected to. What's pinned
- * here is the part that would rot silently:
- *  - a client is filed under the SSID it actually joined, BSSID first, with
- *    (radio, SSID-name) as the fallback — file it wrong and the tree reads as
- *    confidently as when it is right;
- *  - a client that matches nothing is SHOWN rather than dropped, or the tree
- *    quietly disagrees with the client count;
- *  - the per-radio client count is counted from the rows below it rather than
- *    taken from the controller's own tally, which disagrees mid-roam;
- *  - transmit power is rendered as the sources reported it — a percentage
- *    from the controller, and the MIB's bare integers WITHOUT a unit, since
- *    that module publishes no UNITS clause and appending "dBm" to a number
- *    nobody called dBm would read as a measurement;
- *  - an AP with no radio inventory yet still gets the old flat table, so the
- *    tab never regresses to empty while discovery fills it in.
+ * The tree, filter and sort rules are pinned on PolarisAssetShared in
+ * tests/unit/wirelessTable.test.ts. What is pinned here is the drawing:
+ *  - Access point → Radio → Client rows, SSID a column, the counts counted
+ *    from the rows below (never the controller's tally, which disagrees
+ *    mid-roam), power as each source reported it (the MIB's integers WITHOUT
+ *    a unit), utilization an em dash rather than 0% when there is no reading;
+ *  - an AP with no radio inventory still lists its clients, grouped under the
+ *    radio each names, so the tab never reads empty while discovery fills in;
+ *  - the header filters (TableSF) narrow the tree, keep parents as headings,
+ *    open what they kept, and persist per user and per tab, restored before
+ *    the first paint;
+ *  - a radio name opens its graphs, a client name its asset, an AP heading the
+ *    AP, through the standard row menu;
+ *  - a FortiGate's tab starts with every AP collapsed.
  *
- * assets.js is a ~17k-line browser script with no module boundary, so the
- * functions under test are sliced out by name and eval'd with the app-shell
- * globals stubbed — the approach of tests/unit/assetAlertsTabDom.test.ts.
+ * The assets page has no module boundary, so the functions under test are
+ * sliced out by name and eval'd with the app-shell globals stubbed.
  *
  * @vitest-environment happy-dom
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { loadSharedModules } from "./_sharedModules.js";
 import { assetsSource } from "./_assetsSource.js";
 
-// assets.js / the mobile files read PolarisChartShared + PolarisAssetShared,
-// which their pages load first (public/js/chart-shared.js, asset-shared.js).
 loadSharedModules();
 
 const g = globalThis as Record<string, any>;
-
 const assetsLines = assetsSource().split(/\r?\n/);
+const tableSfSrc = readFileSync(resolve(__dirname, "../../public/js/table-sf.js"), "utf8");
 
-/** Slice a top-level `function NAME(...) {` … `}` block out of assets.js. */
+/** Slice a top-level `function NAME(...) {` … `}` block out of the assets page. */
 function fnSrc(name: string): string {
-  const start = assetsLines.findIndex((l) => l.startsWith(`function ${name}(`));
-  if (start < 0) throw new Error(`assets.js: function ${name} not found`);
+  const start = assetsLines.findIndex((l) => l.startsWith(`function ${name}(`) || l.startsWith(`async function ${name}(`));
+  if (start < 0) throw new Error(`assets page: function ${name} not found`);
   const end = assetsLines.findIndex((l, i) => i > start && l === "}");
-  if (end < 0) throw new Error(`assets.js: no end of function ${name}`);
+  if (end < 0) throw new Error(`assets page: no end of function ${name}`);
+  return assetsLines.slice(start, end + 1).join("\n");
+}
+
+/** Slice a top-level `var NAME = …;` statement (one or more lines). */
+function varSrc(name: string): string {
+  const start = assetsLines.findIndex((l) => l.startsWith(`var ${name} =`));
+  if (start < 0) throw new Error(`assets page: var ${name} not found`);
+  const end = assetsLines.findIndex((l, i) => i >= start && /;\s*$/.test(l));
   return assetsLines.slice(start, end + 1).join("\n");
 }
 
@@ -53,26 +60,23 @@ const FN_NAMES = [
   "_radioBandLabel",
   "_wirelessChip",
   "_treeElbow",
-  "_radioPowerLabel",
+  "_radioPowerCellHTML",
   "_radioChannelUtilHTML",
-  "_buildWirelessTree",
-  "_stationEndpointHTML",
-  "_wirelessStationRow",
+  "_wirelessHeadHTML",
+  "_wirelessToggleHTML",
+  "_wirelessApRow",
   "_wirelessRadioRow",
-  "_wirelessVapRow",
-  "_wirelessHaystackHas",
-  "_wirelessStationMatches",
+  "_wirelessStationRow",
+  "_wirelessRowsHTML",
+  "_wirelessRowMenuItems",
+  "_renderWirelessTree",
+  "_wireWirelessBody",
   "_childFilterMatches",
   "_portVlansHTML",
   "_vlanPillHTML",
   "_vlanOptionLabel",
-  "_filterWirelessTree",
-  "_renderWirelessTree",
-  "_wirelessBandLabel",
   "_renderWirelessStationsCard",
-  "_renderWirelessFlatTable",
-  // The body's delegated toggle / endpoint-link listener (CQ-F042).
-  "_wireWirelessBody",
+  "_loadAssetChildWireless",
   // The cadence · freshness · Poll strip every branch of the tab renders.
   "_formatPollingInterval",
   "_cadenceChipHTML",
@@ -83,6 +87,9 @@ const FN_NAMES = [
 ];
 
 let container: HTMLElement;
+let opened: string[];
+let radioPanels: any[][];
+let menus: string[][];
 
 beforeEach(() => {
   g.escapeHtml = (s: any) =>
@@ -91,10 +98,23 @@ beforeEach(() => {
   g._staleBannerHTML = () => "";
   g._streamFailureError = () => null;
   g.applyTableLayout = vi.fn();
-  g._assetTableTypeKey = () => "asset-wireless";
+  g._assetTableTypeKey = (k: string) => k + "-access_point";
   g._screenshotTableEl = vi.fn();
   g._assetMonitorStreamSource = () => ({ polling: "snmp" });
-  g.openViewModal = vi.fn();
+  opened = [];
+  g.openViewModal = (id: string) => { opened.push(id); };
+  radioPanels = [];
+  g.openApRadioDetailPanel = (...args: any[]) => { radioPanels.push(args); };
+  // showRowMenu's plain-click half: record the menu, run the primary item.
+  menus = [];
+  g.showRowMenu = (_anchor: unknown, items: { label?: string; primary?: boolean; onSelect?: () => void }[]) => {
+    menus.push(items.filter((i) => i.label).map((i) => i.label!));
+    const p = items.find((i) => i.primary);
+    if (p && p.onSelect) p.onSelect();
+  };
+  g.copyTextToClipboard = vi.fn(async () => true);
+  g.showToast = vi.fn();
+  g._currentAssetForRefresh = null;
   // Strip dependencies that live outside this slice. The cadence is fixed at
   // 60 s so the amber threshold in the tests below is a known quantity.
   g._streamSourceBadgeHTML = () => '<span class="asset-stream-source-badge">SNMP · every 1m · Integration</span>';
@@ -106,11 +126,11 @@ beforeEach(() => {
   g.formatDateTime = (v: any) => new Date(v).toISOString();
   g.canProbeAssets = () => true;
   g._wireCurrentStateRefresh = vi.fn();
-  g._assetWirelessFilter = {};
-  // Synchronous here so a typed filter re-renders before the assertion.
-  g.debounce = (fn: (...a: any[]) => void) => fn;
   try { globalThis.localStorage.clear(); } catch { /* happy-dom always has one */ }
 
+  (0, eval)(tableSfSrc);
+  g.PolarisPrefs = (globalThis as any).window.PolarisPrefs;
+  (0, eval)(["_WIRELESS_COLS", "_WIRELESS_COL_W", "_WL_DASH"].map(varSrc).join("\n"));
   (0, eval)(FN_NAMES.map(fnSrc).join("\n\n"));
 
   document.body.innerHTML = '<div id="mount"></div>';
@@ -118,7 +138,7 @@ beforeEach(() => {
 });
 
 /** Two radios, three SSIDs — the shape a real dual-band FortiAP reports. */
-function makeRadios() {
+function makeRadios(): any[] {
   return [
     {
       radioIndex: 1, band: "2.4GHz", mode: "ap", radioType: "802.11n", channel: 6,
@@ -140,146 +160,201 @@ function makeRadios() {
   ];
 }
 
-const ASSET = { id: "ap-1", assetType: "access_point", monitored: true };
+const STATIONS = [
+  { staMacAddr: "11:11:11:11:11:11", bssid: "AA:BB:CC:00:00:11", ssid: "CORP", radioId: 2, staIpAddr: "10.0.0.5", signalStrength: -52 },
+  { staMacAddr: "22:22:22:22:22:22", bssid: "AA:BB:CC:00:00:12", ssid: "GUEST", radioId: 2, staIpAddr: "10.0.9.7",
+    matchedAsset: { id: "laptop-1", hostname: "LAPTOP-JD" } },
+  { staMacAddr: "33:33:33:33:33:33", bssid: null, ssid: "CORP", radioId: 1 },
+];
 
-describe("_buildWirelessTree", () => {
-  it("files a client under the SSID whose BSSID it reported", () => {
-    const tree = g._buildWirelessTree(makeRadios(), [
-      { staMacAddr: "11:11:11:11:11:11", bssid: "AA:BB:CC:00:00:12", ssid: "GUEST", radioId: 2 },
-    ]);
-    expect(tree.radios[1].vaps[1].stations.map((s: any) => s.staMacAddr)).toEqual(["11:11:11:11:11:11"]);
-    expect(tree.unplaced).toEqual([]);
-  });
+const ASSET = {
+  id: "ap-1", hostname: "FAP-1", assetType: "access_point", monitored: true,
+  fortinetTopology: { role: "fortiap", controllerFortigate: "FGT-1" },
+};
 
-  // One SSID on two radios is the normal case, so a name-only match has to be
-  // scoped by radio or every 5 GHz client lands under the 2.4 GHz VAP.
-  it("falls back to (radio, SSID) when no BSSID was reported, scoped to that radio", () => {
-    const tree = g._buildWirelessTree(makeRadios(), [
-      { staMacAddr: "22:22:22:22:22:22", bssid: null, ssid: "CORP", radioId: 2 },
-    ]);
-    expect(tree.radios[0].vaps[0].stations).toEqual([]);
-    expect(tree.radios[1].vaps[0].stations.map((s: any) => s.staMacAddr)).toEqual(["22:22:22:22:22:22"]);
-  });
+const settle = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+const rows = () => Array.from(container.querySelectorAll("tbody tr")) as HTMLElement[];
+const radioRows = () => rows().filter((tr) => tr.classList.contains("wl-radio-row"));
+const clientRows = () => rows().filter((tr) => tr.classList.contains("wl-client-row"));
+const headers = () => Array.from(container.querySelectorAll("thead th")).map((th) => th.getAttribute("data-sf-key"));
+function cell(tr: HTMLElement, key: string): HTMLElement {
+  return tr.querySelectorAll(":scope > td")[headers().indexOf(key)] as HTMLElement;
+}
+function renderAp(si: Record<string, any> = {}, asset: Record<string, any> = ASSET): void {
+  g._renderWirelessStationsCard(container, { apRadios: makeRadios(), wirelessStations: STATIONS, ...si }, asset);
+}
+async function typeFilter(key: string, value: string): Promise<void> {
+  const inp = container.querySelector(`th[data-sf-key="${key}"] input.sf-filter`) as HTMLInputElement;
+  inp.value = value;
+  inp.dispatchEvent(new Event("input", { bubbles: true }));
+  await settle(260);
+}
 
-  it("prefers the BSSID over the SSID name when the two disagree", () => {
-    const tree = g._buildWirelessTree(makeRadios(), [
-      // Says CORP on radio 1, but the BSSID is the 5 GHz GUEST VAP's.
-      { staMacAddr: "33:33:33:33:33:33", bssid: "AA:BB:CC:00:00:12", ssid: "CORP", radioId: 1 },
-    ]);
-    expect(tree.radios[1].vaps[1].stations.map((s: any) => s.staMacAddr)).toEqual(["33:33:33:33:33:33"]);
-    expect(tree.radios[0].vaps[0].stations).toEqual([]);
-  });
-
-  it("keeps a client that matches nothing instead of dropping it", () => {
-    const tree = g._buildWirelessTree(makeRadios(), [
-      { staMacAddr: "44:44:44:44:44:44", bssid: "DE:AD:BE:EF:00:01", ssid: "OLD-SSID", radioId: 9 },
-    ]);
-    expect(tree.unplaced.map((s: any) => s.staMacAddr)).toEqual(["44:44:44:44:44:44"]);
-  });
-});
-
-describe("_renderWirelessTree", () => {
-  it("renders a row per radio, per SSID and per client", () => {
-    g._renderWirelessTree(container, makeRadios(), [
-      { staMacAddr: "11:11:11:11:11:11", bssid: "AA:BB:CC:00:00:11", ssid: "CORP", radioId: 2, staIpAddr: "10.0.0.5", band: "5GHz", signalStrength: -52 },
-    ], ASSET, null);
-    const text = container.textContent || "";
-    expect(text).toContain("Radio 1");
-    expect(text).toContain("2.4 GHz");
-    expect(text).toContain("Radio 2");
-    expect(text).toContain("CORP");
-    expect(text).toContain("GUEST");
-    expect(text).toContain("11:11:11:11:11:11");
-    expect(text).toContain("10.0.0.5");
-    expect(text).toContain("-52 dBm");
-    // Channel + width ride the radio row.
-    expect(text).toContain("ch 149");
-    expect(text).toContain("80 MHz");
+describe("an AP's Wireless tab", () => {
+  it("draws a row per radio and per client, SSID a column", () => {
+    renderAp();
+    expect(headers()).toEqual(["name", "ssid", "vlan", "band", "channel", "util", "ip", "power"]);
+    expect(container.querySelector("thead th")!.textContent).toContain("Name");
+    expect(radioRows().map((tr) => tr.querySelector("button.wl-menu, strong")!.textContent)).toEqual(["Radio 1", "Radio 2"]);
+    expect(clientRows()).toHaveLength(3);
+    const r2 = radioRows()[1]!;
+    expect(cell(r2, "band").textContent).toBe("5 GHz");
+    expect(cell(r2, "channel").textContent).toBe("149 · 80 MHz");
+    const c = clientRows().find((tr) => tr.textContent!.includes("11:11:11:11:11:11"))!;
+    expect(cell(c, "ssid").textContent).toBe("CORP");
+    expect(cell(c, "vlan").textContent).toBe("10");
+    expect(cell(c, "band").textContent).toBe("5 GHz");
+    expect(cell(c, "ip").textContent).toBe("10.0.0.5");
+    expect(cell(c, "power").textContent).toBe("-52 dBm");
+    expect(container.querySelector("#asset-wireless-counts")!.textContent).toBe("(3 clients on 2 radios)");
   });
 
   // The controller's own clientCount (99 in the fixture) disagrees with the
   // list while a client is roaming; the number next to a list must match it.
   it("counts clients from the rows below, not from the controller's tally", () => {
-    g._renderWirelessTree(container, makeRadios(), [
-      { staMacAddr: "11:11:11:11:11:11", bssid: "AA:BB:CC:00:00:11", ssid: "CORP", radioId: 2 },
-      { staMacAddr: "22:22:22:22:22:22", bssid: "AA:BB:CC:00:00:11", ssid: "CORP", radioId: 2 },
-    ], ASSET, null);
-    const text = container.textContent || "";
-    expect(text).toContain("2 clients");
-    expect(text).toContain("0 clients");
-    expect(text).not.toContain("99 clients");
+    renderAp();
+    expect(radioRows()[1]!.textContent).toContain("2 clients");
+    expect(radioRows()[0]!.textContent).toContain("1 client");
+    expect(container.textContent).not.toContain("99 clients");
   });
 
+  // Compact in the cell, the full form in its tooltip; never a unit the MIB
+  // does not state.
   it("shows power as each source reported it, never converted", () => {
-    g._renderWirelessTree(container, makeRadios(), [], ASSET, null);
-    const text = container.textContent || "";
-    // Radio 2 has both: the MIB's trio, unit-less because the module states
-    // no unit, and the controller's percentage, labelled as one.
-    expect(text).toContain("17 (cfg 1, max 20)");
-    expect(text).toContain("100%");
-    // Never invent a unit for the MIB's integers.
-    expect(text).not.toContain("17 dBm");
-    // Radio 1 has only the controller's percentage.
-    expect(text).toContain("70%");
+    renderAp();
+    const p2 = cell(radioRows()[1]!, "power");
+    expect(p2.textContent).toBe("17 · 100% auto");
+    expect(p2.querySelector("[title]")!.getAttribute("title")).toContain("17 (cfg 1, max 20) · 100%");
+    expect(container.textContent).not.toContain("17 dBm");
+    expect(cell(radioRows()[0]!, "power").textContent).toBe("70%");
   });
 
-  // Business rule 204: the Channel utilization column — a reading on the radio
-  // row, an em dash (never 0%) where none is fresh, nothing on SSID / client rows.
+  // A FortiGate's tab first paints only colspan AP headings, so a width
+  // measured from the first paint froze IP and Power at their header widths.
+  it("declares every column's width, Name alone resizable, VLAN off by default", () => {
+    renderAp();
+    const ths = Array.from(container.querySelectorAll("thead th")) as HTMLElement[];
+    for (const th of ths) expect(parseFloat(th.style.width)).toBeGreaterThan(0);
+    expect(ths.filter((th) => th.getAttribute("data-col-no-resize") !== "true").map((th) => th.getAttribute("data-sf-key"))).toEqual(["name"]);
+    expect(ths.filter((th) => th.getAttribute("data-col-default-hidden") === "true").map((th) => th.getAttribute("data-sf-key"))).toEqual(["vlan"]);
+    const g2 = g as any;
+    const sum = Object.entries(g2._WIRELESS_COL_W).filter(([k]) => k !== "vlan").reduce((n, [, v]) => n + (v as number), 0);
+    // Fits the default slide-over's table wrapper (~669px).
+    expect(sum).toBeLessThanOrEqual(669);
+  });
+
+  it("draws empty cells as a muted dash, and MACs in the mono face", () => {
+    const radios = makeRadios();
+    Object.assign(radios[0], { mode: "monitor", channel: null, bandwidthMhz: null, txPowerPct: null });
+    renderAp({ apRadios: radios });
+    for (const k of ["channel", "util", "power"]) {
+      expect(cell(radioRows()[0]!, k).querySelector("span")!.getAttribute("style")).toContain("--color-text-tertiary");
+    }
+    expect(clientRows().some((tr) => tr.querySelector(".wl-menu.wl-mac-trigger"))).toBe(true);
+    expect(clientRows().some((tr) => tr.querySelector(".wl-client-name .wl-mac"))).toBe(true);
+  });
+
+  // Business rule 204: a reading on the radio row, an em dash (never 0%)
+  // where none is fresh, nothing on client rows.
   it("shows each radio's channel utilization, and a dash where there is no reading", () => {
-    const radios = makeRadios() as Array<Record<string, unknown>>;
-    radios[1]!.channelUtilPct = 83.4;
-    radios[1]!.channelUtilAt = new Date().toISOString();
-    g._renderWirelessTree(container, radios, [], ASSET, null);
-    const headers = Array.from(container.querySelectorAll("thead th")).map((th) => th.textContent);
-    expect(headers).toContain("Channel utilization");
-    const col = headers.indexOf("Channel utilization");
-    const radioRows = Array.from(container.querySelectorAll("tbody tr")).filter((tr) => /Radio \d/.test(tr.textContent || ""));
-    expect(radioRows).toHaveLength(2);
-    expect(radioRows[0]!.querySelectorAll("td")[col]!.textContent).toBe("—");
-    expect(radioRows[1]!.querySelectorAll("td")[col]!.textContent).toContain("83%");
+    const radios = makeRadios();
+    radios[1].channelUtilPct = 83.4;
+    radios[1].channelUtilAt = new Date().toISOString();
+    renderAp({ apRadios: radios });
+    expect(cell(radioRows()[0]!, "util").textContent).toBe("—");
+    expect(cell(radioRows()[1]!, "util").textContent).toContain("83%");
+    expect(cell(clientRows()[0]!, "util").textContent).toBe("");
     // Every row has the same number of cells as the header.
-    for (const tr of Array.from(container.querySelectorAll("tbody tr"))) {
+    for (const tr of rows()) {
       const cells = Array.from(tr.querySelectorAll("td")).reduce((n, td) => n + Number(td.getAttribute("colspan") || 1), 0);
-      expect(cells).toBe(headers.length);
+      expect(cells).toBe(8);
     }
   });
 
-  it("lists unmatched clients under their own heading with a count", () => {
-    g._renderWirelessTree(container, makeRadios(), [
-      { staMacAddr: "44:44:44:44:44:44", bssid: "DE:AD:BE:EF:00:01", ssid: "OLD", radioId: 9 },
-    ], ASSET, null);
+  it("lists a client that matches no radio under its own heading, last", () => {
+    renderAp({ wirelessStations: [...STATIONS, { staMacAddr: "44:44:44:44:44:44", bssid: "DE:AD:BE:EF:00:01", ssid: "OLD", radioId: 9 }] });
+    const last = radioRows()[radioRows().length - 1]!;
+    expect(last.textContent).toContain("Not matched to a radio");
+    // Not a radio: no graphs link, no utilization.
+    expect(last.querySelector(".wl-menu")).toBeNull();
+    expect(container.textContent).toContain("44:44:44:44:44:44");
+    expect(container.querySelector("#asset-wireless-counts")!.textContent).toBe("(4 clients on 2 radios)");
+  });
+
+  // Discovery has not reached this AP yet — grouping the clients by the radio
+  // they name is what keeps the tab from reading empty meanwhile.
+  it("groups the clients under the radio each names when there is no radio inventory", () => {
+    renderAp({ apRadios: [], wirelessStations: [{ staMacAddr: "11:11:11:11:11:11", ssid: "CORP", band: "5GHz", staIpAddr: "10.0.0.5" }] });
+    expect(radioRows().map((tr) => tr.textContent)).toEqual([expect.stringContaining("5 GHz radio")]);
+    expect(container.textContent).toContain("11:11:11:11:11:11");
+    expect(cell(radioRows()[0]!, "util").textContent).toBe("—");
+  });
+
+  it("explains both sources when an AP reports neither radios nor clients", () => {
+    g._renderWirelessStationsCard(container, { apRadios: [], wirelessStations: [] }, ASSET);
     const text = container.textContent || "";
-    expect(text).toContain("Not matched to a broadcast SSID");
-    expect(text).toContain("1 of 1");
-    expect(text).toContain("44:44:44:44:44:44");
+    expect(text).toContain("discovery run");
+    expect(text).toContain("fapStationTable");
   });
 
-  it("says so when a radio broadcasts nothing", () => {
-    const radios = makeRadios();
-    radios[0].vaps = [];
-    g._renderWirelessTree(container, radios, [], ASSET, null);
-    expect(container.textContent).toContain("No SSIDs reported for this radio");
+  it("names a known client with its MAC beneath, and a stranger by bare MAC", () => {
+    renderAp();
+    const known = clientRows().find((tr) => tr.textContent!.includes("LAPTOP-JD"))!;
+    expect(known.querySelector(".wl-client-name .wl-menu")!.textContent).toBe("LAPTOP-JD");
+    expect(known.querySelector(".wl-mac")!.textContent).toBe("22:22:22:22:22:22");
+    const stranger = clientRows().find((tr) => tr.textContent!.includes("11:11:11:11:11:11"))!;
+    expect(stranger.querySelector(".wl-menu")!.textContent).toBe("11:11:11:11:11:11");
+    expect(stranger.querySelector(".wl-mac")).toBeNull();
+  });
+});
+
+describe("row gestures", () => {
+  it("opens a known client's asset from its name", () => {
+    renderAp();
+    const known = clientRows().find((tr) => tr.textContent!.includes("LAPTOP-JD"))!;
+    (known.querySelector(".wl-menu") as HTMLElement).click();
+    expect(opened).toEqual(["laptop-1"]);
+    expect(menus[0]).toEqual(["Open device", "Copy MAC address", "Copy IP address"]);
   });
 
-  it("collapses a radio's subtree and remembers it per asset", () => {
-    g._renderWirelessTree(container, makeRadios(), [
-      { staMacAddr: "11:11:11:11:11:11", bssid: "AA:BB:CC:00:00:11", ssid: "CORP", radioId: 2 },
-    ], ASSET, null);
-    const toggle = container.querySelectorAll(".wireless-expand-toggle")[1] as HTMLElement;
+  it("offers a stranger's copy verbs, with nothing to open", () => {
+    renderAp();
+    const stranger = clientRows().find((tr) => tr.textContent!.includes("33:33:33:33:33:33"))!;
+    (stranger.querySelector(".wl-menu") as HTMLElement).click();
+    expect(opened).toEqual([]);
+    expect(menus[0]).toEqual(["Copy MAC address"]);
+  });
+
+  it("opens a radio's graphs from its name, with what the panel heads itself with", () => {
+    renderAp();
+    (radioRows()[1]!.querySelector(".wl-menu") as HTMLElement).click();
+    expect(radioPanels).toEqual([["ap-1", 2, {
+      apName: "FAP-1", controllerName: "FGT-1", band: "5GHz", channel: 149, bandwidthMhz: 80, clientCount: 2,
+    }]]);
+  });
+
+  // The panel is another agent's file; until it loads, the radio name is text.
+  it("leaves the radio name unlinked when the radio panel is not loaded", () => {
+    delete g.openApRadioDetailPanel;
+    renderAp();
+    expect(radioRows()[1]!.querySelector(".wl-menu")).toBeNull();
+    expect(radioRows()[1]!.hasAttribute("data-row-menu-row")).toBe(false);
+  });
+});
+
+describe("collapse", () => {
+  it("collapses a radio's clients and remembers it per asset", () => {
+    renderAp();
+    const toggle = radioRows()[1]!.querySelector(".wireless-expand-toggle") as HTMLElement;
     expect(toggle.textContent).toBe("▼");
     toggle.click();
-
-    const hidden = Array.from(container.querySelectorAll('.wireless-child[data-parent="radio-2"]'));
-    expect(hidden.length).toBeGreaterThan(0);
-    hidden.forEach((row) => expect((row as HTMLElement).style.display).toBe("none"));
-    // Radio 1's subtree is untouched — one toggle collapses one radio.
-    const other = container.querySelector('.wireless-child[data-parent="radio-1"]') as HTMLElement;
-    expect(other.style.display).not.toBe("none");
-
+    // Rows under a collapsed radio are not drawn at all.
+    expect(clientRows().map((tr) => tr.textContent).join(" ")).not.toContain("11:11:11:11:11:11");
+    expect(clientRows()).toHaveLength(1);
+    expect(Array.from(g._getCollapsedIfaces("ap-1", "wireless"))).toEqual(["radio-2"]);
     // Re-render: the collapsed radio comes back collapsed.
-    g._renderWirelessTree(container, makeRadios(), [], ASSET, null);
-    const again = container.querySelectorAll(".wireless-expand-toggle")[1] as HTMLElement;
-    expect(again.textContent).toBe("▶");
+    renderAp();
+    expect((radioRows()[1]!.querySelector(".wireless-expand-toggle") as HTMLElement).textContent).toBe("▶");
   });
 
   it("keeps its collapsed set apart from the System tab's interface tree", () => {
@@ -290,104 +365,165 @@ describe("_renderWirelessTree", () => {
   });
 });
 
-describe("_renderWirelessStationsCard dispatch", () => {
-  it("renders the tree when the AP has radio inventory", () => {
-    g._renderWirelessStationsCard(container, { apRadios: makeRadios(), wirelessStations: [] }, ASSET);
-    expect(container.textContent).toContain("Radio 1");
-    expect(container.querySelector("th")?.textContent).toContain("Radio / SSID / Client");
+describe("header filters and sort", () => {
+  it("puts the SSIDs and bands the table holds in the drop-downs", () => {
+    renderAp();
+    const vals = (k: string) => Array.from(container.querySelectorAll(`th[data-sf-key="${k}"] input[type="checkbox"]`))
+      .map((cb) => (cb as HTMLInputElement).value);
+    expect(vals("ssid")).toEqual(["CORP", "GUEST"]);
+    expect(vals("band")).toEqual(["2.4GHz", "5GHz"]);
+    expect((container.querySelector('th[data-sf-key="util"] input.sf-filter') as HTMLInputElement).placeholder).toBe(">70");
   });
 
-  // Discovery has not reached this AP yet — the flat list is what keeps the
-  // tab from reading as empty while the radio inventory fills in.
-  it("falls back to the flat station table when there is no radio inventory", () => {
-    g._renderWirelessStationsCard(container, {
-      apRadios: [],
-      wirelessStations: [{ staMacAddr: "11:11:11:11:11:11", ssid: "CORP", band: "5GHz", staIpAddr: "10.0.0.5" }],
-    }, ASSET);
-    const text = container.textContent || "";
-    expect(text).toContain("11:11:11:11:11:11");
-    expect(text).not.toContain("Radio 1");
-    expect(container.querySelector("th")?.textContent).toContain("SSID");
+  it("narrows to a matching client, keeps its radio as a heading, and says how many", async () => {
+    renderAp();
+    await typeFilter("name", "laptop-jd");
+    expect(clientRows()).toHaveLength(1);
+    expect(clientRows()[0]!.textContent).toContain("22:22:22:22:22:22");
+    expect(radioRows()).toHaveLength(1);
+    expect(radioRows()[0]!.textContent).toContain("1 of 2 clients");
+    // Everything kept is open, so the toggles are withheld.
+    expect(container.querySelector(".wireless-expand-toggle")).toBeNull();
+    expect(container.querySelector("#asset-wireless-counts")!.textContent).toBe("(1 of 3 clients match)");
   });
 
-  it("explains both sources when an AP reports neither radios nor clients", () => {
-    g._renderWirelessStationsCard(container, { apRadios: [], wirelessStations: [] }, ASSET);
-    const text = container.textContent || "";
-    expect(text).toContain("discovery run");
-    expect(text).toContain("fapStationTable");
+  it("shows a match under a collapsed radio", async () => {
+    g._setCollapsedIfaces("ap-1", new Set(["radio-2"]), "wireless");
+    renderAp();
+    expect(clientRows().map((tr) => tr.textContent).join(" ")).not.toContain("10.0.9.7");
+    await typeFilter("ip", "10.0.9.7");
+    expect(clientRows()).toHaveLength(1);
+    // The filter writes no collapse state.
+    expect(Array.from(g._getCollapsedIfaces("ap-1", "wireless"))).toEqual(["radio-2"]);
+  });
+
+  it("says so when nothing matches", async () => {
+    renderAp();
+    await typeFilter("name", "nothing-here");
+    expect(container.textContent).toContain("No radios or clients match the current filters.");
+  });
+
+  it("remembers the filter per user and restores it before the first paint", async () => {
+    renderAp();
+    await typeFilter("name", "laptop");
+    expect(JSON.parse(localStorage.getItem("polaris-prefs-asset-wireless-wireless-tester")!).sfFilters).toEqual({ name: "laptop" });
+    // A Poll re-renders the card: the filter comes back with it, applied.
+    renderAp();
+    expect((container.querySelector('th[data-sf-key="name"] input.sf-filter') as HTMLInputElement).value).toBe("laptop");
+    expect(clientRows()).toHaveLength(1);
+  });
+
+  it("restores a saved sort, level by level", () => {
+    g.PolarisPrefs.save("asset-wireless", "wireless-tester", { sortKey: "name", sortDir: "desc", sfFilters: {} });
+    renderAp();
+    expect(radioRows().map((tr) => tr.querySelector(".wl-menu")!.textContent)).toEqual(["Radio 2", "Radio 1"]);
+  });
+
+  // A saved pick this AP does not hold would filter everything out behind a
+  // drop-down reading "All".
+  it("drops a saved SSID pick this table does not offer", () => {
+    g.PolarisPrefs.save("asset-wireless", "wireless-tester", { sortKey: null, sortDir: "asc", sfFilters: { ssid: ["GONE"] } });
+    renderAp();
+    expect(clientRows()).toHaveLength(3);
   });
 });
 
-// ─── Filter box ────────────────────────────────────────────────────────────
-//
-// The ARP Table tab's box, on the Wireless tab. Pinned: a filter applies to
-// the tree built from EVERY client (so a client is still filed under the SSID
-// it joined), an SSID that matches keeps its whole subtree, a match under a
-// collapsed radio is shown, and typing re-renders the table without
-// rebuilding the box.
+// ─── A FortiGate's Wireless tab ────────────────────────────────────────────
 
-describe("Wireless filter box", () => {
-  const STATIONS = [
-    { staMacAddr: "11:11:11:11:11:11", bssid: "AA:BB:CC:00:00:11", ssid: "CORP", radioId: 2, staIpAddr: "10.0.0.5" },
-    { staMacAddr: "22:22:22:22:22:22", bssid: "AA:BB:CC:00:00:12", ssid: "GUEST", radioId: 2, staIpAddr: "10.0.9.7",
-      matchedAsset: { id: "laptop-1", hostname: "LAPTOP-JD" } },
-  ];
-  const type = (value: string) => {
-    const box = container.querySelector("#asset-wireless-filter") as HTMLInputElement;
-    box.value = value;
-    box.dispatchEvent(new Event("input"));
-    return box;
-  };
+describe("a FortiGate's Wireless tab", () => {
+  const GATE = "gw-1";
+  function payload(withRadios = true): Record<string, any> {
+    return {
+      accessPoints: [
+        { id: "ap-a", hostname: "FAP-A", ipAddress: "10.1.1.1", model: "FAP431F", monitored: true,
+          lastSystemInfoAt: new Date(Date.now() - 30_000).toISOString() },
+        { id: "ap-b", hostname: "FAP-B", ipAddress: "10.1.1.2", model: "FAP231F", monitored: false, lastSystemInfoAt: null },
+      ],
+      radios: withRadios ? [
+        { apAssetId: "ap-a", radioIndex: 1, band: "2.4GHz", mode: "ap", channel: 1, bandwidthMhz: 20, txPowerPct: 50,
+          txPowerOper: null, clientCount: 0, channelUtilPct: 40, channelUtilAt: new Date().toISOString() },
+        { apAssetId: "ap-a", radioIndex: 2, band: "5GHz", mode: "ap", channel: 36, bandwidthMhz: 40, txPowerPct: 100,
+          txPowerOper: null, clientCount: 0, channelUtilPct: 75, channelUtilAt: new Date().toISOString() },
+      ] : undefined,
+      stations: [
+        { apAssetId: "ap-a", staMacAddr: "01:00:00:00:00:01", radioId: 2, band: "5GHz", ssid: "CORP", vlanId: 10,
+          matchedAsset: { id: "laptop-1", hostname: "LAPTOP-JD" } },
+        { apAssetId: "ap-a", staMacAddr: "01:00:00:00:00:02", radioId: 2, band: "5GHz", ssid: "CORP" },
+        { apAssetId: "ap-b", staMacAddr: "01:00:00:00:00:03", radioId: 1, band: "2.4GHz", ssid: "GUEST" },
+      ],
+    };
+  }
+  async function loadGate(data = payload()): Promise<void> {
+    g.api = { assets: { childWireless: vi.fn(async () => data) } };
+    g._currentAssetForRefresh = { id: GATE, hostname: "FGT-1" };
+    container.innerHTML = `<div id="asset-childwireless-mount-${GATE}"></div>`;
+    await g._loadAssetChildWireless(GATE);
+  }
+  const apRows = () => rows().filter((tr) => tr.classList.contains("wl-ap-row"));
 
-  it("narrows the tree to a matching client and keeps its radio and SSID rows", () => {
-    g._renderWirelessStationsCard(container, { apRadios: makeRadios(), wirelessStations: STATIONS }, ASSET);
-    type("laptop-jd");
-    const text = container.textContent || "";
-    expect(text).toContain("22:22:22:22:22:22");
-    expect(text).not.toContain("11:11:11:11:11:11");
-    expect(text).toContain("Radio 2");
-    expect(text).toContain("GUEST");
-    expect(text).not.toContain("Radio 1");
-    expect(text).toContain("1 of 2 clients match");
+  it("starts with every access point collapsed to its heading", async () => {
+    await loadGate();
+    expect(container.querySelector("thead th")!.getAttribute("title")).toBe("Access point, radio or client");
+    expect(apRows().map((tr) => tr.querySelector(".wl-menu")!.textContent)).toEqual(["FAP-A", "FAP-B"]);
+    expect(radioRows()).toHaveLength(0);
+    expect(apRows()[0]!.textContent).toContain("2 clients");
+    expect(apRows()[0]!.textContent).toContain("FAP431F");
+    expect(apRows()[1]!.textContent).toContain("not monitored");
+    expect(container.querySelector(`#childwireless-counts-${GATE}`)!.textContent).toBe("(3 clients on 2 access points)");
+    // The newest AP poll, and no Poll button (nothing on the gate re-reads them).
+    expect(container.textContent).toContain("updated");
+    expect(container.querySelector("button#asset-wireless-refresh")).toBeNull();
   });
 
-  it("keeps an SSID's whole subtree when the SSID itself matches", () => {
-    g._renderWirelessStationsCard(container, { apRadios: makeRadios(), wirelessStations: STATIONS }, ASSET);
-    type("corp");
-    const text = container.textContent || "";
-    // CORP is broadcast on both radios; the 5 GHz one carries client 11.
-    expect(text).toContain("Radio 1");
-    expect(text).toContain("11:11:11:11:11:11");
-    expect(text).not.toContain("22:22:22:22:22:22");
+  it("opens an access point from its toggle and remembers it", async () => {
+    await loadGate();
+    (apRows()[0]!.querySelector(".wireless-expand-toggle") as HTMLElement).click();
+    expect(radioRows()).toHaveLength(2);
+    expect(clientRows()).toHaveLength(2);
+    expect(Array.from(g._getCollapsedIfaces(GATE, "childwireless-open"))).toEqual(["ap:ap-a"]);
+    await loadGate();
+    expect(radioRows()).toHaveLength(2);
+    // A radio collapsed there is kept apart, keyed by its AP.
+    (radioRows()[1]!.querySelector(".wireless-expand-toggle") as HTMLElement).click();
+    expect(Array.from(g._getCollapsedIfaces(GATE, "childwireless-radios"))).toEqual(["ap-a|radio-2"]);
+    expect(clientRows()).toHaveLength(0);
   });
 
-  it("shows a match under a collapsed radio", () => {
-    g._setCollapsedIfaces("ap-1", new Set(["radio-2"]), "wireless");
-    g._renderWirelessStationsCard(container, { apRadios: makeRadios(), wirelessStations: STATIONS }, ASSET);
-    type("10.0.9.7");
-    const row = Array.from(container.querySelectorAll(".wireless-child"))
-      .find((r) => (r.textContent || "").includes("22:22:22:22:22:22")) as HTMLElement;
-    expect(row.style.display).not.toBe("none");
+  it("opens the access point holding a filter's match", async () => {
+    await loadGate();
+    await typeFilter("name", "laptop");
+    expect(apRows().map((tr) => tr.querySelector(".wl-menu")!.textContent)).toEqual(["FAP-A"]);
+    expect(apRows()[0]!.textContent).toContain("1 of 2 clients");
+    expect(clientRows()).toHaveLength(1);
+    expect(container.querySelector(`#childwireless-counts-${GATE}`)!.textContent).toBe("(1 of 3 clients match)");
+    expect(JSON.parse(localStorage.getItem("polaris-prefs-asset-childwireless-wireless-tester")!).sfFilters).toEqual({ name: "laptop" });
   });
 
-  it("re-renders the table without rebuilding the box, and remembers the filter per asset", () => {
-    g._renderWirelessStationsCard(container, { apRadios: makeRadios(), wirelessStations: STATIONS }, ASSET);
-    const box = type("nothing-here");
-    expect(container.querySelector("#asset-wireless-filter")).toBe(box);
-    expect(container.textContent).toContain("No radios, SSIDs or clients match that filter.");
-    // A Poll re-renders the card: the filter comes back with it.
-    g._renderWirelessStationsCard(container, { apRadios: makeRadios(), wirelessStations: STATIONS }, ASSET);
-    expect((container.querySelector("#asset-wireless-filter") as HTMLInputElement).value).toBe("nothing-here");
+  it("opens the AP from its heading and a radio's graphs from its name", async () => {
+    await loadGate();
+    (apRows()[0]!.querySelector(".wl-menu") as HTMLElement).click();
+    expect(opened).toEqual(["ap-a"]);
+    (apRows()[0]!.querySelector(".wireless-expand-toggle") as HTMLElement).click();
+    (radioRows()[1]!.querySelector(".wl-menu") as HTMLElement).click();
+    expect(menus[1]).toEqual(["Open radio graphs", "Open access point"]);
+    expect(radioPanels).toEqual([["ap-a", 2, {
+      apName: "FAP-A", controllerName: "FGT-1", band: "5GHz", channel: 36, bandwidthMhz: 40, clientCount: 2,
+    }]]);
   });
 
-  it("filters the flat fallback table too", () => {
-    g._renderWirelessStationsCard(container, { apRadios: [], wirelessStations: STATIONS }, ASSET);
-    type("10.0.0.5");
-    const text = container.textContent || "";
-    expect(text).toContain("11:11:11:11:11:11");
-    expect(text).not.toContain("22:22:22:22:22:22");
-    type("zzz");
-    expect(container.textContent).toContain("No clients match that filter.");
+  // The backend's `radios` is new; an older server answers without it.
+  it("groups clients by the radio they name when the payload carries no radios", async () => {
+    await loadGate(payload(false));
+    (apRows()[0]!.querySelector(".wireless-expand-toggle") as HTMLElement).click();
+    expect(radioRows().map((tr) => tr.querySelector(".wl-menu")!.textContent)).toEqual(["Radio 2"]);
+    expect(cell(radioRows()[0]!, "util").textContent).toBe("—");
+    expect(cell(radioRows()[0]!, "band").textContent).toBe("5 GHz");
+  });
+
+  it("says so when the gate controls no access points", async () => {
+    await loadGate({ accessPoints: [], radios: [], stations: [] });
+    expect(container.textContent).toContain("No access points.");
+    expect(container.textContent).toContain("no access point polled yet");
   });
 });
 
@@ -457,10 +593,8 @@ describe("Wireless tab strip", () => {
   const fresh = () => new Date(Date.now() - 10 * 1000).toISOString();
   const overdue = () => new Date(Date.now() - 600 * 1000).toISOString();
 
-  it("carries the cadence, the age and Poll on the radio tree", () => {
-    g._renderWirelessStationsCard(container, {
-      apRadios: makeRadios(), wirelessStations: [], lastSystemInfoAt: fresh(),
-    }, ASSET);
+  it("carries the cadence, the age and Poll above the table", () => {
+    renderAp({ wirelessStations: [], lastSystemInfoAt: fresh() });
     expect(container.textContent).toContain("every 1m");
     expect(container.textContent).toContain("updated");
     expect(container.querySelector("#asset-wireless-refresh")).not.toBeNull();
@@ -476,21 +610,16 @@ describe("Wireless tab strip", () => {
     expect(container.querySelector("#asset-wireless-refresh")).not.toBeNull();
   });
 
-  it("carries it on the flat fallback table", () => {
-    g._renderWirelessStationsCard(container, {
-      apRadios: [],
-      wirelessStations: [{ staMacAddr: "11:11:11:11:11:11", ssid: "CORP", band: "5GHz" }],
-      lastSystemInfoAt: fresh(),
-    }, ASSET);
+  it("carries it when the clients are grouped without radio inventory", () => {
+    renderAp({ apRadios: [], wirelessStations: [{ staMacAddr: "11:11:11:11:11:11", ssid: "CORP", band: "5GHz" }], lastSystemInfoAt: fresh() });
     expect(container.querySelector("#asset-wireless-refresh")).not.toBeNull();
   });
 
   // The AP profile decides these radios and SSIDs, so it sits between the
   // heading and the stream badge rather than only on the General tab.
   it("names the AP profile between the heading and the stream badge", () => {
-    g._renderWirelessStationsCard(container, {
-      apRadios: makeRadios(), wirelessStations: [], lastSystemInfoAt: fresh(),
-    }, { ...ASSET, fortinetTopology: { role: "fortiap", profile: "FAP231F-<lobby>" } });
+    renderAp({ wirelessStations: [], lastSystemInfoAt: fresh() },
+      { ...ASSET, fortinetTopology: { role: "fortiap", profile: "FAP231F-<lobby>" } });
     const html = container.innerHTML;
     expect(container.textContent).toContain("Profile: FAP231F-<lobby>");
     expect(html).toContain("FAP231F-&lt;lobby&gt;");
@@ -499,9 +628,8 @@ describe("Wireless tab strip", () => {
   });
 
   it("omits the profile until discovery has stamped one", () => {
-    g._renderWirelessStationsCard(container, {
-      apRadios: makeRadios(), wirelessStations: [], lastSystemInfoAt: fresh(),
-    }, { ...ASSET, fortinetTopology: { role: "fortiap", profile: null } });
+    renderAp({ wirelessStations: [], lastSystemInfoAt: fresh() },
+      { ...ASSET, fortinetTopology: { role: "fortiap", profile: null } });
     expect(container.textContent).not.toContain("Profile:");
   });
 });
@@ -558,20 +686,17 @@ describe("Wireless mesh role chip", () => {
   });
 
   it("rides the Wireless strip beside the heading", () => {
-    g._renderWirelessStationsCard(container, {
-      apRadios: makeRadios(), wirelessStations: [LEAF_AP_STATION],
-      lastSystemInfoAt: new Date().toISOString(),
-    }, ASSET);
+    renderAp({ wirelessStations: [LEAF_AP_STATION], lastSystemInfoAt: new Date().toISOString() });
     const html = container.innerHTML;
     expect(html.indexOf("Wireless</h4>")).toBeLessThan(html.indexOf("Mesh root"));
     expect(html.indexOf("Mesh root")).toBeLessThan(html.indexOf("asset-stream-source-badge"));
   });
 });
 
-// The partial-match rule every MAC / IP filter box on the slide-over shares
-// (the Wireless, MAC Table and ARP Table tabs, a FortiGate's included).
+// The partial-match rule every MAC / IP filter on the slide-over shares (the
+// Wireless table's name column, the MAC Table and ARP Table tabs).
 describe("_childFilterMatches", () => {
-  const m = (text: string[], macs: string[], f: string) => (globalThis as any)._childFilterMatches(text, macs, f);
+  const m = (text: string[], macs: string[], f: string) => g._childFilterMatches(text, macs, f);
   const MAC = "02:5A:BA:01:A0:12";
 
   it("matches middle fragments of an IP or a colon-separated MAC as typed", () => {
@@ -602,7 +727,7 @@ describe("_childFilterMatches", () => {
 describe("_portVlansHTML", () => {
   const h = (state: any) => {
     const div = document.createElement("div");
-    div.innerHTML = (globalThis as any)._portVlansHTML(state, { "30": "Users_VL30" });
+    div.innerHTML = g._portVlansHTML(state, { "30": "Users_VL30" });
     return div;
   };
 
@@ -623,7 +748,7 @@ describe("_portVlansHTML", () => {
   });
 
   it("is empty for a port that states nothing", () => {
-    expect((globalThis as any)._portVlansHTML(undefined, {})).toBe("");
-    expect((globalThis as any)._portVlansHTML({ nativeVlan: null, taggedVlans: [], trunksAllVlans: false }, {})).toBe("");
+    expect(g._portVlansHTML(undefined, {})).toBe("");
+    expect(g._portVlansHTML({ nativeVlan: null, taggedVlans: [], trunksAllVlans: false }, {})).toBe("");
   });
 });

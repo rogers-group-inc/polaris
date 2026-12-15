@@ -855,6 +855,127 @@ export async function readProcessHistory(
   };
 }
 
+// ─── FortiAP radio history (per radio — two gauges: channel util %, clients) ──
+
+export interface ApRadioHistoryRow {
+  timestamp:          Date;
+  /** Detail: the reading. Rollup: the bucket average. */
+  channelUtilPct:     number | null;
+  clientCount:        number | null;
+  /** Rollup tiers only — the bucket's highest reading (the max line). */
+  maxChannelUtilPct?: number | null;
+  maxClientCount?:    number | null;
+  sampleCount?:       number;
+}
+
+export interface ApRadioHistoryStats {
+  count:             number;
+  avgChannelUtilPct: number | null;
+  minChannelUtilPct: number | null;
+  maxChannelUtilPct: number | null;
+  avgClientCount:    number | null;
+  minClientCount:    number | null;
+  maxClientCount:    number | null;
+}
+
+/** Running min / max / sample-weighted mean of one gauge. */
+class GaugeAcc {
+  private sum = 0;
+  private weight = 0;
+  min: number | null = null;
+  max: number | null = null;
+  add(avg: number | null, weight: number, lo: number | null = avg, hi: number | null = avg): void {
+    if (avg != null) { this.sum += avg * weight; this.weight += weight; }
+    if (lo != null) this.min = this.min == null ? lo : Math.min(this.min, lo);
+    if (hi != null) this.max = this.max == null ? hi : Math.max(this.max, hi);
+  }
+  get avg(): number | null { return this.weight ? this.sum / this.weight : null; }
+}
+
+/**
+ * One FortiAP radio's channel utilization and client count over a window
+ * (AssetApRadioSample and its "apRadio" rollups). Gauge stream: detail rows
+ * are anchored by one row before the lookback edge; rollup rows carry the
+ * bucket average under the detail field names plus `max*` for the max line.
+ * Stats cover `[since, until]` only — the overflow rows feed the line. On a
+ * rollup tier the minimum is the lowest bucket AVERAGE (the rollups keep no
+ * per-bucket minimum), and the maximum is the highest bucket max.
+ */
+export async function readApRadioHistory(
+  assetId: string,
+  since: Date,
+  until: Date,
+  tier: SampleTier,
+  radioIndex: number,
+  fetchSince?: Date,
+): Promise<{ samples: ApRadioHistoryRow[]; stats: ApRadioHistoryStats }> {
+  const queryFrom = fetchSince ?? since;
+  const sinceMs = since.getTime();
+  const util = new GaugeAcc();
+  const clients = new GaugeAcc();
+  let count = 0;
+
+  let samples: ApRadioHistoryRow[];
+  if (tier === "detail") {
+    const rows = await readDetailWithAnchor(since, until, fetchSince, ANCHOR_ROWS_GAUGE, (timestamp, desc, take) =>
+      prisma.assetApRadioSample.findMany({
+        where: { assetId, radioIndex, timestamp },
+        orderBy: { timestamp: desc ? "desc" : "asc" },
+        take,
+        select: { timestamp: true, channelUtilPct: true, clientCount: true },
+      }));
+    samples = rows.map((s) => {
+      if (s.timestamp.getTime() >= sinceMs) {
+        count += 1;
+        util.add(s.channelUtilPct, 1);
+        clients.add(s.clientCount, 1);
+      }
+      return { timestamp: s.timestamp, channelUtilPct: s.channelUtilPct, clientCount: s.clientCount };
+    });
+  } else {
+    const query = {
+      where: { assetId, radioIndex, bucketStart: { gte: queryFrom, lte: until } },
+      orderBy: { bucketStart: "asc" as const },
+      select: {
+        bucketStart: true, sampleCount: true,
+        avgChannelUtilPct: true, maxChannelUtilPct: true,
+        avgClientCount: true, maxClientCount: true,
+      },
+    };
+    const rows = tier === "hourly"
+      ? await prisma.assetApRadioSampleHourly.findMany(query)
+      : await prisma.assetApRadioSampleDaily.findMany(query);
+    samples = rows.map((r) => {
+      if (r.bucketStart.getTime() >= sinceMs) {
+        count += r.sampleCount;
+        util.add(r.avgChannelUtilPct, r.sampleCount, r.avgChannelUtilPct, r.maxChannelUtilPct);
+        clients.add(r.avgClientCount, r.sampleCount, r.avgClientCount, r.maxClientCount);
+      }
+      return {
+        timestamp:         r.bucketStart,
+        channelUtilPct:    r.avgChannelUtilPct,
+        clientCount:       r.avgClientCount,
+        maxChannelUtilPct: r.maxChannelUtilPct,
+        maxClientCount:    r.maxClientCount,
+        sampleCount:       r.sampleCount,
+      };
+    });
+  }
+
+  return {
+    samples,
+    stats: {
+      count,
+      avgChannelUtilPct: util.avg,
+      minChannelUtilPct: util.min,
+      maxChannelUtilPct: util.max,
+      avgClientCount:    clients.avg,
+      minClientCount:    clients.min,
+      maxClientCount:    clients.max,
+    },
+  };
+}
+
 // ─── Interface history (counter table) ───────────────────────────────────────
 
 export interface InterfaceHistoryRow {

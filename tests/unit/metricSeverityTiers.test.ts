@@ -206,3 +206,53 @@ describe("getMetricSeverityTiers", () => {
     expect(await getMetricSeverityTiers("gone", "hwSensorValue")).toEqual([]);
   });
 });
+
+describe("getMetricSeverityTiers — FortiAP radio channel utilization (apChannelUtilPct)", () => {
+  const util = (id: string, over: { scope?: unknown; threshold?: number; severity?: string; radioBand?: string } = {}) => rule({
+    id, name: id, severity: over.severity ?? "warning",
+    scope: over.scope ?? { allAssets: true },
+    trigger: {
+      type: "asset_metric", metric: "apChannelUtilPct", operator: ">=", threshold: over.threshold ?? 70,
+      forDurationSec: 0, aggregation: "latest", windowSec: 0,
+      ...(over.radioBand ? { dimensionFilter: { radioBand: over.radioBand } } : {}),
+    },
+  });
+
+  it("drops a rule filtered to another band than the charted radio's", async () => {
+    findMany.mockResolvedValue([util("two-four", { radioBand: "2.4GHz", threshold: 50 }), util("five", { radioBand: "5GHz", threshold: 80, severity: "serious" })]);
+    const tierFor = await getMetricSeverityTierResolver("a1");
+    expect(tierFor("apChannelUtilPct", { radioBand: "5GHz" }).map((t) => t.ruleId)).toEqual(["five"]);
+    expect(tierFor("apChannelUtilPct", { radioBand: "2.4GHz" }).map((t) => t.ruleId)).toEqual(["two-four"]);
+    // No band given: nothing to narrow on, both shade (the pre-radioBand behaviour).
+    expect(tierFor("apChannelUtilPct").map((t) => t.ruleId).sort()).toEqual(["five", "two-four"]);
+  });
+
+  it("applies rule-18 precedence: a model-scoped override carves the fleet-wide rule out of this AP's chart", async () => {
+    findMany.mockResolvedValue([
+      util("fleet", { threshold: 70 }),
+      util("this-model", { scope: { models: ["FortiGate-91G"] }, threshold: 90 }),
+    ]);
+    const tiers = await getMetricSeverityTiers("a1", "apChannelUtilPct", { radioBand: "5GHz" });
+    // Without the carve-out the more sensitive 70 would win the warning tier —
+    // a threshold that never alerts on this model.
+    expect(tiers.map((t) => [t.ruleId, t.threshold])).toEqual([["this-model", 90]]);
+  });
+
+  it("a band-filtered rule is a different signature, so an unfiltered model override does not carve it out", async () => {
+    findMany.mockResolvedValue([
+      util("fleet-5g", { radioBand: "5GHz", threshold: 60, severity: "serious" }),
+      util("this-model", { scope: { models: ["FortiGate-91G"] }, threshold: 90 }),
+    ]);
+    const tiers = await getMetricSeverityTiers("a1", "apChannelUtilPct", { radioBand: "5GHz" });
+    expect(tiers.map((t) => t.ruleId).sort()).toEqual(["fleet-5g", "this-model"]);
+  });
+
+  it("other metrics keep the superseded rules (no carve-out)", async () => {
+    findMany.mockResolvedValue([
+      rule({ id: "fleet", name: "fleet", trigger: { type: "asset_metric", metric: "cpuPct", operator: ">=", threshold: 70 } }),
+      rule({ id: "this-model", name: "this-model", scope: { models: ["FortiGate-91G"] }, trigger: { type: "asset_metric", metric: "cpuPct", operator: ">=", threshold: 90 } }),
+    ]);
+    const tiers = await getMetricSeverityTiers("a1", "cpuPct");
+    expect(tiers.map((t) => [t.ruleId, t.threshold])).toEqual([["fleet", 70]]);
+  });
+});

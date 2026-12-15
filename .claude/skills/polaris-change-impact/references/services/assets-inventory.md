@@ -948,11 +948,11 @@ Also `carryRegionRename(from, to)` / `rewriteRegionRefs` (rule 169(a)): the `reg
 
 **What it owns:** A FortiGate's view of its managed children — the wireless clients of every FortiAP it controls and the forwarding database of every FortiSwitch it controls, read back from the rows each child already holds. Feeds the firewall slide-over's **Wireless** / **MAC Table** tabs and the phone's **View Wireless** / **View MAC Table** pages, so "where is this MAC on the site" is answerable from the gate without opening each switch and AP.
 
-**Public API:** `listControllerChildren(gateId, "access_point" | "switch")` → `ControllerChild[]` (hostname-ordered, natural sort); `countControllerChildren(gateId)` → `{ accessPoints, switches }`; `getControllerWireless(gateId)` → `{ accessPoints, stations }`; `getControllerMacTable(gateId)` → `{ switches, entries, vlanNames }`.
+**Public API:** `listControllerChildren(gateId, "access_point" | "switch")` → `ControllerChild[]` (hostname-ordered, natural sort); `countControllerChildren(gateId)` → `{ accessPoints, switches }`; `getControllerWireless(gateId)` → `{ accessPoints, stations, radios }` (`radios` from the file-private `readControllerApRadios(apIds)`, every controlled AP's radios with their SSIDs and latest utilization — the gate's Wireless table, business rule 204(a)); `getControllerMacTable(gateId)` → `{ switches, entries, vlanNames }`.
 
 **Cross-service deps:** `utils/fortinetParentKey` (`controllerStampWhereOr` + `readFirewallDeviceName`), `utils/assetInvariants.EXCLUDED_LIFECYCLE_STATUSES`, `utils/macForwarding.fillAccessPortVlans`, `vlanNameService.getVlanNamesForAsset` (the gate's names), `vlanNameService.readPortVlans` + `portVlansFor`.
 
-**Reads:** `Asset` (the gate's identity; the children by stamp), `AssetWirelessStation`, `AssetMacTableEntry`, `AssetInterface` (port VLAN state for every switch with rows, via `vlanNameService.readPortVlans` — the fill AND the per-port `portVlans` line).
+**Reads:** `Asset` (the gate's identity; the children by stamp), `AssetWirelessStation`, `AssetApRadio` + `AssetApVap`, `AssetApRadioSample` (one `DISTINCT ON (assetId, radioIndex)` bounded to `CHANNEL_UTIL_FRESH_MS`), `AssetMacTableEntry`, `AssetInterface` (port VLAN state for every switch with rows, via `vlanNameService.readPortVlans` — the fill AND the per-port `portVlans` line).
 
 **Writes:** nothing — read-only, per request.
 
@@ -962,13 +962,13 @@ Also `carryRegionRename(from, to)` / `rewriteRegionRefs` (rule 169(a)): the `reg
 
 **Invariants:**
 - **Children are found by the controller stamp, never by matching `controllerFortigate` against `Asset.hostname`** — `controllerStampWhereOr` (serial, FMG device name, hostname), the same filter the Device Map and peer-inferred LLDP use, so the three cannot disagree about who a gate's children are. An empty OR (a gate with no identity) returns no children without querying.
-- **A fixed number of queries per request, however many children** — the children, one `IN (…)` over their rows, one port-state read, the gate's VLAN names. No per-child loop. Bounded by one gate's FortiLink / CAPWAP fan-out.
+- **A fixed number of queries per request, however many children** — the children, one `IN (…)` over their rows, one port-state read, the gate's VLAN names; on the wireless side one radio read with a tight select and ONE `DISTINCT ON` over the last hour of radio samples (a gate with ~780 APs is a few thousand radio rows, never a query per AP). No per-child loop. Bounded by one gate's FortiLink / CAPWAP fan-out.
 - **The VLAN fill runs PER SWITCH.** `fillAccessPortVlans` decides whether a switch reports a tagged dimension across that switch's ports; over the merged set one switch's trunks would license filling another switch's uplink rows.
 - **No gate freshness stamp.** The rows are the children's; each carries its own `lastSystemInfoAt`, and polling the gate re-reads none of them (so neither surface offers a Poll button).
 
 **When changing this:** a new child kind (a FortiExtender) is a new `ControllerChildType` and a new row source. A new column the tables show goes in the `select` here AND in the one matcher both UIs call (`PolarisAssetShared.childFilterMatches` in `public/js/asset-shared.js` — `_childFilterMatches` in `assets-network.js` wraps it, `tableFilterMatches` in `mobile/asset-detail.js` aliases it) and in each UI's call sites.
 
-**Tests:** `tests/unit/controllerChildrenService.test.ts` (stamp OR + live-only + sort, 404, no-identity short-circuit, one-query counts, one IN query per table, the per-switch fill), `tests/unit/mobileAssetTableSheets.test.ts` (the phone buttons + pages), `tests/unit/assetWirelessTreeDom.test.ts` (`_childFilterMatches`), `tests/unit/assetSharedModules.test.ts` (the shared matcher).
+**Tests:** `tests/unit/controllerChildrenService.test.ts` (stamp OR + live-only + sort, 404, no-identity short-circuit, one-query counts, one IN query per table, the per-switch fill, the radios read), `tests/unit/wirelessTable.test.ts` (the shared tree both UIs draw), `tests/unit/mobileAssetTableSheets.test.ts` (the phone buttons + pages), `tests/unit/assetWirelessTreeDom.test.ts` (`_childFilterMatches`), `tests/unit/assetSharedModules.test.ts` (the shared matcher).
 
 ---
 
