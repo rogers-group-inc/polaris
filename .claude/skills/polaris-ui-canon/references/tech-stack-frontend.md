@@ -47,7 +47,10 @@ has something to say. `markLinkClasses` (run by `buildTopologyElements`) stamps 
 aggregates included) / `5g` / `2g5` / `1g` / `100m` / `10m` / `unknown` — and a mesh link
 `meshSignal` = `meshSignalClass(signalDbm)` — `good` ≥ −65 / `fair` ≥ −72 / `weak` ≥ −80 /
 `poor` / `unknown` (no reading — the neutral dashed line, its own "Signal not reported"
-legend row). `good` is GREEN (`EDGE_COLORS.good`, `#22c55e` dark / `#16a34a` light — operator
+legend row). The Wireless table's client dBm is coloured on the SAME bands
+(`PolarisAssetShared.wifiSignalSeverity`: fair / weak / poor → warning / serious / critical,
+frontend-shell.md); `tests/unit/wirelessTable.test.ts` holds the two equal — move a band
+here and the client colouring moves with it. `good` is GREEN (`EDGE_COLORS.good`, `#22c55e` dark / `#16a34a` light — operator
 request 2026-11-10; until then it was drawn neutral like `unknown`). The stylesheet has one rule per class
 (colour + `LINK_SPEED_STYLE` weight; 10 Mb a round-capped dot pattern); how a link was found
 (isIface / isLldp / isApLink / controller) no longer has a colour and lives in the tooltip.
