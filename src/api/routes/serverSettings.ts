@@ -2052,12 +2052,13 @@ router.get("/agents/installed-summary", async (_req, res, next) => {
   try {
     const { prisma } = await import("../../db.js");
     const { getInventory } = await import("../../services/agentBuildService.js");
-    const { canUpgradeFromStatus } = await import("../../services/agentInstallService.js");
+    const { canUpgradeFromStatus, IN_FLEET_AGENT_WHERE } = await import("../../services/agentInstallService.js");
     const inv = await getInventory();
-    // Pull every ManagedAgent row regardless of installStatus so we can
-    // partition into active / upgrading / upgrade_failed without a
-    // second query.
+    // Pull every in-fleet ManagedAgent row regardless of installStatus so we
+    // can partition into active / upgrading / upgrade_failed without a
+    // second query. A decommissioned host is not in the fleet.
     const rows = await prisma.managedAgent.findMany({
+      where: IN_FLEET_AGENT_WHERE,
       select: { agentVersion: true, installStatus: true },
     });
     const current = inv.manifest?.currentVersion ?? null;
@@ -2120,10 +2121,13 @@ router.get("/agents/installed", async (_req, res, next) => {
     const { prisma } = await import("../../db.js");
     const { decodeCapEff } = await import("../../utils/capEff.js");
     const { getInventory } = await import("../../services/agentBuildService.js");
-    const { canUpgradeFromStatus } = await import("../../services/agentInstallService.js");
+    const { canUpgradeFromStatus, IN_FLEET_AGENT_WHERE } = await import("../../services/agentInstallService.js");
     const inv = await getInventory();
     const currentVersion = inv.manifest?.currentVersion ?? null;
     const rows = await prisma.managedAgent.findMany({
+      // Decommissioned hosts are not listed (the asset's own Sources tab still
+      // shows its agent) — see IN_FLEET_AGENT_WHERE.
+      where: IN_FLEET_AGENT_WHERE,
       select: {
         id:                  true,
         assetId:             true,

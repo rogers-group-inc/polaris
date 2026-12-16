@@ -732,6 +732,11 @@ an explicit credentialId on the request
   an automation watching for stranded hosts does not page about one that is
   simply off), and the toast says how many were skipped. A device that is not
   monitored is still attempted.
+- **A decommissioned host is not part of the fleet.** It is left out of the
+  **Installed Polaris Agents** list, out of the out-of-date count, and out of
+  **Upgrade all out-of-date**. Decommissioning has already released its
+  address, so there is nothing to connect to. The asset's own Sources tab
+  still shows its agent, and if the host is brought back it reappears.
 
 **Upgrade only.** Install, reinstall and uninstall require a credential on
 file; force-remove is the escape hatch.
