@@ -12,6 +12,8 @@ import {
   workloadPlatformLabel,
   workloadSourceKind,
   workloadSourceKindsFor,
+  workloadSourceKindsForField,
+  workloadFieldValue,
 } from "../../src/utils/workloadSources.js";
 import { projectAssetFromSources } from "../../src/utils/assetProjection.js";
 import { assetMatchesIntegrationFilter } from "../../src/utils/integrationFilter.js";
@@ -146,5 +148,32 @@ describe("reportableWorkloadIp", () => {
     expect(reportableWorkloadIp("eno1", "::1")).toBeNull();
     expect(reportableWorkloadIp("docker0", "fd00:dead::1")).toBeNull();
     expect(reportableWorkloadIp("eno1", "0.0.0.0")).toBeNull();
+  });
+});
+
+describe("workload automation fields (business rule 223)", () => {
+  it("names VM + container kinds for state, container kinds alone for the update flag, never a host", () => {
+    const state = workloadSourceKindsForField("workloadState");
+    const update = workloadSourceKindsForField("containerUpdateAvailable");
+    expect(state).toEqual(expect.arrayContaining(["unraid-vm", "unraid-container", "truenas-vm", "truenas-app", "proxmox-qemu", "proxmox-lxc"]));
+    expect(update).toEqual(expect.arrayContaining(["unraid-container", "truenas-app", "proxmox-lxc"]));
+    for (const k of [...state, ...update]) expect(parseWorkloadSourceKind(k)?.role).not.toBe("host");
+    for (const k of update) expect(parseWorkloadSourceKind(k)?.role).toBe("container");
+  });
+
+  it("reads the state of a VM or container, and nothing else", () => {
+    expect(workloadFieldValue("workloadState", { role: "container", state: "stopped" })).toBe("stopped");
+    expect(workloadFieldValue("workloadState", { role: "vm", state: "paused" })).toBe("paused");
+    expect(workloadFieldValue("workloadState", { role: "host", state: "running" })).toBeNull();
+    expect(workloadFieldValue("workloadState", { role: "container", state: "EXITED" })).toBeNull();
+    expect(workloadFieldValue("workloadState", null)).toBeNull();
+    expect(workloadFieldValue("workloadState", "running")).toBeNull();
+  });
+
+  it("reads a container's update flag only when the platform answered", () => {
+    expect(workloadFieldValue("containerUpdateAvailable", { role: "container", updateAvailable: true })).toBe(true);
+    expect(workloadFieldValue("containerUpdateAvailable", { role: "container", updateAvailable: false })).toBe(false);
+    expect(workloadFieldValue("containerUpdateAvailable", { role: "container", updateAvailable: null })).toBeNull();
+    expect(workloadFieldValue("containerUpdateAvailable", { role: "vm", updateAvailable: true })).toBeNull();
   });
 });

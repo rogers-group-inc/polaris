@@ -2795,6 +2795,9 @@ async function openAutomationWizard(existing, opts) {
     storage: "storage",
     sdwan: "SD-WAN",
     pathCheck: "path-check",
+    // Business rule 223: a VM's / container's state is refreshed by its
+    // integration's discovery run, not a monitor pass.
+    discovery: "discovery",
   };
 
   /** The metric whose cadence the poll fields are counted in: the first metric

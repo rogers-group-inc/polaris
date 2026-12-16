@@ -33,11 +33,13 @@ import { resolveMonitorSettings, resolveSdwanIntervalSec, sdwanShouldQueue, type
 import { loadScopeAssetIds } from "./notificationEngine.js";
 import type { RuleScope } from "./notificationTypes.js";
 
-/** The seven cadences a metric can ride. Two do NOT resolve through the
+/** The eight cadences a metric can ride. Three do NOT resolve through the
  *  monitor-settings hierarchy: `pathCheck` is the intervalSec of the path
  *  checks the matched agent hosts run (resolveScopeCadence returns early for
- *  it), and `sdwan` is per INTEGRATION (below). */
-export type CadenceStream = "responseTime" | "cpuMemory" | "temperature" | "systemInfo" | "storage" | "sdwan" | "pathCheck";
+ *  it), `sdwan` is per INTEGRATION (below), and `discovery` is the discovering
+ *  integration's `pollInterval` (hours) — the workload fields of business rule
+ *  223 are written by discovery alone. */
+export type CadenceStream = "responseTime" | "cpuMemory" | "temperature" | "systemInfo" | "storage" | "sdwan" | "pathCheck" | "discovery";
 
 /**
  * Which resolved settings fields carry each stream's cadence + collector
@@ -47,7 +49,7 @@ export type CadenceStream = "responseTime" | "cpuMemory" | "temperature" | "syst
  * system-info timeout. `pathCheck` has no entry at all: its cadence and timeout
  * are the checks' own.
  */
-const STREAM_FIELDS: Record<Exclude<CadenceStream, "pathCheck">, { interval: keyof ResolvedMonitorSettings | null; timeout: keyof ResolvedMonitorSettings }> = {
+const STREAM_FIELDS: Record<Exclude<CadenceStream, "pathCheck" | "discovery">, { interval: keyof ResolvedMonitorSettings | null; timeout: keyof ResolvedMonitorSettings }> = {
   responseTime: { interval: "intervalSeconds",            timeout: "probeTimeoutMs" },
   cpuMemory:    { interval: "cpuMemoryIntervalSeconds",   timeout: "cpuMemoryTimeoutMs" },
   temperature:  { interval: "temperatureIntervalSeconds", timeout: "temperatureTimeoutMs" },
@@ -117,6 +119,12 @@ export const METRIC_STREAM: Record<string, CadenceStream> = {
   // the device's interface interval since 2026-11-16 (business rule 59(a)):
   // the session is a virtual interface to the device.
   fortilinkStatus: "systemInfo",
+  // A workload's state and update flag (business rule 223) — written by the
+  // Unraid / TrueNAS / Proxmox discovery run, never by a monitor pass, so a
+  // hold counted in polls counts discovery runs (the resolver anchors on the
+  // source row's syncedAt).
+  workloadState: "discovery",
+  containerUpdateAvailable: "discovery",
   // SD-WAN pass — its own cadence since 2026-09 (runSdwanFor, the integration's
   // sdwanIntervalSeconds, default 60s); it rode system-info before that.
   sdwanLatencyMs: "sdwan",
@@ -153,6 +161,16 @@ export const METRIC_STREAM: Record<string, CadenceStream> = {
   sensorFailedPolls: "cpuMemory",
   storageFailedPolls: "storage",
 };
+
+/**
+ * An integration's discovery interval in seconds — `Integration.pollInterval`
+ * is hours (1–24) — or null when there is no usable value (business rule 223).
+ */
+export function discoveryIntervalSec(pollIntervalHours: number | null | undefined): number | null {
+  return typeof pollIntervalHours === "number" && Number.isFinite(pollIntervalHours) && pollIntervalHours > 0
+    ? Math.round(pollIntervalHours * 3600)
+    : null;
+}
 
 export function streamForMetric(metric: string | null | undefined): CadenceStream {
   return (metric && METRIC_STREAM[metric]) || "responseTime";
@@ -232,6 +250,10 @@ export async function resolveAssetCadenceSec(
     return check && check.intervalSec > 0 ? check.intervalSec : null;
   }
   if (!assetId) return null;
+  if (stream === "discovery") {
+    const d = await prisma.asset.findUnique({ where: { id: assetId }, select: { discoveredByIntegration: { select: { pollInterval: true } } } });
+    return discoveryIntervalSec(d?.discoveredByIntegration?.pollInterval);
+  }
   const a = await prisma.asset.findUnique({ where: { id: assetId }, select: CADENCE_ASSET_SELECT });
   if (!a) return null;
   try {
@@ -276,6 +298,18 @@ export async function resolveScopeCadence(scope: RuleScope, metric: string | nul
       timeoutMs: modalOf(pairs.map((p) => p.check.timeoutMs)) ?? 0,
       assetCount: new Set(pairs.map((p) => p.assetId)).size,
     };
+  }
+  if (stream === "discovery") {
+    // Business rule 223: the reading is refreshed by the integration that
+    // discovered the device, every `pollInterval` hours. A device no
+    // integration discovered has no such cadence and is not counted.
+    const rows = await prisma.asset.findMany({
+      where: { id: { in: ids } },
+      select: { discoveredByIntegration: { select: { pollInterval: true } } },
+    });
+    const secs = rows.map((r) => discoveryIntervalSec(r.discoveredByIntegration?.pollInterval)).filter((v): v is number => v !== null);
+    const s = summarizeIntervals(secs);
+    return { stream, mode: s?.mode ?? 0, min: s?.min ?? 0, max: s?.max ?? 0, timeoutMs: 0, assetCount: secs.length };
   }
   const fields = STREAM_FIELDS[stream];
   const assets = await prisma.asset.findMany({

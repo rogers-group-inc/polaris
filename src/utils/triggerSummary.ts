@@ -214,6 +214,18 @@ export function triggerSummary(parts: TriggerSummaryParts): string {
       const name = formatValue(trigger.value ?? null) ?? "";
       return `Asset ${formatValue(parts.value) ? "has" : "does not have"} the tag "${name}"`;
     }
+    // Business rule 223: "Container update available is true" reads as a
+    // database row; say it the way the asset page's Updates badge does.
+    if (trigger.field === "containerUpdateAvailable") {
+      // The reading is a boolean (formatValue → "yes" / "no"); the stored
+      // trigger value is the picker's "true" / "false".
+      const raw = (formatValue(parts.value) ?? formatValue(trigger.value ?? null) ?? "").toLowerCase();
+      return raw === "false" || raw === "no" ? "The container is up to date" : "A container image update is available";
+    }
+    if (trigger.field === "workloadState") {
+      const raw = formatValue(parts.value) ?? formatValue(trigger.value ?? null);
+      return raw ? `Workload is ${raw}` : "Workload state changed";
+    }
     // Business rule 118: a duration, so "… is 62" would drop the unit the label
     // carries in brackets. The reading is whole minutes of failed polls.
     const failingStream = STREAM_FAILING_SUBJECT[trigger.field ?? ""];

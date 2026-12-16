@@ -7,6 +7,7 @@
 import { prisma } from "../../db.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import { loadPrimaryFirmwareImages, firmwareVsPrimary } from "../firmwareRepositoryService.js";
+import { workloadFieldValue, workloadSourceKindsForField, type WorkloadAlertField } from "../../utils/workloadSources.js";
 import { pathCheckIdsInMaintenance } from "../maintenanceScheduleService.js";
 import { type Trigger, type ResetConfig, hwSensorFilterMatches, probeLossWindowSec, readingAtOrAboveCeiling, forecastDaysOf, forecastLevelsOf, type ForecastLevel, DEVICE_FILTER_DIMENSIONS, deviceFilterMatch, type DeviceFilterAsset, downRecoveryConsumesSustain, DOWN_ALERT_HOLDING_STATES, triggerHoldPolls, triggerWindowPolls, rollingAggregate, prepareResponseTimeWindow, parseMemberIpFilter, memberIpPasses, interfacePatternMatch, interfaceTagMatch, priorityTagSubjectOf } from "../notificationTypes.js";
 import { bareInterfaceIp } from "../../utils/cidr.js";
@@ -1353,6 +1354,49 @@ const POE_INVENTORY_MAX_AGE_MS = 48 * 60 * 60 * 1000;
  * firewalls and servers reads back nothing. What remains is roughly the switch
  * ports, one small row each, with no series to carry.
  */
+/**
+ * Business rule 223 — a discovered VM's / container's state, or a container's
+ * image-update flag, as its host platform last reported them.
+ *
+ * The value lives in `Asset.virtualization`, which only the workload discovery
+ * run writes; the anchor is that workload's SOURCE ROW `syncedAt`, stamped on
+ * every run (changed or not), so a `forPolls` hold counts discovery runs — the
+ * `fortilinkStatus` posture, with the integration's run as the poll. A workload
+ * the blob cannot answer for (`workloadFieldValue` → null) gives NO READING.
+ *
+ * Scale (100 vs 2000 assets): ONE indexed `findMany` per evaluation over
+ * `asset_sources (assetId IN …, sourceKind IN <workload kinds>)` — a fleet of
+ * switches and servers reads back nothing; what remains is one narrow row per
+ * VM / container, its blob joined in the same statement. Never a query per asset.
+ */
+async function workloadFieldReadings(
+  field: WorkloadAlertField,
+  index: Map<string, ScopeAssetRow>,
+  ids: string[],
+  mk: (a: ScopeAssetRow, dimKey: string, dimLabel: string, value: any) => Reading,
+): Promise<Reading[]> {
+  if (ids.length === 0) return [];
+  const rows = await prisma.assetSource.findMany({
+    where: { assetId: { in: ids }, sourceKind: { in: workloadSourceKindsForField(field) } },
+    select: { assetId: true, syncedAt: true, asset: { select: { virtualization: true } } },
+  });
+  // An asset merged from two workload sources keeps the newest-synced one.
+  const newest = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) {
+    const prev = newest.get(r.assetId);
+    if (!prev || (r.syncedAt?.getTime() ?? 0) > (prev.syncedAt?.getTime() ?? 0)) newest.set(r.assetId, r);
+  }
+  const out: Reading[] = [];
+  for (const [assetId, r] of newest) {
+    const a = index.get(assetId);
+    if (!a) continue;
+    const v = workloadFieldValue(field, r.asset?.virtualization);
+    if (v === null) continue;
+    out.push({ ...mk(a, "", "", v), readingAt: r.syncedAt ?? null });
+  }
+  return out;
+}
+
 async function unpinnedPoeFaultReadings(
   index: Map<string, ScopeAssetRow>,
   ids: string[],
@@ -1498,6 +1542,9 @@ export async function resolveAssetStateReadings(
         return { ...mk(a, "", "", has ? String(trigger.value).trim() : ""), readingAt: probeAt(a) };
       });
     }
+    case "workloadState":
+    case "containerUpdateAvailable":
+      return workloadFieldReadings(trigger.field, index, ids, mk);
     case "firmwareVsPrimary": {
       // Business rule 87. Same posture as fortilinkStatus: a device the
       // Repository cannot place — not a switch / AP, no usable serial, no
