@@ -4,9 +4,13 @@
  * Maintenance modal for the Assets page (toolbar → Maintenance, gated by the
  * maintenanceManagement RBAC key). Two tabs:
  *
- *   Create Schedule — name + dynamic asset filter (partial hostname, IP or
- *     subnet CIDR, model, manufacturer, OS, asset type — only MONITORED
- *     assets are eligible) with a debounced live device-list preview, plus a
+ *   Create Schedule — name + a "Which devices?" filter that is the SAME nested
+ *     AND/OR condition builder the automation wizard's Devices step uses
+ *     (window.PolarisConditionBuilder, condition-builder.js, with the value
+ *     suggestions from window.PolarisScopeVocabulary) over the DEVICE_FILTER
+ *     vocabulary minus status, served by GET /maintenance-schedules/filter-
+ *     schema — only MONITORED assets are eligible — with the wizard's debounced
+ *     live preview box (.aw-preview-box), plus a
  *     schedule editor (one-time window, or a recurrence whose DAYS AND HOURS
  *     come from the shared `PolarisRecurrence` editor in
  *     public/js/recurrence-editor.js — each day off, all day, or carrying one
@@ -29,8 +33,11 @@
  * one-shot single-asset schedule starting now (the server reconciles inline,
  * so the asset is in maintenance before the call resolves).
  *
- * Builder markup mirrors the tag-criteria builder in server-settings.js
- * (which is NOT loaded on this page) with maint-prefixed ids/classes.
+ * A schedule stored before the condition-tree cutover is folded forward by the
+ * server (`assetConditionEffective` on each listed row). One whose legacy filter
+ * uses Integration or Source — which the tree cannot express — opens with an
+ * empty builder and a warning, and saving it without adding conditions posts
+ * its stored `criteria` back untouched (the tag registry's precedent).
  * Times are SERVER-LOCAL wall-clock — the recurrence engine evaluates
  * schedules against the Polaris server's clock, stated in the UI hint.
  *
@@ -40,33 +47,25 @@
  */
 
 /* global api, openModal, closeModal, showToast, showConfirm, escapeHtml,
-          tabbedBodyHTML, wireModalTabs, loadAssets, _assetSourceLabels */
+          tabbedBodyHTML, wireModalTabs, loadAssets */
 // The shared recurrence editor is reached as `window.PolarisRecurrence`, never
 // bare: the DOM tests eval these files against a happy-dom Window that is not
 // the module's global object, so a bare reference resolves in a browser and
 // throws in the harness.
 
-// ─── Filter vocabulary ───────────────────────────────────────────────────────
-
-var MAINT_CRITERIA_FIELDS = [
-  { value: "hostname",     label: "Hostname",         kind: "string" },
-  { value: "subnet",       label: "IP / Subnet",      kind: "subnet" },
-  { value: "model",        label: "Model",            kind: "string" },
-  { value: "manufacturer", label: "Manufacturer",     kind: "string" },
-  { value: "os",           label: "Operating system", kind: "string" },
-  { value: "osVersion",    label: "OS version",       kind: "string" },
-  { value: "assetType",    label: "Asset type",       kind: "assetType" },
-  { value: "integration",  label: "Integration",      kind: "integration" },
-  { value: "source",       label: "Source",           kind: "source" },
-  { value: "fortigate",    label: "Behind FortiGate", kind: "fortigate" },
-];
-var MAINT_STRING_OPS = [
-  { value: "contains", label: "contains" },
-  { value: "exact",    label: "is" },
-  { value: "pattern",  label: "matches (wildcard *)" },
-];
+// ─── Device filter ───────────────────────────────────────────────────────────
 // (The weekday vocabulary moved to window.PolarisRecurrence.weekdays with the
 // day/hours editor — nothing here renders a day picker of its own any more.)
+
+// The filter builder: one PolarisConditionBuilder instance per modal open,
+// built from GET /maintenance-schedules/filter-schema (cached per page load —
+// the vocabulary does not change while the page is open).
+var _maintFilterSchema = null;
+var _maintCondBuilder = null;
+// A legacy schedule whose flat filter the builder cannot show (Integration /
+// Source): its stored `criteria`, posted back untouched unless the operator
+// builds a new filter over it. Null for every other schedule.
+var _maintStuckCriteria = null;
 
 var _maintSchedules = [];       // list-tab cache
 var _maintEditingId = null;     // schedule id being edited (null = create mode)
@@ -79,9 +78,6 @@ var _maintPathChecksCache = null;   // [{id, name, kind, target}] for the picker
 // asset mode keeps calling the Assets page's own loadAssets).
 var _maintOnChange = null;
 var _maintPreviewTimer = null;
-var _maintAssetTypesCache = null;
-var _maintIntegrationsCache = null; // [{id, name, type}] for the Integration rule select
-var _maintFortigateNamesCache = null; // firewall hostnames for the Behind-FortiGate datalist
 // Server-clock skew (ms to ADD to a browser wall clock to reach the server's).
 // Null until the first /server-time read resolves; 0 once it does and the two
 // clocks agree. See _maintLoadServerClock.
@@ -248,6 +244,10 @@ async function openMaintenanceModal(opts) {
   _maintEditingId = null;
   _maintEditingAssetIds = _maintTarget === "assets" ? pinned : [];
   _maintEditingPathCheckIds = (_maintTarget === "pathChecks" && opts && Array.isArray(opts.pathCheckIds)) ? opts.pathCheckIds.slice() : [];
+  _maintStuckCriteria = null;
+  // The builder renders its field / operator selects from the vocabulary, so
+  // it must exist before the body is assembled (the tag editor's order).
+  if (_maintTarget === "assets") await _maintEnsureCondBuilder();
   var body = tabbedBodyHTML("maint", [
     { key: "create",   label: "Create Schedule", html: _maintEditorHTML() },
     { key: "list",     label: "Schedules",       html: '<div id="maint-list-body" class="empty-state">Loading…</div>' },
@@ -319,6 +319,11 @@ async function maintSetScheduleEnabled(id, enabled, row) {
   return api.maintenanceSchedules.update(id, {
     name: full.name,
     enabled: enabled,
+    // Both filter shapes pass through as stored. `assetCondition` is left OUT
+    // (undefined, dropped by JSON) when the row has none, never sent as null:
+    // an explicit null means "clear the filter", which would wipe a legacy
+    // row's flat `criteria` on a mere enable/disable.
+    assetCondition: full.assetCondition || undefined,
     criteria: full.criteria || null,
     assetIds: full.assetIds || [],
     pathCheckIds: full.pathCheckIds || [],
@@ -331,100 +336,94 @@ async function maintSetScheduleEnabled(id, enabled, row) {
 
 // ─── Tab 1 — schedule editor ────────────────────────────────────────────────
 
-function _maintFieldKind(field) {
-  var f = MAINT_CRITERIA_FIELDS.find(function (x) { return x.value === field; });
-  return f ? f.kind : "string";
-}
-
-function _maintRuleCellsHTML(field, op, valueStr) {
-  var kind = _maintFieldKind(field);
-
-  // Integration: exact-only, picked from the configured integrations.
-  if (kind === "integration") {
-    var opLabel = '<span style="flex:0 0 auto;align-self:center;color:var(--color-text-secondary);font-size:0.82rem">is</span>';
-    if (_maintIntegrationsCache === null) {
-      // Lookup fetch still in flight — placeholder select carrying the
-      // desired value so _maintLoadEditorLookups can re-render with it.
-      return opLabel +
-        '<select class="maint-rule-integration" data-pending-value="' + escapeHtml(valueStr || "") + '" style="flex:1;width:auto">' +
-          '<option value="">Loading integrations…</option>' +
-        '</select>';
+/**
+ * Build the filter builder for this modal open. The vocabulary is fetched once
+ * per page load; a failed fetch still yields a usable builder (the fallback
+ * field list, free-text values) — a picker that degrades beats a dialog that
+ * will not open. `status` is never offered: maintenance flips it, so a status
+ * rule would make membership oscillate, and the server refuses one.
+ */
+async function _maintEnsureCondBuilder() {
+  if (!_maintFilterSchema) {
+    try {
+      _maintFilterSchema = await api.maintenanceSchedules.filterSchema();
+    } catch (err) {
+      showToast((err && err.message) || "Couldn't load the device-filter options", "error");
     }
-    var known = _maintIntegrationsCache.some(function (i) { return i.id === valueStr; });
-    var opts = _maintIntegrationsCache.map(function (i) {
-      return '<option value="' + escapeHtml(i.id) + '"' + (i.id === valueStr ? " selected" : "") + '>' +
-        escapeHtml(i.name + " (" + i.type + ")") + '</option>';
-    }).join("");
-    // A saved rule referencing a since-deleted integration keeps its id
-    // visible rather than silently rewriting the rule on the next save.
-    if (valueStr && !known) opts += '<option value="' + escapeHtml(valueStr) + '" selected>(deleted integration)</option>';
-    return opLabel +
-      '<select class="maint-rule-integration" style="flex:1;width:auto">' +
-        (opts || '<option value="">No integrations configured</option>') +
-      '</select>';
   }
-
-  // Source: exact-only, picked from the discovery-source vocabulary
-  // (_assetSourceLabels, app.js) — an AssetSource.sourceKind such as
-  // "unraid-container". AND it with an Integration rule to reach one server's
-  // containers. The select carries the .maint-rule-input class, so the shared
-  // collectTagCriteria walker reads it as a single exact value.
-  if (kind === "source") {
-    var labels = (typeof _assetSourceLabels !== "undefined" && _assetSourceLabels) || {};
-    var kinds = Object.keys(labels).sort(function (a, b) { return labels[a].localeCompare(labels[b]); });
-    if (valueStr && kinds.indexOf(valueStr) === -1) kinds.push(valueStr);
-    return '<span style="flex:0 0 auto;align-self:center;color:var(--color-text-secondary);font-size:0.82rem">is</span>' +
-      '<select class="maint-rule-input" style="flex:1;width:auto">' +
-        '<option value="">Pick a source</option>' +
-        kinds.map(function (k) {
-          return '<option value="' + escapeHtml(k) + '"' + (k === valueStr ? " selected" : "") + '>' +
-            escapeHtml(labels[k] || k) + '</option>';
-        }).join("") +
-      '</select>';
+  var schema = _maintFilterSchema || {};
+  var opts = schema.options || {};
+  var V = window.PolarisScopeVocabulary;
+  var vocab = V.make({
+    schema: schema.scopeCondition ? { scopeCondition: schema.scopeCondition } : null,
+    assetTypes: opts.assetTypes || [],
+    tagList: opts.tags || [],
+    scopeOptions: opts,
+  });
+  var meta = vocab.meta;
+  if (!schema.scopeCondition) {
+    meta = Object.assign({}, meta, {
+      fields: (meta.fields || []).filter(function (f) { return f.field !== "status"; }),
+    });
   }
-
-  var opHtml;
-  if (kind === "string" || kind === "fortigate") {
-    // width:auto beats the global `select { width: 100% }` — with basis
-    // `auto` that 100% width becomes the flex basis and the op select
-    // stretches across the row, crushing the value input.
-    opHtml = '<select class="maint-rule-op" style="flex:0 0 auto;width:auto">' +
-      MAINT_STRING_OPS.map(function (o) {
-        return '<option value="' + o.value + '"' + (o.value === op ? " selected" : "") + '>' + escapeHtml(o.label) + '</option>';
-      }).join("") + '</select>';
-  } else if (kind === "subnet") {
-    opHtml = '<span style="flex:0 0 auto;align-self:center;color:var(--color-text-secondary);font-size:0.82rem">in</span>';
-  } else {
-    opHtml = '<span style="flex:0 0 auto;align-self:center;color:var(--color-text-secondary);font-size:0.82rem">is</span>';
-  }
-  var placeholder, listAttr = "";
-  if (kind === "subnet") placeholder = "10.1.0.0/16, 10.2.3.4/32";
-  else if (kind === "assetType") { placeholder = "firewall, switch"; listAttr = ' list="maint-assettype-list"'; }
-  else if (kind === "fortigate") { placeholder = "CYPRESS-FG, or a site prefix with contains"; listAttr = ' list="maint-fortigate-list"'; }
-  else placeholder = "value, another value";
-  return opHtml +
-    '<input type="text" class="maint-rule-input" style="flex:1"' + listAttr +
-    ' placeholder="' + escapeHtml(placeholder) + '" value="' + escapeHtml(valueStr || "") + '">';
+  _maintCondBuilder = window.PolarisConditionBuilder.create({
+    meta: meta,
+    valueOptions: vocab.valueOptions,
+    onChange: function () { _maintRefreshPreview(); },
+  });
 }
 
-function _maintRuleRowHTML(rule) {
-  var field = rule ? rule.field : "hostname";
-  var op = rule ? (rule.op || "contains") : "contains";
-  var valueStr = "";
-  if (rule) {
-    if (rule.field === "subnet") valueStr = (rule.cidrs || []).join(", ");
-    else if (rule.field === "integration" || rule.field === "source") valueStr = (rule.values || [])[0] || ""; // select preselect (single value)
-    else valueStr = (rule.values || []).join(", ");
+/** Paint a tree (or a fresh one with a starter row) into the builder host. */
+function _maintRenderFilter(cond) {
+  var host = document.getElementById("maint-cond-root");
+  if (!host || !_maintCondBuilder) return;
+  host.innerHTML = _maintCondBuilder.groupHtml(cond || { op: "and", children: [] }, 0);
+  _maintCondBuilder.seedIfEmpty(host);
+  _maintSyncStuckNote();
+}
+
+/** The legacy-filter warning, shown while a stuck schedule is loaded. */
+function _maintSyncStuckNote() {
+  var el = document.getElementById("maint-filter-stuck");
+  if (!el) return;
+  if (!_maintStuckCriteria) { el.style.display = "none"; el.innerHTML = ""; return; }
+  var fields = [];
+  (_maintStuckCriteria.rules || []).forEach(function (r) {
+    var label = r.field === "integration" ? "Integration" : r.field === "source" ? "Source" : null;
+    if (label && fields.indexOf(label) === -1) fields.push(label);
+  });
+  el.style.display = "";
+  el.innerHTML = "This schedule&rsquo;s filter uses " + escapeHtml(fields.join(" and ") || "a rule") +
+    ", which this builder cannot show. It still applies &mdash; saving without adding conditions below leaves it exactly as it is. " +
+    "Adding conditions replaces it.";
+}
+
+/** Count the leaves of a tree with a value — a tree of only blank rows is
+ *  "no filter", the way an untouched blank rule row always was here. */
+function _maintFilledLeaves(group) {
+  var n = 0;
+  (group && group.children || []).forEach(function (c) {
+    if (c && c.op !== undefined && Array.isArray(c.children)) n += _maintFilledLeaves(c);
+    else if (c && String(c.value || "").trim()) n++;
+  });
+  return n;
+}
+
+/** DOM → the filter the save and the preview post: `{ assetCondition }` (a
+ *  tree, or null for none) or, for an untouched stuck schedule,
+ *  `{ criteria }`. `error` carries the builder's validation message. */
+function _maintCollectFilter() {
+  var rootEl = document.querySelector("#maint-cond-root > .scg-group");
+  var tree = rootEl && _maintCondBuilder ? _maintCondBuilder.collect(rootEl) : null;
+  if (!tree || _maintFilledLeaves(tree) === 0) {
+    return _maintStuckCriteria ? { criteria: _maintStuckCriteria } : { assetCondition: null };
   }
-  var fieldOpts = MAINT_CRITERIA_FIELDS.map(function (f) {
-    return '<option value="' + f.value + '"' + (f.value === field ? " selected" : "") + '>' + escapeHtml(f.label) + '</option>';
-  }).join("");
-  return '<div class="maint-rule" style="display:flex;gap:6px;margin-bottom:6px;align-items:flex-start">' +
-    '<select class="maint-rule-field" style="flex:0 0 9.5rem">' + fieldOpts + '</select>' +
-    '<div class="maint-rule-cells" style="display:flex;gap:6px;flex:1">' + _maintRuleCellsHTML(field, op, valueStr) + '</div>' +
-    '<button type="button" class="maint-rule-remove btn-icon" title="Remove rule" aria-label="Remove rule" ' +
-      'style="flex:0 0 auto;border:1px solid var(--color-border);border-radius:4px;background:transparent;color:var(--color-text-secondary);cursor:pointer;width:30px;height:30px">×</button>' +
-  '</div>';
+  var problem = _maintCondBuilder.validate(tree);
+  return problem ? { assetCondition: tree, error: problem } : { assetCondition: tree };
+}
+
+function _maintHasFilter(f) {
+  return !!(f && (f.assetCondition || f.criteria));
 }
 
 function _maintEditorHTML() {
@@ -436,19 +435,17 @@ function _maintEditorHTML() {
     '</div>' +
 
     (_maintTarget === "pathChecks" ? _maintPathCheckPickerHTML() :
-    '<div class="form-group" style="border-top:1px solid var(--color-border);padding-top:12px">' +
-      '<label>Asset filter</label>' +
-      '<p class="hint">Assets matching ALL rules enter maintenance while the schedule is active. Only <strong>monitored</strong> assets are eligible. A single IP is a /32 CIDR (e.g. <code>10.2.3.4/32</code>).</p>' +
-      '<div id="maint-rules">' + _maintRuleRowHTML(null) + '</div>' +
-      '<button type="button" id="maint-add-rule" class="btn btn-secondary btn-sm" style="margin-top:4px">+ Add Rule</button>' +
+    // The automation wizard's Devices step, piece for piece: the same builder,
+    // the same drag hint, the same fixed-height preview box. Its own host ids
+    // (maint-cond-root) — the recurrence editor below owns "maint-rules".
+    '<div id="maint-filter-section" class="form-group" style="border-top:1px solid var(--color-border);padding-top:12px">' +
+      '<label>Which devices?</label>' +
+      '<p class="hint">Devices matching this filter enter maintenance while the schedule is active. Only <strong>monitored</strong> devices are eligible.</p>' +
+      '<p class="hint" style="margin:0 0 0.5rem">Build the filter from conditions and nested groups &mdash; drag the <span class="aw-grip" style="cursor:default">&#x2842;</span> handle to move a condition into another group or reorder groups.</p>' +
+      '<p id="maint-filter-stuck" class="hint" style="display:none;color:var(--color-warning);margin:0 0 8px"></p>' +
+      '<div id="maint-cond-root"></div>' +
       '<div id="maint-explicit" class="hint" style="display:none;margin-top:6px"></div>' +
-      '<datalist id="maint-assettype-list"></datalist>' +
-      '<datalist id="maint-fortigate-list"></datalist>' +
-    '</div>' +
-
-    '<div class="form-group">' +
-      '<label>Included devices (preview)</label>' +
-      '<div id="maint-preview" class="hint" style="font-style:italic">Add a filter rule to preview matching devices.</div>' +
+      '<div id="maint-scope-preview" class="aw-preview-box" style="margin-top:0.75rem">' + _maintPreviewShell('<span class="aw-preview-muted">Add a condition to preview matching devices.</span>') + '</div>' +
     '</div>') +
 
     '<div class="form-group" style="border-top:1px solid var(--color-border);padding-top:12px">' +
@@ -664,18 +661,6 @@ function _maintRenderPeriodHours(shape) {
   host.innerHTML = window.PolarisRecurrence.hoursListHtml(ranges || []);
 }
 
-function _maintCollectCriteria() {
-  // Shared DOM→TagCriteria walker (api.js collectTagCriteria) — the wire
-  // shape (comma-split, bare-IP→/32 promotion, integration single-id) is
-  // identical to the appmap discovery wizard's device step by requirement.
-  return collectTagCriteria({
-    rowSelector: "#maint-rules .maint-rule",
-    fieldSel: ".maint-rule-field",
-    integrationSel: ".maint-rule-integration",
-    opSel: ".maint-rule-op",
-    inputSel: ".maint-rule-input",
-  });
-}
 
 function _maintCollectSchedule() {
   var oneshot = document.getElementById("maint-kind-oneshot").checked;
@@ -714,42 +699,57 @@ function _maintCollectSchedule() {
   return out;
 }
 
+/** The automation wizard's preview shell (scopePreviewHtml): one shape for
+ *  every state, so the fixed-height .aw-preview-box never resizes under the
+ *  cursor while the debounced reload lands. */
+function _maintPreviewShell(headHtml, bodyHtml) {
+  return '<p class="aw-preview-head">' + headHtml + '</p>' +
+    '<div class="aw-preview-body' + (bodyHtml ? ' table-wrapper' : '') + '">' + (bodyHtml || "") + '</div>';
+}
+
 function _maintRefreshPreview() {
-  var el = document.getElementById("maint-preview");
+  var el = document.getElementById("maint-scope-preview");
   if (!el) return;
-  var criteria = _maintCollectCriteria();
-  if (!criteria && !_maintEditingAssetIds.length) {
+  var filter = _maintCollectFilter();
+  if (!_maintHasFilter(filter) && !_maintEditingAssetIds.length) {
     // Cancel any in-flight debounce before painting the placeholder — a
     // pending timer from the previous state (e.g. the operator just clicked
     // Remove on the explicit-includes line) would otherwise land ~400ms later
     // and overwrite this line with a stale device list.
     if (_maintPreviewTimer) { clearTimeout(_maintPreviewTimer); _maintPreviewTimer = null; }
-    el.innerHTML = "Add a filter rule to preview matching devices.";
+    el.innerHTML = _maintPreviewShell('<span class="aw-preview-muted">Add a condition to preview matching devices.</span>');
     return;
   }
-  el.textContent = "Checking…";
+  if (filter.error) {
+    // A half-typed row is not worth a round trip: say what is missing.
+    if (_maintPreviewTimer) { clearTimeout(_maintPreviewTimer); _maintPreviewTimer = null; }
+    el.innerHTML = _maintPreviewShell('<span class="aw-preview-muted">' + escapeHtml(filter.error) + '</span>');
+    return;
+  }
+  el.innerHTML = _maintPreviewShell('<span class="aw-preview-muted">Checking…</span>');
   if (_maintPreviewTimer) clearTimeout(_maintPreviewTimer);
   _maintPreviewTimer = setTimeout(async function () {
     try {
-      var res = await api.maintenanceSchedules.preview({ criteria: criteria, assetIds: _maintEditingAssetIds });
-      if (!res.total) {
-        el.innerHTML = '<em>No monitored assets match.</em>';
-        return;
-      }
-      var rows = res.assets.map(function (a) {
-        return "<tr><td>" + escapeHtml(a.hostname || "—") + "</td><td>" + escapeHtml(a.ipAddress || "—") +
-          "</td><td>" + escapeHtml([a.manufacturer, a.model].filter(Boolean).join(" ") || "—") + "</td></tr>";
+      var body = { assetIds: _maintEditingAssetIds };
+      if (filter.criteria) body.criteria = filter.criteria;
+      else body.assetCondition = filter.assetCondition;
+      var res = await api.maintenanceSchedules.preview(body);
+      var assets = res.assets || [];
+      var rows = assets.map(function (a) {
+        return "<tr><td>" + escapeHtml(a.hostname || a.ipAddress || a.id || "") + "</td></tr>";
       }).join("");
-      var more = res.total > res.assets.length
-        ? '<div class="hint" style="font-style:italic">…and ' + (res.total - res.assets.length) + " more</div>"
-        : "";
-      el.innerHTML =
-        "<div><strong>" + res.total + "</strong> monitored asset" + (res.total === 1 ? "" : "s") + " included</div>" +
-        '<div style="max-height:180px;overflow-y:auto;margin-top:4px;border:1px solid var(--color-border);border-radius:4px">' +
-          '<table class="data-table" style="margin:0"><thead><tr><th>Hostname</th><th>IP</th><th>Model</th></tr></thead>' +
-          "<tbody>" + rows + "</tbody></table></div>" + more;
+      // MONITORED devices are the count and the list — those are what the
+      // window pauses. The unmonitored remainder is stated rather than hidden
+      // (the filter does select them), the automation wizard's wording.
+      var un = res.unmonitored || 0;
+      el.innerHTML = _maintPreviewShell(
+        '<strong>' + (res.total || 0) + '</strong> monitored device(s) match this filter.' +
+          (un ? ' <span class="aw-preview-muted">(+' + un + ' unmonitored — maintenance never pauses those.)</span>' : "") +
+          (res.total > assets.length ? ' <span class="aw-preview-muted">Showing the first ' + assets.length + '.</span>' : ""),
+        rows ? "<table><tbody>" + rows + "</tbody></table>" : ""
+      );
     } catch (err) {
-      el.textContent = "Preview unavailable: " + (err && err.message ? err.message : "error");
+      el.innerHTML = _maintPreviewShell('<span class="aw-preview-muted">' + escapeHtml("Preview unavailable: " + (err && err.message ? err.message : "error")) + '</span>');
     }
   }, 400);
 }
@@ -788,70 +788,18 @@ function _maintSyncExplicitLine() {
   });
 }
 
-// Background fetches for the editor's datalists/selects. Deliberately NOT
-// awaited by _maintWireEditor: these are cosmetic helpers, and blocking on
-// them left the whole editor inert (dead Save button) until three sequential
-// API calls returned — the "can't click Save Changes" bug.
-async function _maintLoadEditorLookups() {
-  // GET /asset-types answers `{ types: [...] }`, not a bare array. Calling
-  // .map on the object threw here, outside any try, and the rejected promise
-  // stopped this loader before the integrations fetch: the Integration rule
-  // sat at "Loading integrations…" for good. Each lookup is now unwrapped and
-  // painted inside its own try, so one bad lookup can't starve the others.
-  if (!_maintAssetTypesCache) {
-    try {
-      var at = await api.assetTypes.list();
-      _maintAssetTypesCache = Array.isArray(at) ? at : ((at && (at.types || at.assetTypes)) || []);
-    } catch (e) { _maintAssetTypesCache = []; }
-  }
-  var dl = document.getElementById("maint-assettype-list");
-  if (dl) {
-    try {
-      dl.innerHTML = _maintAssetTypesCache.map(function (t) {
-        return '<option value="' + escapeHtml(t.name) + '">' + escapeHtml(t.label || t.name) + "</option>";
-      }).join("");
-    } catch (e) { /* the datalist is a typing aid only */ }
-  }
-
-  if (!_maintIntegrationsCache) {
-    try {
-      var ints = await api.integrations.list();
-      var intList = Array.isArray(ints) ? ints : ((ints && ints.integrations) || []);
-      _maintIntegrationsCache = intList.map(function (i) {
-        return { id: i.id, name: i.name, type: i.type };
-      });
-    } catch (e) { _maintIntegrationsCache = []; }
-  }
-  // Re-render any Integration rule cells that rendered before the cache
-  // landed (field switched early, or edit-load with an integration rule) —
-  // preserving the current selection when there is one.
-  document.querySelectorAll("#maint-rules .maint-rule").forEach(function (row) {
-    var fieldSel = row.querySelector(".maint-rule-field");
-    if (!fieldSel || fieldSel.value !== "integration") return;
-    var cur = row.querySelector(".maint-rule-integration");
-    var selected = cur && cur.value ? cur.value : (cur && cur.getAttribute("data-pending-value")) || "";
-    row.querySelector(".maint-rule-cells").innerHTML = _maintRuleCellsHTML("integration", "exact", selected);
-  });
-
-  if (!_maintFortigateNamesCache) {
-    try {
-      var fw = await api.assets.list({ assetType: "firewall", limit: 500 });
-      _maintFortigateNamesCache = (fw.assets || []).map(function (a) { return a.hostname; }).filter(Boolean).sort();
-    } catch (e) { _maintFortigateNamesCache = []; }
-  }
-  var fgdl = document.getElementById("maint-fortigate-list");
-  if (fgdl) {
-    fgdl.innerHTML = (_maintFortigateNamesCache || []).map(function (n) {
-      return '<option value="' + escapeHtml(n) + '"></option>';
-    }).join("");
-  }
-}
 
 function _maintWireEditor() {
-  // Kick the lookup fetches WITHOUT awaiting — every listener below must be
-  // live the moment the modal paints. Path mode has no asset filter to feed.
+  // Path mode has no device filter. Asset mode's builder already exists
+  // (openMaintenanceModal awaited it), so it paints and wires synchronously:
+  // every listener below is live the moment the modal paints.
   if (_maintTarget === "pathChecks") _maintWirePathCheckPicker();
-  else _maintLoadEditorLookups().catch(function () { /* best-effort */ });
+  else {
+    _maintRenderFilter(null);
+    // Wired ONCE on the section: the builder delegates every handler, so a
+    // re-render of #maint-cond-root (reset, loading a schedule) keeps them.
+    _maintCondBuilder.wire(document.getElementById("maint-filter-section"), "#maint-cond-root");
+  }
 
   // Sensible one-shot defaults: now → now + 2h, in the SERVER's wall clock.
   // maintServerNow falls back to the browser clock until the skew read lands;
@@ -866,33 +814,6 @@ function _maintWireEditor() {
   // An operator-typed time is never overwritten by the async re-prefill.
   ["maint-start", "maint-end"].forEach(function (id) {
     document.getElementById(id).addEventListener("input", function () { _maintOneshotTouched = true; });
-  });
-
-  var addRule = document.getElementById("maint-add-rule");
-  if (addRule) addRule.addEventListener("click", function () {
-    document.getElementById("maint-rules").insertAdjacentHTML("beforeend", _maintRuleRowHTML(null));
-  });
-  // The asset filter's rows. Gated on the MODE, never on the element: the
-  // recurrence editor's host also carries id "maint-rules" (rulesEditorHtml's
-  // prefix), so in path mode getElementById finds THAT and would wire — or,
-  // in reset/load, overwrite — the days-and-hours editor.
-  var rulesEl = _maintTarget === "assets" ? document.getElementById("maint-rules") : document.createElement("div");
-  rulesEl.addEventListener("change", function (e) {
-    var fieldSel = e.target.closest ? e.target.closest(".maint-rule-field") : null;
-    if (fieldSel) {
-      var row = fieldSel.closest(".maint-rule");
-      row.querySelector(".maint-rule-cells").innerHTML = _maintRuleCellsHTML(fieldSel.value, "contains", "");
-    }
-    _maintRefreshPreview();
-  });
-  rulesEl.addEventListener("input", function () { _maintRefreshPreview(); });
-  rulesEl.addEventListener("click", function (e) {
-    var rm = e.target.closest ? e.target.closest(".maint-rule-remove") : null;
-    if (rm) {
-      var row = rm.closest(".maint-rule");
-      if (row) row.remove();
-      _maintRefreshPreview();
-    }
   });
 
   ["maint-kind-oneshot", "maint-kind-recurring", "maint-freq"].forEach(function (id) {
@@ -914,9 +835,9 @@ function _maintResetEditor() {
   _maintEditingId = null;
   _maintEditingAssetIds = [];
   _maintEditingPathCheckIds = [];
+  _maintStuckCriteria = null;
   document.getElementById("maint-name").value = "";
-  // Asset mode only — see _maintWireEditor on the shared "maint-rules" id.
-  if (_maintTarget === "assets") document.getElementById("maint-rules").innerHTML = _maintRuleRowHTML(null);
+  if (_maintTarget === "assets") _maintRenderFilter(null);
   _maintRenderPathCheckList();
   document.getElementById("maint-enabled").checked = true;
   document.getElementById("maint-suppress-children").checked = true;
@@ -964,12 +885,13 @@ function _maintLoadIntoEditor(row) {
   document.getElementById("maint-enabled").checked = row.enabled !== false;
   document.getElementById("maint-suppress-children").checked = row.suppressChildren !== false;
 
-  var criteria = row.criteria;
-  var rulesEl = _maintTarget === "assets" ? document.getElementById("maint-rules") : null;
-  if (rulesEl) {
-    rulesEl.innerHTML = criteria && criteria.rules && criteria.rules.length
-      ? criteria.rules.map(function (r) { return _maintRuleRowHTML(r); }).join("")
-      : _maintRuleRowHTML(null);
+  if (_maintTarget === "assets") {
+    // The stored tree, else the server's fold of a legacy flat filter (so an
+    // un-migrated schedule still opens with its rules). A legacy filter the
+    // tree cannot express is carried as-is — see _maintCollectFilter.
+    var stuck = (row.assetFilterUnconvertible || []).length > 0;
+    _maintStuckCriteria = stuck ? (row.criteria || null) : null;
+    _maintRenderFilter(row.assetCondition || row.assetConditionEffective || null);
   }
   _maintRenderPathCheckList();
 
@@ -1035,16 +957,20 @@ async function _maintSave() {
         schedule: _maintCollectSchedule(),
       };
     } else {
-      var criteria = _maintCollectCriteria();
-      if (!criteria && !_maintEditingAssetIds.length) throw new Error("Add at least one filter rule");
+      var filter = _maintCollectFilter();
+      if (filter.error) throw new Error(filter.error);
+      if (!_maintHasFilter(filter) && !_maintEditingAssetIds.length) throw new Error("Add at least one condition");
       body = {
         name: name,
         enabled: document.getElementById("maint-enabled").checked,
-        criteria: criteria,
         assetIds: _maintEditingAssetIds,
         schedule: _maintCollectSchedule(),
         suppressChildren: document.getElementById("maint-suppress-children").checked,
       };
+      // Exactly one filter shape on the wire: the tree (null clears it), or an
+      // untouched legacy filter's own criteria.
+      if (filter.criteria) body.criteria = filter.criteria;
+      else body.assetCondition = filter.assetCondition;
     }
     if (_maintEditingId) {
       await api.maintenanceSchedules.update(_maintEditingId, body);
@@ -1072,8 +998,10 @@ function _maintTargetsSummary(row) {
   var checks = Array.isArray(row.pathCheckIds) ? row.pathCheckIds.length : 0;
   if (checks) return checks + " path check" + (checks === 1 ? "" : "s");
   var parts = [];
-  var ruleCount = row.criteria && row.criteria.rules ? row.criteria.rules.length : 0;
-  if (ruleCount) parts.push(ruleCount + " filter rule" + (ruleCount === 1 ? "" : "s"));
+  var cond = row.assetCondition || row.assetConditionEffective;
+  var ruleCount = cond ? _maintFilledLeaves(cond)
+    : (row.criteria && row.criteria.rules ? row.criteria.rules.length : 0);
+  if (ruleCount) parts.push(ruleCount + " filter condition" + (ruleCount === 1 ? "" : "s"));
   var explicit = Array.isArray(row.assetIds) ? row.assetIds.length : 0;
   if (explicit) parts.push(explicit + " explicit asset" + (explicit === 1 ? "" : "s"));
   return parts.join(" + ") || "—";

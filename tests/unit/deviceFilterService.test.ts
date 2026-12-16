@@ -198,6 +198,14 @@ describe("resolveDeviceFilterAssetIdsMany", () => {
     expect(out).toEqual([new Set(["a"]), new Set(), new Set(["a", "b"])]);
   });
 
+  it("ANDs a shared opts.where onto the ONE read (maintenance: monitored only)", async () => {
+    stubbed(p.asset.findMany).mockResolvedValue([row("a")]);
+    const t1 = and(leaf("hostname", "contains", "a"));
+    await resolveDeviceFilterAssetIdsMany([t1], undefined, { where: { monitored: true } });
+    expect(p.asset.findMany).toHaveBeenCalledTimes(1);
+    expect(stubbed(p.asset.findMany).mock.calls[0]![0]).toEqual({ where: { monitored: true }, select: deviceFilterSelect([t1]) });
+  });
+
   it("applies the per-tree eligibility in memory, the twin of the single-tree where", async () => {
     stubbed(p.asset.findMany).mockResolvedValue([row("a"), row("dead", { status: "decommissioned" })]);
     const mentionsStatus = and(leaf("status", "equals", "decommissioned"));

@@ -62,6 +62,10 @@ beforeAll(() => {
     },
   };
   (0, eval)(readFileSync(resolve(__dirname, "../../public/js/recurrence-editor.js"), "utf8"));
+  // The Devices filter is the shared condition builder over the shared
+  // vocabulary (assets.html loads both before this file).
+  (0, eval)(readFileSync(resolve(__dirname, "../../public/js/condition-builder.js"), "utf8"));
+  (0, eval)(readFileSync(resolve(__dirname, "../../public/js/scope-vocabulary.js"), "utf8"));
   (0, eval)(readFileSync(resolve(__dirname, "../../public/js/assets-maintenance.js"), "utf8"));
   openMaintenanceModal = (win as unknown as { openMaintenanceModal: typeof openMaintenanceModal }).openMaintenanceModal;
 });
@@ -81,11 +85,10 @@ describe("Maintenance modal — path-check mode (rule 135)", () => {
   it("swaps the asset filter, preview and dependents toggle for a check picker", async () => {
     await openMaintenanceModal({ target: "pathChecks" });
     await settle();
-    // No asset filter. (Not `#maint-rules` — the recurrence editor's host
-    // carries that id too, which is the trap the next test pins.)
-    expect(win.document.querySelectorAll(".maint-rule")).toHaveLength(0);
-    expect(el("maint-add-rule")).toBeNull();
-    expect(el("maint-preview")).toBeNull();
+    // No device filter and no preview box.
+    expect(el("maint-cond-root")).toBeNull();
+    expect(win.document.querySelectorAll(".scr-row")).toHaveLength(0);
+    expect(el("maint-scope-preview")).toBeNull();
     expect(el("maint-suppress-children").closest(".form-group").getAttribute("style")).toContain("display:none");
     const boxes = win.document.querySelectorAll(".maint-pc-cb");
     expect(boxes).toHaveLength(2);
@@ -112,12 +115,12 @@ describe("Maintenance modal — path-check mode (rule 135)", () => {
     expect(created[0].pathCheckIds).toEqual(["c2", "c1"]);
     expect(created[0]).not.toHaveProperty("assetIds");
     expect(created[0]).not.toHaveProperty("criteria");
+    expect(created[0]).not.toHaveProperty("assetCondition");
     expect(changed).toBe(1);
-    // The reset after a save must leave the days-and-hours editor intact: it
-    // shares the id "maint-rules" with the asset filter, and an id lookup in
-    // path mode used to overwrite it with an asset rule row.
+    // The reset after a save must leave the days-and-hours editor intact (an
+    // id lookup in path mode once overwrote it with an asset filter row).
     expect(win.document.querySelector("#maint-days .rc-rules")).not.toBeNull();
-    expect(win.document.querySelectorAll("#maint-days .maint-rule")).toHaveLength(0);
+    expect(win.document.querySelectorAll("#maint-days .scr-row")).toHaveLength(0);
   });
 
   it("refuses to save with no check ticked", async () => {
@@ -135,7 +138,8 @@ describe("Maintenance modal — path-check mode (rule 135)", () => {
     await openMaintenanceModal();
     await settle();
     expect(listCalls).toEqual(["pathChecks", "assets"]);
-    expect(el("maint-rules")).not.toBeNull();
+    expect(el("maint-cond-root")).not.toBeNull();
+    expect(win.document.querySelectorAll("#maint-cond-root .scr-row")).toHaveLength(1);
     expect(el("maint-pc-list")).toBeNull();
   });
 });

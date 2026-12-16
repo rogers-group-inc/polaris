@@ -21,7 +21,7 @@ vi.mock("../../src/db.js", () => ({ prisma: {} }));
 
 const g = globalThis as Record<string, unknown>;
 
-type PreviewArg = { criteria: unknown; assetIds: string[] };
+type PreviewArg = { assetCondition?: unknown; criteria?: unknown; assetIds: string[] };
 const previewCalls: PreviewArg[] = [];
 
 let win: Window;
@@ -57,7 +57,7 @@ beforeAll(() => {
       list: async () => ({ schedules: [] }),
       occurrences: async () => ({ occurrences: [] }),
       preview: async (arg: PreviewArg) => {
-        previewCalls.push({ criteria: arg.criteria, assetIds: (arg.assetIds || []).slice() });
+        previewCalls.push({ assetCondition: arg.assetCondition, criteria: arg.criteria, assetIds: (arg.assetIds || []).slice() });
         return { total: arg.assetIds.length, assets: [] };
       },
     },
@@ -66,6 +66,10 @@ beforeAll(() => {
   // carries it: the schedule editor's days-and-hours rows are built from it
   // while the modal body is assembled, so without it the whole modal throws.
   (0, eval)(readFileSync(resolve(__dirname, "../../public/js/recurrence-editor.js"), "utf8"));
+  // The Devices filter is the shared condition builder over the shared
+  // vocabulary (assets.html loads both before this file).
+  (0, eval)(readFileSync(resolve(__dirname, "../../public/js/condition-builder.js"), "utf8"));
+  (0, eval)(readFileSync(resolve(__dirname, "../../public/js/scope-vocabulary.js"), "utf8"));
   const src = readFileSync(resolve(__dirname, "../../public/js/assets-maintenance.js"), "utf8");
   (0, eval)(src);
   openMaintenanceModal = (win as unknown as { openMaintenanceModal: typeof openMaintenanceModal })
@@ -106,7 +110,9 @@ describe("openMaintenanceModal with a bulk-bar selection", () => {
     await new Promise((r) => setTimeout(r, 500));
     expect(previewCalls).toHaveLength(1);
     expect(previewCalls[0].assetIds).toEqual(["a1", "a2"]);
-    expect(previewCalls[0].criteria).toBeNull();
+    // The untouched starter row is "no filter" — an explicit null tree.
+    expect(previewCalls[0].assetCondition).toBeNull();
+    expect(previewCalls[0].criteria).toBeUndefined();
   });
 
   it("does not mutate the caller's selection array", async () => {

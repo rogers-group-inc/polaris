@@ -1209,8 +1209,20 @@
             <span class="gate">maintenanceManagement:read</span></div>
           <p><code>{ schedules: [...] }</code>, newest first. <code>?target=assets</code> or
             <code>?target=pathChecks</code> lists only that kind (<code>400</code> on any other
-            value). A schedule is <code>{ id, name, enabled, criteria, assetIds, pathCheckIds,
-            schedule, suppressChildren, createdBy, createdAt, updatedAt }</code>.</p>
+            value). A schedule is <code>{ id, name, enabled, assetCondition, criteria, assetIds,
+            pathCheckIds, schedule, suppressChildren, createdBy, createdAt, updatedAt }</code>,
+            plus <code>assetConditionEffective</code> (the device filter as a condition tree —
+            <code>assetCondition</code>, or the conversion of a legacy <code>criteria</code>) and
+            <code>assetFilterUnconvertible</code> (the legacy fields that cannot be shown as a
+            tree; empty almost always).</p>
+        </div>
+
+        <div class="endpoint">
+          <div class="endpoint-head"><span class="method m-get">GET</span> /maintenance-schedules/filter-schema
+            <span class="gate">maintenanceManagement:read</span></div>
+          <p><code>{ scopeCondition, options }</code> — the fields and operators a device filter
+            may use (the address book's and tag registry's device-filter vocabulary, without
+            <code>status</code>) and the values each field's picker offers.</p>
         </div>
 
         <div class="endpoint">
@@ -1227,10 +1239,15 @@
           <ul>
             <li><code>name</code> (required, ≤200), <code>enabled?</code> (default
               <code>true</code>).</li>
-            <li><strong>Assets:</strong> <code>criteria?</code> (an asset filter — hostname, IP /
-              subnet, model, manufacturer, OS, asset type, integration, source,
-              behind-FortiGate; not status — <code>source</code> is exact-only and its values are
-              discovery source kinds such as <code>unraid-container</code>) and / or <code>assetIds?</code> (≤500). Only monitored assets enter.
+            <li><strong>Assets:</strong> <code>assetCondition?</code> (a device filter — the
+              nested AND / OR condition tree an automation's <code>scope.condition</code> uses,
+              <code>{ "op": "and" | "or" | "none" | "notAll", "children": [ { "field",
+              "operator", "value" } | group ] }</code>, over the fields
+              <code>filter-schema</code> lists; never <code>status</code>; <code>null</code> or an
+              empty tree is no filter) and / or <code>assetIds?</code> (≤500). Only monitored
+              assets enter. The older flat <code>criteria</code> filter is still accepted and is
+              stored as a tree whenever it can be; <code>assetCondition</code> wins when both are
+              sent.
               <code>suppressChildren?</code> (default <code>true</code>) marks devices behind an
               asset in maintenance as down for dependency suppression.</li>
             <li><strong>Path checks:</strong> <code>pathCheckIds</code> (≤500), instead of the
@@ -1247,7 +1264,7 @@
               <code>activeFrom</code> / <code>activeUntil</code> dates.</li>
           </ul>
           <p>A one-time schedule naming a single asset or a single path check, with no
-            criteria, removes itself once its window has ended.</p>
+            device filter, removes itself once its window has ended.</p>
           <pre class="curl"><code>curl -X POST -H "Authorization: Bearer $POLARIS_TOKEN" -H "Content-Type: application/json" \
   -d '{"name":"ERP upgrade","pathCheckIds":["&lt;check id&gt;"],"schedule":{"version":1,"kind":"oneshot","startNow":true,"endAt":"2026-11-01T06:00"}}' \
   "<span class="js-base-url">/api/v1</span>/maintenance-schedules"</code></pre>
