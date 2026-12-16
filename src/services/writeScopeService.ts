@@ -221,13 +221,27 @@ export function reservationScopeRecord(
   return { createdBy: r.createdBy, tags };
 }
 
-/** The four columns a maintenance window's scope is judged on. */
+/** The columns a maintenance window's scope is judged on. */
 export interface ScheduleScopeRow {
   id: string;
   createdBy?: string | null;
   criteria?: unknown;
+  assetCondition?: unknown;
   assetIds?: readonly string[] | null;
   pathCheckIds?: readonly string[] | null;
+}
+
+function nonEmptyJson(v: unknown): boolean {
+  return v != null && !(typeof v === "object" && Object.keys(v as object).length === 0);
+}
+
+/** Does a maintenance window (stored or posted) carry a device FILTER, in
+ *  either shape — the tree or the legacy flat criteria? A filter re-resolves
+ *  forever against devices nobody owns yet, so it is Full Read-Write only. */
+export function scheduleHasDeviceFilter(s: { criteria?: unknown; assetCondition?: unknown }): boolean {
+  const cond = s.assetCondition as { children?: unknown[] } | null | undefined;
+  const treeSet = nonEmptyJson(cond) && !(Array.isArray(cond?.children) && cond.children.length === 0);
+  return treeSet || nonEmptyJson(s.criteria);
 }
 
 /**
@@ -250,7 +264,7 @@ export async function scheduleCanEditMap(scope: WriteScope, rows: readonly Sched
   const byId = new Map(assets.map((a) => [a.id, a]));
   for (const s of rows) {
     const own = s.createdBy != null && s.createdBy === scope.actor;
-    const hasCriteria = s.criteria != null && !(typeof s.criteria === "object" && Object.keys(s.criteria as object).length === 0);
+    const hasCriteria = scheduleHasDeviceFilter(s);
     const targets = (s.assetIds ?? []).map((id) => byId.get(id)).filter((a): a is NonNullable<typeof a> => !!a);
     const explicitOk = !hasCriteria && (s.pathCheckIds ?? []).length === 0 && targets.length > 0 && targets.every((a) => inWriteScope(scope, a));
     out.set(s.id, own || explicitOk);
@@ -263,7 +277,7 @@ export async function scheduleCanEditByIds(scope: WriteScope, scheduleIds: reado
   if (scheduleIds.length === 0 || scope.kind !== "scoped") return scheduleCanEditMap(scope, scheduleIds.map((id) => ({ id })));
   const rows = await prisma.maintenanceSchedule.findMany({
     where: { id: { in: [...scheduleIds] } },
-    select: { id: true, createdBy: true, criteria: true, assetIds: true, pathCheckIds: true },
+    select: { id: true, createdBy: true, criteria: true, assetCondition: true, assetIds: true, pathCheckIds: true },
   });
   return scheduleCanEditMap(scope, rows);
 }

@@ -89,18 +89,24 @@ Two tabs:
 A schedule selects devices either by a **filter** or by **explicit asset ids**
 (which is what the Assets right-click menu pins), and states a recurrence.
 
-The filter's rules are ANDed. Besides the asset's own fields (hostname, IP /
-subnet, model, manufacturer, OS, asset type) two rules read where a device came
-from:
+The filter, under **Which devices?**, is the same builder an automation's
+Devices step uses ([Automations](Automations)): conditions on a device's
+fields — device type, manufacturer, model, hostname, OS and OS version, tag,
+subnet / IP, IP block, behind FortiGate, native VLAN, interface, SSID,
+department, location — combined in nested **AND / OR** groups, with the
+**⡂** handle to drag a condition into another group. Every field except
+**status** is offered: maintenance itself changes a device's status, so a
+status condition would let devices fall in and out of their own window. Below
+the builder, the preview counts the **monitored** devices that match and lists
+them, and states how many unmonitored ones the filter also matches — those
+never enter maintenance.
 
-| Rule | Matches |
-|---|---|
-| **Integration** | every device that integration discovered — pick it from the list |
-| **Source** | every device carrying a discovery source of that kind, such as *Unraid (container)* |
-
-Put the two together to reach one server's workloads: *Integration is Tower*
-AND *Source is Unraid (container)* covers that server's Docker containers and
-leaves its VMs, its host and every other Unraid server out.
+A schedule saved with the older rule-by-rule filter opens with its rules
+converted into conditions. The one exception is a filter
+that used the old **Integration** or **Source** rule, which has no condition
+equivalent: it keeps applying exactly as before, the form says so above an
+empty builder, and saving without adding conditions leaves it as it is. Adding
+conditions replaces it.
 
 Clicking a schedule (on the Schedules tab, the Active Maintenance widget or the
 Events calendar) loads it into the form: the tab reads **Edit Schedule**, and
@@ -187,14 +193,14 @@ schedule, or **delete the schedule** outright.
 
 ### Only the explicit half is removable
 
-A schedule's targets are the **union of a criteria filter and an explicit asset
+A schedule's targets are the **union of a device filter and an explicit asset
 list**, and only the explicit half can be removed one device at a time.
 
 Dropping the id of a device the **filter** matches changes nothing the
 reconcile can see: the filter still matches, the next tick re-targets the
 device, and you would have been told *"removed"* about a device still heading
 into the window. So that call is **refused**, and each row instead reports
-**how the schedule reaches this asset** — explicitly, by criteria, or both —
+**how the schedule reaches this asset** — explicitly, by its filter, or both —
 rendering the reason rather than a button the server would reject.
 
 **Narrowing a filter stays with the schedule builder**, which is the only
@@ -202,7 +208,7 @@ surface that can show you what else that filter catches.
 
 ### The last one out takes the schedule with it
 
-A schedule with **no criteria** whose explicit list your removal would empty is
+A schedule with **no device filter** whose explicit list your removal would empty is
 **deleted**, not saved empty.
 
 A targetless schedule can never fire again, and every other write path already

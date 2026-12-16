@@ -7184,7 +7184,13 @@ model MaintenanceSchedule {
   id               String   @id @default(uuid())
   name             String
   enabled          Boolean  @default(true)
-  criteria         Json? // tagAssignmentService criteria shape; null = explicit assets only
+  // LEGACY flat filter (tagAssignmentService criteria shape). Read only until
+  // migrateMaintenanceFilterShape folds it into assetCondition; a write of the
+  // tree nulls it, so at most one of the two is set on a row.
+  criteria         Json?
+  // Device filter: the shared nested AND/OR condition tree (the DEVICE_FILTER
+  // vocabulary minus status). null with null criteria = explicit assets only.
+  assetCondition   Json?
   assetIds         String[] @default([]) // explicit targets, unioned with criteria matches
   // Path checks this schedule pauses (business rule 135). A schedule targets
   // assets (criteria / assetIds) OR path checks, never both — normalizeInput

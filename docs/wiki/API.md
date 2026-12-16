@@ -415,6 +415,7 @@ POST   /maintenance-schedules
 PUT    /maintenance-schedules/:id
 DELETE /maintenance-schedules/:id
 GET    /maintenance-schedules/server-time
+GET    /maintenance-schedules/filter-schema
 GET    /maintenance-schedules/occurrences?from=YYYY-MM-DD&to=YYYY-MM-DD
 GET    /maintenance-schedules/path-checks/:checkId
 POST   /maintenance-schedules/path-checks/:checkId/release
@@ -425,10 +426,14 @@ A [maintenance schedule](Maintenance-Windows) pauses either **assets** or
 `maintenanceManagement` (read to list, write to change), and a write takes
 effect before the call returns.
 
-- **Assets:** `criteria` (an asset filter, never on status; a `source` rule is
-  exact-only and takes discovery source kinds such as `unraid-container`) and / or
-  `assetIds`; only monitored assets enter. `suppressChildren` (default `true`)
-  marks devices behind them as down for dependency suppression.
+- **Assets:** `assetCondition` (a device filter: the nested AND / OR condition
+  tree an automation's `scope.condition` uses, over the fields `filter-schema`
+  lists, never on status; `null` or an empty tree is no filter) and / or
+  `assetIds`; only monitored assets enter. The older flat `criteria` filter is
+  still accepted and stored as a tree whenever it can be. Each listed schedule
+  also carries `assetConditionEffective` (its filter as a tree) and
+  `assetFilterUnconvertible`. `suppressChildren` (default `true`) marks devices
+  behind them as down for dependency suppression.
 - **Path checks:** `pathCheckIds` in place of both. A paused check stops
   running on every agent host and on the server, and its `path*` automations
   neither fire nor send reminders or escalations. A body carrying both kinds,
@@ -436,7 +441,7 @@ effect before the call returns.
 - **Times** are the Polaris server's wall clock, `"YYYY-MM-DDTHH:MM"` with no
   offset — read `server-time` first. A one-time `schedule` may say
   `"startNow": true` in place of `startAt`. A one-time schedule naming a single
-  asset or path check, with no criteria, removes itself when its window ends.
+  asset or path check, with no device filter, removes itself when its window ends.
 - `PUT` replaces the whole schedule; a field left out returns to its default.
 - `path-checks/:checkId` reports whether a check is paused, by which windows
   (each with its end as `until`) and which schedules name it.

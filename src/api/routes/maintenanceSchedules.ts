@@ -15,8 +15,12 @@
  *   GET  /server-time   maintenanceManagement:read  (the server's wall clock +
  *                  zone, so the browser prefills/validates/labels the window
  *                  pickers in the zone the recurrence engine actually uses)
+ *   GET  /filter-schema maintenanceManagement:read  (the device-filter
+ *                  builder's vocabulary: DEVICE_FILTER fields minus status,
+ *                  plus the value-picker options)
  *   POST /preview  maintenanceManagement:write  (dry-run the target filter
- *                  → capped device list + total; only monitored assets)
+ *                  → capped device list + total + unmonitored count; only
+ *                  monitored assets are targets)
  *   POST / PUT/:id / DELETE/:id   maintenanceManagement:write  (CRUD — and,
  *                  per business rule 141 (e), at Read-Write only a window the
  *                  caller created or whose every explicit device they own or
@@ -29,8 +33,9 @@
  *                  edit modal's Maintenance tab; deletes the schedule when
  *                  that asset was its last target)
  *
- * Zod validates the outer shape; the recurrence blob + criteria are validated
- * in maintenanceScheduleService (validateScheduleShape / normalizeCriteria).
+ * Zod validates the outer shape; the recurrence blob + device filter are
+ * validated in maintenanceScheduleService (validateScheduleShape /
+ * normalizeFilterInput — the condition tree, or a legacy flat criteria).
  * Every mutation runs the maintenance reconcile inline, so an ad-hoc
  * now-starting one-shot (the status-pill "enter maintenance mode" path) takes
  * effect before the response returns.
@@ -40,7 +45,7 @@ import { Router, type Request } from "express";
 import { z } from "zod";
 import { requirePermission } from "../middleware/permissions.js";
 import { scheduleCanEditMap } from "../../services/writeScopeService.js";
-import { resolveWriteScope, assertAllInWriteScope, assertFleetWide } from "../../services/writeScopeService.js";
+import { resolveWriteScope, assertAllInWriteScope, assertFleetWide, scheduleHasDeviceFilter } from "../../services/writeScopeService.js";
 import { prisma } from "../../db.js";
 import { requestActor } from "../middleware/auth.js";
 import {
@@ -53,12 +58,22 @@ import {
   listOccurrences,
   getPathCheckMaintenanceInfo,
   operatorReleasePathCheck,
+  MAINTENANCE_FILTER_FIELD_OPS,
+  maintenanceFilterView,
 } from "../../services/maintenanceScheduleService.js";
 import { serverClockInfo } from "../../utils/maintenanceRecurrence.js";
+import { scopeConditionMeta } from "../../services/notificationTypes.js";
+import { listScopeOptions } from "../../services/notificationRuleService.js";
+import { listAssetTypes } from "../../services/assetTypeService.js";
+import { listAssetTags } from "../../services/tagAssignmentService.js";
 
 const scheduleInputSchema = z.object({
   name: z.string().min(1).max(200),
   enabled: z.boolean().optional(),
+  // The device filter — the shared condition tree, validated in the service
+  // (normalizeFilterInput). `criteria` is the legacy flat shape, still taken
+  // from API callers and folded forward on write.
+  assetCondition: z.unknown().optional(),
   criteria: z.unknown().optional(),
   assetIds: z.array(z.string()).max(500).optional(),
   // Business rule 135: a schedule pauses path checks INSTEAD of assets —
@@ -76,6 +91,7 @@ const localDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected a local date 
 const occurrencesQuerySchema = z.object({ from: localDay, to: localDay });
 
 const previewInputSchema = z.object({
+  assetCondition: z.unknown().optional(),
   criteria: z.unknown().optional(),
   assetIds: z.array(z.string()).max(500).optional(),
 });
@@ -90,7 +106,9 @@ maintenanceSchedulesRouter.get("/", requirePermission("maintenanceManagement", "
     // device in scope; a filter-based window only at Full Read-Write.
     const scope = await resolveWriteScope(req, "maintenanceManagement");
     const canEdit = await scheduleCanEditMap(scope, schedules);
-    res.json({ schedules: schedules.map((s) => ({ ...s, canEdit: canEdit.get(s.id) === true })) });
+    // Each row also carries its filter as the builder edits it — the fold of
+    // a not-yet-migrated legacy blob, or the fields one cannot fold.
+    res.json({ schedules: schedules.map((s) => ({ ...s, ...maintenanceFilterView(s), canEdit: canEdit.get(s.id) === true })) });
   } catch (err) { next(err); }
 });
 
@@ -118,7 +136,7 @@ maintenanceSchedulesRouter.get("/path-checks/:checkId", requirePermission("maint
  */
 async function assertScheduleInScope(
   req: Request,
-  posted: { criteria?: unknown; assetIds?: string[]; pathCheckIds?: string[] } | null,
+  posted: { criteria?: unknown; assetCondition?: unknown; assetIds?: string[]; pathCheckIds?: string[] } | null,
   existingId: string | null,
   verb: string,
 ): Promise<void> {
@@ -126,19 +144,20 @@ async function assertScheduleInScope(
   if (scope.kind === "all") return;
   const assetIds = new Set<string>(posted?.assetIds ?? []);
   const pathCheckIds = new Set<string>(posted?.pathCheckIds ?? []);
-  let criteria: unknown = posted?.criteria ?? null;
+  // Posted filter OR the stored one: a scoped caller may not strip someone
+  // else's filter off a window to bring it into their own scope.
+  let hasCriteria = scheduleHasDeviceFilter(posted ?? {});
   if (existingId) {
     const row = await prisma.maintenanceSchedule.findUnique({
       where: { id: existingId },
-      select: { createdBy: true, criteria: true, assetIds: true, pathCheckIds: true },
+      select: { createdBy: true, criteria: true, assetCondition: true, assetIds: true, pathCheckIds: true },
     });
     if (!row) return;   // the handler answers 404
     if (scope.kind === "scoped" && row.createdBy != null && row.createdBy === scope.actor) return;
     for (const id of row.assetIds) assetIds.add(id);
     for (const id of row.pathCheckIds) pathCheckIds.add(id);
-    if (criteria == null) criteria = row.criteria;
+    hasCriteria = hasCriteria || scheduleHasDeviceFilter(row);
   }
-  const hasCriteria = criteria != null && !(typeof criteria === "object" && Object.keys(criteria as object).length === 0);
   if (hasCriteria) assertFleetWide(scope, "a maintenance window with a device filter");
   if (assetIds.size > 0) {
     const assets = await prisma.asset.findMany({ where: { id: { in: [...assetIds] } }, select: { id: true, hostname: true, createdBy: true, tags: true } });
@@ -177,6 +196,30 @@ maintenanceSchedulesRouter.get("/occurrences", requirePermission("maintenanceMan
 // host silently produces a window that has already ended.
 maintenanceSchedulesRouter.get("/server-time", requirePermission("maintenanceManagement", "read"), (_req, res) => {
   res.json(serverClockInfo());
+});
+
+// Static path BEFORE any "/:id". The device-filter builder's vocabulary — the
+// address book's / tag registry's DEVICE_FILTER fields minus `status`, which a
+// maintenance filter may not use. Served here (not borrowed from
+// /automations/schema) so the builder works for a caller holding
+// maintenanceManagement but not automationManagement; assetTypes + tags ride
+// along because their own endpoints are gated `assets:read`.
+maintenanceSchedulesRouter.get("/filter-schema", requirePermission("maintenanceManagement", "read"), async (_req, res, next) => {
+  try {
+    const [options, assetTypes, tags] = await Promise.all([
+      listScopeOptions(),
+      listAssetTypes(),
+      listAssetTags(),
+    ]);
+    res.json({
+      scopeCondition: scopeConditionMeta(MAINTENANCE_FILTER_FIELD_OPS),
+      options: {
+        ...options,
+        assetTypes: assetTypes.map((t) => ({ name: t.name, label: t.label || t.name })),
+        tags,
+      },
+    });
+  } catch (err) { next(err); }
 });
 
 // Static path BEFORE any "/:id" so it isn't captured as an id.

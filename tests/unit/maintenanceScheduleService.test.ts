@@ -44,6 +44,7 @@ const h = vi.hoisted(() => {
     name: string;
     enabled: boolean;
     criteria: unknown | null;
+    assetCondition?: unknown | null;
     assetIds: string[];
     schedule: unknown;
     createdBy: string | null;
@@ -103,6 +104,7 @@ const h = vi.hoisted(() => {
     if (where.id?.in && !where.id.in.includes(a.id)) return false;
     if (typeof where.id === "string" && a.id !== where.id) return false;
     if (where.monitored === true && !a.monitored) return false;
+    if (where.monitored === false && a.monitored) return false;
     if (where.status?.not && a.status === where.status.not) return false;
     return true;
   }
@@ -144,6 +146,7 @@ const h = vi.hoisted(() => {
     asset: {
       findMany: async (args: any = {}) =>
         db.assets.filter((a) => assetMatches(a, args.where)).map((a) => ({ ...a })),
+      count: async (args: any = {}) => db.assets.filter((a) => assetMatches(a, args.where)).length,
       findUnique: async (args: any) => {
         const a = db.assets.find((x) => x.id === args.where.id);
         return a ? { ...a } : null;
@@ -317,8 +320,12 @@ beforeEach(() => resetEventLogStub());
 vi.mock("../../src/services/tagAssignmentService.js", () => ({
   // Tests hand in pre-normalized criteria (or null); resolveMatchingAssetIds
   // is stubbed per-test. The real normalize/resolve pipeline has its own
-  // coverage in tagAssignment tests.
+  // coverage in tagAssignment tests. Only a LEGACY flat filter the tree cannot
+  // express (LEGACY_INTEGRATION) still reaches resolveMatchingAssetIds; a tree
+  // — or a legacy blob that folds into one — is resolved by the REAL
+  // deviceFilterService against the fake asset table below.
   normalizeCriteria: vi.fn((raw: unknown) => (raw == null ? null : raw)),
+  normalizeTagCondition: vi.fn((raw: any) => (raw == null || !(raw.children ?? []).length ? null : raw)),
   resolveMatchingAssetIds: vi.fn(async () => new Set<string>()),
 }));
 
@@ -340,6 +347,9 @@ import {
   getPathCheckMaintenanceStates,
   dropPathCheckFromSchedules,
   scheduleIdsTargetingAny,
+  maintenanceFilterOf,
+  maintenanceFilterView,
+  MAINTENANCE_FILTER_FIELD_OPS,
 } from "../../src/services/maintenanceScheduleService.js";
 import { publishConfigRefresh } from "../../src/services/agentCommandWake.js";
 import { resolveMatchingAssetIds } from "../../src/services/tagAssignmentService.js";
@@ -366,12 +376,13 @@ const PAST_ONESHOT = { version: 1, kind: "oneshot", startAt: "2026-07-09T11:00",
 /** Daily 11:00–14:00 — active at the pinned NOW. */
 const DAILY = { version: 1, kind: "recurring", freq: "daily", startTime: "11:00", endTime: "14:00" };
 
-function schedule(id: string, shape: unknown, over: Partial<{ enabled: boolean; assetIds: string[]; criteria: unknown; name: string }> = {}) {
+function schedule(id: string, shape: unknown, over: Partial<{ enabled: boolean; assetIds: string[]; criteria: unknown; assetCondition: unknown; name: string }> = {}) {
   return {
     id,
     name: over.name ?? `Schedule ${id}`,
     enabled: over.enabled ?? true,
     criteria: over.criteria ?? null,
+    assetCondition: over.assetCondition ?? null,
     assetIds: over.assetIds ?? [],
     schedule: shape,
     createdBy: null,
@@ -379,6 +390,12 @@ function schedule(id: string, shape: unknown, over: Partial<{ enabled: boolean; 
     updatedAt: new Date(2026, 0, 1),
   };
 }
+
+/** A device-filter tree: hostname contains `v` (fake hostnames are the id upper-cased). */
+const byHost = (v: string) => ({ op: "and", children: [{ field: "hostname", operator: "contains", value: v }] });
+/** A legacy flat filter the tree cannot express — stays flat, resolves through
+ *  the (mocked) resolveMatchingAssetIds. */
+const LEGACY_INTEGRATION = { version: 1, match: "all", rules: [{ field: "integration", op: "exact", values: ["int-1"] }] };
 
 const openWindows = () => h.db.windows.filter((w) => w.endedAt === null);
 const assetById = (id: string) => h.db.assets.find((a) => a.id === id)!;
@@ -447,9 +464,17 @@ describe("reconcileMaintenance — enter", () => {
     expect(openWindows()).toHaveLength(0);
   });
 
-  it("unions criteria matches with explicit assetIds", async () => {
+  it("unions filter matches with explicit assetIds", async () => {
     h.db.assets.push(asset("a1"), asset("a2"));
-    vi.mocked(resolveMatchingAssetIds).mockResolvedValue(new Set(["a2"]));
+    h.db.schedules.push(schedule("s1", ACTIVE_ONESHOT, { assetIds: ["a1"], assetCondition: byHost("A2") }));
+
+    await reconcileMaintenance();
+
+    expect(openWindows().map((w) => w.assetId).sort()).toEqual(["a1", "a2"]);
+  });
+
+  it("a not-yet-migrated legacy filter is folded on read and matches the same devices", async () => {
+    h.db.assets.push(asset("a1"), asset("a2"));
     h.db.schedules.push(
       schedule("s1", ACTIVE_ONESHOT, {
         assetIds: ["a1"],
@@ -460,6 +485,32 @@ describe("reconcileMaintenance — enter", () => {
     await reconcileMaintenance();
 
     expect(openWindows().map((w) => w.assetId).sort()).toEqual(["a1", "a2"]);
+    // Resolved as a tree — the flat predicate was never asked.
+    expect(vi.mocked(resolveMatchingAssetIds)).not.toHaveBeenCalled();
+  });
+
+  it("a legacy filter the tree cannot express still resolves through the flat predicate", async () => {
+    h.db.assets.push(asset("a1"), asset("a2", { monitored: false }));
+    vi.mocked(resolveMatchingAssetIds).mockResolvedValue(new Set(["a1", "a2"]));
+    h.db.schedules.push(schedule("s1", ACTIVE_ONESHOT, { criteria: LEGACY_INTEGRATION }));
+
+    await reconcileMaintenance();
+
+    // Still ∩ monitored, exactly as the tree path is.
+    expect(openWindows().map((w) => w.assetId)).toEqual(["a1"]);
+  });
+
+  it("resolves every active schedule's tree, each to its own monitored matches", async () => {
+    h.db.assets.push(asset("a1"), asset("a2"), asset("a3", { monitored: false }));
+    h.db.schedules.push(
+      schedule("s1", ACTIVE_ONESHOT, { assetCondition: byHost("A1") }),
+      schedule("s2", ACTIVE_ONESHOT, { assetCondition: { op: "or", children: [byHost("A2"), byHost("A3")] } }),
+    );
+
+    await reconcileMaintenance();
+
+    const pairs = openWindows().map((w) => `${w.scheduleId}:${w.assetId}`).sort();
+    expect(pairs).toEqual(["s1:a1", "s2:a2"]);
   });
 });
 
@@ -645,18 +696,53 @@ describe("schedule CRUD", () => {
     expect((updated as any).suppressChildren).toBe(true);
   });
 
-  it("rejects empty targets, status criteria, and malformed schedules", async () => {
+  it("rejects empty targets, a status filter in either shape, and malformed schedules", async () => {
     await expect(createSchedule({ name: "x", schedule: ACTIVE_ONESHOT })).rejects.toThrow(/target at least one asset/);
+    // An empty tree is no filter — never "every monitored device".
+    await expect(
+      createSchedule({ name: "x", assetCondition: { op: "and", children: [] }, schedule: ACTIVE_ONESHOT }),
+    ).rejects.toThrow(/target at least one asset/);
     await expect(
       createSchedule({
         name: "x",
         criteria: { version: 1, match: "all", rules: [{ field: "status", op: "exact", values: ["active"] }] },
         schedule: ACTIVE_ONESHOT,
       }),
-    ).rejects.toThrow(/cannot filter on status/);
+    ).rejects.toThrow(/cannot use status/);
+    await expect(
+      createSchedule({
+        name: "x",
+        assetCondition: { op: "or", children: [byHost("A1"), { field: "status", operator: "equals", value: "active" }] },
+        schedule: ACTIVE_ONESHOT,
+      }),
+    ).rejects.toThrow(/cannot use status/);
+    expect(Object.keys(MAINTENANCE_FILTER_FIELD_OPS)).not.toContain("status");
+    expect(Object.keys(MAINTENANCE_FILTER_FIELD_OPS)).toContain("hostname");
     await expect(
       createSchedule({ name: "x", assetIds: ["a1"], schedule: { version: 1, kind: "recurring", freq: "weekly" } }),
     ).rejects.toThrow(/Invalid schedule/);
+  });
+
+  it("stores exactly one filter shape: a tree nulls criteria, a foldable legacy blob is stored as a tree", async () => {
+    h.db.assets.push(asset("a1"));
+    const viaTree = await createSchedule({ name: "tree", assetCondition: byHost("A1"), schedule: DAILY });
+    expect(h.db.schedules.find((s) => s.id === viaTree.id)).toMatchObject({ assetCondition: byHost("A1") });
+    expect(h.db.schedules.find((s) => s.id === viaTree.id)!.criteria ?? null).toBeNull();
+
+    const viaLegacy = await createSchedule({
+      name: "legacy",
+      criteria: { version: 1, match: "all", rules: [{ field: "hostname", op: "contains", values: ["A1"] }] },
+      schedule: DAILY,
+    });
+    expect(h.db.schedules.find((s) => s.id === viaLegacy.id)).toMatchObject({ assetCondition: byHost("A1") });
+
+    // An update writes the tree AND nulls the legacy column (DbNull), so a row
+    // that carried a stuck flat filter cannot keep both.
+    h.db.schedules.push(schedule("old", DAILY, { criteria: LEGACY_INTEGRATION }));
+    await updateSchedule("old", { name: "old", assetCondition: byHost("A1"), schedule: DAILY });
+    const old = h.db.schedules.find((s) => s.id === "old")!;
+    expect(old.assetCondition).toEqual(byHost("A1"));
+    expect(old.criteria).not.toEqual(LEGACY_INTEGRATION);
   });
 
   it("deleteSchedule exits its open windows and restores statuses", async () => {
@@ -813,8 +899,19 @@ describe("previewTargets", () => {
     const res = await previewTargets({ assetIds: ids });
 
     expect(res.total).toBe(60); // unmonitored excluded
+    expect(res.unmonitored).toBe(1); // …and stated
     expect(res.assets).toHaveLength(50); // cap
     expect(res.assets[0].hostname).toBe("HOST-00"); // hostname-sorted
+  });
+
+  it("previews a tree filter: monitored matches listed, unmonitored matches counted", async () => {
+    h.db.assets.push(asset("ups1", { hostname: "APC-1" }), asset("ups2", { hostname: "APC-2", monitored: false }), asset("sw1"));
+
+    const res = await previewTargets({ assetCondition: byHost("APC") });
+
+    expect(res.total).toBe(1);
+    expect(res.assets.map((a) => a.id)).toEqual(["ups1"]);
+    expect(res.unmonitored).toBe(1);
   });
 });
 
@@ -868,8 +965,8 @@ describe("getAssetMaintenanceInfo — coverage provenance", () => {
     h.db.assets.push(asset("a2"));
     h.db.schedules.push(schedule("s1", DAILY, { assetIds: ["a1"], name: "Only device" }));
     h.db.schedules.push(schedule("s2", DAILY, { assetIds: ["a1", "a2"], name: "Two devices" }));
-    h.db.schedules.push(schedule("s3", DAILY, { criteria: { rules: [] }, name: "By filter" }));
-    vi.mocked(resolveMatchingAssetIds).mockResolvedValue(new Set(["a1"]));
+    h.db.schedules.push(schedule("s3", DAILY, { assetCondition: byHost("A1"), name: "By filter" }));
+    h.db.schedules.push(schedule("s4", DAILY, { assetCondition: byHost("A2"), name: "Other filter" }));
 
     const info = await getAssetMaintenanceInfo("a1");
     const byId = new Map(info.schedules.map((s) => [s.id, s]));
@@ -877,6 +974,7 @@ describe("getAssetMaintenanceInfo — coverage provenance", () => {
     expect(byId.get("s1")).toMatchObject({ explicit: true, byCriteria: false, removable: true, lastTarget: true });
     expect(byId.get("s2")).toMatchObject({ explicit: true, byCriteria: false, removable: true, lastTarget: false });
     expect(byId.get("s3")).toMatchObject({ explicit: false, byCriteria: true, removable: false, lastTarget: false });
+    expect(byId.has("s4")).toBe(false); // its filter matches a2, not a1
   });
 
   it("reports the asset's CURRENT status, which is what the edit modal re-syncs its dropdown from", async () => {
@@ -901,8 +999,7 @@ describe("getAssetMaintenanceInfo — coverage provenance", () => {
 
   it("an asset both listed AND filter-matched is not removable one asset at a time", async () => {
     h.db.assets.push(asset("a1"));
-    h.db.schedules.push(schedule("s1", DAILY, { assetIds: ["a1"], criteria: { rules: [] } }));
-    vi.mocked(resolveMatchingAssetIds).mockResolvedValue(new Set(["a1"]));
+    h.db.schedules.push(schedule("s1", DAILY, { assetIds: ["a1"], assetCondition: byHost("A1") }));
 
     const info = await getAssetMaintenanceInfo("a1");
 
@@ -951,9 +1048,8 @@ describe("removeAssetFromSchedule", () => {
 
   it("keeps a criteria-based schedule that has no explicit targets left", async () => {
     h.db.assets.push(asset("a1"));
-    h.db.schedules.push(schedule("s1", DAILY, { assetIds: ["a1"], criteria: { rules: [] } }));
     // The filter matches a DIFFERENT asset, so removing a1 is honest here.
-    vi.mocked(resolveMatchingAssetIds).mockResolvedValue(new Set(["a9"]));
+    h.db.schedules.push(schedule("s1", DAILY, { assetIds: ["a1"], assetCondition: byHost("A9") }));
 
     const res = await removeAssetFromSchedule("s1", "a1");
 
@@ -964,8 +1060,7 @@ describe("removeAssetFromSchedule", () => {
 
   it("refuses when the schedule reaches the asset through its filter", async () => {
     h.db.assets.push(asset("a1"));
-    h.db.schedules.push(schedule("s1", DAILY, { assetIds: ["a1"], criteria: { rules: [] }, name: "By filter" }));
-    vi.mocked(resolveMatchingAssetIds).mockResolvedValue(new Set(["a1"]));
+    h.db.schedules.push(schedule("s1", DAILY, { assetIds: ["a1"], assetCondition: byHost("A1"), name: "By filter" }));
 
     await expect(removeAssetFromSchedule("s1", "a1")).rejects.toThrow(/filter/i);
     expect(h.db.schedules[0].assetIds).toEqual(["a1"]);
@@ -1294,23 +1389,51 @@ describe("path-check maintenance (business rule 135)", () => {
 // Rule 141 (h): the Calendar's "My entries" keeps a window that targets a
 // device carrying one of the caller's tags.
 describe("scheduleIdsTargetingAny", () => {
-  it("matches an explicit device without resolving its criteria, else a criteria match", async () => {
-    const crit = { version: 1, match: "all", rules: [{ field: "tag", op: "eq", value: "core" }] };
+  it("matches an explicit device without resolving its filter, else a filter match", async () => {
+    h.db.assets.push(asset("a1"), asset("a2"), asset("a3"));
     h.db.schedules = [
-      schedule("explicit", DAILY, { assetIds: ["a1"], criteria: crit }),
-      schedule("by-criteria", DAILY, { criteria: crit }),
+      schedule("explicit", DAILY, { assetIds: ["a1"], criteria: LEGACY_INTEGRATION }),
+      schedule("by-criteria", DAILY, { criteria: LEGACY_INTEGRATION }),
+      schedule("by-tree", DAILY, { assetCondition: byHost("A2") }),
+      // Its tree matches a3 — a real device, but not one asked about.
+      schedule("tree-elsewhere", DAILY, { assetCondition: byHost("A3") }),
       schedule("neither", DAILY, { assetIds: ["a9"] }),
     ] as any;
     vi.mocked(resolveMatchingAssetIds).mockClear();
     vi.mocked(resolveMatchingAssetIds).mockResolvedValue(new Set(["a2"]));
-    const out = await scheduleIdsTargetingAny(["explicit", "by-criteria", "neither", "by-criteria"], new Set(["a1", "a2"]));
-    expect([...out].sort()).toEqual(["by-criteria", "explicit"]);
-    // Only the window the explicit list missed (and that HAS a criteria) is resolved.
+    const out = await scheduleIdsTargetingAny(
+      ["explicit", "by-criteria", "by-tree", "tree-elsewhere", "neither", "by-criteria"],
+      new Set(["a1", "a2"]),
+    );
+    expect([...out].sort()).toEqual(["by-criteria", "by-tree", "explicit"]);
+    // Only the legacy window the explicit list missed is resolved flat.
     expect(vi.mocked(resolveMatchingAssetIds)).toHaveBeenCalledTimes(1);
   });
 
   it("reads nothing when there is nothing to match", async () => {
     expect((await scheduleIdsTargetingAny([], new Set(["a1"]))).size).toBe(0);
     expect((await scheduleIdsTargetingAny(["s1"], new Set())).size).toBe(0);
+  });
+});
+
+describe("maintenanceFilterOf / maintenanceFilterView", () => {
+  it("prefers the stored tree, folds a foldable legacy blob, and keeps an unfoldable one flat", () => {
+    expect(maintenanceFilterOf({ assetCondition: byHost("A1"), criteria: LEGACY_INTEGRATION }))
+      .toEqual({ condition: byHost("A1"), criteria: null });
+    expect(maintenanceFilterOf({ criteria: { rules: [{ field: "hostname", op: "contains", values: ["A1"] }] } }))
+      .toEqual({ condition: byHost("A1"), criteria: null });
+    expect(maintenanceFilterOf({ criteria: LEGACY_INTEGRATION })).toEqual({ condition: null, criteria: LEGACY_INTEGRATION });
+    expect(maintenanceFilterOf({})).toEqual({ condition: null, criteria: null });
+    // An empty or no-longer-valid stored tree is no filter, never a throw.
+    expect(maintenanceFilterOf({ assetCondition: { op: "and", children: [] } }).condition).toBeNull();
+    expect(maintenanceFilterOf({ assetCondition: { op: "bogus" } }).condition).toBeNull();
+  });
+
+  it("tells the builder what to edit and which legacy fields it cannot show", () => {
+    expect(maintenanceFilterView({ criteria: { rules: [{ field: "hostname", op: "contains", values: ["A1"] }] } }))
+      .toEqual({ assetConditionEffective: byHost("A1"), assetFilterUnconvertible: [] });
+    expect(maintenanceFilterView({ criteria: LEGACY_INTEGRATION }))
+      .toEqual({ assetConditionEffective: null, assetFilterUnconvertible: ["integration"] });
+    expect(maintenanceFilterView({})).toEqual({ assetConditionEffective: null, assetFilterUnconvertible: [] });
   });
 });
