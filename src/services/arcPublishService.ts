@@ -225,10 +225,39 @@ export async function runOnboardingOnMachines(
   return { dispatched, skipped, failed, results };
 }
 
+/**
+ * Roster reads cached briefly per integration for the outcome poll. The Run
+ * results dialog polls every unfinished machine on a timer, and resolving each
+ * armId through a fresh roster read would cost one full Arc listing per machine
+ * per pass — 200 listings a pass at the dispatch cap. A minute is far shorter
+ * than any roster change that matters here (a machine leaving Arc mid-run just
+ * reads as a 404 from the run-command GET).
+ */
+const ROSTER_TTL_MS = 60_000;
+const rosterCache = new Map<string, { at: number; roster: Promise<ArcRunCommandTarget[]> }>();
+
+function cachedRoster(integrationId: string, config: AzureArcConfig): Promise<ArcRunCommandTarget[]> {
+  const now = Date.now();
+  const hit = rosterCache.get(integrationId);
+  if (hit && now - hit.at < ROSTER_TTL_MS) return hit.roster;
+  const roster = listRunCommandTargets(config);
+  rosterCache.set(integrationId, { at: now, roster });
+  // A failed listing must not be served from cache for the next minute.
+  roster.catch(() => {
+    if (rosterCache.get(integrationId)?.roster === roster) rosterCache.delete(integrationId);
+  });
+  return roster;
+}
+
+/** Test seam: drop the outcome-poll roster cache. */
+export function _resetRosterCacheForTests(): void {
+  rosterCache.clear();
+}
+
 /** Poll one machine's outcome after a dispatch. */
 export async function getMachineResult(integrationId: string, armId: string) {
   const { config } = await loadEnabledIntegration(integrationId);
-  const roster = await listRunCommandTargets(config);
+  const roster = await cachedRoster(integrationId, config);
   const target = roster.find((m) => m.armId.toLowerCase() === String(armId).toLowerCase());
   if (!target) throw new AppError(404, "Machine not found in this integration's Arc roster");
   return readRunCommandResult(config, target, ARC_RUN_COMMAND_NAME);

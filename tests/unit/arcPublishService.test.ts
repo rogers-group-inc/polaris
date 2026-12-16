@@ -33,6 +33,7 @@ import { eventLog, resetEventLogStub } from "./_eventLogStub.js";
 import { AppError } from "../../src/utils/errors.js";
 import {
   ARC_RUN_COMMAND_NAME,
+  _resetRosterCacheForTests,
   getMachineResult,
   listMachines,
   listPublishTargets,
@@ -55,6 +56,7 @@ beforeEach(() => {
   resetDbStub();
   resetEventLogStub();
   vi.clearAllMocks();
+  _resetRosterCacheForTests();
   h.listRunCommandTargets.mockReset().mockResolvedValue([machine("m1"), machine("m2", "windows")]);
   h.dispatchRunCommand.mockReset().mockImplementation(async (_c: unknown, targets: any[]) =>
     targets.map((t) => ({ armId: t.armId, name: t.name, dispatched: true, skipped: false })));
@@ -197,6 +199,36 @@ describe("getMachineResult", () => {
     const err = await rejection(getMachineResult("i1", arm("elsewhere")));
     expect(err.httpStatus).toBe(404);
     expect(h.readRunCommandResult).not.toHaveBeenCalled();
+  });
+
+  it("reads the roster once for a burst of polls, not once per machine", async () => {
+    enabled();
+    await getMachineResult("i1", arm("m1"));
+    await getMachineResult("i1", arm("m2"));
+    await getMachineResult("i1", arm("m1"));
+    expect(h.listRunCommandTargets).toHaveBeenCalledTimes(1);
+    expect(h.readRunCommandResult).toHaveBeenCalledTimes(3);
+  });
+
+  it("re-reads the roster once the cache has expired", async () => {
+    enabled();
+    vi.useFakeTimers({ now: new Date("2026-12-16T12:00:00Z") });
+    try {
+      await getMachineResult("i1", arm("m1"));
+      vi.setSystemTime(new Date("2026-12-16T12:01:01Z"));
+      await getMachineResult("i1", arm("m1"));
+      expect(h.listRunCommandTargets).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not cache a failed roster read", async () => {
+    enabled();
+    h.listRunCommandTargets.mockRejectedValueOnce(new Error("ARM 503"));
+    await expect(getMachineResult("i1", arm("m1"))).rejects.toThrow("ARM 503");
+    await getMachineResult("i1", arm("m1"));
+    expect(h.listRunCommandTargets).toHaveBeenCalledTimes(2);
   });
 });
 

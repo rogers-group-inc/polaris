@@ -43,6 +43,18 @@ beforeEach(() => {
   stubbed(prisma.managedAgent.findUnique).mockResolvedValue(null);
 });
 
+describe("upgradeAllOutdated — decommissioned hosts", () => {
+  it("never selects an agent whose asset is decommissioned", async () => {
+    stubbed(prisma.managedAgent.findMany).mockResolvedValue([]);
+    await upgradeAllOutdated("tester");
+    const where = stubbed(prisma.managedAgent.findMany).mock.calls[0][0].where;
+    expect(where.asset).toEqual({ status: { not: "decommissioned" } });
+    // The fleet filter rides alongside the upgradeable/lagging filter, not instead of it.
+    expect(where.installStatus).toEqual({ in: ["active", "upgrade_failed"] });
+    expect(where.NOT).toEqual({ agentVersion: "0.19.0" });
+  });
+});
+
 describe("upgradeAllOutdated — down hosts", () => {
   it("defers a monitored DOWN host without attempting it, and still attempts the rest", async () => {
     stubbed(prisma.managedAgent.findMany).mockResolvedValue([

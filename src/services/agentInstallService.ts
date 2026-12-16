@@ -35,6 +35,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 import { prisma } from "../db.js";
+import type { Prisma } from "../generated/prisma/client.js";
 import { AppError } from "../utils/errors.js";
 import { assertScriptSafeServerUrl, normalizeAgentServerUrl } from "../utils/agentServerUrl.js";
 import { logger } from "../utils/logger.js";
@@ -228,6 +229,20 @@ export async function startUninstall(input: StartUninstallInput): Promise<void> 
  * no working bearer for the new binary to come back on.
  */
 export const UPGRADEABLE_INSTALL_STATUSES = ["active", "upgrade_failed"] as const;
+
+/**
+ * The fleet filter: an agent whose asset is DECOMMISSIONED is no longer part
+ * of the installed fleet. Decommissioning released the asset's address (rule
+ * 40(k)) and archived its pins (rule 123), so an upgrade has nothing to dial
+ * and the row only clutters the list and inflates the out-of-date count. The
+ * installed-agents list, its summary counts and `upgradeAllOutdated` all apply
+ * this one filter so the list never shows a different fleet from the one
+ * Upgrade all acts on. The row itself is kept: rule 123's check-in conflict
+ * and reinstatement need it, and the asset's own page still shows it.
+ */
+export const IN_FLEET_AGENT_WHERE = {
+  asset: { status: { not: "decommissioned" } },
+} satisfies Prisma.ManagedAgentWhereInput;
 
 /** True when an agent in this installStatus can be sent an upgrade. */
 export function canUpgradeFromStatus(status: string | null | undefined): boolean {
@@ -483,6 +498,7 @@ export async function upgradeAllOutdated(actor: string): Promise<UpgradeAllResul
       // stranded on its old binary forever.
       installStatus: { in: [...UPGRADEABLE_INSTALL_STATUSES] },
       NOT: { agentVersion: currentVersion },
+      ...IN_FLEET_AGENT_WHERE,
     },
     // The asset's name rides along so a skip Event can say WHICH host it
     // skipped — a fan-out that reports N nameless failures is not a report.
