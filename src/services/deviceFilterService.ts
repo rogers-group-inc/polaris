@@ -120,9 +120,15 @@ export function deviceFilterSelect(
 export async function resolveDeviceFilterAssetIdsMany(
   conds: ScopeConditionGroup[],
   eligible?: (cond: ScopeConditionGroup, row: { status?: unknown }) => boolean,
+  opts?: ResolveDeviceFilterOptions,
 ): Promise<Set<string>[]> {
   if (conds.length === 0) return [];
-  const rows = await prisma.asset.findMany({ select: deviceFilterSelect(conds) });
+  // `opts.where` is the shared eligibility for EVERY tree (maintenance:
+  // monitored only), ANDed outside each one exactly as in the single-tree call.
+  const rows = await prisma.asset.findMany({
+    ...(opts?.where ? { where: opts.where } : {}),
+    select: deviceFilterSelect(conds),
+  });
   await decorateRelationLeafHits(rows, conds);
   return conds.map((cond) => {
     const out = new Set<string>();

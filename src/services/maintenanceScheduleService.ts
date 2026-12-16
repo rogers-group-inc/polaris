@@ -18,9 +18,13 @@
  *
  * `reconcileMaintenance()` runs every 30s from src/jobs/maintenanceScheduler.ts
  * and inline after every schedule mutation (so an ad-hoc "enter maintenance
- * now" takes effect immediately). Targets = union(criteria matches, explicit
- * assetIds) ∩ monitored=true; criteria reuse the tagAssignmentService engine
- * (hostname/model/manufacturer/os contains/pattern, subnet inCidr, assetType).
+ * now" takes effect immediately). Targets = union(device-filter matches,
+ * explicit assetIds) ∩ monitored=true. The filter is the shared condition tree
+ * (`assetCondition`, resolved by deviceFilterService — the automation wizard's
+ * Devices-step filter); a legacy flat `criteria` row still resolves through
+ * the tagAssignmentService engine until migrateMaintenanceFilterShape folds it
+ * forward (or forever, when it uses `integration` / `source`, which the tree
+ * cannot express).
  *
  * Operator interplay: an operator PUT that moves status off "maintenance"
  * while windows are open goes through `operatorReleaseAsset()` (called from
@@ -60,15 +64,26 @@
  */
 
 import { prisma } from "../db.js";
+import { Prisma } from "../generated/prisma/client.js";
 import { AppError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { logEvent, logEventsBatch } from "./eventLogService.js";
 import { publishConfigRefresh } from "./agentCommandWake.js";
 import {
   normalizeCriteria,
+  normalizeTagCondition,
   resolveMatchingAssetIds,
   type TagCriteria,
 } from "./tagAssignmentService.js";
+import { resolveDeviceFilterAssetIds, resolveDeviceFilterAssetIdsMany } from "./deviceFilterService.js";
+import {
+  conditionFields,
+  DEVICE_FILTER_FIELD_OPS,
+  deviceFilterConditionSchema,
+  scopeConditionStats,
+  type ScopeConditionGroup,
+} from "./notificationTypes/scopeConditions.js";
+import { criteriaToCondition } from "../utils/criteriaToCondition.js";
 import {
   validateScheduleShape,
   resolveStartNow,
@@ -160,9 +175,14 @@ export function holdTtlMinutes(kind: MaintenanceHoldKind): number {
 export interface MaintenanceScheduleInput {
   name: string;
   enabled?: boolean;
+  /** The device filter: the shared condition tree. Wins over `criteria` when
+   *  both are sent; null / an empty tree = no filter. */
+  assetCondition?: unknown;
+  /** LEGACY flat filter, still accepted from API callers — folded forward
+   *  into the tree on write whenever the tree can express it. */
   criteria?: unknown;
   assetIds?: string[];
-  /** Path checks to pause (business rule 135) — exclusive with criteria / assetIds. */
+  /** Path checks to pause (business rule 135) — exclusive with the filter / assetIds. */
   pathCheckIds?: string[];
   // Optional at the type level (z.unknown() infers optional); normalizeInput
   // rejects a missing/invalid shape with a 400.
@@ -174,11 +194,122 @@ export interface MaintenanceScheduleInput {
 interface NormalizedInput {
   name: string;
   enabled: boolean;
-  criteria: TagCriteria | null;
+  filter: MaintenanceFilter;
   assetIds: string[];
   pathCheckIds: string[];
   schedule: MaintenanceScheduleShape;
   suppressChildren: boolean;
+}
+
+// ─── Device filter ───────────────────────────────────────────────────────────
+
+/**
+ * A schedule's device filter in whichever shape its row carries. The tree
+ * (`assetCondition`) is the live shape — the same nested AND/OR filter the
+ * automation wizard's Devices step builds. `criteria` is set only on a row
+ * whose legacy flat blob uses a rule the tree cannot express (`integration` /
+ * `source`), which keeps matching through the flat predicate rather than
+ * being silently widened or narrowed. A legacy blob the tree CAN express is
+ * folded on read, so every reader answers identically before and after
+ * migrateMaintenanceFilterShape persists the fold. `tagFilterOf` is the twin.
+ */
+export interface MaintenanceFilter {
+  condition: ScopeConditionGroup | null;
+  criteria: TagCriteria | null;
+}
+
+const NO_FILTER: MaintenanceFilter = { condition: null, criteria: null };
+
+/**
+ * Maintenance itself flips status, so a status rule would make membership
+ * oscillate (asset enters → status becomes "maintenance" → rule stops
+ * matching → asset exits → …). Refused in both shapes.
+ */
+const STATUS_FILTER_MESSAGE = "A maintenance filter cannot use status";
+
+/** The maintenance builder's vocabulary: the DEVICE_FILTER fields (the
+ *  address book's and the tag registry's) minus `status` — see above. Served
+ *  by GET /maintenance-schedules/filter-schema so the builder never offers a
+ *  field the save would refuse. */
+export const MAINTENANCE_FILTER_FIELD_OPS: Record<string, readonly string[]> = Object.fromEntries(
+  Object.entries(DEVICE_FILTER_FIELD_OPS).filter(([field]) => field !== "status"),
+);
+
+/** Re-validate a STORED tree on read: one that no longer validates (a
+ *  vocabulary change since it was written) drops to "no filter" with a warning
+ *  instead of throwing — one bad row must not wedge the reconcile tick. */
+function storedCondition(raw: unknown): ScopeConditionGroup | null {
+  if (raw == null) return null;
+  const parsed = deviceFilterConditionSchema.safeParse(raw);
+  if (!parsed.success) {
+    logger.warn({ issue: parsed.error.issues[0]?.message }, "maintenance: stored device filter no longer validates — ignoring it");
+    return null;
+  }
+  return scopeConditionStats(parsed.data).rules === 0 ? null : parsed.data;
+}
+
+export function maintenanceFilterOf(row: { assetCondition?: unknown; criteria?: unknown }): MaintenanceFilter {
+  const stored = storedCondition(row.assetCondition);
+  if (stored) return { condition: stored, criteria: null };
+  let criteria: TagCriteria | null = null;
+  try { criteria = normalizeCriteria(row.criteria ?? null); } catch { criteria = null; }
+  if (!criteria) return NO_FILTER;
+  const { condition, unconvertible } = criteriaToCondition(criteria);
+  return unconvertible.length > 0
+    ? { condition: null, criteria }
+    : { condition: condition as ScopeConditionGroup | null, criteria: null };
+}
+
+/**
+ * One schedule's filter as the builder reads it (the `tagFilterView` twin):
+ * what to EDIT — the stored tree, else the fold of a legacy blob, so an
+ * un-migrated schedule opens with its rules rather than looking unfiltered
+ * (the next save would then clear a live filter) — and the legacy fields the
+ * builder cannot show, non-empty only on a stuck row.
+ */
+export interface MaintenanceFilterView {
+  assetConditionEffective: ScopeConditionGroup | null;
+  assetFilterUnconvertible: string[];
+}
+
+export function maintenanceFilterView(row: { assetCondition?: unknown; criteria?: unknown }): MaintenanceFilterView {
+  const f = maintenanceFilterOf(row);
+  if (f.condition) return { assetConditionEffective: f.condition, assetFilterUnconvertible: [] };
+  if (!f.criteria) return { assetConditionEffective: null, assetFilterUnconvertible: [] };
+  return { assetConditionEffective: null, assetFilterUnconvertible: criteriaToCondition(f.criteria).unconvertible };
+}
+
+function hasFilter(f: MaintenanceFilter): boolean {
+  return f.condition != null || f.criteria != null;
+}
+
+/**
+ * A POSTED filter. `assetCondition` wins when present (an explicit null
+ * clears the filter); otherwise a legacy `criteria` is folded forward, so a
+ * new write stores the tree whenever the tree can say it. Empty trees collapse
+ * to null — `and([])` would otherwise put the whole monitored fleet into
+ * maintenance.
+ */
+function normalizeFilterInput(input: { assetCondition?: unknown; criteria?: unknown }): MaintenanceFilter {
+  if (input.assetCondition !== undefined) {
+    const cond = normalizeTagCondition(input.assetCondition);
+    if (cond && conditionFields(cond).has("status")) throw new AppError(400, STATUS_FILTER_MESSAGE);
+    return cond ? { condition: cond, criteria: null } : NO_FILTER;
+  }
+  const criteria = normalizeCriteria(input.criteria ?? null);
+  if (criteria && criteria.rules.some((r) => r.field === "status")) throw new AppError(400, STATUS_FILTER_MESSAGE);
+  return criteria ? maintenanceFilterOf({ criteria }) : NO_FILTER;
+}
+
+/** Only monitored assets can be in maintenance (business rule 16). */
+const MAINTENANCE_ELIGIBLE = { monitored: true } as const;
+
+/** Does the filter match this ONE asset (monitored or not)? A tree reads the
+ *  single row; the legacy predicate has no single-asset form. */
+async function filterMatchesAsset(f: MaintenanceFilter, assetId: string): Promise<boolean> {
+  if (f.condition) return (await resolveDeviceFilterAssetIds(f.condition, { where: { id: assetId } })).has(assetId);
+  if (f.criteria) return (await resolveMatchingAssetIds(f.criteria)).has(assetId);
+  return false;
 }
 
 /** What a schedule pauses: assets, or path checks (business rule 135). */
@@ -204,13 +335,8 @@ function normalizeInput(input: MaintenanceScheduleInput): NormalizedInput {
     throw new AppError(400, `Invalid schedule: ${first?.message ?? "malformed recurrence shape"}`);
   }
 
-  const criteria = normalizeCriteria(input.criteria ?? null);
-  if (criteria && criteria.rules.some((r) => r.field === "status")) {
-    // Maintenance itself flips status — a status rule would make membership
-    // oscillate (asset enters → status becomes "maintenance" → rule stops
-    // matching → asset exits → …).
-    throw new AppError(400, "Maintenance criteria cannot filter on status");
-  }
+  const filter = normalizeFilterInput(input);
+  const filtered = hasFilter(filter);
 
   const assetIds = Array.from(
     new Set((input.assetIds ?? []).map((id) => String(id).trim()).filter((id) => id.length > 0)),
@@ -221,17 +347,17 @@ function normalizeInput(input: MaintenanceScheduleInput): NormalizedInput {
   // One schedule pauses one kind of thing (business rule 135): the two
   // Maintenance modals each list only their own, and a mixed row would be
   // half-invisible from either.
-  if (pathCheckIds.length > 0 && (criteria || assetIds.length > 0)) {
+  if (pathCheckIds.length > 0 && (filtered || assetIds.length > 0)) {
     throw new AppError(400, "A maintenance schedule targets assets or path checks, not both");
   }
-  if (!criteria && assetIds.length === 0 && pathCheckIds.length === 0) {
-    throw new AppError(400, "Schedule must target at least one asset (criteria or explicit assets) or path check");
+  if (!filtered && assetIds.length === 0 && pathCheckIds.length === 0) {
+    throw new AppError(400, "Schedule must target at least one asset (a device filter or explicit assets) or path check");
   }
 
   return {
     name,
     enabled: input.enabled !== false,
-    criteria,
+    filter,
     assetIds,
     pathCheckIds,
     schedule,
@@ -261,10 +387,10 @@ async function assertPathChecksExist(ids: string[]): Promise<void> {
  * check — the Path Monitor row menu's "Enter maintenance".
  */
 function isAdhocShape(
-  row: { criteria: unknown; assetIds: string[]; pathCheckIds?: string[] | null },
+  row: { criteria: unknown; assetCondition?: unknown; assetIds: string[]; pathCheckIds?: string[] | null },
   shape: MaintenanceScheduleShape | null,
 ): boolean {
-  if (!shape || shape.kind !== "oneshot" || row.criteria != null) return false;
+  if (!shape || shape.kind !== "oneshot" || row.criteria != null || row.assetCondition != null) return false;
   const checks = (row.pathCheckIds ?? []).length;
   return (row.assetIds.length === 1 && checks === 0) || (row.assetIds.length === 0 && checks === 1);
 }
@@ -302,28 +428,52 @@ type TargetAsset = {
 };
 
 /**
- * Resolve the assets a (criteria, assetIds) pair currently targets:
- * union(criteria matches, explicit ids) ∩ monitored=true. Only monitored
- * assets can be in maintenance — there is nothing to pause otherwise, and it
- * keeps the filter preview honest.
+ * The MONITORED asset ids each (filter, explicit ids) pair targets right now:
+ * union(filter matches, explicit ids) ∩ monitored=true. Only monitored assets
+ * can be in maintenance — there is nothing to pause otherwise, and it keeps
+ * the filter preview honest.
+ *
+ * Batched because the 30s reconcile asks for every active schedule at once:
+ * all tree filters resolve over ONE fleet read of monitored assets
+ * (`resolveDeviceFilterAssetIdsMany`); the tree has no sound SQL prefilter, so
+ * one read per schedule would be N fleet reads per tick at 2000 assets. A
+ * legacy flat filter (only rows the fold could not express) resolves on its
+ * own, and every explicit id and legacy match is checked against `monitored`
+ * in one more read.
  */
-async function resolveTargetAssets(
-  criteria: TagCriteria | null,
-  assetIds: string[],
-): Promise<TargetAsset[]> {
-  const union = new Set<string>(assetIds);
-  if (criteria) {
-    for (const id of await resolveMatchingAssetIds(criteria)) union.add(id);
+async function resolveTargetIdsMany(
+  rows: ReadonlyArray<{ filter: MaintenanceFilter; assetIds: readonly string[] }>,
+): Promise<Set<string>[]> {
+  const treeAt: number[] = [];
+  const conds: ScopeConditionGroup[] = [];
+  rows.forEach((r, i) => {
+    if (r.filter.condition) { treeAt.push(i); conds.push(r.filter.condition); }
+  });
+  const out = rows.map(() => new Set<string>());
+  const treeHits = await resolveDeviceFilterAssetIdsMany(conds, undefined, { where: MAINTENANCE_ELIGIBLE });
+  treeAt.forEach((i, k) => { for (const id of treeHits[k]!) out[i]!.add(id); });
+
+  const legacy = await Promise.all(
+    rows.map((r) => (r.filter.criteria ? resolveMatchingAssetIds(r.filter.criteria) : Promise.resolve(new Set<string>()))),
+  );
+  const unverified = rows.map((r, i) => new Set<string>([...r.assetIds, ...legacy[i]!]));
+  const all = new Set<string>();
+  for (const s of unverified) for (const id of s) all.add(id);
+  if (all.size > 0) {
+    const monitored = new Set(
+      (await prisma.asset.findMany({ where: { id: { in: [...all] }, ...MAINTENANCE_ELIGIBLE }, select: { id: true } }))
+        .map((a) => a.id),
+    );
+    unverified.forEach((s, i) => { for (const id of s) if (monitored.has(id)) out[i]!.add(id); });
   }
-  if (union.size === 0) return [];
-  return prisma.asset.findMany({
-    where: { id: { in: Array.from(union) }, monitored: true },
-    select: TARGET_SELECT,
-  }) as Promise<TargetAsset[]>;
+  return out;
 }
 
 export interface MaintenancePreview {
   total: number;
+  /** Devices the filter or the explicit list names that are NOT monitored —
+   *  stated beside the count, since maintenance never pauses them. */
+  unmonitored: number;
   assets: Array<{
     id: string;
     hostname: string | null;
@@ -335,18 +485,35 @@ export interface MaintenancePreview {
 
 /** Dry-run the target filter for the builder's live device-list preview. */
 export async function previewTargets(input: {
+  assetCondition?: unknown;
   criteria?: unknown;
   assetIds?: string[];
 }): Promise<MaintenancePreview> {
-  const criteria = normalizeCriteria(input.criteria ?? null);
-  if (criteria && criteria.rules.some((r) => r.field === "status")) {
-    throw new AppError(400, "Maintenance criteria cannot filter on status");
-  }
+  const filter = normalizeFilterInput(input);
   const assetIds = (input.assetIds ?? []).map((id) => String(id)).filter(Boolean);
-  const targets = await resolveTargetAssets(criteria, assetIds);
+  const [ids] = await resolveTargetIdsMany([{ filter, assetIds }]);
+  const targets = ids!.size > 0
+    ? await prisma.asset.findMany({ where: { id: { in: [...ids!] } }, select: TARGET_SELECT }) as TargetAsset[]
+    : [];
   targets.sort((a, b) => (a.hostname ?? "").localeCompare(b.hostname ?? ""));
+
+  // The unmonitored remainder: the tree over unmonitored rows only (one read
+  // of that side of the fleet), a legacy filter's matches, and the explicit
+  // ids — each minus what is already a target.
+  const named = new Set<string>(assetIds);
+  if (filter.condition) {
+    for (const id of await resolveDeviceFilterAssetIds(filter.condition, { where: { monitored: false } })) named.add(id);
+  } else if (filter.criteria) {
+    for (const id of await resolveMatchingAssetIds(filter.criteria)) named.add(id);
+  }
+  let unmonitored = 0;
+  if (named.size > 0) {
+    unmonitored = await prisma.asset.count({ where: { id: { in: [...named] }, monitored: false } });
+  }
+
   return {
     total: targets.length,
+    unmonitored,
     assets: targets.slice(0, PREVIEW_CAP).map(({ id, hostname, ipAddress, model, manufacturer }) => ({
       id, hostname, ipAddress, model, manufacturer,
     })),
@@ -355,12 +522,14 @@ export async function previewTargets(input: {
 
 /**
  * Rule 141 (h) — the Calendar's "My entries": which of these schedules target
- * at least one of `assetIds` — an explicit device, else a criteria match
- * resolved now (the same union `resolveTargetAssets` pauses). A path-check
- * schedule (rule 135) names no device and is never in the answer.
+ * at least one of `assetIds` — an explicit device, else a filter match
+ * resolved now (the same monitored set `resolveTargetIdsMany` pauses). A
+ * path-check schedule (rule 135) names no device and is never in the answer.
  *
- * Scale: one read of the schedules asked about; a criteria is resolved only
- * when the explicit list missed, five at a time so a page of tens of windows
+ * Scale: one read of the schedules asked about; the filters are resolved only
+ * for the windows the explicit list missed. Every tree filter is evaluated in
+ * ONE read restricted to the asked-about assets (never the fleet); a legacy
+ * flat filter resolves on its own, five at a time so a page of tens of windows
  * never holds more than five pool connections.
  */
 export async function scheduleIdsTargetingAny(
@@ -371,20 +540,29 @@ export async function scheduleIdsTargetingAny(
   if (scheduleIds.length === 0 || assetIds.size === 0) return out;
   const rows = await prisma.maintenanceSchedule.findMany({
     where: { id: { in: [...new Set(scheduleIds)] } },
-    select: { id: true, criteria: true, assetIds: true },
+    select: { id: true, criteria: true, assetCondition: true, assetIds: true },
   });
+  const viaTree: Array<{ id: string; condition: ScopeConditionGroup }> = [];
   const viaCriteria: Array<{ id: string; criteria: TagCriteria }> = [];
   for (const s of rows) {
     if ((s.assetIds ?? []).some((id) => assetIds.has(id))) { out.add(s.id); continue; }
-    let criteria: TagCriteria | null = null;
-    try { criteria = normalizeCriteria(s.criteria ?? null); } catch { criteria = null; }
-    if (criteria && criteria.rules.length) viaCriteria.push({ id: s.id, criteria });
+    const f = maintenanceFilterOf(s);
+    if (f.condition) viaTree.push({ id: s.id, condition: f.condition });
+    else if (f.criteria) viaCriteria.push({ id: s.id, criteria: f.criteria });
+  }
+  if (viaTree.length > 0) {
+    const hits = await resolveDeviceFilterAssetIdsMany(
+      viaTree.map((t) => t.condition),
+      undefined,
+      { where: { id: { in: [...assetIds] }, ...MAINTENANCE_ELIGIBLE } },
+    );
+    viaTree.forEach((t, k) => { if (hits[k]!.size > 0) out.add(t.id); });
   }
   for (let i = 0; i < viaCriteria.length; i += 5) {
     const chunk = viaCriteria.slice(i, i + 5);
     const matched = await Promise.all(chunk.map((s) => resolveMatchingAssetIds(s.criteria)));
     chunk.forEach((s, j) => {
-      for (const id of matched[j]) if (assetIds.has(id)) { out.add(s.id); break; }
+      for (const id of matched[j]!) if (assetIds.has(id)) { out.add(s.id); break; }
     });
   }
   return out;
@@ -634,7 +812,8 @@ export async function createSchedule(input: MaintenanceScheduleInput, actor?: st
     data: {
       name: n.name,
       enabled: n.enabled,
-      criteria: (n.criteria ?? undefined) as any,
+      criteria: (n.filter.criteria ?? undefined) as any,
+      assetCondition: (n.filter.condition ?? undefined) as any,
       assetIds: n.assetIds,
       pathCheckIds: n.pathCheckIds,
       schedule: n.schedule as any,
@@ -664,7 +843,10 @@ export async function updateSchedule(id: string, input: MaintenanceScheduleInput
     data: {
       name: n.name,
       enabled: n.enabled,
-      criteria: (n.criteria ?? null) as any,
+      // Exactly one shape is live per row: writing the tree nulls the legacy
+      // blob (and a legacy blob the tree can't express nulls the tree).
+      criteria: (n.filter.criteria ?? Prisma.DbNull) as any,
+      assetCondition: (n.filter.condition ?? Prisma.DbNull) as any,
       assetIds: n.assetIds,
       pathCheckIds: n.pathCheckIds,
       schedule: n.schedule as any,
@@ -745,8 +927,9 @@ export async function removeAssetFromSchedule(
   if (!asset) throw new AppError(404, "Asset not found");
   const assetLabel = asset.hostname ?? assetId;
 
-  const criteria = (row.criteria ?? null) as TagCriteria | null;
-  const byCriteria = criteria ? (await resolveMatchingAssetIds(criteria)).has(assetId) : false;
+  const filter = maintenanceFilterOf(row);
+  const filtered = hasFilter(filter);
+  const byCriteria = filtered ? await filterMatchesAsset(filter, assetId) : false;
   const explicit = row.assetIds.includes(assetId);
 
   if (byCriteria) {
@@ -761,7 +944,7 @@ export async function removeAssetFromSchedule(
 
   const remaining = row.assetIds.filter((id) => id !== assetId);
 
-  if (remaining.length === 0 && !criteria) {
+  if (remaining.length === 0 && !filtered) {
     await prisma.maintenanceSchedule.delete({ where: { id: scheduleId } });
     await logEvent({
       action: "maintenance_schedule.deleted",
@@ -890,11 +1073,11 @@ export async function getAssetMaintenanceInfo(assetId: string): Promise<AssetMai
     // asset the filter ALSO matches is not removable one asset at a time, and
     // the Maintenance tab has to say so rather than offer a button that
     // re-targets the asset on the next reconcile.
-    let byCriteria = false;
-    if (s.criteria) {
-      const criteria = s.criteria as unknown as TagCriteria;
-      byCriteria = (await resolveMatchingAssetIds(criteria)).has(assetId);
-    }
+    const filter = maintenanceFilterOf(s);
+    const filtered = hasFilter(filter);
+    // Only monitored assets are ever covered (below), so an unmonitored one
+    // skips the filter read entirely; a tree filter reads just this asset.
+    const byCriteria = filtered && asset.monitored ? await filterMatchesAsset(filter, assetId) : false;
     // Unmonitored assets can never be targeted (targets ∩ monitored=true),
     // so covering schedules are only reported for monitored assets.
     if ((!explicit && !byCriteria) || !asset.monitored) continue;
@@ -909,7 +1092,7 @@ export async function getAssetMaintenanceInfo(assetId: string): Promise<AssetMai
       explicit,
       byCriteria,
       removable: explicit && !byCriteria,
-      lastTarget: explicit && !s.criteria && s.assetIds.length === 1,
+      lastTarget: explicit && !filtered && s.assetIds.length === 1,
     });
   }
 
@@ -1603,16 +1786,21 @@ async function runReconcile(): Promise<void> {
   // Desired (asset, schedule) pairs for every schedule active RIGHT NOW.
   const desired = new Map<string, Set<string>>(); // scheduleId → assetIds
   const shapeById = new Map<string, MaintenanceScheduleShape>();
+  const active: typeof schedules = [];
   for (const s of schedules) {
     const shape = parseStoredShape(s);
     if (!shape) continue;
     shapeById.set(s.id, shape);
     if (!s.enabled || !isInWindow(shape, now)) continue;
-    const targets = await resolveTargetAssets(
-      (s.criteria ?? null) as TagCriteria | null,
-      s.assetIds,
+    active.push(s);
+  }
+  // Every active schedule's targets in one batch — one fleet read for all the
+  // tree filters, however many windows are open (resolveTargetIdsMany).
+  if (active.length > 0) {
+    const targetSets = await resolveTargetIdsMany(
+      active.map((s) => ({ filter: maintenanceFilterOf(s), assetIds: s.assetIds })),
     );
-    desired.set(s.id, new Set(targets.map((t) => t.id)));
+    active.forEach((s, i) => desired.set(s.id, targetSets[i]!));
   }
 
   // Path checks first (business rule 135): their diff is independent of the
