@@ -525,3 +525,84 @@ d("DELETE /maintenance-schedules/:id/assets/:assetId", () => {
     expect(ro.status).toBe(403);
   });
 });
+
+d("maintenance device filter — the shared condition tree", () => {
+  const TREE = { op: "and", children: [{ field: "manufacturer", operator: "contains", value: "APC" }] };
+
+  it("filter-schema serves the device-filter vocabulary without status", async () => {
+    const { agent } = await authedAgent(app);
+    const res = await agent.get("/api/v1/maintenance-schedules/filter-schema");
+    expect(res.status).toBe(200);
+    const fields = res.body.scopeCondition.fields.map((f: { field: string }) => f.field);
+    expect(fields).toContain("manufacturer");
+    expect(fields).toContain("fortigate");
+    expect(fields).not.toContain("status");
+    expect(Array.isArray(res.body.options.assetTypes)).toBe(true);
+  });
+
+  it("a tree filter enters only the monitored matches, stores no criteria, and previews the unmonitored count", async () => {
+    const { agent, csrf } = await authedAgent(app);
+    const ups = await seedAsset("tree-ups", { manufacturer: "APC" });
+    const upsOff = await seedAsset("tree-ups-off", { manufacturer: "APC", monitored: false });
+    const sw = await seedAsset("tree-switch", { manufacturer: "Fortinet" });
+
+    const preview = await agent
+      .post("/api/v1/maintenance-schedules/preview")
+      .set("X-CSRF-Token", csrf)
+      .send({ assetCondition: TREE });
+    expect(preview.status).toBe(200);
+    expect(preview.body.total).toBe(1);
+    expect(preview.body.unmonitored).toBe(1);
+
+    const created = await agent
+      .post("/api/v1/maintenance-schedules")
+      .set("X-CSRF-Token", csrf)
+      .send({ name: "UPS firmware", assetCondition: TREE, schedule: activeOneshot() });
+    expect(created.status).toBe(201);
+    const row = await prisma.maintenanceSchedule.findUnique({ where: { id: created.body.schedule.id } });
+    expect(row!.assetCondition).toEqual(TREE);
+    expect(row!.criteria).toBeNull();
+
+    expect((await prisma.asset.findUnique({ where: { id: ups.id } }))!.status).toBe("maintenance");
+    expect((await prisma.asset.findUnique({ where: { id: upsOff.id } }))!.status).toBe("active");
+    expect((await prisma.asset.findUnique({ where: { id: sw.id } }))!.status).toBe("active");
+
+    // The list hands the builder the tree to edit.
+    const list = await agent.get("/api/v1/maintenance-schedules");
+    const listed = list.body.schedules.find((s: { id: string }) => s.id === row!.id);
+    expect(listed.assetConditionEffective).toEqual(TREE);
+    expect(listed.assetFilterUnconvertible).toEqual([]);
+  });
+
+  it("refuses a status rule anywhere in the tree", async () => {
+    const { agent, csrf } = await authedAgent(app);
+    const res = await agent
+      .post("/api/v1/maintenance-schedules")
+      .set("X-CSRF-Token", csrf)
+      .send({
+        name: "x",
+        assetCondition: { op: "or", children: [TREE, { field: "status", operator: "equals", value: "active" }] },
+        schedule: activeOneshot(),
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/cannot use status/);
+  });
+
+  it("a legacy filter with an Integration rule stays flat, still saves, and is reported as unconvertible", async () => {
+    const { agent, csrf } = await authedAgent(app);
+    const legacy = { version: 1, match: "all", rules: [{ field: "integration", op: "exact", values: ["00000000-0000-0000-0000-000000000000"] }] };
+    const created = await agent
+      .post("/api/v1/maintenance-schedules")
+      .set("X-CSRF-Token", csrf)
+      .send({ name: "Legacy", criteria: legacy, schedule: activeOneshot() });
+    expect(created.status).toBe(201);
+    const row = await prisma.maintenanceSchedule.findUnique({ where: { id: created.body.schedule.id } });
+    expect(row!.assetCondition).toBeNull();
+    expect((row!.criteria as { rules: unknown[] }).rules).toHaveLength(1);
+
+    const list = await agent.get("/api/v1/maintenance-schedules");
+    const listed = list.body.schedules.find((s: { id: string }) => s.id === row!.id);
+    expect(listed.assetConditionEffective).toBeNull();
+    expect(listed.assetFilterUnconvertible).toEqual(["integration"]);
+  });
+});

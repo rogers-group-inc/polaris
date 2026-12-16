@@ -1491,6 +1491,9 @@ const api = {
     // SERVER-local time, so the browser must prefill/validate/label from this
     // rather than from its own clock — see serverClockInfo.
     serverTime: () => request("GET", "/maintenance-schedules/server-time"),
+    // The device-filter builder's vocabulary (DEVICE_FILTER minus status) +
+    // value-picker options, at maintenanceManagement:read.
+    filterSchema: () => request("GET", "/maintenance-schedules/filter-schema"),
     preview: (body)  => request("POST", "/maintenance-schedules/preview", body),
     create:  (body)  => request("POST", "/maintenance-schedules", body),
     update:  (id, b) => request("PUT", `/maintenance-schedules/${id}`, b),

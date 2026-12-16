@@ -1321,6 +1321,7 @@ async function startBackgroundJobs(cfg: RoleConfig): Promise<void> {
       "./jobs/migrateAutomationRuleShape.js",
       "./jobs/migrateContactFilterShape.js",
       "./jobs/migrateTagFilterShape.js",
+      "./jobs/migrateMaintenanceFilterShape.js",
       // Clears NotificationRule.cooldownSec fleet-wide — the "Re-notify
       // cooldown" control was retired from the wizard, and a value nothing on
       // screen states must not keep governing when an automation may re-fire.
