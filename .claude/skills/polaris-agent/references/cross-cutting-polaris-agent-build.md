@@ -60,6 +60,14 @@ build auto-prune + boot-time auto-build are layered on top.
   The bulk path lives in
   `upgradeAllOutdated(actor)` (same file) — Promise pool of 4 over every
   upgradeable ManagedAgent whose agentVersion lags `manifest.currentVersion`.
+  A host whose asset is DECOMMISSIONED is outside the fleet:
+  `IN_FLEET_AGENT_WHERE` (same file) keeps it out of `upgradeAllOutdated`
+  AND out of `/server-settings/agents/installed` + `/installed-summary`, one
+  filter for all three so the Installed Polaris Agents list never shows a
+  different set of hosts from the one Upgrade all acts on (2026-12-16).
+  Decommissioning already released the address (rule 40(k)) and archived the
+  pins (rule 123), so an upgrade had nothing to dial. The ManagedAgent row is
+  kept — rule 123's check-in conflict and reinstatement need it.
   Called from both the operator-initiated `POST
   /server-settings/agents/upgrade-all` and the post-build auto-upgrade
   hook in `finalizeBuild` (agentBuildService.ts) gated on
