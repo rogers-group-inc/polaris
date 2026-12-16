@@ -332,7 +332,17 @@
     var width = up && typeof up.frac === "number" ? Math.round(up.frac * 100) : 0;
     return '<span class="fw-progress' + (indeterminate ? " is-indeterminate" : "") + '">' +
       '<span class="fw-progress-fill"' + (indeterminate ? "" : ' style="width:' + width + '%"') + '></span></span>' +
-      '<span class="fw-upload-rate" style="margin-left:8px;font-variant-numeric:tabular-nums">' + esc(rateText(up)) + '</span>';
+      '<span class="fw-upload-rate" style="margin-left:8px;font-variant-numeric:tabular-nums"></span>';
+  }
+
+  // The rate line is set as text after the markup lands, never spliced into
+  // it: its figures derive from the picked File (CodeQL #148).
+  function fillUploadRates() {
+    document.querySelectorAll(".fw-node[data-fw-key]").forEach(function (n) {
+      var up = _uploading[n.getAttribute("data-fw-key")];
+      var el = up && n.querySelector(".fw-upload-status .fw-upload-rate");
+      if (el) el.textContent = rateText(up);
+    });
   }
 
   function noticeClass(notice) {
@@ -493,6 +503,7 @@
     var container = document.getElementById("tab-firmware");
     if (!container) return;
     container.innerHTML = cardHTML() + runsCardHTML();
+    fillUploadRates();
     wire();
   }
 
@@ -732,7 +743,7 @@
     if (btn) btn.disabled = true;
     if (input) input.disabled = true;
     var status = liveUploadStatus(node.key);
-    if (status) { status.style.display = ""; status.className = "fw-upload-status"; status.innerHTML = progressHTML(up); }
+    if (status) { status.style.display = ""; status.className = "fw-upload-status"; status.innerHTML = progressHTML(up); fillUploadRates(); }
     try {
       var res = await api.serverSettings.uploadFirmwareImage(file, { manufacturer: node.manufacturer, assetType: node.assetType, model: node.model }, function (frac, loaded, total) {
         up.frac = frac;

@@ -100,7 +100,10 @@ Three things that cost time if you don't know them:
   reason. Check for the guard before dismissing: the satellite-tile fetch (#142) had none and
   would fetch `http://169.254.169.254/`. It now refuses literal blocked addresses and fetches
   through `utils/guardedFetch`, and the alert is dismissed on that basis. Don't try to make CodeQL
-  accept these with a fake allow-list.
+  accept these with a fake allow-list. The ACME HTTP-01 Test (#151, 2026-12-15) was the #142
+  case again: it now fetches through `guardedFetch`. In the same batch, the Route 53 writer (#150)
+  was the path-only case: the host is fixed and the zone ID has already passed `^[A-Z0-9]{1,32}$`,
+  so it was dismissed.
 
 - **`js/unvalidated-dynamic-method-call`: replace the table, don't guard it.** A
   `TABLE[trigger.field](row)` lookup dispatches on a stored (user) value even when the type

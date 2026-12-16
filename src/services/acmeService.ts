@@ -23,6 +23,7 @@ import { openValue, sealValue } from "../utils/secretBox.js";
 import { AppError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { isValidIpAddress } from "../utils/cidr.js";
+import { guardedFetch } from "../utils/guardedFetch.js";
 import {
   checkChallengeAlias,
   createDnsWriter,
@@ -152,6 +153,20 @@ export function maskAcmeConfig(c: AcmeConfig): Omit<AcmeConfig, "eabHmac" | "dns
   return { ...rest, eabHmacSet: !!eabHmac, dns: maskedDns };
 }
 
+/**
+ * One "@", something on both sides, a dot inside the domain with something
+ * on both sides of it, no whitespace. Index checks rather than a regex: the
+ * regex form is polynomial on a long run of "!." (CodeQL #149).
+ */
+export function looksLikeEmail(v: string): boolean {
+  if (v.length > 254 || /\s/.test(v)) return false;
+  const at = v.indexOf("@");
+  if (at < 1 || at !== v.lastIndexOf("@")) return false;
+  const domain = v.slice(at + 1);
+  const dot = domain.lastIndexOf(".");
+  return dot > 0 && dot < domain.length - 1;
+}
+
 const NAME_RE = /^(\*\.)?(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /** Throws a 400 naming what is missing or wrong. */
@@ -159,7 +174,7 @@ export function validateAcmeConfig(c: AcmeConfig): void {
   let url: URL;
   try { url = new URL(c.directoryUrl); } catch { throw new AppError(400, "ACME directory URL is not a URL"); }
   if (url.protocol !== "https:") throw new AppError(400, "ACME directory URL must be https");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) throw new AppError(400, "A contact email is required: the CA sends expiry and account notices there");
+  if (!looksLikeEmail(c.email)) throw new AppError(400, "A contact email is required: the CA sends expiry and account notices there");
   if (c.names.length === 0) throw new AppError(400, "Name at least one certificate name");
   if (c.names.length > 100) throw new AppError(400, "At most 100 certificate names");
   const bad = c.names.find((n) => !NAME_RE.test(n));
@@ -471,7 +486,10 @@ export async function testAcmeSetup(c: AcmeConfig, deps: { fetchFn?: typeof fetc
       }
     }
   } else {
-    const fetchFn = deps.fetchFn ?? fetch;
+    // Rule 110: the names are the operator's, so the fetch goes through the
+    // outbound guard (loopback / link-local / metadata refused on the socket).
+    // A private LAN address stays allowed: an internal CA reaches Polaris there.
+    const fetchFn = deps.fetchFn ?? (guardedFetch as unknown as typeof fetch);
     const token = randomBytes(24).toString("base64url");
     const keyAuth = `${token}.${randomBytes(16).toString("base64url")}`;
     await putHttpChallenge(token, keyAuth);
