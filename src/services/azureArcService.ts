@@ -2055,11 +2055,30 @@ export async function dispatchRunCommand(
   );
 }
 
+/**
+ * One machine's run-command outcome.
+ *
+ * `provisioningState` is the ARM resource's lifecycle (Creating → Succeeded);
+ * `executionState` is the SCRIPT's (Pending → Running → Succeeded / Failed /
+ * TimedOut / Canceled). Only the latter says whether the script finished.
+ * Azure reports `exitCode: 0` while a script is still pending or running, so
+ * `exitCode` is null until `executionState` is terminal — a bare 0 read
+ * mid-flight would otherwise look like a success.
+ */
 export interface ArcRunCommandResult {
   provisioningState: string | null;
+  executionState: string | null;
+  executionMessage: string | null;
   exitCode: number | null;
   stdout: string | null;
   stderr: string | null;
+}
+
+/** Script execution states after which nothing more will change. */
+const TERMINAL_EXECUTION_STATES = new Set(["succeeded", "failed", "timedout", "canceled", "cancelled"]);
+
+function isTerminalExecutionState(state: string | null | undefined): boolean {
+  return typeof state === "string" && TERMINAL_EXECUTION_STATES.has(state.toLowerCase());
 }
 
 /** Read one machine's run-command outcome. Null when it was never created. */
@@ -2078,9 +2097,12 @@ export async function readRunCommandResult(
     throw err;
   }
   const iv = res?.properties?.instanceView ?? {};
+  const executionState = typeof iv.executionState === "string" ? iv.executionState : null;
   return {
     provisioningState: res?.properties?.provisioningState ?? null,
-    exitCode: typeof iv.exitCode === "number" ? iv.exitCode : null,
+    executionState,
+    executionMessage: typeof iv.executionMessage === "string" && iv.executionMessage ? iv.executionMessage : null,
+    exitCode: isTerminalExecutionState(executionState) && typeof iv.exitCode === "number" ? iv.exitCode : null,
     stdout: typeof iv.output === "string" ? iv.output : null,
     stderr: typeof iv.error === "string" ? iv.error : null,
   };
