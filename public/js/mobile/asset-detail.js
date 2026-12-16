@@ -4537,7 +4537,13 @@
     if (c.ssid) sub.push(escapeHtml(c.ssid));
     if (c.vlanId != null) sub.push("VLAN " + escapeHtml(c.vlanId));
     if (c.ip) sub.push('<span class="mono">' + escapeHtml(c.ip) + '</span>');
-    if (c.signal != null) sub.push(escapeHtml(c.signal + " dBm"));
+    if (c.signal != null) {
+      // Coloured by its severity band (PolarisAssetShared.wifiSignalSeverity).
+      var sigSev = AS.wifiSignalSeverity(c.signal);
+      sub.push(sigSev
+        ? '<span class="wl-signal" data-sev="' + sigSev + '" style="color:var(--md-sev-' + sigSev + ')">' + escapeHtml(c.signal + " dBm") + '</span>'
+        : escapeHtml(c.signal + " dBm"));
+    }
     return ''
       + '<div class="list-item two-line wl-client" style="padding-left:' + indent + 'px;">'
       + '  <div class="content">'

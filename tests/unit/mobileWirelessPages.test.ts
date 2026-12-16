@@ -170,6 +170,21 @@ describe("an AP's Wireless page", () => {
     expect(text(bare.querySelector(".supporting"))).toBe("Guest-WiFi · VLAN 80 · 172.16.8.20 · -67 dBm");
   });
 
+  it("colours a client's dBm by its severity band, and leaves -65 and better plain", async () => {
+    const banded = STATIONS.map((s, i) => ({ ...s, signalStrength: [-72, -78, -85][i] }));
+    systemInfo.mockResolvedValueOnce({ interfaces: [], hardwareSensors: [], lastSystemInfoAt: null, apRadios: RADIOS, wirelessStations: banded } as any);
+    await openPage("ap", "wireless");
+    const sevs = Array.from(page().querySelectorAll(".wl-client .wl-signal")).map((s) =>
+      [s.getAttribute("data-sev"), (s.getAttribute("style") || "").includes("var(--md-sev-" + s.getAttribute("data-sev") + ")"), text(s)]);
+    expect(sevs.sort()).toEqual([["critical", true, "-85 dBm"], ["serious", true, "-78 dBm"], ["warning", true, "-72 dBm"]]);
+    // The default fixture's -49 / -61 are good and stay plain; -67 is past -65.
+    systemInfo.mockClear();
+    boot();
+    await openPage("ap", "wireless");
+    const coloured = Array.from(page().querySelectorAll(".wl-client .wl-signal")).map((s) => text(s));
+    expect(coloured).toEqual(["-67 dBm"]);
+  });
+
   it("a busy radio lists ten clients, the rest behind 'N more clients'", async () => {
     const many = Array.from({ length: 12 }, (_, i) => ({
       staMacAddr: "02:00:00:00:00:" + String(i).padStart(2, "0"), staIpAddr: null, bssid: "aa:00:00:00:02:01",

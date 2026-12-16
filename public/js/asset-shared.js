@@ -187,6 +187,32 @@
   };
   var WIRELESS_NUMERIC = { vlan: true, channel: true, util: true, power: true };
 
+  /**
+   * How good a wireless client's received signal is, on the SAME bands the
+   * Device Map colours a mesh link by (topology-render.js → meshSignalClass:
+   * good ≥ −65, fair −66…−72, weak −73…−80, poor below −80), so a −70 dBm
+   * client and a −70 dBm mesh link read the same colour. good → null (no
+   * severity), fair → warning, weak → serious, poor → critical. Returns the
+   * severity word (each surface maps it to its own --color-sev-* / --md-sev-*
+   * token) or null for a good or absent reading. Fixed bands, not an
+   * automation: they do not vary by site. tests/unit/wirelessTable.test.ts
+   * holds the two functions equal — change one, change both.
+   */
+  var WIFI_SIGNAL_BANDS = [
+    { below: -80, severity: "critical" },
+    { below: -72, severity: "serious" },
+    { below: -65, severity: "warning" },
+  ];
+  function wifiSignalSeverity(dbm) {
+    if (dbm == null || dbm === "") return null;
+    var n = Number(dbm);
+    if (!isFinite(n)) return null;
+    for (var i = 0; i < WIFI_SIGNAL_BANDS.length; i++) {
+      if (n < WIFI_SIGNAL_BANDS[i].below) return WIFI_SIGNAL_BANDS[i].severity;
+    }
+    return null;
+  }
+
   /** "5 GHz" for a stored band ("2.4GHz" | "5GHz" | "6GHz"); "" otherwise. */
   function wirelessBandLabel(band) {
     if (band === "2.4GHz") return "2.4 GHz";
@@ -675,6 +701,8 @@
     WIRELESS_COLUMNS: WIRELESS_COLUMNS,
     WIRELESS_COLUMN_KINDS: WIRELESS_COLUMN_KINDS,
     wirelessBandLabel: wirelessBandLabel,
+    WIFI_SIGNAL_BANDS: WIFI_SIGNAL_BANDS,
+    wifiSignalSeverity: wifiSignalSeverity,
     radioPowerLabel: radioPowerLabel,
     radioPowerShort: radioPowerShort,
     radioChannelLabel: radioChannelLabel,
