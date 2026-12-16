@@ -4575,3 +4575,15 @@ through: on the same channel as the operator's email it is added to that
 message, on a different one it gets its own copy. A settings read that fails
 counts as off, so it never stops a reboot. See
 [Assets](Assets#reboots--firmware-upgrades).
+
+### Rule 223
+
+**A workload's state and its container's update flag are what its host platform last
+said, and a platform that could not say gives no reading.** Two automation fields,
+**Workload state (VM / container)** and **Container update available**, read what the
+Unraid, TrueNAS SCALE or Proxmox VE discovery run last stored for a VM or container. A
+device that is not a workload, or a platform that could not answer (Proxmox never
+reports updates), gives no reading, so a rule over all assets is true only of
+workloads that said so. Both are refreshed by discovery, so a *Sustained for (polls)*
+hold counts discovery runs. See
+[Automation Triggers](Automation-Triggers#workloadstate--containerupdateavailable--what-the-host-platform-says).

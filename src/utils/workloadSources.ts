@@ -158,6 +158,42 @@ export function normalizeWorkloadState(raw: string | null | undefined): Workload
   return "other";
 }
 
+const WORKLOAD_STATES: ReadonlySet<string> = new Set<WorkloadState>(["running", "stopped", "paused", "other"]);
+
+/** The two automation state fields a workload answers (business rule 223). */
+export type WorkloadAlertField = "workloadState" | "containerUpdateAvailable";
+
+/**
+ * The source kinds whose assets can answer `field`: VMs and containers for
+ * `workloadState`, containers / Apps / LXCs alone for `containerUpdateAvailable`.
+ * Never a host kind — a hypervisor's own state is its monitor status.
+ */
+export function workloadSourceKindsForField(field: WorkloadAlertField): string[] {
+  return ALL_WORKLOAD_SOURCE_KINDS.filter((k) => {
+    const role = parseWorkloadSourceKind(k)?.role;
+    return field === "workloadState" ? role === "vm" || role === "container" : role === "container";
+  });
+}
+
+/**
+ * What a workload's stored `Asset.virtualization` blob says for one automation
+ * state field, or null for NO READING (business rule 223). Null — never false
+ * or "other" — whenever the blob cannot answer: not a VM / container blob, a
+ * state word outside the four, or an update check the platform never answered
+ * (`updateAvailable: null`, every Proxmox LXC). So `!= running` and `== false`
+ * are true only of workloads that really said so.
+ */
+export function workloadFieldValue(field: WorkloadAlertField, virtualization: unknown): WorkloadState | boolean | null {
+  if (!virtualization || typeof virtualization !== "object") return null;
+  const v = virtualization as Record<string, unknown>;
+  if (field === "workloadState") {
+    if (v.role !== "vm" && v.role !== "container") return null;
+    return typeof v.state === "string" && WORKLOAD_STATES.has(v.state) ? (v.state as WorkloadState) : null;
+  }
+  if (v.role !== "container") return null;
+  return typeof v.updateAvailable === "boolean" ? v.updateAvailable : null;
+}
+
 /**
  * A host. A single-host platform (Unraid, TrueNAS) passes no key: its one host
  * is `${integrationId}:host`, as it always was. A clustered platform passes
