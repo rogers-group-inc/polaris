@@ -203,6 +203,16 @@ so a machine Polaris has not discovered yet reads *Not installed*. The header
 tick box skips machines whose agent is already **active**; you can still tick
 one of those by hand to re-run onboarding on it.
 
+After **Run on N machines**, the **Run results** dialog lists each machine's
+dispatch and its **Outcome**. Azure runs the script on each machine some time
+after dispatch, so the dialog keeps reading outcomes back from Azure while it is
+open: a few seconds after it opens, then every 10 seconds, until every machine
+has finished or 15 minutes have passed. **Check outcomes** reads again at once.
+Until a script finishes, the Outcome shows Azure's progress (*Creating*,
+*Pending*, *Running*) with no exit code. Once it finishes, the Outcome shows
+*Succeeded (exit 0)* in green, or *Failed*, *TimedOut* or *Canceled* in red with
+the exit code and the script's error output.
+
 Its grant is an **Azure RBAC role assignment** carrying
 `Microsoft.HybridCompute/machines/runCommands/write`, assigned at a subscription
 or resource-group scope — **not** a Graph API permission like the Intune side.

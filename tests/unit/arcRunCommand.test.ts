@@ -20,7 +20,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("../../src/db.js", () => ({ prisma: {} }));
 
-import { dispatchRunCommand, listRunCommandTargets } from "../../src/services/azureArcService.js";
+import { dispatchRunCommand, listRunCommandTargets, readRunCommandResult } from "../../src/services/azureArcService.js";
 
 function res(status: number, body: unknown = {}, headers: Record<string, string> = {}) {
   return {
@@ -263,5 +263,55 @@ describe("listRunCommandTargets — the picker's roster", () => {
     expect(out[0].skipped).toBeUndefined();
     const put = armCalls().find((c) => c.init?.method === "PUT")!;
     expect(JSON.parse(put.init.body).properties.source.script).toBe("WIN-BODY");
+  });
+});
+
+describe("readRunCommandResult — the outcome poll", () => {
+  function armReturns(body: unknown, status = 200) {
+    fetchMock.mockImplementation(async (url: string) => (isTokenUrl(url) ? TOKEN_OK : res(status, body)));
+  }
+
+  it("asks ARM for the instance view of the named run command", async () => {
+    armReturns({ properties: { provisioningState: "Succeeded", instanceView: { executionState: "Succeeded", exitCode: 0 } } });
+    await readRunCommandResult(CONFIG, target(), "polaris-ssh-onboarding");
+    const get = armCalls()[0]!;
+    expect(get.url).toContain("/runCommands/polaris-ssh-onboarding");
+    expect(get.url).toContain("$expand=instanceView");
+  });
+
+  it("withholds the exit code while the script is still pending or running", async () => {
+    // Azure reports exitCode 0 before the script has run — the bug this pins.
+    for (const executionState of ["Pending", "Running", "Unknown"]) {
+      armReturns({ properties: { provisioningState: "Creating", instanceView: { executionState, exitCode: 0 } } });
+      const out = await readRunCommandResult(CONFIG, target(), "rc");
+      expect(out).toMatchObject({ provisioningState: "Creating", executionState, exitCode: null });
+    }
+  });
+
+  it("withholds the exit code when Azure sends no execution state at all", async () => {
+    armReturns({ properties: { provisioningState: "Creating", instanceView: { exitCode: 0 } } });
+    expect((await readRunCommandResult(CONFIG, target(), "rc"))!.exitCode).toBeNull();
+  });
+
+  it("reports the exit code, output and message once the script has finished", async () => {
+    armReturns({ properties: { provisioningState: "Succeeded", instanceView: {
+      executionState: "Failed", exitCode: 3, output: "partial", error: "boom", executionMessage: "Script failed",
+    } } });
+    expect(await readRunCommandResult(CONFIG, target(), "rc")).toEqual({
+      provisioningState: "Succeeded", executionState: "Failed", executionMessage: "Script failed",
+      exitCode: 3, stdout: "partial", stderr: "boom",
+    });
+  });
+
+  it("treats TimedOut and Canceled as finished", async () => {
+    for (const executionState of ["TimedOut", "Canceled"]) {
+      armReturns({ properties: { provisioningState: "Failed", instanceView: { executionState, exitCode: 1 } } });
+      expect((await readRunCommandResult(CONFIG, target(), "rc"))!.exitCode).toBe(1);
+    }
+  });
+
+  it("returns null for a run command that was never created", async () => {
+    armReturns({ error: { code: "ResourceNotFound", message: "nope" } }, 404);
+    expect(await readRunCommandResult(CONFIG, target(), "rc")).toBeNull();
   });
 });

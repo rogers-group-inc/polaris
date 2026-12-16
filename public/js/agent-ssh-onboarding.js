@@ -340,6 +340,49 @@
     void machines;
   }
 
+  // Run-command outcome polling. The dialog re-reads every machine whose script
+  // has not finished, on a timer and on Check outcomes, until each one reaches
+  // a terminal state, the dialog closes, or the ceiling passes.
+  var ARC_POLL_FIRST_MS = 5000;
+  var ARC_POLL_EVERY_MS = 10000;
+  var ARC_POLL_CEILING_MS = 15 * 60 * 1000;
+  var ARC_TERMINAL = { succeeded: 1, failed: 1, timedout: 1, canceled: 1, cancelled: 1 };
+
+  // Classify one /arc/result reply. `executionState` is the SCRIPT's state;
+  // `provisioningState` is only the ARM resource's ("Creating" while the
+  // command is still being set up), so it never on its own means the script
+  // ran — the server withholds exitCode until the script has finished.
+  function classifyArcOutcome(v) {
+    if (!v) return { final: false, tone: "pending", label: "Not started yet" };
+    var exec = v.executionState ? String(v.executionState) : "";
+    var prov = v.provisioningState ? String(v.provisioningState) : "";
+    var detail = v.executionMessage || v.stderr || "";
+    if (exec && ARC_TERMINAL[exec.toLowerCase()]) {
+      var ok = exec.toLowerCase() === "succeeded" && v.exitCode === 0;
+      return {
+        final: true,
+        tone: ok ? "success" : "danger",
+        label: exec + (v.exitCode === null || v.exitCode === undefined ? "" : " (exit " + v.exitCode + ")"),
+        detail: ok ? (v.stdout || "") : (detail || v.stdout || ""),
+      };
+    }
+    // The resource itself failed to provision: the script never ran and never will.
+    if (/^(failed|canceled|cancelled)$/i.test(prov)) {
+      return { final: true, tone: "danger", label: "Run command " + prov.toLowerCase(), detail: detail };
+    }
+    return { final: false, tone: "pending", label: exec || prov || "Pending" };
+  }
+
+  function renderArcOutcome(cell, outcome) {
+    var color = outcome.tone === "success" ? "var(--color-success)"
+      : outcome.tone === "danger" ? "var(--color-danger)"
+        : "var(--color-text-secondary)";
+    cell.innerHTML =
+      '<span style="color:' + color + '">' + escapeHtml(outcome.label) + '</span>' +
+      (outcome.detail ? '<br><span class="hint" style="margin:0">' +
+        escapeHtml(String(outcome.detail).slice(0, 200)) + '</span>' : "");
+  }
+
   // Replace the picker with a per-machine result view. Dispatch is only half
   // the story — the script runs asynchronously on the machine afterwards, so
   // the operator needs somewhere to see the exit code without leaving Polaris.
@@ -350,7 +393,10 @@
         : m.skipped
           ? '<span class="hint" style="margin:0">skipped &mdash; ' + escapeHtml(m.skipped) + '</span>'
           : '<span style="color:var(--color-danger)">failed &mdash; ' + escapeHtml(m.error || "unknown") + '</span>';
-      return '<tr data-armid="' + escapeHtml(m.armId) + '">' +
+      // data-pending marks a row the poll still has to read: dispatched and
+      // not yet in a terminal state. Rows that were never dispatched have
+      // nothing to read.
+      return '<tr data-armid="' + escapeHtml(m.armId) + '"' + (m.dispatched ? ' data-pending="1"' : "") + '>' +
         '<td>' + escapeHtml(m.name) + '</td>' +
         '<td>' + state + '</td>' +
         '<td class="wssh-arc-outcome mono" style="font-size:0.8rem">' +
@@ -362,9 +408,10 @@
     var body =
       '<p style="font-size:0.82rem;color:var(--color-text-secondary);margin:0 0 0.75rem 0">' +
         'Polaris reports <strong>dispatch</strong> &mdash; Azure then runs the script on each machine ' +
-        'asynchronously, so outcomes appear a few moments later. Check outcomes to read the exit code and output ' +
-        'back from Azure.' +
+        'asynchronously, so outcomes appear a few moments later. This view reads them back from Azure ' +
+        'until every machine finishes.' +
       '</p>' +
+      '<p id="wssh-arc-poll" class="hint" style="margin:0 0 0.5rem 0"></p>' +
       '<div style="max-height:22rem;overflow:auto">' +
         '<table class="data-table"><thead><tr><th>Machine</th><th>Dispatch</th><th>Outcome</th></tr></thead>' +
         '<tbody id="wssh-arc-results">' + rows + '</tbody></table>' +
@@ -378,47 +425,84 @@
       { wide: true },
     );
 
+    var tbody = el("wssh-arc-results");
     var check = el("wssh-arc-check");
+    var status = el("wssh-arc-poll");
+    var startedAt = Date.now();
+    var busy = false;
+    var timer = null;
+
+    function pendingRows() {
+      return tbody ? Array.prototype.slice.call(tbody.querySelectorAll('tr[data-pending="1"]')) : [];
+    }
+    // closeModal() only drops the overlay's "open" class and leaves this body
+    // in place, so "still open" means both: our tbody is still the one in the
+    // DOM (no later openModal replaced it) and the overlay is still open.
+    function dialogOpen() {
+      if (!tbody || !tbody.isConnected) return false;
+      var overlay = document.getElementById("modal-overlay");
+      return !overlay || overlay.classList.contains("open");
+    }
+    function setStatus(text) { if (status) status.textContent = text; }
+    function schedule(ms) {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (!pendingRows().length) { setStatus("Every machine has finished."); return; }
+      if (Date.now() - startedAt >= ARC_POLL_CEILING_MS) {
+        setStatus("Stopped refreshing automatically after 15 minutes. Check outcomes reads again.");
+        return;
+      }
+      setStatus("Refreshing automatically until every machine finishes.");
+      timer = setTimeout(function () {
+        timer = null;
+        if (dialogOpen()) runPass();
+      }, ms);
+    }
+
+    // One pass over every row still pending. Sequential on purpose: at most a
+    // couple of hundred rows, and ARM throttles per subscription. A lookup
+    // error leaves the row pending so the next pass retries it.
+    function runPass() {
+      if (busy || !dialogOpen()) return;
+      busy = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (check) { check.disabled = true; check.textContent = "Checking"; }
+      var trs = pendingRows();
+      var i = 0;
+      (function next() {
+        if (i >= trs.length || !dialogOpen()) {
+          busy = false;
+          if (check) { check.disabled = false; check.textContent = "Check outcomes"; }
+          if (dialogOpen()) schedule(ARC_POLL_EVERY_MS);
+          return;
+        }
+        var tr = trs[i++];
+        var cell = tr.querySelector(".wssh-arc-outcome");
+        api.serverSettings.arcRunResult(integrationId, tr.getAttribute("data-armid"))
+          .then(function (res) {
+            var outcome = classifyArcOutcome(res && res.result);
+            renderArcOutcome(cell, outcome);
+            if (outcome.final) tr.removeAttribute("data-pending");
+          })
+          .catch(function (err) {
+            renderArcOutcome(cell, {
+              tone: "danger",
+              label: (err && err.message) ? err.message : "Lookup failed",
+              detail: "Retrying on the next refresh.",
+            });
+          })
+          .finally(next);
+      })();
+    }
+
     if (check) {
       check.addEventListener("click", function () {
-        check.disabled = true;
-        check.textContent = "Checking…";
-        var trs = Array.prototype.slice.call(
-          document.querySelectorAll("#wssh-arc-results tr"),
-        ).filter(function (tr) {
-          return tr.querySelector(".wssh-arc-outcome").textContent.indexOf("not checked") !== -1;
-        });
-        // Sequential on purpose: this is an operator-paced read of at most a
-        // couple of hundred rows, and ARM throttles per subscription.
-        var i = 0;
-        (function next() {
-          if (i >= trs.length) {
-            check.disabled = false;
-            check.textContent = "Check outcomes";
-            return;
-          }
-          var tr = trs[i++];
-          var cell = tr.querySelector(".wssh-arc-outcome");
-          api.serverSettings.arcRunResult(integrationId, tr.getAttribute("data-armid"))
-            .then(function (res) {
-              var v = res && res.result;
-              if (!v) { cell.textContent = "no result yet"; return; }
-              var ok = v.exitCode === 0;
-              cell.innerHTML =
-                '<span style="color:var(--color-' + (ok ? "success" : "danger") + ')">' +
-                  escapeHtml(v.provisioningState || "?") +
-                  (v.exitCode === null ? "" : " (exit " + v.exitCode + ")") +
-                '</span>' +
-                (v.stdout ? '<br><span class="hint" style="margin:0">' +
-                  escapeHtml(String(v.stdout).slice(0, 200)) + '</span>' : "");
-            })
-            .catch(function (err) {
-              cell.textContent = (err && err.message) ? err.message : "lookup failed";
-            })
-            .finally(next);
-        })();
+        // A manual check restarts the ceiling: the operator is watching again.
+        startedAt = Date.now();
+        runPass();
       });
     }
+    schedule(ARC_POLL_FIRST_MS);
   }
 
   function loadArcTargets() {
@@ -888,5 +972,13 @@
     // For tests/unit/arcMachinePickerDom.test.ts: the picker is otherwise
     // reachable only through the rendered card's Arc button.
     _openArcMachinePicker: openArcMachinePicker,
+    // For tests/unit/arcRunResultsDom.test.ts: the Run results view and its
+    // poll cadence (shortened there so the timer path runs in milliseconds).
+    _showArcResults: showArcResults,
+    _setArcPollTiming: function (t) {
+      if (t.first != null) ARC_POLL_FIRST_MS = t.first;
+      if (t.every != null) ARC_POLL_EVERY_MS = t.every;
+      if (t.ceiling != null) ARC_POLL_CEILING_MS = t.ceiling;
+    },
   };
 })();
