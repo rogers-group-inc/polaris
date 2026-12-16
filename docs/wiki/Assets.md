@@ -1885,6 +1885,13 @@ joined, its VLAN, IP and signal. Transmit power is shown **as the source reporte
 it** — a percentage of the radio's ceiling from the controller, and the AP's own
 MIB integers with no unit, because that MIB publishes none.
 
+A client's signal is coloured by how strong it is, on the same bands the
+Device Map uses for a wireless mesh link: −65 dBm or better is left in the
+normal text colour, −66 to −72 is **warning** (yellow), −73 to −80 is
+**serious** (orange) and below −80 is **critical** (red). The bands are fixed:
+no automation sets them, and none is raised. The phone's Wireless page colours
+the dBm the same way.
+
 Radios are numbered the way the controller numbers them, from **Radio 1**, even
 on an AP Polaris also polls over SNMP (whose MIB counts from 0), so both sources
 describe the same radio. Radio slots the controller reports as **Not Exist** are

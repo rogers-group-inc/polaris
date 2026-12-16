@@ -67,6 +67,7 @@ const FN_NAMES = [
   "_wirelessApRow",
   "_wirelessRadioRow",
   "_wirelessStationRow",
+  "_wlSignalHtml",
   "_wirelessRowsHTML",
   "_wirelessRowMenuItems",
   "_renderWirelessTree",
@@ -252,6 +253,17 @@ describe("an AP's Wireless tab", () => {
     }
     expect(clientRows().some((tr) => tr.querySelector(".wl-menu.wl-mac-trigger"))).toBe(true);
     expect(clientRows().some((tr) => tr.querySelector(".wl-client-name .wl-mac"))).toBe(true);
+  });
+
+  it("colours a client's signal by its severity band, and leaves a good one plain", () => {
+    const stations = STATIONS.map((s, i) => ({ ...s, signalStrength: [-52, -72, -85][i] }));
+    renderAp({ wirelessStations: stations });
+    const sig = (tr: HTMLElement) => cell(tr, "power").querySelector(".wl-signal") as HTMLElement | null;
+    const bySev = clientRows().map((tr) => sig(tr)?.getAttribute("data-sev") ?? null).sort();
+    expect(bySev).toEqual(["critical", "warning", null].sort());
+    const crit = clientRows().map(sig).find((s) => s?.getAttribute("data-sev") === "critical")!;
+    expect(crit.getAttribute("style")).toContain("var(--color-sev-critical)");
+    expect(crit.textContent).toBe("-85 dBm");
   });
 
   // Business rule 204: a reading on the radio row, an em dash (never 0%)
