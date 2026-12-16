@@ -361,15 +361,17 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **What it owns:** Running the SSH onboarding script on Azure Arc machines — target listing, roster re-resolution, dispatch orchestration and the batch audit. The ARM write itself lives in `azureArcService.dispatchRunCommand`.
 
-**Public API:** `ARC_RUN_COMMAND_NAME`, `ArcPublishTarget`, `ArcPublishResult`, `ArcPickerMachine`, `listPublishTargets`, `listMachines`, `runOnboardingOnMachines`, `getMachineResult`.
+**Public API:** `ARC_RUN_COMMAND_NAME`, `ArcPublishTarget`, `ArcPublishResult`, `ArcPickerMachine`, `listPublishTargets`, `listMachines`, `runOnboardingOnMachines`, `getMachineResult`, `_resetRosterCacheForTests`.
 
 **Cross-service deps:** `azureArcService` (`dispatchRunCommand` / `listRunCommandTargets` / `readRunCommandResult`), `windowsSshOnboardingService.getOnboardingScript`, `eventLogService`, `db` (prisma).
 
 **Used by:**
 - src/api/routes/serverSettings.ts — `/agents/script-publish/arc{,/machines,/result}`
-- public/js/agent-ssh-onboarding.js — the Publish pane's Arc machine picker
+- public/js/agent-ssh-onboarding.js — the Publish pane's Arc machine picker and its Run results dialog
 
 **Invariants:**
+- **Outcomes are read until the SCRIPT finishes, not the resource.** `getMachineResult` returns `azureArcService.readRunCommandResult`'s `executionState` (Pending / Running / Succeeded / Failed / TimedOut / Canceled) beside `provisioningState`, which is only the ARM resource's lifecycle ("Creating" while it is set up). `exitCode` is null until `executionState` is terminal: Azure reports 0 before the script has run, and showing it painted "Creating (exit 0)" green. The Run results dialog (`showArcResults` → `classifyArcOutcome`) re-reads every row not yet terminal, on Check outcomes and on its own timer (5 s, then every 10 s, for up to 15 minutes, stopping when the dialog closes), and never re-reads a finished row. Pinned by `tests/unit/arcRunCommand.test.ts` and `tests/unit/arcRunResultsDom.test.ts`.
+- **The poll's roster read is cached per integration for 60 s** (`cachedRoster`). Each result call re-resolves its armId against the roster, and without the cache one dialog pass over N machines cost N full Arc listings. A failed listing is not cached.
 - **Arc has NO inert state.** A run command executes on creation, so unlike Intune there is nothing to hand a reviewer after the fact. The review gate is the operator's explicit selection — never add an "all machines" or filter-expanding affordance to this path.
 - **ARM ids are re-resolved against the live roster**, case-insensitively. The subscription / resourceGroup / region that reach ARM must come from Azure, not from a request body a caller could point elsewhere. Ids not in the roster are dropped and recorded in the audit `unknownArmIds`.
 - Capped at 200 targets per call, so a slip in the picker cannot become a fleet-wide event.
@@ -380,7 +382,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - `listMachines` marks each roster machine with the Polaris Agent already on it (`agent`: install status, version, last seen — or null). The join is the machine's `arc` AssetSource (externalId = the LOWERCASED ARM id, as discovery's `arcSourceUpsert` writes it) → Asset → `ManagedAgent`, in ONE `assetSource.findMany` with an IN over the roster, never a per-machine query. A machine discovery has not linked to an asset yet reads null. Display only: dispatch never consults it — the picker's header tick box skips active-agent rows, but an operator may still tick one by hand.
 
 **When changing this:**
-- Tests: `tests/unit/arcPublish.test.ts` (13, orchestration) + `tests/unit/arcRunCommand.test.ts` (13, the ARM write — OS routing, skips, partial failure — plus `listRunCommandTargets` over raw ARG and fallback rows). The second exists because the first mocks `dispatchRunCommand` AND `listRunCommandTargets`, which is where the safety-critical logic lives — the roster read going unnormalized is exactly what the mock hid.
+- Tests: `tests/unit/arcPublish.test.ts` (13, orchestration) + `tests/unit/arcRunCommand.test.ts` (19, the ARM write — OS routing, skips, partial failure — plus `listRunCommandTargets` over raw ARG and fallback rows, and `readRunCommandResult` withholding the exit code until the script is terminal) + `tests/unit/arcRunResultsDom.test.ts` (the Run results dialog's re-check and poll). The second exists because the first mocks `dispatchRunCommand` AND `listRunCommandTargets`, which is where the safety-critical logic lives — the roster read going unnormalized is exactly what the mock hid.
 - The required Azure grant is an **RBAC role assignment** (`Microsoft.HybridCompute/machines/runCommands/write`), NOT a Graph permission. `README.md`'s "Reader is sufficient" guidance is now conditional.
 
 ---
