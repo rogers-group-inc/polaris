@@ -17,6 +17,10 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import vm from "node:vm";
 import { loadSharedModules } from "./_sharedModules.js";
 
 loadSharedModules();
@@ -327,5 +331,37 @@ describe("sortWirelessTable", () => {
     });
     expect(AS.sortWirelessTable(t, "name", "asc").aps.map((a: any) => a.label)).toEqual(["FAP-9", "FAP-10"]);
     expect(AS.sortWirelessTable(t, null, "asc")).toBe(t);
+  });
+});
+
+describe("wifiSignalSeverity", () => {
+  it("leaves -65 dBm and better uncoloured", () => {
+    expect(AS.wifiSignalSeverity(-40)).toBeNull();
+    expect(AS.wifiSignalSeverity(-65)).toBeNull();
+  });
+  it("bands worse readings as warning, serious, critical", () => {
+    expect(AS.wifiSignalSeverity(-66)).toBe("warning");
+    expect(AS.wifiSignalSeverity(-72)).toBe("warning");
+    expect(AS.wifiSignalSeverity(-73)).toBe("serious");
+    expect(AS.wifiSignalSeverity(-80)).toBe("serious");
+    expect(AS.wifiSignalSeverity(-81)).toBe("critical");
+    expect(AS.wifiSignalSeverity("-90")).toBe("critical");
+  });
+  it("agrees with the Device Map's mesh-link bands (topology-render meshSignalClass) at every dBm", () => {
+    const code = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../public/js/topology-render.js"), "utf8");
+    const sandbox: { window: Record<string, any> } = { window: {} };
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+    const meshSignalClass = sandbox.window.PolarisTopologyRender.meshSignalClass;
+    const map: Record<string, string | null> = { good: null, fair: "warning", weak: "serious", poor: "critical" };
+    for (let dbm = -100; dbm <= -20; dbm++) {
+      expect(AS.wifiSignalSeverity(dbm), dbm + " dBm").toBe(map[meshSignalClass(dbm)]);
+    }
+  });
+  it("answers null for an absent or non-numeric reading", () => {
+    expect(AS.wifiSignalSeverity(null)).toBeNull();
+    expect(AS.wifiSignalSeverity(undefined)).toBeNull();
+    expect(AS.wifiSignalSeverity("")).toBeNull();
+    expect(AS.wifiSignalSeverity("n/a")).toBeNull();
   });
 });

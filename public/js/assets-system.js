@@ -2921,6 +2921,19 @@ function _wirelessChip(text, title) {
 /** The muted em dash every empty Wireless cell shows (as subnetUtilCellHTML's). */
 var _WL_DASH = '<span style="color:var(--color-text-tertiary)">&mdash;</span>';
 
+// A client's signal, coloured by its severity band (PolarisAssetShared
+// .wifiSignalSeverity: the Device Map's mesh-link bands — worse than -65 / -72
+// / -80 dBm → warning / serious / critical); a good reading keeps the table's
+// text colour.
+function _wlSignalHtml(signal, dash) {
+  if (signal == null) return dash;
+  var sev = PolarisAssetShared.wifiSignalSeverity(signal);
+  var text = escapeHtml(signal + " dBm");
+  return sev
+    ? '<span class="wl-signal" data-sev="' + sev + '" style="color:var(--color-sev-' + sev + ')" title="Signal ' + sev + '">' + text + '</span>'
+    : text;
+}
+
 /**
  * A radio's Power cell: transmit power as the SOURCES reported it, never
  * converted, in the compact form (PolarisAssetShared.radioPowerShort — "17 ·
@@ -3088,7 +3101,7 @@ function _wirelessStationRow(c, ai, ri, ci, o) {
     '<td>' + (band ? escapeHtml(band) : dash) + '</td>' +
     '<td></td><td></td>' +
     '<td class="mono">' + (c.ip ? escapeHtml(c.ip) : dash) + '</td>' +
-    '<td style="text-align:right">' + (c.signal != null ? escapeHtml(c.signal + " dBm") : dash) + '</td>' +
+    '<td style="text-align:right">' + _wlSignalHtml(c.signal, dash) + '</td>' +
   '</tr>';
 }
 
