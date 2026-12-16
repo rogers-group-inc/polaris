@@ -40,12 +40,14 @@ describe("streamForMetric", () => {
     expect(streamForMetric("")).toBe("responseTime");
   });
 
-  it("names only streams the settings resolver actually carries (plus the path checks' own interval)", () => {
+  it("names only streams the settings resolver actually carries (plus the path checks' and discovery's own intervals)", () => {
     // `sdwan` is carried by the resolver's integration sidecar
     // (resolveSdwanIntervalSec) rather than a settings field, and `pathCheck`
     // does not resolve through the monitor-settings hierarchy at all —
     // resolveScopeCadence reads each check's intervalSec for it instead.
-    const allowed = new Set(["responseTime", "cpuMemory", "temperature", "systemInfo", "storage", "sdwan", "pathCheck"]);
+    // `discovery` (business rule 223) is the discovering integration's
+    // pollInterval, read the same way.
+    const allowed = new Set(["responseTime", "cpuMemory", "temperature", "systemInfo", "storage", "sdwan", "pathCheck", "discovery"]);
     for (const stream of Object.values(METRIC_STREAM)) expect(allowed.has(stream)).toBe(true);
   });
 

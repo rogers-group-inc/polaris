@@ -703,6 +703,14 @@ export const ASSET_STATE_FIELDS = [
   // not tagged prod". A fact Polaris holds about the device (Asset.tags), so it
   // reads the scope row like `status` does and survives the device going down.
   "tag",
+  // A discovered VM's / container's state and a container's image-update flag,
+  // as its Unraid / TrueNAS / Proxmox host last reported them — business rule
+  // 223. Read from Asset.virtualization (one query joined from the workload's
+  // source row, whose syncedAt is the poll anchor: a hold counts DISCOVERY
+  // runs). NO READING for an asset that is not a workload, or a platform that
+  // could not answer (Proxmox never reports updates), so `!= running` and
+  // `== true` are true only of workloads that really said so.
+  "workloadState", "containerUpdateAvailable",
   "ifOperStatus", "ifAdminStatus", "ifIpAddress", "poeStatus", "ipsecStatus", "sdwanRuleStatus", "sdwanSelectedMember",
   // Whether ONE WAN member of ONE performance-SLA health check is alive, as the
   // FortiGate itself judges it (AssetPerfSlaSample.state, normalized from the
