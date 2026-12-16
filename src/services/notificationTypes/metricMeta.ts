@@ -395,6 +395,12 @@ export const FIELD_META: Record<string, { label: string; kind: "enum" | "bool" |
   // like the scope condition's `tag` field. Equality only: "is tagged" / "is
   // not tagged" are the only questions a tag can answer.
   tag: { label: "Asset tag", kind: "text", equalityOnly: true, placeholder: "tag name" },
+  // Business rule 223. Closed enum: normalizeWorkloadState folds every platform
+  // word (EXITED, SHUTOFF, CRASHED, …) into these four before it is stored.
+  workloadState: { label: "Workload state (VM / container)", kind: "enum", values: ["running", "stopped", "paused", "other"] },
+  // Business rule 223. The platform's own update check (Unraid / TrueNAS);
+  // a Proxmox LXC never answers, so it gives no reading at all.
+  containerUpdateAvailable: { label: "Container update available", kind: "bool", values: ["true", "false"] },
   // The interface is INTEGRAL on all three port-state fields (see the header):
   // the row says which port it is about, and blank keeps meaning "every
   // monitored interface", one alert each — the engine folds per dimension

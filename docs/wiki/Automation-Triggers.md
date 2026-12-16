@@ -321,7 +321,7 @@ A field rather than a number.
 **Device-wide fields:** `monitorStatus` · `status` · `consecutiveFailures` ·
 `dependencySuppressed` · `quarantined` · `fortilinkStatus` · `firmwareVsPrimary` ·
 `telemetryFailedPolls` · `systemInfoFailedPolls` · `sensorFailedPolls` ·
-`storageFailedPolls` · `tag`.
+`storageFailedPolls` · `tag` · `workloadState` · `containerUpdateAvailable`.
 
 `tag` is **Asset tag**: pick a tag from the list (every tag on a device plus every
 tag in the registry, so you can build a rule for a tag no device carries yet) and
@@ -433,6 +433,33 @@ differ, never of every printer and VM the Repository knows nothing about.
 The reading is refreshed by the system-info pass and by discovery, which are
 what update a device's firmware version — a `Sustained for (polls)` hold counts
 those, not the 60-second probe.
+
+### `workloadState` / `containerUpdateAvailable` — what the host platform says
+
+Two fields for the VMs and containers an [Unraid](Integration-Unraid),
+[TrueNAS SCALE](Integration-TrueNAS) or [Proxmox VE](Integration-Proxmox)
+integration discovers ([rule 223](Business-Rules#rule-223)):
+
+- **Workload state (VM / container)**: `running`, `stopped`, `paused` or
+  `other`, as the platform last reported it. Exited, shut-off and crashed all read
+  `stopped`. `!= running` alerts on a container that stopped, and stays open
+  while it is stopped.
+- **Container update available**: `true` while the platform offers a newer image
+  for the container (the **Update Available** badge on its asset page). `== true`
+  is the usual rule. The alert clears on its own once the container is updated.
+  Proxmox does not report updates, so its containers give no reading.
+
+Anything that is not a VM or container gives **no reading at all**, so an
+all-assets scope stays quiet about switches and servers. As with every field, a
+container must be **monitored** to alert. Turn on **Auto-Monitor** on the
+integration's Monitoring → Containers subtab, or monitor the containers you care
+about.
+
+Both readings are refreshed by the integration's **discovery run** (its
+**Auto-Discovery Interval**), not by a monitor poll. A `Sustained for (polls)`
+hold counts discovery runs, and an alert can arrive up to one discovery interval
+after the change. For a container that should page the moment it stops answering,
+use `monitorStatus == down`.
 
 ### `telemetryFailedPolls` / `systemInfoFailedPolls` / `sensorFailedPolls` / `storageFailedPolls` — a stream that stopped answering
 
