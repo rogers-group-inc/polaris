@@ -1476,6 +1476,8 @@ TableSF.prototype.apply = function (data) {
  * of those static columns sits on its right, narrowing the auto-fill column at
  * that divider widens the static column (trailGive, persisted in getPrefs);
  * with nothing on its right its handle sizes the row itself (startEdgeDrag).
+ * data-col-seed="declared" keeps a column resizable but starts it at its
+ * declared <th> width instead of a measured render (saved widths still win).
  *
  * Reordering physically moves the <th>, its <col>, and each body row's cells,
  * because there is no CSS way to permute table columns. Pages that rebuild
@@ -1759,6 +1761,22 @@ function setupColumnLayout(tableEl, options) {
     if (!fixedW[colIds[i]]) return;
     var declaredW = parseFloat(th.style.width);
     if (declaredW > 0) widths[colIds[i]] = declaredW;
+  });
+
+  // Declared-seed columns (data-col-seed="declared"): RESIZABLE — they keep
+  // their drag handle and the operator's saved width wins via setPrefs — but
+  // their starting width is the one declared on the <th>, not a measured
+  // render. For a table whose first paint is unrepresentative (the Wireless
+  // table on a FortiGate's tab draws only colspan AP headings first, so a
+  // measured seed caught IP and Power at their header widths).
+  var seedDeclared = {};
+  ths.forEach(function (th, i) {
+    var id = colIds[i];
+    if (th.getAttribute("data-col-seed") !== "declared" || !isResizableCol(id)) return;
+    var declaredW = parseFloat(th.style.width);
+    if (!(declaredW > 0)) return;
+    seedDeclared[id] = true;
+    widths[id] = declaredW;
   });
 
   // Seed default-hidden columns. A <th data-col-default-hidden="true"> starts
@@ -2395,6 +2413,7 @@ function setupColumnLayout(tableEl, options) {
     var visibleIds = colIds.filter(function (id) { return !hidden[id]; });
     var ok = visibleIds.every(function (id) {
       if (noResize[id]) return true; // already pinned to FIXED_COL_W
+      if (seedDeclared[id]) return true; // seeded from its declared <th> width
       var idx = colIds.indexOf(id);
       var w = ths[idx].getBoundingClientRect().width;
       if (w > 0) { measured[id] = Math.round(w); return true; }

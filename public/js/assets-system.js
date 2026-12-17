@@ -2991,19 +2991,19 @@ function _radioChannelUtilHTML(r) {
 // OPENED access points under "childwireless-open" (the tree starts collapsed).
 // A filter opens everything it kept and writes neither set.
 
-// Column widths. Every column but Name is DECLARED (data-col-no-resize + an
-// inline px width, the canon's static-width tier), so the layout never
-// depends on what the first paint happened to draw: a FortiGate's tab first
-// paints nothing but colspan AP headings, and a measured seed then froze IP
-// and Power at their header widths for good. Name is the one resizable
-// column, so it is the auto-fill one and takes the slack (its declared width
-// is its floor). The widths sum to fit the default slide-over (~670px) with
+// Column widths. Every column is resizable but SEEDED from these declared
+// widths (data-col-seed="declared" + an inline px width), so the starting
+// layout never depends on what the first paint happened to draw: a
+// FortiGate's tab first paints nothing but colspan AP headings, and a
+// measured seed then caught IP and Power at their header widths. The
+// operator's dragged widths persist per tab type (applyTableLayout) and win
+// over these. The widths sum to fit the default slide-over (~670px) with
 // VLAN off by default (the gear turns it on): a client's VLAN follows its
 // SSID, and eight columns at that width leave Name ~110px.
 var _WIRELESS_COL_W = { name: 150, ssid: 76, vlan: 52, band: 64, channel: 84, util: 76, ip: 112, power: 100 };
 
 function _wirelessHeadHTML(controller) {
-  function w(k) { return 'data-col-id="' + k + '" style="width:' + _WIRELESS_COL_W[k] + 'px' + (k === "power" ? ";text-align:right" : "") + '"' + (k === "name" ? "" : ' data-col-no-resize="true"'); }
+  function w(k) { return 'data-col-id="' + k + '" style="width:' + _WIRELESS_COL_W[k] + 'px' + (k === "power" ? ";text-align:right" : "") + '" data-col-seed="declared"'; }
   return '<th data-sf-key="name" data-sf-type="natural" ' + w("name") + ' data-col-required="true" ' +
       'data-sf-placeholder="Name or MAC" title="' + (controller ? "Access point, radio or client" : "Radio or client") + '">Name</th>' +
     '<th data-sf-key="ssid" data-sf-options="" ' + w("ssid") + '>SSID</th>' +

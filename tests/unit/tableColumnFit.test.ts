@@ -66,7 +66,7 @@ function widthOf(colId: string): number {
   return colWidths()[ids.indexOf(colId)];
 }
 
-function setup() {
+function setup(html: string = TABLE_HTML) {
   win = new Window();
   doc = win.document;
   g.window = win;
@@ -76,7 +76,7 @@ function setup() {
   g.escapeHtml = (s: unknown) =>
     String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-  doc.body.innerHTML = TABLE_HTML;
+  doc.body.innerHTML = html;
 
   // The two measurements the fit pass takes: the table must be measurable at
   // all, and the parent's content box is what `table { width: 100% }` resolves
@@ -397,5 +397,54 @@ describe("column fit — double-click to autofit", () => {
     dblclickHandle("hostname");
     expect(calls).toBe(1);
     expect(layout.getPrefs().widths.hostname).toBe(80);
+  });
+});
+
+// data-col-seed="declared": resizable, but the starting width is the one
+// declared on the <th> rather than a measured render (the Wireless table — a
+// FortiGate's tab first paints only colspan AP headings, so a measured seed
+// caught IP and Power at their header widths).
+const SEEDED_HTML = `
+  <div class="table-wrapper">
+    <table>
+      <thead><tr>
+        <th style="width:200px" data-col-seed="declared" data-col-id="name">Name</th>
+        <th style="width:300px" data-col-seed="declared" data-col-id="ip">IP</th>
+        <th style="width:100px" data-col-seed="declared" data-col-id="power">Power</th>
+      </tr></thead>
+      <tbody id="tb">
+        <tr><td colspan="3">AP-01</td></tr>
+      </tbody>
+    </table>
+  </div>`;
+
+describe("column layout — declared-seed columns", () => {
+  beforeEach(() => { setup(SEEDED_HTML); });
+
+  it("keeps a drag handle on every declared-seed column", () => {
+    for (const id of ["name", "ip", "power"]) {
+      expect(doc.querySelector(`thead th[data-col-id="${id}"] .sf-resize-handle`)).not.toBeNull();
+    }
+  });
+
+  it("starts from the declared widths, not a measured render, spreading slack in proportion", () => {
+    expect(layout.getPrefs().widths).toMatchObject({ name: 200, ip: 300, power: 100 });
+    // 600px declared in a 1000px container: the slack is spread 2:3:1.
+    expect(Math.abs(widthOf("name") - 333)).toBeLessThanOrEqual(1);
+    expect(widthOf("ip")).toBe(500);
+    expect(widthOf("power") + widthOf("name") + widthOf("ip")).toBe(AVAIL);
+  });
+
+  it("lets a saved width win over the declared seed", () => {
+    layout.setPrefs({ widths: { name: 500, ip: 300, power: 200 } });
+    expect(layout.getPrefs().widths).toMatchObject({ name: 500, ip: 300, power: 200 });
+    expect(widthOf("name")).toBe(500);
+  });
+
+  it("resizes from a drag", () => {
+    layout.setPrefs({ widths: { name: 500, ip: 300, power: 200 } });
+    dragHandle("name", -100);
+    expect(widthOf("name")).toBe(400);
+    expect(widthOf("ip")).toBe(400);
   });
 });
