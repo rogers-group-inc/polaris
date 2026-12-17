@@ -1727,9 +1727,11 @@ const api = {
     arcMachines:              (integrationId) =>
       trackedRequest("Listing Arc machines", "GET",
         "/server-settings/agents/script-publish/arc/machines?integrationId=" + encodeURIComponent(integrationId)),
-    arcRun:                   (integrationId, armIds) =>
+    // installAgent: install the Polaris Agent on each machine once its script
+    // succeeds (needs agentDeploy as well).
+    arcRun:                   (integrationId, armIds, installAgent) =>
       trackedRequest("Running on Arc machines", "POST", "/server-settings/agents/script-publish/arc",
-        { integrationId, armIds }),
+        { integrationId, armIds, installAgent: installAgent === true }),
     arcRunResult:             (integrationId, armId) =>
       request("GET", "/server-settings/agents/script-publish/arc/result?integrationId=" +
         encodeURIComponent(integrationId) + "&armId=" + encodeURIComponent(armId)),

@@ -44,7 +44,7 @@ import { getProxyConfig } from "../../services/proxyConfigService.js";
 import { applyProxyConfig, getDriftStatus } from "../../services/nginxApplyService.js";
 import { describeIpScope, type IpScope } from "../../utils/ipScope.js";
 import { normalizeAllowlistCidr } from "../../utils/cidr.js";
-import { requirePermission } from "../middleware/permissions.js";
+import { requirePermission, hasPermission } from "../middleware/permissions.js";
 import { requestActor } from "../middleware/auth.js";
 import { logEvent } from "./events.js";
 import { buildChanges } from "../../services/eventLogService.js";
@@ -1884,18 +1884,25 @@ router.get("/agents/script-publish/arc/machines", requirePermission("serverSetti
 // chained fullwrite gate as the Intune publish, and deliberately takes an
 // explicit armIds list — there is no "all machines" affordance, because target
 // selection IS the review gate on a vehicle with no unassigned state.
+// `installAgent` asks Polaris to install the agent on each machine whose script
+// succeeds; that is an agent deployment, so it also needs `agentDeploy`
+// (rule 43a) — checked here, before anything runs.
 router.post(
   "/agents/script-publish/arc",
   requirePermission("serverSettingsSystem", "write"),
   requirePermission("integrations", "fullwrite"),
   async (req, res, next) => {
     try {
-      const { integrationId, armIds } = z.object({
+      const { integrationId, armIds, installAgent } = z.object({
         integrationId: z.string().guid(),
         armIds: z.array(z.string().min(1)).max(10_000).min(1),
+        installAgent: z.boolean().optional(),
       }).parse(req.body ?? {});
+      if (installAgent && !hasPermission(req, "agentDeploy", "write")) {
+        throw new AppError(403, "Installing the agent after onboarding requires the Agent Deploy permission");
+      }
       const { runOnboardingOnMachines } = await import("../../services/arcPublishService.js");
-      res.json(await runOnboardingOnMachines(integrationId, armIds, requestActor(req) || "unknown"));
+      res.json(await runOnboardingOnMachines(integrationId, armIds, requestActor(req) || "unknown", { installAgent }));
     } catch (err) { next(err); }
   },
 );
@@ -1904,8 +1911,11 @@ router.get("/agents/script-publish/arc/result", requirePermission("serverSetting
   try {
     const integrationId = z.string().guid().parse(req.query.integrationId);
     const armId = z.string().min(1).parse(req.query.armId);
-    const { getMachineResult } = await import("../../services/arcPublishService.js");
-    res.json({ result: await getMachineResult(integrationId, armId) });
+    const { getMachineResult, getAgentInstallState } = await import("../../services/arcPublishService.js");
+    res.json({
+      result: await getMachineResult(integrationId, armId),
+      agentInstall: getAgentInstallState(integrationId, armId),
+    });
   } catch (err) { next(err); }
 });
 

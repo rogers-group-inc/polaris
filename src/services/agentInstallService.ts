@@ -642,14 +642,31 @@ export interface BulkInstallResult {
  * Scale note: one findMany bounded by the route's ids cap + one create or
  * update per eligible asset. A one-shot operator action, not a ticking job.
  */
+/**
+ * Why no agent install could start on this server right now, or null when one
+ * can: TLS for the cert pin, a callback URL, built binaries. The run-level half
+ * of `bulkInstallAgents`, exposed so a caller that installs LATER (the Arc
+ * onboarding follow-up) can refuse up front instead of discovering it once the
+ * scripts have finished.
+ */
+export async function agentInstallPreflight(): Promise<string | null> {
+  const pre = await checkAutoDeployPreconditions();
+  if (!pre.ok) return `Cannot deploy agents — ${pre.reason}`;
+  if (!getServerCertFingerprint()) return "HTTPS is not running — agent install requires TLS for the cert pin";
+  if (!(await loadManifest())) {
+    return "No agent binaries available — build them first (Server Settings → Maintenance → Polaris Agent).";
+  }
+  return null;
+}
+
 export async function bulkInstallAgents(input: BulkInstallInput): Promise<BulkInstallResult> {
   const arch = input.arch ?? "amd64";
   const actor = input.actor;
 
   // Run-level preconditions, checked ONCE so a misconfigured server fails the
   // whole request with one clear error instead of N identical skips.
-  const pre = await checkAutoDeployPreconditions();
-  if (!pre.ok) throw new AppError(400, `Cannot deploy agents — ${pre.reason}`);
+  const blocked = await agentInstallPreflight();
+  if (blocked) throw new AppError(400, blocked);
   const fingerprint = getServerCertFingerprint();
   if (!fingerprint) throw new AppError(400, "HTTPS is not running — agent install requires TLS for the cert pin");
   const manifest = await loadManifest();
