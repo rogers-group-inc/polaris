@@ -578,6 +578,28 @@ export async function upgradeAllOutdated(actor: string): Promise<UpgradeAllResul
 // bounds upgrades. Rows beyond the pool wait as installStatus="pending".
 const BULK_INSTALL_POOL = 5;
 
+// The pool is ONE per process, shared by every bulkInstallAgents call. Until
+// 2026-12-17 each call started its own 5-wide pool, so two Deploy Agent
+// selections at once ran 10 installs, and the Arc onboarding follow-up (rule
+// 224) — which calls once per platform on every 15-second pass that finds a
+// finished script — could stack a fresh pool on each pass. A slot is handed
+// straight from a finishing install to the next waiter (FIFO), never released
+// and re-taken, so a fresh caller in between cannot slip past the cap.
+let bulkSlotsInUse = 0;
+const bulkSlotWaiters: Array<() => void> = [];
+
+/** Run `fn` in one of the shared bulk-install slots, waiting for one if all are taken. */
+export async function withBulkInstallSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (bulkSlotsInUse < BULK_INSTALL_POOL) bulkSlotsInUse++;
+  else await new Promise<void>((resolve) => bulkSlotWaiters.push(resolve));
+  try {
+    return await fn();
+  } finally {
+    const next = bulkSlotWaiters.shift();
+    if (next) next(); else bulkSlotsInUse--;
+  }
+}
+
 export interface BulkInstallInput {
   assetIds:           string[];
   sshCredentialId?:   string | null;
@@ -842,16 +864,19 @@ export async function bulkInstallAgents(input: BulkInstallInput): Promise<BulkIn
     }
   }
 
-  // Background pool over the actual remote installs. Each runInstall owns its
-  // own error handling (failures land in installStatus="failed"); anything
-  // escaping is logged, never thrown into the pool.
+  // The actual remote installs, through the process-wide pool (see
+  // withBulkInstallSlot). Each runInstall owns its own error handling
+  // (failures land in installStatus="failed"); anything escaping is logged,
+  // never thrown into the pool.
   if (queue.length > 0) {
     setImmediate(() => {
-      void mapWithConcurrency(queue, BULK_INSTALL_POOL, (q) =>
-        runInstall({ managedAgentId: q.managedAgentId, credentialId: q.credentialId }).catch((err) => {
+      for (const q of queue) {
+        void withBulkInstallSlot(() =>
+          runInstall({ managedAgentId: q.managedAgentId, credentialId: q.credentialId }),
+        ).catch((err) => {
           logger.error({ err, managedAgentId: q.managedAgentId }, "Bulk agent install crashed unexpectedly");
-        }),
-      );
+        });
+      }
     });
   }
 

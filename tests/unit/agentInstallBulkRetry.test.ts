@@ -68,7 +68,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-import { bulkInstallAgents } from "../../src/services/agentInstallService.js";
+import { bulkInstallAgents, withBulkInstallSlot } from "../../src/services/agentInstallService.js";
 
 type Row = {
   id: string; hostname: string; dnsName: null; ipAddress: string; os: string; assetType: string;
@@ -224,5 +224,57 @@ describe("bulkInstallAgents and rows whose install failed", () => {
     expect(r.kicked).toBe(1);
     expect(r.retried).toBe(0);
     expect(r.skipped).toEqual([expect.objectContaining({ assetId: "web1", reason: "Record to update not found." })]);
+  });
+});
+
+describe("withBulkInstallSlot — one 5-wide pool per process", () => {
+  // Every bulkInstallAgents call (two Deploy Agent selections, each pass and
+  // platform of the Arc onboarding follow-up) goes through these same slots.
+  function gate() {
+    let open!: () => void;
+    const p = new Promise<void>((r) => { open = r; });
+    return { p, open };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it("never runs more than five at once, across separate callers, and starts waiters in order", async () => {
+    let running = 0;
+    let peak = 0;
+    const started: number[] = [];
+    const gates = Array.from({ length: 13 }, gate);
+    const job = (i: number) => async () => {
+      started.push(i);
+      running++;
+      peak = Math.max(peak, running);
+      await gates[i].p;
+      running--;
+    };
+    // "Caller A" queues 7, "caller B" 5 — as two bulk calls would.
+    const all = [
+      ...Array.from({ length: 7 }, (_, i) => withBulkInstallSlot(job(i))),
+      ...Array.from({ length: 5 }, (_, i) => withBulkInstallSlot(job(7 + i))),
+    ];
+    await tick();
+    expect(started).toEqual([0, 1, 2, 3, 4]);
+
+    gates[2].open();
+    await tick();
+    expect(started).toEqual([0, 1, 2, 3, 4, 5]);
+    // A fresh caller arriving now waits behind the queue, not ahead of it.
+    const late = withBulkInstallSlot(job(12));
+    gates[0].open();
+    await tick();
+    expect(started.slice(-1)).toEqual([6]);
+
+    for (const g of gates) g.open();
+    await Promise.all([...all, late]);
+    expect(peak).toBe(5);
+    expect(running).toBe(0);
+  });
+
+  it("frees the slot when the install throws", async () => {
+    await expect(withBulkInstallSlot(async () => { throw new Error("boom"); })).rejects.toThrow("boom");
+    const results = await Promise.all(Array.from({ length: 5 }, (_, i) => withBulkInstallSlot(async () => i)));
+    expect(results).toEqual([0, 1, 2, 3, 4]);
   });
 });
