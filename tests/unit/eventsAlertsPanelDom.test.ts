@@ -183,6 +183,30 @@ describe("Events Alerts panel", () => {
     expect(status.style.display).toBe("none");
   });
 
+  it("re-reads the counts and the open view from the header Refresh, without re-picking the view", async () => {
+    const f = { conflicts: 0, queued: 1, failed: 1, stale: 0 };
+    const { win, calls } = await boot(f);
+    await openAlerts(win);
+    expect(view(win)).toBe("push-queue");
+    const sel = win.document.getElementById("alerts-panel-filter") as unknown as HTMLSelectElement;
+    sel.value = "ignored";
+    sel.dispatchEvent(new win.Event("change") as unknown as Event);
+    await settle();
+    // A stale reservation appears elsewhere; Refresh picks it up in the label
+    // and badge but stays on the view the operator chose.
+    f.stale = 2;
+    calls.length = 0;
+    const refresh = win.document.getElementById("alerts-panel-refresh") as unknown as HTMLButtonElement;
+    expect(refresh.classList.contains("btn-glyph-refresh")).toBe(true);
+    refresh.click();
+    await settle();
+    expect(view(win)).toBe("ignored");
+    expect(calls).toContain("listAlerts:ignored");
+    expect(sel.options[2].textContent).toBe("Stale reservations (2)");
+    expect(badge(win).text).toBe("3");
+    expect(refresh.disabled).toBe(false);
+  });
+
   it("opens on stale reservations ahead of pushes that are only retrying", async () => {
     const { win } = await boot({ conflicts: 0, queued: 2, failed: 0, stale: 1 });
     await openAlerts(win);
