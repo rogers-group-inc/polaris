@@ -188,10 +188,22 @@ pending conflicts, then failed pushes, then stale reservations, then pushes
 still being retried. When all of them are empty it opens on the view you used
 last.
 
-**Refresh** (circular-arrows icon, beside the panel's close button) re-reads
-every count and the view you are on, without moving you to another view — use
-it after a push lands or another operator settles a conflict while the panel is
-open.
+**Refresh** (circular-arrows icon, beside the panel's close button) checks the
+alerts again, then re-reads every count and the view you are on, without moving
+you to another view. Opening the panel does the same check. What "checks again"
+means depends on the view:
+
+- **Conflicts** — the duplicate-IP, duplicate-reservation and serial checks run
+  there and then, instead of waiting for their next scheduled pass (every 10 to
+  30 minutes). A conflict whose cause you have already fixed closes as
+  auto-resolved, and a message says how many closed. Conflicts that only a
+  discovery run can settle, such as a hostname or MAC that disagrees with a
+  manual record or a replaced FortiGate, stay until the next discovery.
+- **Stale reservations** — already worked out fresh every time the list is read,
+  from the newest lease, ARP entry or device sighting Polaris holds. A device
+  that has come back drops off once discovery has seen it.
+- **Push queue** — Polaris retries queued pushes every minute on its own; use a
+  row's **Retry** to try one now.
 
 The button's count badge adds up all of them. It is **red** when there is a
 pending conflict or a failed push, the two things drawn red inside the panel,
