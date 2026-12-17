@@ -225,7 +225,9 @@ It works like **Deploy Agent** on the Assets page:
 
 - a machine whose agent is already **active** is left alone;
 - a machine whose last install **failed** is retried;
-- at most five installs run at once.
+- at most five installs run at once, counting every bulk agent install in Polaris
+  (other Arc runs and Deploy Agent from the Assets page included); the rest wait
+  their turn as *pending*.
 
 The install never starts on a machine whose script failed, timed out or was
 canceled, or exited non-zero.
