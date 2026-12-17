@@ -20,6 +20,13 @@ conflicts**, the Alerts badge, the red dot beside **Events** in the sidebar and
 the Conflict Queue widget count only your conflicts. It narrows what you see,
 never what you may resolve.
 
+**Opening the panel, or its Refresh, checks the conflicts again.** The
+duplicate-IP, duplicate-reservation and serial checks otherwise run every 10
+to 30 minutes. After you fix a cause (re-address a device, release a binding,
+take a device off a gate's roster), Refresh closes the card as auto-resolved
+straight away. Conflicts that discovery raised from a disagreeing value wait for
+the next discovery run.
+
 On every card, **click an IP address to copy it**. **Click an asset's name** to
 open the asset over the panel, or **right-click it** for the same menu its row
 has on the Assets list (Open, Edit, remote access, quarantine, Delete — each
