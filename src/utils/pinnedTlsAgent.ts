@@ -18,6 +18,15 @@
  * alive, so each request is checked. Chain verification is OFF on this agent
  * by design: the pin replaces it. A caller that verifies the CA chain
  * (`verifyTls: true`) uses an ordinary request instead.
+ *
+ * The connect is BOUNDED: TCP connect + handshake + check must finish within
+ * the request's own `timeout` option, or `connectTimeoutMs` (30 s) without
+ * one. Node arms a request's timeout only once the request HAS a socket, and
+ * here it gets one only from this callback — so an unbounded connect hung the
+ * request forever. Prod, 2026-12-17: a FortiSwitch mid-flash accepted the TCP
+ * connection, never finished the handshake, then rebooted under it; the
+ * firmware run sat at "Writing image 87%" for an hour with the switch already
+ * upgraded and its maintenance hold still open.
  */
 
 import { Agent as HttpsAgent, type AgentOptions } from "node:https";
@@ -36,22 +45,36 @@ export class CertPinRefusedError extends Error {
   }
 }
 
+/** The connect budget when the request names no `timeout` of its own. */
+const DEFAULT_PINNED_CONNECT_TIMEOUT_MS = 30_000;
+
 export class PinnedTlsAgent extends HttpsAgent {
   private readonly check: CertCheck;
+  private readonly connectTimeoutMs: number;
 
-  constructor(check: CertCheck, opts: AgentOptions = {}) {
-    super({ ...opts, keepAlive: false, maxCachedSessions: 0 });
+  constructor(check: CertCheck, opts: AgentOptions & { connectTimeoutMs?: number } = {}) {
+    const { connectTimeoutMs, ...agentOpts } = opts;
+    super({ ...agentOpts, keepAlive: false, maxCachedSessions: 0 });
     this.check = check;
+    this.connectTimeoutMs = connectTimeoutMs ?? DEFAULT_PINNED_CONNECT_TIMEOUT_MS;
   }
 
-  createConnection(options: ConnectionOptions, callback?: (err: Error | null, stream: Duplex) => void): Duplex | undefined {
+  createConnection(options: ConnectionOptions & { timeout?: number }, callback?: (err: Error | null, stream: Duplex) => void): Duplex | undefined {
+    const budgetMs = typeof options.timeout === "number" && options.timeout > 0 ? options.timeout : this.connectTimeoutMs;
     let settled = false;
+    let timer: NodeJS.Timeout | null = null;
     const done = (err: Error | null, socket: Duplex): void => {
       if (settled) return;
       settled = true;
+      if (timer) clearTimeout(timer);
       callback?.(err, socket);
     };
     const socket = tlsConnect({ ...options, rejectUnauthorized: false, session: undefined });
+    timer = setTimeout(() => {
+      socket.destroy();
+      done(new Error(`TLS connection to ${options.host ?? "the server"}:${options.port ?? ""} did not complete within ${budgetMs} ms`), socket);
+    }, budgetMs);
+    timer.unref?.();
     socket.once("secureConnect", () => {
       const cert = socket.getPeerCertificate(false);
       if (!cert || !cert.fingerprint256) {
