@@ -106,6 +106,16 @@ behind a rebooting switch is suppressed for free (rule 38). Released in the runn
 BEFORE the terminal Event (the `failUpgrade` ordering, rule 80a), by `failOrphanedFirmwareRuns`
 at web-process boot, and by the reconcile's expiry as the backstop.
 
+**A live run that stops reporting is ended by the runner's stall watchdog** (2026-12-17). Prod:
+a FortiSwitch upgraded to 7.6.8 while its run sat at "Writing image 87%" for an hour. The
+engine was parked in a request the pinning agent never bounded (rule 113's 2026-12-17 note), the
+hold was still open, and the General tab already read the new version. Two limits come from the
+run's own timeouts: the whole run's worst case, and the longest a healthy run goes silent. On
+either, the runner aborts the engine, stops waiting on it, and lets the POLLED `osVersion`
+decide: the image's version (with a patch or build, and changed from the start) → `succeeded`
+/ `upgraded` with `verifiedBy: "monitoring"`; anything else → `failed`, verify by hand. The
+hold is released either way. The engine still never writes `osVersion`; this only READS it.
+
 **The engine never writes `Asset.osVersion`.** Projection owns it for a Fortinet-infra asset
 (asset-source-projection); a direct write would be drift the next run overwrites and a second
 firmware-changed Event. The run row records `verifiedVersion` — what the device said after it
