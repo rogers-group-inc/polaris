@@ -67,6 +67,7 @@ async function boot(f: Fixture): Promise<{ win: Win; calls: string[] }> {
         return { count: scope === "mine" ? (f.mineConflicts ?? 0) : f.conflicts, scope };
       },
       setScope: async (s: "all" | "mine") => { calls.push(`conflicts.setScope:${s}`); scope = s; return { scope }; },
+      recheck: async () => { calls.push("conflicts.recheck"); return { closed: 0, raised: 0, failed: [] }; },
       list: async (q: { status: string; mine?: number }) => { calls.push(`conflicts.list:${q.status}${q.mine ? ":mine" : ""}`); return { conflicts: [] }; },
     },
     reservations: {
@@ -205,6 +206,42 @@ describe("Events Alerts panel", () => {
     expect(sel.options[2].textContent).toBe("Stale reservations (2)");
     expect(badge(win).text).toBe("3");
     expect(refresh.disabled).toBe(false);
+  });
+
+  it("asks the server to re-check the conflicts before recounting, on Refresh and on open", async () => {
+    const f = { conflicts: 2, queued: 0, failed: 0, stale: 0 };
+    const { win, calls } = await boot(f);
+    const toasts: string[] = [];
+    win.showToast = (m: string) => { toasts.push(m); };
+    // The recheck finds both conflicts resolved: the count read after it is 0.
+    win.api.conflicts.recheck = async () => { calls.push("conflicts.recheck"); f.conflicts = 0; return { closed: 2, raised: 0, failed: [] }; };
+    calls.length = 0;
+    await openAlerts(win);
+    expect(calls.indexOf("conflicts.recheck")).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf("conflicts.recheck")).toBeLessThan(calls.indexOf("conflicts.count:all"));
+    expect(badge(win).shown).toBe(false);
+    expect(toasts).toEqual(["2 conflicts no longer apply and closed"]);
+
+    calls.length = 0;
+    (win.document.getElementById("alerts-panel-refresh") as unknown as HTMLButtonElement).click();
+    await settle();
+    expect(calls[0]).toBe("conflicts.recheck");
+    expect(calls).toContain("conflicts.count:all");
+  });
+
+  it("still recounts when the re-check fails, and never re-checks without the conflicts gate", async () => {
+    const { win, calls } = await boot({ conflicts: 1, queued: 0, failed: 0, stale: 0 });
+    const toasts: string[] = [];
+    win.showToast = (m: string) => { toasts.push(m); };
+    win.api.conflicts.recheck = async () => { throw new Error("offline"); };
+    calls.length = 0;
+    await openAlerts(win);
+    expect(calls).toContain("conflicts.count:all");
+    expect(toasts[0]).toContain("Could not re-check conflicts");
+
+    const gated = await boot({ conflicts: 0, queued: 0, failed: 0, stale: 1, canReview: false });
+    await openAlerts(gated.win);
+    expect(gated.calls).not.toContain("conflicts.recheck");
   });
 
   it("opens on stale reservations ahead of pushes that are only retrying", async () => {

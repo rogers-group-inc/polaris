@@ -62,6 +62,7 @@ import {
   DUPLICATE_SERIAL_COLLISION_REASON,
 } from "../../services/duplicateSerialConflictService.js";
 import { DECOMMISSIONED_AGENT_COLLISION_REASON } from "../../services/agentHostPinService.js";
+import { recheckConflicts } from "../../services/conflictRecheckService.js";
 import {
   keepOneReservation,
   releaseOneReservation,
@@ -296,6 +297,23 @@ router.get("/count", async (req, res, next) => {
     }
     const count = await countPendingConflicts(entityTypes, { onlyTouchingTags });
     res.json({ count, scope });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/conflicts/recheck — the Events Alerts panel's Refresh: run the
+// duplicate-IP, duplicate-reservation and serial sweeps now, so a card whose
+// cause the operator already fixed closes (system:auto-resolved) instead of
+// waiting up to 30 minutes for the scheduler. Read is enough: it does only
+// what the scheduled pass does, and conflictRecheckService shares one pass
+// across callers with a short cooldown.
+router.post("/recheck", async (req, res, next) => {
+  try {
+    if (visibleEntityTypes(req).length === 0) {
+      throw new AppError(403, "Re-checking conflicts needs the discoveryConflicts permission at Read");
+    }
+    res.json(await recheckConflicts());
   } catch (err) {
     next(err);
   }
