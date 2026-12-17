@@ -4,7 +4,7 @@
 # Source of the Go toolchain copied into the runtime stage for the in-app agent
 # build. Pinned to major.minor so it follows upstream Go security patches;
 # scripts/check-versions.mjs reads the number here as the Go family's pin.
-FROM golang:1.26-trixie AS gotoolchain
+FROM golang:1.27-trixie AS gotoolchain
 
 # ─── Builder ──────────────────────────────────────────────────────────────────
 FROM node:24-trixie AS builder
