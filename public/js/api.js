@@ -1418,6 +1418,8 @@ const api = {
     list:   (params) => request("GET", "/conflicts" + toQuery(params)),
     count:  ()       => request("GET", "/conflicts/count"),
     setScope: (scope) => request("PUT", "/conflicts/scope", { scope: scope }),
+    // Re-run the conflict sweeps now (the Alerts panel's Refresh) → { closed, raised, failed, checkedAt }
+    recheck: ()      => request("POST", "/conflicts/recheck"),
     accept: (id)     => request("POST", `/conflicts/${id}/accept`),
     reject: (id)     => request("POST", `/conflicts/${id}/reject`),
     merge:  (id, body) => request("POST", `/conflicts/${id}/merge`, body),

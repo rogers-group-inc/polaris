@@ -121,7 +121,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **Cross-service deps:** `prisma`, `logEvent` + `buildChanges` (eventLogService), `UNMONITORABLE_STATUSES` (utils/assetInvariants), `isValidIpAddress` (utils/cidr), `resolvePendingIpOverrideConflicts` (ipOverrideService), `mergeAssets` (assetMergeService — the merge verb delegates rather than re-implementing an absorb), `buildIpContexts` (subnetService — subnet containment for the cross-source clause's reservation lookup, the same single implementation `ipUpstreamChainService` uses).
 
-**Used by:** `src/jobs/detectDuplicateIpAssets.ts` (10-min sweep, scheduler role), `src/api/routes/assets.ts` (`GET /ip-check` → `checkIpForIncomingClaim`; `POST /` and `PUT /:id` → `reconcileDuplicateIpForAddresses` on the address written / moved, awaited, returned as `ipConflict`; `POST /:id/merge` → `repointDuplicateIpConflicts` before the merge, then the same on the survivor's address AND the absorbed asset's old one, awaited), `src/services/duplicateSerialConflictService.ts` (`absorbDuplicateSerialGroup`, the automatic serial merge — same repoint + reconcile), `src/api/routes/conflicts.ts` (`POST /:id/reassign-ip`, `POST /:id/clear-ip` → `clearDuplicateIpAsset` (rule 40(j), the blank whose hold lives in the `src/db.ts` guard on `Asset.ipCleared`) + the duplicate-IP branch of `POST /:id/merge`), `src/services/conflictResolutionService.ts` (imports `DUPLICATE_IP_COLLISION_REASON` + `logDuplicateIpDismissal` for the accept-refusal and reject branches). Frontend reader: `renderDuplicateIpConflictCard` in `public/js/events.js` + the reason label in `public/js/widgets/conflictQueue.js`.
+**Used by:** `src/jobs/detectDuplicateIpAssets.ts` (10-min sweep, scheduler role), `src/services/conflictRecheckService.ts` (the full sweep on demand, web role), `src/api/routes/assets.ts` (`GET /ip-check` → `checkIpForIncomingClaim`; `POST /` and `PUT /:id` → `reconcileDuplicateIpForAddresses` on the address written / moved, awaited, returned as `ipConflict`; `POST /:id/merge` → `repointDuplicateIpConflicts` before the merge, then the same on the survivor's address AND the absorbed asset's old one, awaited), `src/services/duplicateSerialConflictService.ts` (`absorbDuplicateSerialGroup`, the automatic serial merge — same repoint + reconcile), `src/api/routes/conflicts.ts` (`POST /:id/reassign-ip`, `POST /:id/clear-ip` → `clearDuplicateIpAsset` (rule 40(j), the blank whose hold lives in the `src/db.ts` guard on `Asset.ipCleared`) + the duplicate-IP branch of `POST /:id/merge`), `src/services/conflictResolutionService.ts` (imports `DUPLICATE_IP_COLLISION_REASON` + `logDuplicateIpDismissal` for the accept-refusal and reject branches). Frontend reader: `renderDuplicateIpConflictCard` in `public/js/events.js` + the reason label in `public/js/widgets/conflictQueue.js`.
 
 **Invariants:**
 - ONE pending conflict per ADDRESS (never per pair) — a three-way collision is one row, every claimant in `proposedAssetFields.members[]`.
@@ -174,7 +174,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **Cross-service deps:** `prisma`, `logEvent`, `releaseReservation` (reservationService — every release goes through it, so the gate unpush, lease release and rule 102(b) detach come with it), `normalizeMacOrNull` / `isAllZeroMac` (utils/mac), `buildInfraParentIndex` / `parentAssetWhereOr` / `resolveInfraParentAsset` (utils/fortinetParentKey — each row's gate → its firewall asset, one candidate query per sweep).
 
-**Used by:** `src/jobs/detectDuplicateReservations.ts` (10-min sweep, scheduler role), `src/api/routes/conflicts.ts` (`POST /:id/keep-reservation`, `POST /:id/release-reservation`), `src/services/conflictResolutionService.ts` (accept refusal + reject branch). Frontend: `renderDuplicateReservationConflictCard` + the `[data-dupres-keep]` / `[data-dupres-release]` / `.dupres-network-link` / `.dupres-gate-link` / MAC copy wiring in `public/js/events.js`, the reason label in `public/js/widgets/conflictQueue.js`.
+**Used by:** `src/jobs/detectDuplicateReservations.ts` (10-min sweep, scheduler role), `src/services/conflictRecheckService.ts` (the same sweep on demand, web role), `src/api/routes/conflicts.ts` (`POST /:id/keep-reservation`, `POST /:id/release-reservation`), `src/services/conflictResolutionService.ts` (accept refusal + reject branch). Frontend: `renderDuplicateReservationConflictCard` + the `[data-dupres-keep]` / `[data-dupres-release]` / `.dupres-network-link` / `.dupres-gate-link` / MAC copy wiring in `public/js/events.js`, the reason label in `public/js/widgets/conflictQueue.js`.
 
 **Invariants:**
 - A DHCP binding is an ACTIVE reservation — `sourceType` `dhcp_reservation` (learned from the gate) or `pushStatus` `synced` (a Polaris row the gate confirmed) — or a held `dhcp_lease`. A manual row never pushed, an infra row and a VIP are not. A set conflicts only with two or more bindings AND a reservation among them (`bindingsConflict`): two leases on one device are DHCP working, and the same test closes the card (sweep or `releaseOneReservation`).
@@ -192,6 +192,28 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - `keep-reservation` and `release-reservation` take the reservation RELEASE gate (`assertDuplicateReservationRelease` + `releaseOwnershipCheck` in the route) — `reservations:write`, below Full RW only rows the caller created — on top of `discoveryConflicts:write`; keep it in step with `DELETE /reservations/:id`.
 - A new `ReservationSourceType` that is a MAC-to-IP binding on a gate belongs in `isDhcpBinding`.
 - Keep the raise Event on `conflict.detected` — the baseline conflict automation subscribes to it.
+
+---
+
+## services/conflictRecheckService.ts
+
+**What it owns:** Running the conflict sweeps on demand — the Events Alerts panel's Refresh and its open. `recheckConflicts()` runs `reconcileDuplicateIpConflicts()` (rule 40), `reconcileDuplicateReservationConflicts()` (rule 139) and `reconcileSerialConflicts()` (rule 83) together, so a card whose cause the operator already fixed closes as `system:auto-resolved` at once instead of on the scheduler's next 10 / 10 / 30-minute pass, and a new one is raised as the pass would.
+
+**Public API:** `recheckConflicts(now?)` → `ConflictRecheckResult` `{ closed, raised, failed: string[], checkedAt }`; `RECHECK_COOLDOWN_MS` (10 s); `_resetConflictRecheckForTests()`.
+
+**Cross-service deps:** the three reconcilers above; `invalidateStaleReservationCount` (reservationStaleService — drops the 30 s count memo so the same Refresh shows a current stale figure); `logger`.
+
+**Used by:** `src/api/routes/conflicts.ts` (`POST /recheck`). Frontend: `recheckAlerts()` in the Alerts panel block of `public/js/events.js`, via `api.conflicts.recheck`.
+
+**Invariants:**
+- Runs on the WEB role beside the scheduler's own pass. That is safe only because every reconciler keeps the OLDEST pending row per key and closes any extra; a new sweep added here must hold the same property.
+- One pass at a time per process: callers during a pass share it, and for `RECHECK_COOLDOWN_MS` after it they get the last result without a scan — many open tabs pressing Refresh cost one pass. At 2000 assets each sweep is a grouped scan (one SQL read for duplicate-IP, two queries for duplicate-reservation), and writes happen only on change.
+- `Promise.allSettled`: one failing sweep is named in `failed` and logged; the others still count.
+- NOT swept: discovery-value conflicts and chassis replacements (only a discovery run can say whether they still apply), the push queue (`retryPendingReservations` has no per-row claim, so a second process could push one reservation twice — it stays on its 60 s job) and stale reservations (already evaluated live on every read).
+
+**When changing this:**
+- A new system-detected conflict flavour with a reconciler belongs in `SWEEPS` if the reconciler is race-tolerant.
+- The route gate is `discoveryConflicts:read` (the same as the list); the pass does only what the scheduler does, so it needs no write gate.
 
 ---
 

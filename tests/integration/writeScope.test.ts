@@ -374,3 +374,16 @@ d("per-row verdicts on maintenance-info and the network address list", () => {
     expect(rb.ips.find((ip: any) => ip.address === "10.98.7.40").reservation.canEdit).toBe(true);
   });
 });
+
+d("conflict recheck — the Alerts panel Refresh runs the sweeps at Read, not below it", () => {
+  it("alice (discoveryConflicts Read) re-checks; a role without the key is refused", async () => {
+    const s = await loginAs(alice);
+    const r = await s.agent.post("/api/v1/conflicts/recheck").set("X-CSRF-Token", s.csrf).send({});
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ closed: expect.any(Number), raised: expect.any(Number), failed: [] });
+
+    const none = await createRoleUser("norecheck", matrix("read", { discoveryConflicts: "none" }));
+    const n = await loginAs(none);
+    expect((await n.agent.post("/api/v1/conflicts/recheck").set("X-CSRF-Token", n.csrf).send({})).status).toBe(403);
+  });
+});

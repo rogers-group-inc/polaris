@@ -2445,6 +2445,7 @@ function openEventAssetTrigger(trigger) {
     if (typeof raiseSlideover === "function") raiseSlideover(overlay);   // DOM order is stacking order
     overlay.classList.add("open");
     body.innerHTML = '<div class="empty-state" style="padding:2rem">Loading...</div>';
+    await recheckAlerts();
     await refreshBadge();
     var view = pickView();
     if (view && filterSel) filterSel.value = view;
@@ -2458,12 +2459,31 @@ function openEventAssetTrigger(trigger) {
     refreshBadge();
   }
 
-  // Header Refresh: re-read the counts (so the view labels and badge move too)
-  // and repaint the view the operator is on — never re-picks the view.
+  // Ask the server whether the conflicts still apply (POST /conflicts/recheck
+  // runs the duplicate-IP / duplicate-reservation / serial sweeps now, rather
+  // than on the scheduler's 10-30 min pass). Cards that no longer apply close
+  // as auto-resolved; the counts read after this see it. Never throws: a
+  // failed recheck still leaves the stored alerts to show.
+  async function recheckAlerts() {
+    if (!reviewConflicts || !api.conflicts.recheck) return;
+    try {
+      var r = await api.conflicts.recheck();
+      if (r && r.closed > 0 && typeof showToast === "function") {
+        showToast(r.closed + " conflict" + (r.closed === 1 ? " no longer applies" : "s no longer apply") + " and closed", "success");
+      }
+    } catch (err) {
+      if (typeof showToast === "function") showToast("Could not re-check conflicts: " + err.message, "error");
+    }
+  }
+
+  // Header Refresh: re-check, then re-read the counts (so the view labels and
+  // badge move too) and repaint the view the operator is on — never re-picks
+  // the view.
   var refreshBtn = document.getElementById("alerts-panel-refresh");
   if (refreshBtn) refreshBtn.addEventListener("click", async function () {
     refreshBtn.disabled = true;
     try {
+      await recheckAlerts();
       await refreshBadge();
       await loadAlerts();
     } finally {
