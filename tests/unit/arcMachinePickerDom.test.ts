@@ -28,6 +28,7 @@ const MACHINES = [
 let win: InstanceType<typeof Window>;
 let doc: Document;
 let runCalls: string[][];
+let installFlags: unknown[];
 
 async function flush() {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
@@ -74,9 +75,12 @@ beforeEach(() => {
     function _loadPanelScript(){ return Promise.resolve(); }
     var api = { serverSettings: {
       arcMachines: function(){ return Promise.resolve({ machines: window.__machines }); },
-      arcRun: function(id, armIds){ window.__runCalls.push(armIds); return Promise.resolve({ dispatched: armIds.length, skipped: 0, failed: 0, results: [] }); },
+      arcRun: function(id, armIds, installAgent){ window.__runCalls.push(armIds); window.__installFlags.push(installAgent); return Promise.resolve({ dispatched: armIds.length, skipped: 0, failed: 0, results: [] }); },
     } };
+    function canDeployAgent(){ return window.__canDeploy === true; }
   `;
+  installFlags = [];
+  (win as any).__installFlags = installFlags;
   (win as any).eval(APP_SHELL_STUBS + "\n" + stubs + "\n" + TABLE_SF_SRC + "\n" + SRC);
 });
 
@@ -134,5 +138,30 @@ describe("Arc machine picker", () => {
     await flush();
     expect(runCalls).toHaveLength(1);
     expect(runCalls[0].slice().sort()).toEqual(["/sub/x/m/web-02", "/sub/x/m/web-10"]);
+    // No Agent Deploy: no install box, and the run never asks for one.
+    expect(doc.getElementById("wssh-arc-install")).toBeNull();
+    expect(installFlags).toEqual([false]);
+  });
+
+  it("offers install-after-onboarding to Agent Deploy, ticked, and sends it", async () => {
+    (win as any).__canDeploy = true;
+    await openPicker();
+    const box = doc.getElementById("wssh-arc-install") as HTMLInputElement;
+    expect(box).not.toBeNull();
+    expect(box.checked).toBe(true);
+    tick("web-02");
+    (doc.getElementById("wssh-arc-run") as HTMLButtonElement).click();
+    await flush();
+    expect(installFlags).toEqual([true]);
+  });
+
+  it("sends installAgent=false when the box is unticked", async () => {
+    (win as any).__canDeploy = true;
+    await openPicker();
+    (doc.getElementById("wssh-arc-install") as HTMLInputElement).checked = false;
+    tick("web-02");
+    (doc.getElementById("wssh-arc-run") as HTMLButtonElement).click();
+    await flush();
+    expect(installFlags).toEqual([false]);
   });
 });

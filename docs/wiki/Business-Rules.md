@@ -4587,3 +4587,16 @@ reports updates), gives no reading, so a rule over all assets is true only of
 workloads that said so. Both are refreshed by discovery, so a *Sustained for (polls)*
 hold counts discovery runs. See
 [Automation Triggers](Automation-Triggers#workloadstate--containerupdateavailable--what-the-host-platform-says).
+
+### Rule 224
+
+**An Arc onboarding run may install the agent, and only on a machine whose script
+finished with exit 0, over the managed SSH key.** When **Install the Polaris Agent once
+onboarding succeeds** is ticked in the Arc machine picker (it needs **Agent Deploy**
+Read-Write), Polaris follows each machine's run command. It installs the agent over SSH
+with the deployment key for that machine's platform once the script succeeds, using the
+same rules as **Deploy Agent** on the Assets page. A failed, timed-out, canceled or
+non-zero script is never installed on. A server that cannot install says so before
+anything runs. The follow-up runs in Polaris, not in the dialog, and does not survive a
+restart. See
+[Integration: Azure Arc](Integration-Azure-Arc#installing-the-agent-after-onboarding).
