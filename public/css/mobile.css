@@ -1275,7 +1275,14 @@ input, select, textarea { font-family: inherit; }
   padding: 0 calc(24px + env(safe-area-inset-right, 0px)) 24px calc(24px + env(safe-area-inset-left, 0px));
   z-index: 1001;
   box-shadow: var(--shadow-sheet);
+  /* svh, not vh: on iOS Safari vh is the LARGE viewport (toolbars hidden),
+     so with the address bar and bottom toolbar showing a vh-sized sheet is
+     taller than the visible area and its top — the pinned handle, back and
+     close buttons — sits under the address bar out of reach. svh is the
+     height with the toolbars showing, so the sheet always fits. The vh line
+     is the fallback for a browser without the small-viewport units. */
   max-height: 90vh;
+  max-height: 90svh;
   overflow-y: auto;
   animation: sheet-in .25s ease-out;
 }
@@ -1311,6 +1318,10 @@ input, select, textarea { font-family: inherit; }
      A short page leaves glass below its content rather than shrinking. */
   height: 80vh;
   max-height: 80vh;
+  /* svh: see .sheet — 80vh plus the navbar under it overran the visible
+     area in Safari and hid the header band under the address bar. */
+  height: 80svh;
+  max-height: 80svh;
   /* Anchor the sheet ABOVE the bottom navbar (+ safe area) so the nav
      stays visible while the asset is open. The navbar's own z-index is
      bumped above this sheet (but below the generic .sheet at 1001) so
@@ -2703,6 +2714,7 @@ button, .list-item, .chip { touch-action: manipulation; }
   border-radius: 12px;
   box-shadow: 0 12px 24px rgba(0,0,0,.5);
   max-height: 50vh;
+  max-height: 50svh;
   overflow-y: auto;
   z-index: 2;
 }
@@ -3669,6 +3681,7 @@ html:active-view-transition-type(polaris-theme)::view-transition-new(polaris-the
 .sheet.network-sheet {
   z-index: 891;
   max-height: 80vh;
+  max-height: 80svh;   /* see .sheet: vh overruns Safari's visible area */
   bottom: calc(var(--navbar-h) + env(safe-area-inset-bottom, 0px));
   padding-left: calc(16px + env(safe-area-inset-left, 0px));
   padding-right: calc(16px + env(safe-area-inset-right, 0px));
