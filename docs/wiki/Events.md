@@ -188,6 +188,11 @@ pending conflicts, then failed pushes, then stale reservations, then pushes
 still being retried. When all of them are empty it opens on the view you used
 last.
 
+**Refresh** (circular-arrows icon, beside the panel's close button) re-reads
+every count and the view you are on, without moving you to another view — use
+it after a push lands or another operator settles a conflict while the panel is
+open.
+
 The button's count badge adds up all of them. It is **red** when there is a
 pending conflict or a failed push, the two things drawn red inside the panel,
 and **yellow** when there are only stale reservations or pushes being retried.
