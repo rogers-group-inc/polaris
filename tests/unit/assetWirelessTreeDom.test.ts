@@ -231,12 +231,14 @@ describe("an AP's Wireless tab", () => {
   });
 
   // A FortiGate's tab first paints only colspan AP headings, so a width
-  // measured from the first paint froze IP and Power at their header widths.
-  it("declares every column's width, Name alone resizable, VLAN off by default", () => {
+  // measured from the first paint caught IP and Power at their header widths.
+  // Every column seeds from its declared width yet stays resizable.
+  it("declares every column's width, every column resizable, VLAN off by default", () => {
     renderAp();
     const ths = Array.from(container.querySelectorAll("thead th")) as HTMLElement[];
     for (const th of ths) expect(parseFloat(th.style.width)).toBeGreaterThan(0);
-    expect(ths.filter((th) => th.getAttribute("data-col-no-resize") !== "true").map((th) => th.getAttribute("data-sf-key"))).toEqual(["name"]);
+    expect(ths.filter((th) => th.getAttribute("data-col-no-resize") === "true")).toEqual([]);
+    for (const th of ths) expect(th.getAttribute("data-col-seed")).toBe("declared");
     expect(ths.filter((th) => th.getAttribute("data-col-default-hidden") === "true").map((th) => th.getAttribute("data-sf-key"))).toEqual(["vlan"]);
     const g2 = g as any;
     const sum = Object.entries(g2._WIRELESS_COL_W).filter(([k]) => k !== "vlan").reduce((n, [, v]) => n + (v as number), 0);
