@@ -2458,6 +2458,19 @@ function openEventAssetTrigger(trigger) {
     refreshBadge();
   }
 
+  // Header Refresh: re-read the counts (so the view labels and badge move too)
+  // and repaint the view the operator is on — never re-picks the view.
+  var refreshBtn = document.getElementById("alerts-panel-refresh");
+  if (refreshBtn) refreshBtn.addEventListener("click", async function () {
+    refreshBtn.disabled = true;
+    try {
+      await refreshBadge();
+      await loadAlerts();
+    } finally {
+      refreshBtn.disabled = false;
+    }
+  });
+
   btn.addEventListener("click", openPanel);
   closeBtn.addEventListener("click", closePanel);
   overlay.addEventListener("click", function (e) { if (e.target === overlay) closePanel(); });
