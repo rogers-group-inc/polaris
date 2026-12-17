@@ -39,7 +39,7 @@ import { AppError } from "../utils/errors.js";
 import { normalizeOperationNote } from "../utils/operationNote.js";
 import { logger } from "../utils/logger.js";
 import { UNMONITORABLE_STATUSES } from "../utils/assetInvariants.js";
-import { platformFromSerial, formatFirmwareVersion } from "../utils/firmwareVersion.js";
+import { platformFromSerial, formatFirmwareVersion, parseFirmwareVersion, compareFirmwareVersions } from "../utils/firmwareVersion.js";
 import { logEvent } from "./eventLogService.js";
 import { recordCredentialUse, type CredentialUseActor } from "./credentialUseAuditService.js";
 import { openMaintenanceHold, releaseMaintenanceHold } from "./maintenanceScheduleService.js";
@@ -729,6 +729,34 @@ async function notifyRunEmail(which: "started" | "finished", runId: string): Pro
 /** How long after a Polaris-run upgrade reboots a device its changed certificate is re-pinned automatically (rule 113(g)). */
 const FIRMWARE_REPIN_WINDOW_MIN = 45;
 
+/**
+ * The stall watchdog's two limits, from the run's OWN timeouts: the whole
+ * run's worst case (every phase back to back), and the longest a healthy run
+ * goes without reporting anything (the longest single wait — the FortiSwitch
+ * flash budget, a reboot, an upload). Each carries a margin of 5 min, or the
+ * longest wait when that is shorter, so a run cut short by its own overrides
+ * is judged on the same proportions.
+ */
+function stallLimits(t: FirmwareEngineTimeouts): { totalMs: number; quietMs: number; checkMs: number } {
+  const upload = t.probeMs + t.transferMs + t.uploadAnswerMs + 4 * t.commandMs;
+  const flashAndReboot = Math.max(t.switchUpgradeMs, t.rebootDownMs + t.rebootUpMs);
+  const verify = t.verifyRetries * (t.verifyRetryDelayMs + t.commandMs) + t.clusterSettleMs;
+  const recovery = t.recoveryWaitMs + t.recoveryPollMs;
+  const longestWait = Math.max(t.transferMs, t.uploadAnswerMs, flashAndReboot, verify, recovery);
+  const margin = Math.min(5 * 60_000, longestWait);
+  const quietMs = longestWait + margin;
+  return { totalMs: upload + flashAndReboot + verify + recovery + margin, quietMs, checkMs: Math.max(10, Math.min(30_000, Math.floor(quietMs / 4))) };
+}
+
+/** The most a terminal step waits on a database call before writing anyway. */
+const TERMINAL_WAIT_MS = 10_000;
+
+const STALLED = Symbol("stalled");
+
+function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([p, new Promise<T>((r) => { setTimeout(() => r(fallback), ms).unref?.(); })]);
+}
+
 async function runUpgrade(
   runId: string,
   a: AssetRow,
@@ -741,7 +769,20 @@ async function runUpgrade(
   live?: LiveRun,
 ): Promise<void> {
   const engine = engineByKind((await prisma.firmwareUpgradeRun.findUnique({ where: { id: runId }, select: { engine: true } }))?.engine ?? "");
-  const signal = live?.controller.signal;
+  // The run's abort: an operator's (rule 138, via `live`) or the stall
+  // watchdog's below — told apart by `stall`, never by the signal.
+  const controller = live?.controller ?? new AbortController();
+  const signal = controller.signal;
+  const timeouts: FirmwareEngineTimeouts = { ...DEFAULT_FIRMWARE_TIMEOUTS, ...(cluster ? HA_CLUSTER_TIMEOUT_OVERRIDES : {}), ...(overrides?.timeouts ?? {}) };
+  // Rule 113-adjacent: every wait in the engines is bounded now, but a run
+  // that still stops reporting (a hung database write, a wait nobody bounded)
+  // must not hold its device in maintenance forever. A restart is covered by
+  // the boot sweep (failOrphanedFirmwareRuns); this covers a LIVE process.
+  const limits = stallLimits(timeouts);
+  let lastActivity = Date.now();
+  let stall: { reason: string } | null = null;
+  let resolveStall!: (v: typeof STALLED) => void;
+  const stalled = new Promise<typeof STALLED>((r) => { resolveStall = r; });
   // Rule 129: every member's hold opened at start is released with the primary's.
   const memberIds = (cluster?.members ?? []).map((m) => m.assetId).filter((id): id is string => !!id && id !== a.id);
   const dropHolds = async () => {
@@ -762,6 +803,7 @@ async function runUpgrade(
   const push = (level: "info" | "warn" | "error", msg: string) => {
     const pct = /^upload(?: \(base64\))? (\d+)%$/.exec(msg);
     if (pct) uploadPct = Number(pct[1]);
+    lastActivity = Date.now();
     log.push({ t: new Date().toISOString(), level, msg });
     if (log.length > LOG_CAP) log.splice(0, log.length - LOG_CAP);
     dirty = true;
@@ -779,10 +821,28 @@ async function runUpgrade(
     await writing;
   };
   const ticker = setInterval(() => { void flush(); }, WRITE_THROTTLE_MS);
+  const watchdog = setInterval(() => {
+    if (stall) return;
+    const now = Date.now();
+    const min = (ms: number) => Math.round(ms / 60_000);
+    if (now - startedAt > limits.totalMs) {
+      stall = { reason: `no result ${min(now - startedAt)} min after it started (its own budget is ${min(limits.totalMs)} min)` };
+    } else if (now - lastActivity > limits.quietMs) {
+      stall = { reason: `nothing reported for ${min(now - lastActivity)} min during ${stage ?? "start"}` };
+    } else {
+      return;
+    }
+    clearInterval(watchdog);
+    controller.abort(); // tears down the engine's wait or request in flight
+    resolveStall(STALLED);
+  }, limits.checkMs);
+  watchdog.unref?.();
 
   const finish = async (status: "succeeded" | "failed" | "unverified", result: string, extra: { error?: string; verifiedVersion?: string }) => {
     clearInterval(ticker);
-    if (writing) await writing;
+    clearInterval(watchdog);
+    // A progress write that never returned must not also swallow the terminal one.
+    if (writing) await within(writing, TERMINAL_WAIT_MS, undefined);
     await prisma.firmwareUpgradeRun.update({
       where: { id: runId },
       data: { status, result, stage, progress: progress as object | undefined, log: log as object[], error: extra.error ?? null, verifiedVersion: extra.verifiedVersion ?? null, finishedAt: new Date(), heartbeatAt: new Date() },
@@ -819,6 +879,60 @@ async function runUpgrade(
     });
   };
 
+  // The stall watchdog fired. The engine can no longer say how it went, so
+  // the device's POLLED version decides: discovery / monitoring reading the
+  // version this run was flashing (and not the one it started from) is the
+  // device saying it took. Anything else fails, asking for a check by hand.
+  // Prod 2026-12-17: a FortiSwitch upgraded while its run sat at "Writing
+  // image 87%" for an hour, the General tab already reading 7.6.8.
+  const finishStalled = async () => {
+    const why = stall?.reason ?? "it stopped reporting";
+    push("warn", `the run stopped: ${why} — Polaris stopped waiting on it`);
+    const polled = await within(
+      prisma.asset.findUnique({ where: { id: a.id }, select: { osVersion: true } }).then((r) => r?.osVersion ?? null).catch(() => null),
+      TERMINAL_WAIT_MS,
+      null,
+    );
+    const target = image.version;
+    const v = parseFirmwareVersion(polled);
+    const from = parseFirmwareVersion(a.osVersion);
+    // compareFirmwareVersions skips a component either side lacks, so a bare
+    // "7" would match anything — demand a patch or build, and a real change.
+    const confirmed = !!v && !!target && (v.patch !== undefined || v.build !== undefined)
+      && compareFirmwareVersions(v, target) === 0
+      && !(from && compareFirmwareVersions(from, target) === 0);
+    const durationMs = Date.now() - startedAt;
+    await dropHolds();
+    if (confirmed) {
+      push("info", `monitoring reads ${polled}, the version this run was flashing — recorded as upgraded`);
+      await finish("succeeded", "upgraded", { verifiedVersion: polled! });
+      await logEvent({
+        action: "firmware.upgrade_succeeded",
+        resourceType: "asset",
+        resourceId: a.id,
+        resourceName: assetLabel(a),
+        actor: "system:firmware",
+        level: "info",
+        message: `Firmware upgrade finished: the run stopped reporting (${why}), and monitoring reads ${polled} (was ${a.osVersion ?? "unknown"})`,
+        details: { runId, imageId: image.id, result: "upgraded", verifiedVersion: polled, verifiedBy: "monitoring", stalled: true, lastStage: stage, durationMs },
+      });
+      return;
+    }
+    const error = `The run stopped (${why}); monitoring reads ${polled ?? "no version"}, not ${image.versionLabel} — verify the device by hand`;
+    push("error", error);
+    await finish("failed", "failed", { error });
+    await logEvent({
+      action: "firmware.upgrade_failed",
+      resourceType: "asset",
+      resourceId: a.id,
+      resourceName: assetLabel(a),
+      actor: "system:firmware",
+      level: "warning",
+      message: `Firmware upgrade failed at ${stage ?? "start"}: ${error}`,
+      details: { runId, imageId: image.id, stage, error, polledVersion: polled, stalled: true, durationMs },
+    });
+  };
+
   try {
     push("info", `run started on ${a.hostname ?? a.ipAddress ?? a.id}: ${a.osVersion ?? "unknown"} → ${image.versionLabel} (${image.filename}, ${imageSize} bytes)`);
     await flush(true);
@@ -836,7 +950,7 @@ async function runUpgrade(
       image: { platform: image.platform ?? "", versionLabel: image.versionLabel, version: image.version ?? { major: 0 } },
       expectedSerial: a.serialNumber,
       ...(cluster ? { cluster: { mode: cluster.mode, memberSerials: cluster.members.map((m) => m.serial).filter(Boolean) } } : {}),
-      timeouts: { ...DEFAULT_FIRMWARE_TIMEOUTS, ...(cluster ? HA_CLUSTER_TIMEOUT_OVERRIDES : {}), ...(overrides?.timeouts ?? {}) },
+      timeouts,
       onStage: (s) => {
         stage = s;
         push("info", `stage: ${s}`);
@@ -858,12 +972,20 @@ async function runUpgrade(
           }
         }
       },
-      onProgress: (p) => { progress = p; dirty = true; },
+      onProgress: (p) => { progress = p; dirty = true; lastActivity = Date.now(); },
       onLog: push,
-      ...(signal ? { signal } : {}),
+      signal,
     };
-    const res = await engine.run(ctx);
-    if (signal?.aborted) {
+    // Raced with the watchdog: an engine parked in a wait that ignores the
+    // abort must not keep the run open. Its late settle is swallowed.
+    const engineRun = engine.run(ctx);
+    engineRun.catch(() => undefined);
+    const res = await Promise.race([engineRun, stalled]);
+    if (res === STALLED || stall) {
+      await finishStalled();
+      return;
+    }
+    if (signal.aborted) {
       await finishAborted();
       return;
     }
@@ -876,13 +998,19 @@ async function runUpgrade(
     // answers — bounded, so a device that never does is not silenced forever.
     // A FAILED run releases at once: a flash that went wrong is an incident.
     if (res.outcome === "upgraded" || res.outcome === "unverified") {
-      await holdUntilMonitorAnswers(a.id, HOLD_KIND, ctx.timeouts, {
+      const waited = holdUntilMonitorAnswers(a.id, HOLD_KIND, ctx.timeouts, {
         onWaiting: () => { stage = "recovering"; },
         push,
         flush,
-        ...(signal ? { signal } : {}),
+        signal,
       });
-      if (signal?.aborted) {
+      waited.catch(() => undefined);
+      await Promise.race([waited, stalled]);
+      if (stall) {
+        await finishStalled();
+        return;
+      }
+      if (signal.aborted) {
         await finishAborted();
         return;
       }
@@ -939,7 +1067,11 @@ async function runUpgrade(
       details: { runId, imageId: image.id, stage, error: res.error ?? null, durationMs },
     });
   } catch (err) {
-    if (signal?.aborted) {
+    if (stall) {
+      await finishStalled();
+      return;
+    }
+    if (signal.aborted) {
       await finishAborted();
       return;
     }
