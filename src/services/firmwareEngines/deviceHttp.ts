@@ -293,14 +293,29 @@ export class DeviceHttpClient {
     retried = false,
   ): Promise<DeviceHttpResponse> {
     const opts = this.requestOptions(method, path, headers);
+    // Hands the budget to the pinning agent too, which bounds connect +
+    // handshake + pin check with it (rule 113) — before a socket exists, so
+    // before req.setTimeout below can apply.
+    opts.timeout = timeoutMs;
     if (body) opts.headers = { ...(opts.headers as Record<string, string>), "content-length": String(body.length) };
     const reqFn = opts.protocol === "https:" ? httpsRequest : httpRequest;
     const maxBody = this.opts.maxBodyBytes ?? DEFAULT_MAX_BODY;
     const signal = this.signal;
     if (signal?.aborted) throw abortError(signal);
     let onAbort: (() => void) | null = null;
+    let deadline: NodeJS.Timeout | null = null;
     try {
       return await new Promise<DeviceHttpResponse>((resolve, reject) => {
+        // `commandMs` is documented as the whole request (headers + body), but
+        // req.setTimeout is a socket IDLE timer armed only once a socket is
+        // assigned. This wall clock is what actually guarantees an answer:
+        // a firmware engine's poll loop can never outlive its own deadline
+        // waiting on one request. The grace lets the idle timer report first.
+        deadline = setTimeout(() => {
+          const err = new DeviceConnectionError(`no complete answer within ${timeoutMs} ms`, "ETIMEDOUT");
+          req.destroy(err);
+          reject(err);
+        }, timeoutMs + 1_000);
         const req = reqFn(opts, (res) => {
           this.takeCookies(res.headers);
           const chunks: Buffer[] = [];
@@ -332,6 +347,7 @@ export class DeviceHttpClient {
       }
       throw err;
     } finally {
+      if (deadline) clearTimeout(deadline);
       if (signal && onAbort) signal.removeEventListener("abort", onAbort);
     }
   }
