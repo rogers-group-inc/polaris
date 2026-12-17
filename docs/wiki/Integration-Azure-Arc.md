@@ -213,13 +213,53 @@ Until a script finishes, the Outcome shows Azure's progress (*Creating*,
 *Succeeded (exit 0)* in green, or *Failed*, *TimedOut* or *Canceled* in red with
 the exit code and the script's error output.
 
+### Installing the agent after onboarding
+
+Below the machine list, **Install the Polaris Agent once onboarding succeeds** is
+ticked by default. It appears only if you hold **Agent Deploy** Read-Write. With
+it ticked, Polaris keeps reading each machine's run command after dispatch. When a
+script finishes **Succeeded with exit 0**, Polaris installs the
+[Polaris Agent](Polaris-Agent) on that machine over SSH, using the deployment key
+the script just authorized (the Windows key for Windows, the Linux key for Linux).
+It works like **Deploy Agent** on the Assets page:
+
+- a machine whose agent is already **active** is left alone;
+- a machine whose last install **failed** is retried;
+- at most five installs run at once.
+
+The install never starts on a machine whose script failed, timed out or was
+canceled, or exited non-zero.
+
+Polaris runs this follow-up itself, so it carries on if you close the Run results
+dialog. While the dialog is open, its **Agent** column shows each machine's
+progress:
+
+- *waiting for the script*;
+- *installing* (follow it on the asset's Agent card);
+- *not installed*, with the reason.
+
+The usual reasons are:
+
+- Polaris has not discovered the machine as an asset yet (run the Arc discovery,
+  then deploy from the asset);
+- the script did not succeed;
+- the script was still running after 30 minutes.
+
+If the server cannot install an agent at all (HTTPS not running, no callback URL,
+no agent binaries built), the dialog says so straight away and the script still
+runs. The follow-up does not survive a Polaris restart, so after a restart deploy
+from the Assets page. Each follow-up writes one `arc.onboarding_agent_install`
+Event, and every install it starts writes the usual agent install Events. See
+[Rule 224](Business-Rules#rule-224).
+
 Its grant is an **Azure RBAC role assignment** carrying
 `Microsoft.HybridCompute/machines/runCommands/write`, assigned at a subscription
 or resource-group scope — **not** a Graph API permission like the Intune side.
 
 The route carries a **chained** gate: `fullwrite` on **both**
 `serverSettingsSystem` **and** `integrations`. The blanket `integrations:write`
-on that router must not confer tenant writes.
+on that router must not confer tenant writes. Ticking the agent install also
+needs **Agent Deploy** Read-Write, which is checked before anything runs.
 
 ---
 
