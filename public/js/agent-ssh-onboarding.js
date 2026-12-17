@@ -179,8 +179,22 @@
           '<th data-sf-key="statusLabel" data-sf-options="">Status</th>' +
           '<th data-sf-key="agentLabel" data-sf-options="">Agent</th>' +
         '</tr></thead><tbody id="wssh-arc-rows"></tbody></table>' +
-      '</div>'
+      '</div>' +
+      // The follow-up install is an agent deployment, so it is offered only to
+      // a caller holding Agent Deploy (the server refuses it otherwise).
+      (canInstallAfterOnboarding()
+        ? '<label style="display:flex;gap:0.5rem;align-items:flex-start;margin:0.75rem 0 0 0">' +
+            '<input type="checkbox" id="wssh-arc-install" checked style="margin-top:0.2rem">' +
+            '<span>Install the Polaris Agent once onboarding succeeds' +
+              '<span class="hint" style="display:block;margin:0">Over SSH with the deployment key the script authorizes. ' +
+              'Machines whose agent is already active are left alone; a failed install is retried.</span></span>' +
+          '</label>'
+        : '')
     );
+  }
+
+  function canInstallAfterOnboarding() {
+    return typeof canDeployAgent === "function" && canDeployAgent();
   }
 
   // One flat row per machine, carrying the plain values the column filters
@@ -306,15 +320,18 @@
     if (runBtn) {
       runBtn.addEventListener("click", function () {
         var armIds = pickedIds();
+        var installBox = el("wssh-arc-install");
+        var installAgent = !!(installBox && installBox.checked);
         showConfirm(
           "Run the onboarding script on " + armIds.length + " Arc machine" + (armIds.length === 1 ? "" : "s") + "?\n\n" +
           "This executes IMMEDIATELY as root/SYSTEM on each one. There is no unassigned state to review first.\n\n" +
-          "The script authorizes the Polaris deployment key, granting administrative SSH access to those machines."
+          "The script authorizes the Polaris deployment key, granting administrative SSH access to those machines." +
+          (installAgent ? "\n\nPolaris then installs the Polaris Agent on each machine where the script succeeds." : "")
         ).then(function (ok) {
           if (!ok) return;
           runBtn.disabled = true;
           runBtn.textContent = "Dispatching…";
-          api.serverSettings.arcRun(integrationId, armIds)
+          api.serverSettings.arcRun(integrationId, armIds, installAgent)
             .then(function (r) {
               // Deliberately do NOT close the dialog. Polaris reports
               // DISPATCH; the script then runs asynchronously on each machine,
@@ -386,7 +403,25 @@
   // Replace the picker with a per-machine result view. Dispatch is only half
   // the story — the script runs asynchronously on the machine afterwards, so
   // the operator needs somewhere to see the exit code without leaving Polaris.
+  // Agent column of the Run results dialog: the server's install follow-up.
+  // "waiting" until the script finishes and Polaris hands the machine to the
+  // installer; then "installing" (follow it on the asset) or "skipped" + why.
+  function arcInstallCellHtml(s) {
+    if (!s) return '<span class="hint" style="margin:0">&mdash;</span>';
+    if (s.state === "installing") {
+      return '<span class="badge badge-active">installing</span>' +
+        '<br><span class="hint" style="margin:0">Follow it on the asset&rsquo;s Agent card.</span>';
+    }
+    if (s.state === "skipped") {
+      return '<span style="color:var(--color-text-secondary)">not installed</span>' +
+        (s.detail ? '<br><span class="hint" style="margin:0">' + escapeHtml(String(s.detail).slice(0, 200)) + '</span>' : "");
+    }
+    return '<span class="hint" style="margin:0">waiting for the script</span>';
+  }
+
   function showArcResults(integrationId, r) {
+    var install = r.agentInstall || { requested: false };
+    var following = !!install.following;
     var rows = (r.results || []).map(function (m) {
       var state = m.dispatched
         ? '<span class="badge badge-active">dispatched</span>'
@@ -402,18 +437,29 @@
         '<td class="wssh-arc-outcome mono" style="font-size:0.8rem">' +
           (m.dispatched ? '<span class="hint" style="margin:0">not checked yet</span>' : "&mdash;") +
         '</td>' +
+        (following
+          ? '<td class="wssh-arc-install">' + arcInstallCellHtml(m.dispatched ? { state: "waiting" } : null) + '</td>'
+          : '') +
       '</tr>';
     }).join("");
 
     var body =
+      (install.requested && install.reason
+        ? calloutHTML("warning", "The Polaris Agent will not be installed",
+            escapeHtml(install.reason) + ' The onboarding script still ran; deploy the agent from the assets page once this is fixed.')
+        : '') +
       '<p style="font-size:0.82rem;color:var(--color-text-secondary);margin:0 0 0.75rem 0">' +
         'Polaris reports <strong>dispatch</strong> &mdash; Azure then runs the script on each machine ' +
         'asynchronously, so outcomes appear a few moments later. This view reads them back from Azure ' +
         'until every machine finishes.' +
+        (following
+          ? ' Polaris then installs the agent on each machine whose script succeeds, whether or not this dialog stays open.'
+          : '') +
       '</p>' +
       '<p id="wssh-arc-poll" class="hint" style="margin:0 0 0.5rem 0"></p>' +
       '<div style="max-height:22rem;overflow:auto">' +
-        '<table class="data-table"><thead><tr><th>Machine</th><th>Dispatch</th><th>Outcome</th></tr></thead>' +
+        '<table class="data-table"><thead><tr><th>Machine</th><th>Dispatch</th><th>Outcome</th>' +
+          (following ? '<th>Agent</th>' : '') + '</tr></thead>' +
         '<tbody id="wssh-arc-results">' + rows + '</tbody></table>' +
       '</div>';
 
@@ -482,7 +528,16 @@
           .then(function (res) {
             var outcome = classifyArcOutcome(res && res.result);
             renderArcOutcome(cell, outcome);
-            if (outcome.final) tr.removeAttribute("data-pending");
+            // With the install follow-up on, a finished script is not the end
+            // of the row: keep reading until the server has decided the install.
+            var settled = true;
+            var installCell = tr.querySelector(".wssh-arc-install");
+            if (installCell) {
+              var s = res && res.agentInstall;
+              installCell.innerHTML = arcInstallCellHtml(s || null);
+              settled = !s || s.state !== "waiting";
+            }
+            if (outcome.final && settled) tr.removeAttribute("data-pending");
           })
           .catch(function (err) {
             renderArcOutcome(cell, {

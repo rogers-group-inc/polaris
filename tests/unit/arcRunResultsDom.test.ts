@@ -214,3 +214,59 @@ describe("Arc Run results — automatic refresh", () => {
     expect(doc.getElementById("wssh-arc-poll")!.textContent).toMatch(/Stopped refreshing/);
   });
 });
+
+describe("Arc Run results — agent install follow-up", () => {
+  /** armId → queue of agentInstall states; the last one repeats. */
+  let installs: Record<string, unknown[]>;
+  beforeEach(() => {
+    installs = {};
+    (win as any).__reply = (armId: string) => {
+      calls.push(armId);
+      const q = replies[armId] || [null];
+      const next = q.length > 1 ? q.shift() : q[0];
+      const iq = installs[armId] || [null];
+      const inst = iq.length > 1 ? iq.shift() : iq[0];
+      return Promise.resolve({ result: next, agentInstall: inst });
+    };
+  });
+
+  function agentCell(name: string): string {
+    const tr = Array.from(doc.querySelectorAll("#wssh-arc-results tr")).find((r) => r.textContent!.includes(name))!;
+    return tr.querySelector(".wssh-arc-install")?.textContent || "";
+  }
+  function openFollowing(agentInstall: unknown) {
+    const ns = (win as any).PolarisAgentSshOnboarding;
+    ns._setArcPollTiming({ first: 60_000, every: 60_000 });
+    ns._showArcResults("int-1", { ...DISPATCH, agentInstall });
+  }
+
+  it("has no Agent column when the install was not asked for", () => {
+    openFollowing({ requested: false, following: false });
+    expect(doc.querySelector(".wssh-arc-install")).toBeNull();
+  });
+
+  it("keeps reading a finished script until the install is decided", async () => {
+    replies["/m/web-01"] = [OK];
+    replies["/m/db-01"] = [FAILED];
+    installs["/m/web-01"] = [{ state: "waiting" }, { state: "installing" }];
+    installs["/m/db-01"] = [{ state: "skipped", detail: "onboarding script did not succeed (Failed, exit 2)" }];
+    openFollowing({ requested: true, following: true });
+    expect(agentCell("web-01")).toMatch(/waiting/);
+    await clickCheck();
+    expect(agentCell("web-01")).toMatch(/waiting/);
+    expect(agentCell("db-01")).toMatch(/not installed.*did not succeed/);
+    await clickCheck();
+    expect(agentCell("web-01")).toMatch(/installing/);
+    await clickCheck();
+    // web-01 read until it left "waiting" (twice), db-01 once; the third click reads neither.
+    expect(calls.filter((c) => c === "/m/web-01")).toHaveLength(2);
+    expect(calls.filter((c) => c === "/m/db-01")).toHaveLength(1);
+  });
+
+  it("says plainly when the server could not follow up", () => {
+    openFollowing({ requested: true, following: false, reason: "No agent binaries available" });
+    expect(doc.body.textContent).toMatch(/will not be installed/);
+    expect(doc.body.textContent).toMatch(/No agent binaries available/);
+    expect(doc.querySelector(".wssh-arc-install")).toBeNull();
+  });
+});
