@@ -210,6 +210,23 @@ reason. A stored credential on the FortiGate's asset with its own **Allow
 reboots** ticked is used before the integration's token. Turning the toggle on
 or off writes a warning-level Event on the integration.
 
+### Allow PoE resets
+
+**Allow PoE resets**, under **Allow reboots** in *Device Actions* on the General
+tab (off by default), lets this integration's API token cut power for a moment
+to one PoE port of a FortiSwitch its FortiGates manage. Anyone with Read-Write
+on Assets can then use **Reset PoE** from the port's row menu in the switch's
+Interfaces table, or from the port's page on the phone
+([Assets](Assets#reset-poe-on-a-switch-port), [rule 225](Business-Rules#rule-225)).
+The request goes to the switch's FortiGate the same way as every other request
+this integration makes. The token's admin profile needs **WiFi & Switch**
+read-write.
+
+Only this toggle allows it. A stored credential with **Allow reboots** does
+not, and a switch that no FortiGate manages cannot have its PoE reset. Turning
+the toggle on or off writes a warning-level Event on the integration, and each
+reset writes an Event on the switch.
+
 ---
 
 ## Configuring a standalone FortiGate
@@ -218,7 +235,8 @@ The same shape, minus FMG: **host · port · API user · API token · VDOM
 (`root`) · management interface · verify SSL** on General — the token comes from
 a **REST API Admin** created on the gate (System → Administrators) — the DHCP,
 interface and device-inventory filters (no device filter), the same push
-toggles, the same [Allow reboots](#allow-reboots) toggle, and the same
+toggles, the same [Allow reboots](#allow-reboots) and
+[Allow PoE resets](#allow-poe-resets) toggles, and the same
 per-class monitoring blocks.
 
 Feature parity with FMG is a standing rule for this project — if a feature

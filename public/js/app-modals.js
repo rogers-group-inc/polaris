@@ -1046,7 +1046,10 @@ function buildOverlay(z, title, bodyHtml, footerHtml, onClose, wide) {
 
 // ─── Confirm Dialog ───────────────────────────────────────────────────────────
 
-function showConfirm(message) {
+// opts.confirmLabel names the act on the confirm button ("Reset PoE") instead
+// of the generic "Confirm" — the operator reads what they are about to do.
+function showConfirm(message, opts) {
+  var confirmLabel = (opts && opts.confirmLabel) || "Confirm";
   return new Promise(function (resolve) {
     // Build a dedicated overlay rather than reusing openModal's single shared
     // #modal-overlay. openModal overwrites that element's body/footer innerHTML,
@@ -1068,6 +1071,7 @@ function showConfirm(message) {
         '</div>' +
       '</div>';
     overlay.querySelector(".modal-body p").textContent = message;
+    overlay.querySelector('[data-confirm="ok"]').textContent = confirmLabel;
     document.body.appendChild(overlay);
     var dialog = overlay.querySelector(".modal");
     var cancelBtn = overlay.querySelector('[data-confirm="cancel"]');
