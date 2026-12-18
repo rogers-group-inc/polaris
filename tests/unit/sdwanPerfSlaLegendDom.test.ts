@@ -41,7 +41,7 @@ const FN_NAMES = [
   "_statsSummaryFrom",
   "_renderAllPerfSlaCharts",
   "_renderPerfSlaLegend",
-  "_perfSlaShotStats",
+  "_perfSlaShotLegend",
   // The rollup Max chip's helpers (the chip is absent without a rollup tier).
   "_getChartRangePref",
   "_setChartRangePref",
@@ -127,9 +127,12 @@ describe("Performance SLA shared legend", () => {
     expect(legend().querySelector(".sdwan-legend-all")).toBeNull();
   });
 
-  it("screenshot stats name the members the capture shows", () => {
+  it("screenshot legend carries each shown member with its line colour", () => {
     g._sdwanTabState.hiddenMembers = new Set(["wan2"]);
-    expect(g._perfSlaShotStats()).toBe("120 samples · Members: wan1");
+    // lte has no samples (no line), wan2 is hidden: only wan1 is keyed.
+    expect(g._perfSlaShotLegend()).toEqual([{ label: "wan1", color: "#111" }]);
+    g._sdwanTabState.hiddenMembers = new Set(["wan1", "wan2"]);
+    expect(g._perfSlaShotLegend()).toBeNull();
   });
 
   it("carries ONE Max chip on a rollup tier, which persists and re-renders the charts", () => {

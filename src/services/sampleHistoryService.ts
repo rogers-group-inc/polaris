@@ -1597,6 +1597,9 @@ interface SdwanStripSegment {
   /** Worst severity tier an SD-WAN automation would fire at on these readings
    *  (latency / jitter / loss); only for an alive, in-SLA scrape, else null. */
   severity:  string | null;
+  /** Red (down or out of SLA), yet at least one health check read the member
+   *  alive and in SLA — drawn split diagonally red / green on the strip. */
+  partial:   boolean;
 }
 
 /** The tier lookup readSdwanMembers colours the strip with — the route hands
@@ -1732,7 +1735,7 @@ export async function readSdwanMembers(
   for (const g of stripGroups) {
     const v = sdwanSegmentVerdict(g.samples, (metric, hc) => (tiersFor ? tiersFor(metric, hc, g.link) : []), severityRank);
     if (!recentByLink.has(g.link)) recentByLink.set(g.link, []);
-    recentByLink.get(g.link)!.push({ timestamp: g.timestamp, up: v.up, outOfSla: v.outOfSla, severity: v.severity });
+    recentByLink.get(g.link)!.push({ timestamp: g.timestamp, up: v.up, outOfSla: v.outOfSla, severity: v.severity, partial: v.partial });
   }
 
   const hcByLink = new Map<string, SdwanMemberHealthCheck[]>();

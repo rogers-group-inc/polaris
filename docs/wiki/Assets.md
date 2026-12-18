@@ -2341,7 +2341,9 @@ and overlays, grouped by zone, with per-health-check state), **SD-WAN Rules**
 highlighted) and **Performance SLA** (latency, jitter and packet-loss charts per
 health check). One member legend above the Performance SLA charts drives all
 three: click a member to hide or show it, double-click to show only that
-member, and **Show all** brings everything back.
+member, and **Show all** brings everything back. A Performance SLA chart's
+camera draws that legend into the image too — a colour swatch beside each
+member it shows — so a pasted chart says which line is which.
 
 The members table lists what the gate reported on its **most recent** SD-WAN
 poll. When you remove an interface from an SD-WAN zone (or delete a health
@@ -2351,19 +2353,24 @@ retained (7 days by default), so you can still see how it behaved before the
 change.
 
 Each member's **Health Check Status** strip covers the **last 30 minutes**, one
-segment per SD-WAN poll. Each segment is one colour:
+segment per SD-WAN poll. Each segment is one colour, or split in two:
 
 - **Red** — a health check reported the member dead at that poll, **or** the
   member was alive but its latency, jitter or loss was above that health
   check's own SLA target.
+- **Split red / green** (cut corner to corner, red above the diagonal, green
+  below) — red by the rule above, but at least one other health check still
+  had the member alive and within its SLA targets at that poll. One failing
+  performance monitor on an otherwise healthy link reads as split, not dead.
 - **A severity colour** — the member was alive and within its SLA targets, but
   the reading crosses a severity level of one of your SD-WAN
   [automations](Automation-Triggers#sd-wan). The colour is that severity's.
   Automations filtered to other health checks or members do not colour it.
 - **Green** — alive, within its SLA targets, and no automation level crossed.
 
-Hover a segment for its time and state: *down*, *out of SLA*, or
-*up — warning by automation*. A poll that never ran leaves no segment.
+Hover a segment for its time and state: *down*, *out of SLA*, *down in some
+health checks, up in others*, *out of SLA in some health checks, in SLA in
+others*, or *up — warning by automation*. A poll that never ran leaves no segment.
 
 A member's **Link** column is its interface's link state, except for an IPsec
 overlay: a tunnel has no physical link, so an overlay shows its **IPsec tunnel

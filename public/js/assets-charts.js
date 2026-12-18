@@ -1138,11 +1138,34 @@ function _captureChartAsPng(container, meta, callback) {
     if (meta.range)   headerLines.push({ text: meta.range });
     if (meta.stats)   headerLines.push({ text: meta.stats });
     if (meta.stale)   headerLines.push({ text: meta.stale, warn: true });
-    var headerH = headerLines.length ? 8 + headerLines.length * 16 : 0;
 
+    var fontFamily = "system-ui, -apple-system, 'Segoe UI', sans-serif";
     var footerH  = meta.xAxis ? 22 : 0;
     var leftPadW = meta.yAxis ? 22 : 0;
     var totalW = leftPadW + width;
+
+    // Optional series key (meta.legend = [{ label, color }]): a multi-series
+    // chart's on-screen legend is HTML outside the SVG, so without this the
+    // lines in a copied image are anonymous. One row of swatch + name per
+    // series, wrapped to the image width; each row is a header line.
+    var LEG_SW = 14, LEG_GAP = 5, LEG_SEP = 14;
+    var legendRows = [];
+    if (Array.isArray(meta.legend) && meta.legend.length) {
+      var mctx = document.createElement("canvas").getContext("2d");
+      mctx.font = "11px " + fontFamily;
+      var maxRowW = totalW - (leftPadW + 8) - 8;
+      var row = [], rowW = 0;
+      meta.legend.forEach(function (it) {
+        var w = LEG_SW + LEG_GAP + mctx.measureText(String(it.label)).width;
+        if (row.length && rowW + LEG_SEP + w > maxRowW) { legendRows.push(row); row = []; rowW = 0; }
+        rowW += (row.length ? LEG_SEP : 0) + w;
+        row.push({ label: String(it.label), color: it.color, w: w });
+      });
+      if (row.length) legendRows.push(row);
+    }
+    legendRows.forEach(function (r) { headerLines.push({ legend: r }); });
+    var headerH = headerLines.length ? 8 + headerLines.length * 16 : 0;
+
     var totalH = headerH + height + footerH;
 
     var canvas = document.createElement("canvas");
@@ -1153,14 +1176,25 @@ function _captureChartAsPng(container, meta, callback) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.scale(scale, scale);
 
-    var fontFamily = "system-ui, -apple-system, 'Segoe UI', sans-serif";
-
     if (headerH > 0) {
       ctx.textBaseline = "top";
       ctx.textAlign = "left";
       var headerX = leftPadW + 8;
       var nextY = 8;
       headerLines.forEach(function (line) {
+        if (line.legend) {
+          var x = headerX;
+          ctx.font = "11px " + fontFamily;
+          line.legend.forEach(function (it) {
+            ctx.fillStyle = it.color || textSec;
+            ctx.fillRect(x, nextY + 4, LEG_SW, 3);
+            ctx.fillStyle = textSec;
+            ctx.fillText(it.label, x + LEG_SW + LEG_GAP, nextY);
+            x += it.w + LEG_SEP;
+          });
+          nextY += 16;
+          return;
+        }
         ctx.fillStyle = line.warn ? warnColor : line.bold ? resolvedText : textSec;
         ctx.font = (line.bold ? "600 13px " : line.warn ? "600 11px " : "11px ") + fontFamily;
         ctx.fillText(line.text, headerX, nextY);
@@ -1284,7 +1318,13 @@ function _addChartScreenshotButton(container, label, axisOpts) {
       // The section's amber "Last successful update …" banner, so a chart of
       // stalled data says so once it leaves the page.
       stale: _staleBannerTextFor(container),
+      // Optional [{ label, color }] series key for a chart whose legend is
+      // HTML outside the SVG (axisOpts.getLegend, read at click time).
+      legend: null,
     };
+    if (typeof axisOpts.getLegend === "function") {
+      try { meta.legend = axisOpts.getLegend() || null; } catch (_) { meta.legend = null; }
+    }
     _captureChartAsPng(container, meta, function (blob) {
       if (!blob) { showToast("Screenshot failed", "error"); return; }
       copyPngToClipboard(blob).then(function (ok) {

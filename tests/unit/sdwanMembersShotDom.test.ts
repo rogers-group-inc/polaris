@@ -153,6 +153,24 @@ describe("SD-WAN Members table — screenshot legibility", () => {
     expect(g._shotCellText(span)).toBe("▼ 3/4 up · serious");
   });
 
+  it("splits a partial red scrape diagonally red / green and counts it as not up", () => {
+    const ts = "2026-08-20T12:00:00.000Z";
+    const span = doc.createElement("div");
+    span.innerHTML = g._sdwanStatusStripHTML([
+      { timestamp: ts, up: false, outOfSla: false, severity: null, partial: true },
+      { timestamp: ts, up: true, outOfSla: true, severity: null, partial: true },
+      { timestamp: ts, up: false, outOfSla: false, severity: null, partial: false },
+    ]);
+    const segs = Array.from(span.querySelectorAll("span[title]"));
+    const bg = segs.map((s) => s.getAttribute("style")!.match(/background:([^"]+)/)![1]);
+    expect(bg[0]).toBe("linear-gradient(to bottom right, #e02020 50%, #2ecc40 50%)");
+    expect(bg[1]).toBe(bg[0]);
+    expect(bg[2]).toBe("#e02020");
+    expect(segs[0]!.getAttribute("title")).toContain("down in some health checks");
+    expect(g._shotCellText(span)).toBe("▼ 0/3 up");
+    expect(g._shotCellColor(span)).toBe(DOWN);
+  });
+
   it("colours an all-up strip's summary by the worst severity it carries", () => {
     (win as any).PolarisChartSeverity = { SEV_ORDER: ["warning", "serious"], downColorOf: () => "#f9a825" };
     const ts = "2026-08-20T12:00:00.000Z";
