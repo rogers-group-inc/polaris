@@ -619,19 +619,17 @@ function _renderPerfSlaLegend(el, series) {
   }
 }
 
-// Screenshot stats line for a Performance SLA chart. The legend lives outside
-// the chart SVG now, so the capture names the members it shows in the header
-// instead — otherwise the lines in a copied image are anonymous.
-function _perfSlaShotStats() {
-  var base = _statsSummaryFrom("sdwan-perfsla-stats")();
+// Screenshot series key for a Performance SLA chart. The legend lives outside
+// the chart SVG, so the capture draws the members it shows as a swatch + name
+// row in its header — a bare "Members: wan1, wan2" named them but left the
+// reader to guess which line was which.
+function _perfSlaShotLegend() {
   var st = _sdwanTabState;
-  if (!st || !st.perfSla) return base;
+  if (!st || !st.perfSla) return null;
   var hidden = st.hiddenMembers || new Set();
   var shown = st.perfSla.series.filter(function (s) { return s.samples && s.samples.length && !hidden.has(s.label); })
-    .map(function (s) { return s.label; });
-  if (!shown.length) return base;
-  var line = "Members: " + shown.join(", ");
-  return base ? base + " · " + line : line;
+    .map(function (s) { return { label: s.label, color: s.color }; });
+  return shown.length ? shown : null;
 }
 
 // Multi-series gauge chart: one polyline per visible member
@@ -746,7 +744,7 @@ function _renderPerfSlaMultiChart(container, series, metricKey, meta, opts) {
       '<div>' + escapeHtml(_fmtTooltipTs(target.getAttribute("data-ts"))) + '</div>' +
       '<div>' + escapeHtml(meta.label || metricKey) + ': ' + reading + '</div>';
   });
-  _addChartScreenshotButton(container, "SD-WAN " + (meta.label || metricKey), { yAxis: (meta.label || "") + " (" + (meta.unit || "") + ")", subject: opts.subject, getStats: _perfSlaShotStats });
+  _addChartScreenshotButton(container, "SD-WAN " + (meta.label || metricKey), { yAxis: (meta.label || "") + " (" + (meta.unit || "") + ")", subject: opts.subject, getStats: _statsSummaryFrom("sdwan-perfsla-stats"), getLegend: _perfSlaShotLegend });
   _observeChartResize(container, function (c) { _renderPerfSlaMultiChart(c, series, metricKey, meta, opts); });
 }
 
