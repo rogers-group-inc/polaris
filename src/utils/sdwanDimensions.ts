@@ -133,6 +133,10 @@ export interface SdwanSegmentVerdict {
   /** Worst automation severity tier crossed — only for an alive, in-SLA
    *  segment (red already says everything a severity could), else null. */
   severity: string | null;
+  /** A red segment (dead or out of SLA) in which at least one health check
+   *  still read this member alive and within its SLA — the strip draws it
+   *  split diagonally, red / green, rather than solid red. False otherwise. */
+  partial: boolean;
 }
 
 const crosses = (v: number, t: SdwanStripTier): boolean =>
@@ -153,12 +157,16 @@ export function sdwanSegmentVerdict(
   tiersFor: (metric: SdwanStripMetric, healthCheck: string) => SdwanStripTier[],
   severityRank: (severity: string) => number,
 ): SdwanSegmentVerdict {
-  if (samples.length === 0) return { up: false, outOfSla: false, severity: null };
+  if (samples.length === 0) return { up: false, outOfSla: false, severity: null, partial: false };
   const dead = samples.some((s) => s.state !== "up");
   const over = (v: number | null, t: number | null) => v !== null && t !== null && v > t;
-  const outOfSla = !dead && samples.some((s) =>
-    over(s.latencyMs, s.latencyThresholdMs) || over(s.jitterMs, s.jitterThresholdMs) || over(s.packetLoss, s.packetLossThreshold));
-  if (dead || outOfSla) return { up: !dead, outOfSla, severity: null };
+  const breaches = (s: SdwanStripSample) =>
+    over(s.latencyMs, s.latencyThresholdMs) || over(s.jitterMs, s.jitterThresholdMs) || over(s.packetLoss, s.packetLossThreshold);
+  const outOfSla = !dead && samples.some(breaches);
+  if (dead || outOfSla) {
+    const partial = samples.some((s) => s.state === "up" && !breaches(s));
+    return { up: !dead, outOfSla, severity: null, partial };
+  }
   let worst: string | null = null;
   for (const s of samples) {
     const pairs: Array<[SdwanStripMetric, number | null]> = [
@@ -171,7 +179,7 @@ export function sdwanSegmentVerdict(
       }
     }
   }
-  return { up: true, outOfSla: false, severity: worst };
+  return { up: true, outOfSla: false, severity: worst, partial: false };
 }
 
 // ── Outage window reset (business rule 67(a)) ───────────────────────────────

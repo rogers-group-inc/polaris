@@ -32,6 +32,10 @@ function _sdwanMemberColor(name, members) {
 //            severity palette (PolarisChartSeverity.downColorOf) that holds on
 //            every theme;
 //   green  — alive, in SLA, and no automation tier crossed.
+//   red / green split — a red scrape (`partial`) in which at least one health
+//            check still read the member alive and in SLA: the segment is cut
+//            corner to corner (bottom-left → top-right), red above, green below,
+//            so one failing performance monitor no longer reads as a dead link.
 //
 // The strip is pure color: its segments carry no text at all. The table
 // screenshot rasterizes the live DOM, so the strip reaches the image as it
@@ -40,8 +44,17 @@ function _sdwanMemberColor(name, members) {
 // path the summary the segments add up to instead.
 function _sdwanStripSegment(r) {
   var UP = "#2ecc40", DOWN = "#e02020";
-  if (!r.up) return { color: DOWN, label: "down" };
-  if (r.outOfSla) return { color: DOWN, label: "out of SLA" };
+  // `background` is what the segment paints; `color` stays the single colour
+  // the summary and screenshot fallback read (a split segment counts as red).
+  // "to bottom right" puts the 50% hard stop on the bottom-left → top-right
+  // diagonal whatever the segment's width.
+  var SPLIT = "linear-gradient(to bottom right, " + DOWN + " 50%, " + UP + " 50%)";
+  if (!r.up) return r.partial
+    ? { color: DOWN, background: SPLIT, label: "down in some health checks, up in others" }
+    : { color: DOWN, label: "down" };
+  if (r.outOfSla) return r.partial
+    ? { color: DOWN, background: SPLIT, label: "out of SLA in some health checks, in SLA in others" }
+    : { color: DOWN, label: "out of SLA" };
   if (r.severity) {
     var cs = window.PolarisChartSeverity;
     return { color: cs && cs.downColorOf ? cs.downColorOf(r.severity) : DOWN, label: "up — " + r.severity + " by automation" };
@@ -62,7 +75,7 @@ function _sdwanStatusStripHTML(recent) {
       if (r.severity && (worst === null || order.indexOf(r.severity) > order.indexOf(worst))) worst = r.severity;
     }
     return '<span title="' + escapeHtml(_fmtTooltipTs(r.timestamp) + ' — ' + seg.label) +
-      '" style="flex:1 1 auto;min-width:2px;height:16px;background:' + seg.color + '"></span>';
+      '" style="flex:1 1 auto;min-width:2px;height:16px;background:' + (seg.background || seg.color) + '"></span>';
   }).join("");
   var allUp = up === recent.length;
   var shotColor = !allUp ? MONITOR_STATE_COLORS.down
