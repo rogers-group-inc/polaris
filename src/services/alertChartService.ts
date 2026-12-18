@@ -234,10 +234,13 @@ export function chartTokenForMetric(metric: string | null | undefined): ChartTok
     // sdwanMemberState is here for the same reason, and the trio below it is
     // the answer an operator opens that email for: the health check declared
     // the member dead, and which of the three gauges walked out of SLA before
-    // it died is what says whether to call the ISP.
+    // it died is what says whether to call the ISP. Rule 226's sdwanSlaState
+    // too: an out-of-SLA alert is answered by the three charts with the
+    // health check's targets drawn dashed — which gauge crossed which line.
     case "sdwanRuleStatus":
     case "sdwanSelectedMember":
     case "sdwanMemberState":
+    case "sdwanSlaState":
       return "chart.sdwanLatency";
     // A storage alert charts its filesystem (STORAGE_SCOPED_METRICS): the
     // 24-hour usage for the two usage metrics, the forecast for days-until-full.
@@ -327,7 +330,7 @@ export function isPortScopedAlert(metric: string | null | undefined): boolean {
  * is exactly the pair these three charts draw.
  */
 const SDWAN_SCOPED_METRICS: ReadonlySet<string> = new Set([
-  "sdwanLatencyMs", "sdwanJitterMs", "sdwanPacketLoss", "sdwanRuleStatus", "sdwanSelectedMember", "sdwanMemberState",
+  "sdwanLatencyMs", "sdwanJitterMs", "sdwanPacketLoss", "sdwanRuleStatus", "sdwanSelectedMember", "sdwanMemberState", "sdwanSlaState",
 ]);
 
 export function isSdwanScopedAlert(metric: string | null | undefined): boolean {

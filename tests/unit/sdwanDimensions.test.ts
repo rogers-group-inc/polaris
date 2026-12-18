@@ -17,6 +17,7 @@ import {
   sdwanFilterSelects,
   sdwanChildrenYielding,
   sdwanSegmentVerdict,
+  sdwanSampleOutOfSla,
   SDWAN_PARENT_MAX_HOPS,
   type SdwanStripSample,
   type SdwanStripTier,
@@ -114,6 +115,21 @@ describe("sdwanChildrenYielding (business rule 90)", () => {
     for (let i = 0; i < SDWAN_PARENT_MAX_HOPS + 2; i++) long.set(`${A}|n${i}`, `n${i + 1}`);
     const top = `n${SDWAN_PARENT_MAX_HOPS + 2}`;
     expect(sdwanChildrenYielding([r("n0", true), r(top, true)], long).size).toBe(0);
+  });
+});
+
+describe("sdwanSampleOutOfSla", () => {
+  const r = { latencyMs: 30, jitterMs: 1, packetLoss: 0, latencyThresholdMs: 150, jitterThresholdMs: 30, packetLossThreshold: 2 };
+  it("breaches when any reading is ABOVE its own target", () => {
+    expect(sdwanSampleOutOfSla(r)).toBe(false);
+    expect(sdwanSampleOutOfSla({ ...r, latencyMs: 214 })).toBe(true);
+    expect(sdwanSampleOutOfSla({ ...r, jitterMs: 31 })).toBe(true);
+    expect(sdwanSampleOutOfSla({ ...r, packetLoss: 3 })).toBe(true);
+  });
+  it("does not breach at the target, or on a metric with no target or no reading", () => {
+    expect(sdwanSampleOutOfSla({ ...r, latencyMs: 150 })).toBe(false);
+    expect(sdwanSampleOutOfSla({ ...r, latencyMs: 900, latencyThresholdMs: null })).toBe(false);
+    expect(sdwanSampleOutOfSla({ ...r, latencyMs: null })).toBe(false);
   });
 });
 

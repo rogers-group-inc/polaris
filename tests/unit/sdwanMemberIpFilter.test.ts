@@ -62,7 +62,7 @@ describe("the rule schema", () => {
   });
 
   it("accepts the filter on every SD-WAN member condition", () => {
-    expect([...SDWAN_MEMBER_IP_TARGETS].sort()).toEqual(["sdwanJitterMs", "sdwanLatencyMs", "sdwanMemberState", "sdwanPacketLoss"]);
+    expect([...SDWAN_MEMBER_IP_TARGETS].sort()).toEqual(["sdwanJitterMs", "sdwanLatencyMs", "sdwanMemberState", "sdwanPacketLoss", "sdwanSlaState"]);
     expect(ruleInputSchema.safeParse(rule(loss({ sdwanMemberIp: "!= 0.0.0.0" }))).success).toBe(true);
     expect(ruleInputSchema.safeParse(rule({
       type: "asset_state", field: "sdwanMemberState", operator: "==", value: "down",

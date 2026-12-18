@@ -59,6 +59,7 @@ export const FIELD_DIMENSIONS: Record<string, string[]> = {
   sdwanRuleStatus: ["sdwanRulePattern"],
   sdwanSelectedMember: ["sdwanRulePattern"],
   sdwanMemberState: ["healthCheck", "link"],
+  sdwanSlaState: ["healthCheck", "link"],
 };
 
 // ── SD-WAN member IP address (business rule 98) ─────────────────────────────
@@ -73,7 +74,7 @@ export const FIELD_DIMENSIONS: Record<string, string[]> = {
 // not a second condition: a separate "interface IP" leaf in a multi-condition
 // automation folds per DEVICE, so it could never say which member it meant.
 export const SDWAN_MEMBER_IP_TARGETS: ReadonlySet<string> = new Set([
-  "sdwanMemberState", "sdwanLatencyMs", "sdwanJitterMs", "sdwanPacketLoss",
+  "sdwanMemberState", "sdwanSlaState", "sdwanLatencyMs", "sdwanJitterMs", "sdwanPacketLoss",
 ]);
 
 // ── Interface tag (business rule 133(g)) ────────────────────────────────────
@@ -115,6 +116,7 @@ export const STATE_FIELD_DIMENSIONS: Record<string, string[]> = {
   // One reading per (health check, WAN member) — so a reset condition on this
   // field clears the one member's alert, not every member on the gate.
   sdwanMemberState: ["healthCheck", "link"],
+  sdwanSlaState: ["healthCheck", "link"],
 };
 
 /** Does this trigger report one reading PER COMPONENT (rather than one per

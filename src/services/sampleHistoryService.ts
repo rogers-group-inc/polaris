@@ -48,7 +48,7 @@
 import { prisma } from "../db.js";
 import type { SampleTier } from "./sampleQueryRouter.js";
 import { coreVector, coreVectorWithGaps } from "../utils/cpuCores.js";
-import { sdwanSegmentVerdict, type SdwanStripMetric, type SdwanStripSample, type SdwanStripTier } from "../utils/sdwanDimensions.js";
+import { sdwanSegmentVerdict, sdwanSampleOutOfSla, type SdwanStripMetric, type SdwanStripSample, type SdwanStripTier } from "../utils/sdwanDimensions.js";
 import { severityRank } from "./notificationTypes.js";
 import { probeLossSeriesFrom } from "./alertChartService.js";
 import { FC_ERROR_COLUMNS, fcErrorsFrom, type FcErrorCounters } from "../utils/fibreChannel.js";
@@ -1565,6 +1565,12 @@ interface SdwanMemberHealthCheck {
   latencyMs:   number | null;
   jitterMs:    number | null;
   packetLoss:  number | null;
+  /** The health check's own SLA targets at that scrape (null = none set). */
+  latencyThresholdMs:  number | null;
+  jitterThresholdMs:   number | null;
+  packetLossThreshold: number | null;
+  /** Alive, but a reading is over one of those targets (the pill turns yellow). */
+  outOfSla:    boolean;
 }
 export interface SdwanMemberRow {
   link:         string;       // WAN member interface name
@@ -1642,10 +1648,12 @@ export async function readSdwanMembers(
   const latest = await prisma.$queryRawUnsafe<Array<{
     link: string; healthCheck: string; zone: string | null; state: string;
     latencyMs: number | null; jitterMs: number | null; packetLoss: number | null;
+    latencyThresholdMs: number | null; jitterThresholdMs: number | null; packetLossThreshold: number | null;
     timestamp: Date;
   }>>(
     `SELECT DISTINCT ON ("link", "healthCheck")
-            "link", "healthCheck", "zone", "state", "latencyMs", "jitterMs", "packetLoss", "timestamp"
+            "link", "healthCheck", "zone", "state", "latencyMs", "jitterMs", "packetLoss",
+            "latencyThresholdMs", "jitterThresholdMs", "packetLossThreshold", "timestamp"
      FROM "asset_perf_sla_samples"
      WHERE "assetId" = $1
        AND "timestamp" = (SELECT max("timestamp") FROM "asset_perf_sla_samples" WHERE "assetId" = $1)
@@ -1742,7 +1750,13 @@ export async function readSdwanMembers(
   const zoneByLink = new Map<string, string>();
   for (const r of latest) {
     if (!hcByLink.has(r.link)) hcByLink.set(r.link, []);
-    hcByLink.get(r.link)!.push({ healthCheck: r.healthCheck, state: r.state, latencyMs: r.latencyMs, jitterMs: r.jitterMs, packetLoss: r.packetLoss });
+    hcByLink.get(r.link)!.push({
+      healthCheck: r.healthCheck, state: r.state, latencyMs: r.latencyMs, jitterMs: r.jitterMs, packetLoss: r.packetLoss,
+      latencyThresholdMs: r.latencyThresholdMs, jitterThresholdMs: r.jitterThresholdMs, packetLossThreshold: r.packetLossThreshold,
+      // Alive but over this check's own SLA target — the strip's yellow, by
+      // the same rule (sdwanSampleOutOfSla); a dead check is never "out of SLA".
+      outOfSla: r.state === "up" && sdwanSampleOutOfSla(r),
+    });
     if (r.zone && !zoneByLink.has(r.link)) zoneByLink.set(r.link, r.zone);
   }
 

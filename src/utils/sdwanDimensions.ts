@@ -133,10 +133,23 @@ export interface SdwanSegmentVerdict {
   /** Worst automation severity tier crossed — only for an alive, in-SLA
    *  segment (red already says everything a severity could), else null. */
   severity: string | null;
-  /** A red segment (dead or out of SLA) in which at least one health check
-   *  still read this member alive and within its SLA — the strip draws it
-   *  split diagonally, red / green, rather than solid red. False otherwise. */
+  /** A failing segment (dead or out of SLA) in which at least one health
+   *  check still read this member alive and within its SLA — the strip draws
+   *  it split diagonally, red-or-yellow / green, rather than solid. False
+   *  otherwise. */
   partial: boolean;
+}
+
+/**
+ * One health check's reading over its own SLA target on latency, jitter or
+ * loss. FortiOS fails the SLA when a value is ABOVE the threshold; a metric
+ * with no target set never breaches. Liveness is NOT judged here — callers
+ * pair it with `state === "up"` (the strip's yellow, the members-table pill).
+ */
+export function sdwanSampleOutOfSla(s: Pick<SdwanStripSample,
+  "latencyMs" | "jitterMs" | "packetLoss" | "latencyThresholdMs" | "jitterThresholdMs" | "packetLossThreshold">): boolean {
+  const over = (v: number | null, t: number | null) => v !== null && t !== null && v > t;
+  return over(s.latencyMs, s.latencyThresholdMs) || over(s.jitterMs, s.jitterThresholdMs) || over(s.packetLoss, s.packetLossThreshold);
 }
 
 const crosses = (v: number, t: SdwanStripTier): boolean =>
@@ -148,9 +161,10 @@ const crosses = (v: number, t: SdwanStripTier): boolean =>
  * (already filtered to automations whose dimension filter selects it).
  * `severityRank` orders severities, higher = worse.
  *
- * Red wins outright: a dead member, or one over the FortiGate's SLA target
- * (FortiOS fails the SLA when a value is ABOVE its threshold). Only an
- * in-SLA member is shaded by automation severity.
+ * The FortiGate's verdict wins outright: a member dead in some health check
+ * (`up` false — red on the strip), or alive everywhere but over some check's
+ * SLA target (`outOfSla` — yellow; FortiOS fails the SLA when a value is ABOVE
+ * its threshold). Only an alive, in-SLA member is shaded by automation severity.
  */
 export function sdwanSegmentVerdict(
   samples: SdwanStripSample[],
@@ -159,9 +173,7 @@ export function sdwanSegmentVerdict(
 ): SdwanSegmentVerdict {
   if (samples.length === 0) return { up: false, outOfSla: false, severity: null, partial: false };
   const dead = samples.some((s) => s.state !== "up");
-  const over = (v: number | null, t: number | null) => v !== null && t !== null && v > t;
-  const breaches = (s: SdwanStripSample) =>
-    over(s.latencyMs, s.latencyThresholdMs) || over(s.jitterMs, s.jitterThresholdMs) || over(s.packetLoss, s.packetLossThreshold);
+  const breaches = sdwanSampleOutOfSla;
   const outOfSla = !dead && samples.some(breaches);
   if (dead || outOfSla) {
     const partial = samples.some((s) => s.state === "up" && !breaches(s));
