@@ -32,6 +32,10 @@ function _sdwanMemberColor(name, members) {
 //            severity palette (PolarisChartSeverity.downColorOf) that holds on
 //            every theme;
 //   green  — alive, in SLA, and no automation tier crossed.
+//   red / green split — a red scrape (`partial`) in which at least one health
+//            check still read the member alive and in SLA: the segment is cut
+//            corner to corner (bottom-left → top-right), red above, green below,
+//            so one failing performance monitor no longer reads as a dead link.
 //
 // The strip is pure color: its segments carry no text at all. The table
 // screenshot rasterizes the live DOM, so the strip reaches the image as it
@@ -40,8 +44,17 @@ function _sdwanMemberColor(name, members) {
 // path the summary the segments add up to instead.
 function _sdwanStripSegment(r) {
   var UP = "#2ecc40", DOWN = "#e02020";
-  if (!r.up) return { color: DOWN, label: "down" };
-  if (r.outOfSla) return { color: DOWN, label: "out of SLA" };
+  // `background` is what the segment paints; `color` stays the single colour
+  // the summary and screenshot fallback read (a split segment counts as red).
+  // "to bottom right" puts the 50% hard stop on the bottom-left → top-right
+  // diagonal whatever the segment's width.
+  var SPLIT = "linear-gradient(to bottom right, " + DOWN + " 50%, " + UP + " 50%)";
+  if (!r.up) return r.partial
+    ? { color: DOWN, background: SPLIT, label: "down in some health checks, up in others" }
+    : { color: DOWN, label: "down" };
+  if (r.outOfSla) return r.partial
+    ? { color: DOWN, background: SPLIT, label: "out of SLA in some health checks, in SLA in others" }
+    : { color: DOWN, label: "out of SLA" };
   if (r.severity) {
     var cs = window.PolarisChartSeverity;
     return { color: cs && cs.downColorOf ? cs.downColorOf(r.severity) : DOWN, label: "up — " + r.severity + " by automation" };
@@ -62,7 +75,7 @@ function _sdwanStatusStripHTML(recent) {
       if (r.severity && (worst === null || order.indexOf(r.severity) > order.indexOf(worst))) worst = r.severity;
     }
     return '<span title="' + escapeHtml(_fmtTooltipTs(r.timestamp) + ' — ' + seg.label) +
-      '" style="flex:1 1 auto;min-width:2px;height:16px;background:' + seg.color + '"></span>';
+      '" style="flex:1 1 auto;min-width:2px;height:16px;background:' + (seg.background || seg.color) + '"></span>';
   }).join("");
   var allUp = up === recent.length;
   var shotColor = !allUp ? MONITOR_STATE_COLORS.down
@@ -606,19 +619,17 @@ function _renderPerfSlaLegend(el, series) {
   }
 }
 
-// Screenshot stats line for a Performance SLA chart. The legend lives outside
-// the chart SVG now, so the capture names the members it shows in the header
-// instead — otherwise the lines in a copied image are anonymous.
-function _perfSlaShotStats() {
-  var base = _statsSummaryFrom("sdwan-perfsla-stats")();
+// Screenshot series key for a Performance SLA chart. The legend lives outside
+// the chart SVG, so the capture draws the members it shows as a swatch + name
+// row in its header — a bare "Members: wan1, wan2" named them but left the
+// reader to guess which line was which.
+function _perfSlaShotLegend() {
   var st = _sdwanTabState;
-  if (!st || !st.perfSla) return base;
+  if (!st || !st.perfSla) return null;
   var hidden = st.hiddenMembers || new Set();
   var shown = st.perfSla.series.filter(function (s) { return s.samples && s.samples.length && !hidden.has(s.label); })
-    .map(function (s) { return s.label; });
-  if (!shown.length) return base;
-  var line = "Members: " + shown.join(", ");
-  return base ? base + " · " + line : line;
+    .map(function (s) { return { label: s.label, color: s.color }; });
+  return shown.length ? shown : null;
 }
 
 // Multi-series gauge chart: one polyline per visible member
@@ -733,7 +744,7 @@ function _renderPerfSlaMultiChart(container, series, metricKey, meta, opts) {
       '<div>' + escapeHtml(_fmtTooltipTs(target.getAttribute("data-ts"))) + '</div>' +
       '<div>' + escapeHtml(meta.label || metricKey) + ': ' + reading + '</div>';
   });
-  _addChartScreenshotButton(container, "SD-WAN " + (meta.label || metricKey), { yAxis: (meta.label || "") + " (" + (meta.unit || "") + ")", subject: opts.subject, getStats: _perfSlaShotStats });
+  _addChartScreenshotButton(container, "SD-WAN " + (meta.label || metricKey), { yAxis: (meta.label || "") + " (" + (meta.unit || "") + ")", subject: opts.subject, getStats: _statsSummaryFrom("sdwan-perfsla-stats"), getLegend: _perfSlaShotLegend });
   _observeChartResize(container, function (c) { _renderPerfSlaMultiChart(c, series, metricKey, meta, opts); });
 }
 

@@ -131,17 +131,31 @@ describe("sdwanSegmentVerdict", () => {
   const tiersFor = (metric: string) => (metric === "sdwanPacketLoss" ? lossTiers : []);
 
   it("is green-up with no severity when alive, in SLA and under every tier", () => {
-    expect(sdwanSegmentVerdict([sample()], tiersFor, rank)).toEqual({ up: true, outOfSla: false, severity: null });
+    expect(sdwanSegmentVerdict([sample()], tiersFor, rank)).toEqual({ up: true, outOfSla: false, severity: null, partial: false });
   });
 
   it("is down when any health check calls the member dead", () => {
-    expect(sdwanSegmentVerdict([sample(), sample({ state: "down" })], tiersFor, rank)).toEqual({ up: false, outOfSla: false, severity: null });
+    expect(sdwanSegmentVerdict([sample(), sample({ state: "down" })], tiersFor, rank)).toEqual({ up: false, outOfSla: false, severity: null, partial: true });
   });
 
   it("is out of SLA (red) when a reading is over the health check's own target, whatever the tiers say", () => {
     const v = sdwanSegmentVerdict([sample({ packetLoss: 30, packetLossThreshold: 20 })], tiersFor, rank);
-    expect(v).toEqual({ up: true, outOfSla: true, severity: null });
+    expect(v).toEqual({ up: true, outOfSla: true, severity: null, partial: false });
     expect(sdwanSegmentVerdict([sample({ latencyMs: 200 })], tiersFor, rank).outOfSla).toBe(true);
+  });
+
+  it("marks a red scrape partial only when some health check is still alive and in SLA", () => {
+    const hc2 = (over: Partial<SdwanStripSample> = {}) => sample({ healthCheck: "Primary WAN", ...over });
+    // one dead, one green → partial
+    expect(sdwanSegmentVerdict([sample({ state: "down" }), hc2()], tiersFor, rank).partial).toBe(true);
+    // one out of SLA, one green → partial
+    expect(sdwanSegmentVerdict([sample({ latencyMs: 200 }), hc2()], tiersFor, rank).partial).toBe(true);
+    // one dead, the other alive but out of SLA → no green check, solid red
+    expect(sdwanSegmentVerdict([sample({ state: "down" }), hc2({ latencyMs: 200 })], tiersFor, rank).partial).toBe(false);
+    // every check dead → solid red
+    expect(sdwanSegmentVerdict([sample({ state: "down" }), hc2({ state: "down" })], tiersFor, rank).partial).toBe(false);
+    // a single out-of-SLA check → solid red
+    expect(sdwanSegmentVerdict([sample({ latencyMs: 200 })], tiersFor, rank).partial).toBe(false);
   });
 
   it("does not call a reading AT the SLA target a breach (FortiOS fails above it)", () => {
@@ -157,7 +171,7 @@ describe("sdwanSegmentVerdict", () => {
       [sample({ packetLoss: 6, packetLossThreshold: null }), sample({ healthCheck: "Primary WAN", packetLoss: 30, packetLossThreshold: null })],
       tiersFor, rank,
     );
-    expect(v).toEqual({ up: true, outOfSla: false, severity: "serious" });
+    expect(v).toEqual({ up: true, outOfSla: false, severity: "serious", partial: false });
   });
 
   it("asks for tiers per health check, so a rule filtered to one check shades only it", () => {
