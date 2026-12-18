@@ -1018,6 +1018,19 @@ on ports too. Deleting it removes the automatic copies and keeps the ones added
 by hand. The `region:` and `azure:` tags are device-only and are refused on a
 port. See [rule 133](Business-Rules#rule-133).
 
+### Reset PoE on a switch port
+
+On a FortiSwitch managed by a FortiGate, the row menu of a port that reports
+PoE also offers **Reset PoE**. After you confirm, Polaris asks the switch's
+FortiGate to cut power to that port for a moment, so the device on it (an
+access point, a camera, a phone) restarts. The item is enabled only when the
+FortiGate's FortiManager or FortiGate integration has **Allow PoE resets**
+ticked ([Fortinet](Integration-Fortinet#allow-poe-resets)) and you have
+Read-Write on Assets for that switch. Otherwise it is greyed out, and hovering
+it says why. The port's PoE status updates on the next poll, and each reset is
+recorded as an Event on the switch ([rule 225](Business-Rules#rule-225)). On
+the phone, the same **Reset PoE** button is on a PoE port's interface page.
+
 ### Transceiver readings in the Interfaces table
 
 On a switch whose SFP diagnostics Polaris can place on a port, the Interfaces

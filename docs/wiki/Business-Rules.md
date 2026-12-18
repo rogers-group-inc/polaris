@@ -4600,3 +4600,16 @@ non-zero script is never installed on. A server that cannot install says so befo
 anything runs. The follow-up runs in Polaris, not in the dialog, and does not survive a
 restart. See
 [Integration: Azure Arc](Integration-Azure-Arc#installing-the-agent-after-onboarding).
+
+### Rule 225
+
+**A switch port's PoE is reset only through its controlling FortiGate, on that gate
+integration's own opt-in.** **Reset PoE** cuts power for a moment to one PoE port of a
+FortiSwitch that a FortiGate manages, so the device on it restarts. It is sent through
+that FortiGate with its FortiManager or FortiGate integration's API token, and only when
+that integration has **Allow PoE resets** ticked (off by default, on both integration
+types). A stored credential's **Allow reboots** does not allow it, and a switch no
+FortiGate manages is refused. It needs Read-Write on Assets for the switch, and is
+refused while a firmware upgrade or reboot is running on it. Every reset is recorded as
+an Event on the switch. See [Integration: Fortinet](Integration-Fortinet#allow-poe-resets)
+and [Assets](Assets#reset-poe-on-a-switch-port).

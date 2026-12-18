@@ -624,6 +624,11 @@ const FortiManagerConfigSchema = z.object({
   // HA members are refused. Default off; requires a token whose admin profile
   // has System read-write. Mirrored on FortiGateConfigSchema for parity.
   allowReboot: z.boolean().optional().default(false),
+  // Allow PoE resets (business rule 225). When true, the same token may
+  // power-cycle PoE on one port of a FortiLink switch, through its controlling
+  // gate, from the port's row menu. Default off; the token's admin profile
+  // needs WiFi & Switch read-write. Mirrored on FortiGateConfigSchema.
+  allowPoeReset: z.boolean().optional().default(false),
   // When true, the next discovery cycle AND every monitor job published for
   // assets owned by this integration will emit step-by-step structured logs
   // to pino at info level (visible in `journalctl -u polaris`). High log
@@ -706,6 +711,9 @@ const FortiGateConfigSchema = z.object({
   // Allow reboots with this integration's API token — see
   // FortiManagerConfigSchema.allowReboot (business rule 115). Default off.
   allowReboot: z.boolean().optional().default(false),
+  // Allow PoE resets — see FortiManagerConfigSchema.allowPoeReset (business
+  // rule 225). Default off.
+  allowPoeReset: z.boolean().optional().default(false),
   // Per-integration verbose debug logging — see FortiManagerConfigSchema for
   // shape + semantics. Default false.
   verboseLogging: z.boolean().optional().default(false),
@@ -2236,14 +2244,19 @@ router.put("/:id", async (req, res, next) => {
     const rebootBefore = (existing.config as Record<string, unknown> | null)?.allowReboot === true;
     const rebootAfter = ((updated.config as Record<string, unknown>) || {}).allowReboot === true;
     const rebootFlip = rebootBefore !== rebootAfter;
+    // The same for its right to power-cycle switch ports (rule 225).
+    const poeBefore = (existing.config as Record<string, unknown> | null)?.allowPoeReset === true;
+    const poeAfter = ((updated.config as Record<string, unknown>) || {}).allowPoeReset === true;
+    const poeFlip = poeBefore !== poeAfter;
     const llmMoved = llmRepointedKeys.length > 0;
     logEvent({
       action: "integration.updated", resourceType: "integration", resourceId: req.params.id, resourceName: updated.name, actor: req.session?.username,
-      level: rebootFlip || llmMoved ? "warning" : "info",
+      level: rebootFlip || poeFlip || llmMoved ? "warning" : "info",
       message: `Integration "${updated.name}" updated${rebootFlip ? (rebootAfter ? " — its API token may now reboot devices" : " — its API token may no longer reboot devices") : ""}` +
+        (poeFlip ? (poeAfter ? " — its API token may now reset PoE on switch ports" : " — its API token may no longer reset PoE on switch ports") : "") +
         (llmMoved ? ` — the AI Assistant now talks to a changed model server or prompt (${llmRepointedKeys.join(", ")}); every user's conversations go there` : ""),
-      ...(rebootFlip || llmMoved
-        ? { details: { ...(rebootFlip ? { allowReboot: rebootAfter } : {}), ...(llmMoved ? { llmChanged: llmRepointedKeys } : {}) } }
+      ...(rebootFlip || poeFlip || llmMoved
+        ? { details: { ...(rebootFlip ? { allowReboot: rebootAfter } : {}), ...(poeFlip ? { allowPoeReset: poeAfter } : {}), ...(llmMoved ? { llmChanged: llmRepointedKeys } : {}) } }
         : {}),
     });
 
