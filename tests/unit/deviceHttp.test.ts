@@ -551,3 +551,28 @@ describe("DeviceHttpClient — streamed uploads", () => {
     });
   });
 });
+
+describe("DeviceHttpClient — whole-request deadline", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("hands commandMs to the agent as the request timeout", async () => {
+    ok();
+    await client({ commandMs: 7000 }).get("/x");
+    expect(reqs()[0].opts.timeout).toBe(7000);
+  });
+
+  it("a request that never gets a socket still fails (prod 2026-12-17: a switch mid-flash stalled the handshake)", async () => {
+    respondWith(() => { /* no socket, no answer, the idle timer never fires */ });
+    const pr = client({ commandMs: 15_000 }).get("/system/config/firmware/image").catch((e) => e);
+    await until(() => reqs()[0]?.ended === true);
+    vi.advanceTimersByTime(15_999);
+    await ticks(2);
+    expect(reqs()[0].destroyedWith).toBeNull();
+    vi.advanceTimersByTime(1);
+    const err = await pr;
+    expect(err).toBeInstanceOf(DeviceConnectionError);
+    expect(err.message).toBe("no complete answer within 15000 ms");
+    expect(err.code).toBe("ETIMEDOUT");
+  });
+});

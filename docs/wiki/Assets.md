@@ -1449,7 +1449,15 @@ aborted it, at which stage and why. The card's failure line then reads
 
 A run ends *succeeded* (the device came back reporting the image's version),
 *unverified* (it came back but Polaris could not confirm the version — check
-it on the device) or *failed* (the transcript says at which stage). The
+it on the device) or *failed* (the transcript says at which stage).
+
+A run that stops reporting is ended by Polaris on its own. That happens after
+roughly 35 minutes with nothing new in its transcript, or 80 minutes in all
+with the default timeouts. It then goes by the firmware version monitoring
+reads for the device: if that is the version being installed, the run ends
+*succeeded* and its transcript says monitoring confirmed it. Otherwise it ends
+*failed*, asking you to check the device by hand. Either way the maintenance
+window closes. The
 asset's OS/firmware field is not rewritten by the run. It catches up from
 what the device itself reports to monitoring: within about a minute for a
 FortiSwitch or FortiAP (read from its FortiGate's controller table), on the
