@@ -135,6 +135,43 @@ describe("Performance SLA shared legend", () => {
     expect(g._perfSlaShotLegend()).toBeNull();
   });
 
+  it("a Health Checks pill click switches the section to that check with only that member shown", async () => {
+    // _sdwanShowPerfSla hands off to the loader with the member to focus …
+    const calls: unknown[][] = [];
+    g._getChartRangePref = () => "12h";
+    g.showToast = vi.fn();
+    document.body.insertAdjacentHTML("beforeend",
+      '<select id="sdwan-perfsla-select"><option value="HC-A">HC-A</option><option value="HC-B">HC-B</option></select>' +
+      '<div data-shot-section="perfSla"></div>');
+    const linksB = [{ healthCheck: "HC-B", link: "wan1" }, { healthCheck: "HC-B", link: "wan2" }];
+    Object.assign(g._sdwanTabState, { assetId: "a1", hcName: "HC-A", linksByHc: { "HC-A": [], "HC-B": linksB } });
+    (0, eval)(fnSrc("_sdwanShowPerfSla"));
+    const realLoad = g._loadPerfSlaForHealthCheck;
+    g._loadPerfSlaForHealthCheck = (...args: unknown[]) => { calls.push(args); };
+    g._sdwanShowPerfSla("HC-B", "wan2");
+    expect(calls).toEqual([["a1", "HC-B", linksB, "12h", "wan2"]]);
+    expect((document.getElementById("sdwan-perfsla-select") as HTMLSelectElement).value).toBe("HC-B");
+    expect(g._sdwanTabState.hcName).toBe("HC-B");
+    // … a check with no history toasts instead of loading.
+    g._sdwanShowPerfSla("HC-gone", "wan1");
+    expect(calls).toHaveLength(1);
+    expect(g.showToast).toHaveBeenCalled();
+
+    // … and the loader starts with every OTHER member hidden.
+    const start = assetsLines.findIndex((l) => l.startsWith("async function _loadPerfSlaForHealthCheck("));
+    const end = assetsLines.findIndex((l, i) => i > start && l === "}");
+    (0, eval)(assetsLines.slice(start, end + 1).join("\n"));
+    g._sdwanMemberColor = () => "#000";
+    g._chartRollupTier = () => null;
+    g._renderPerfSlaStats = () => {};
+    g.api = { assets: { perfSlaHistory: async () => ({ samples: [sample] }) } };
+    await g._loadPerfSlaForHealthCheck("a1", "HC-B", linksB, "12h", "wan2");
+    expect([...g._sdwanTabState.hiddenMembers]).toEqual(["wan1"]);
+    await g._loadPerfSlaForHealthCheck("a1", "HC-B", linksB, "12h");
+    expect(g._sdwanTabState.hiddenMembers.size).toBe(0);
+    g._loadPerfSlaForHealthCheck = realLoad;
+  });
+
   it("carries ONE Max chip on a rollup tier, which persists and re-renders the charts", () => {
     g.currentUsername = "tester";
     localStorage.clear();

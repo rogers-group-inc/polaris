@@ -112,6 +112,9 @@ dbDescribe("readSdwanMembers — Health Check Status strip", () => {
       [true, false, null],
     ]);
     expect(asked).toContain("sdwanPacketLoss|HC-A|wan1");
+    // The Health Checks pill reads the newest scrape (0 %, under the 20 %
+    // target) with its target alongside: in SLA, so not yellow.
+    expect(members[0]!.healthChecks[0]).toMatchObject({ healthCheck: "HC-A", packetLoss: 0, packetLossThreshold: 20, outOfSla: false });
   });
 
   it("reads an overlay's Link from its newest recent IPsec sample, and nothing from a stale one", async () => {
