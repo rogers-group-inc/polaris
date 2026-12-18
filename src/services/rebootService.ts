@@ -166,7 +166,7 @@ const CRED_FIELDS = [
   "interfacesCredentialId", "lldpCredentialId", "customWidgetCredentialId", "processesCredentialId", "eventLogCredentialId",
 ] as const;
 
-const ASSET_SELECT = {
+export const ASSET_SELECT = {
   id: true, hostname: true, ipAddress: true, dnsName: true, serialNumber: true, manufacturer: true, assetType: true,
   model: true, status: true, monitored: true, fortinetTopology: true, discoveredByIntegrationId: true, lastRebootAt: true,
   monitorCredentialId: true, responseTimeCredentialId: true, cpuMemoryCredentialId: true, temperatureCredentialId: true,
@@ -174,7 +174,7 @@ const ASSET_SELECT = {
   managedAgent: { select: { id: true, installStatus: true, agentVersion: true, osPlatform: true, rebootEnabled: true, rebootCapable: true, bootTime: true, lastSeenAt: true } },
 } as const;
 
-type AssetRow = {
+export type AssetRow = {
   id: string; hostname: string | null; ipAddress: string | null; dnsName: string | null; serialNumber: string | null;
   manufacturer: string | null; assetType: string; model: string | null; status: string; monitored: boolean;
   fortinetTopology: unknown; discoveredByIntegrationId: string | null; lastRebootAt: Date | null;
@@ -184,13 +184,13 @@ type AssetRow = {
   } | null;
 } & Record<(typeof CRED_FIELDS)[number], string | null>;
 
-type IntegrationRow = { id: string; name: string; type: string; config: unknown };
+export type IntegrationRow = { id: string; name: string; type: string; config: unknown };
 
 function assetLabel(a: { hostname: string | null; ipAddress: string | null }): string | undefined {
   return a.hostname || a.ipAddress || undefined;
 }
 
-function isFortinet(manufacturer: string | null | undefined): boolean {
+export function isFortinet(manufacturer: string | null | undefined): boolean {
   if (!manufacturer) return false;
   const canon = normalizeManufacturer(manufacturer) ?? manufacturer;
   return /^fortinet\b/i.test(canon.trim());
@@ -216,10 +216,29 @@ function addressOf(a: { ipAddress: string | null; dnsName: string | null }): str
 
 /** The integration-side opt-in, short of revealing anything: is this token allowed to reboot, and does it exist? */
 function integrationRebootGrant(integration: IntegrationRow | null, deviceName: string | null): { ok: true; label: string } | { ok: false; why: string } {
+  return integrationActionGrant(integration, deviceName, "allowReboot");
+}
+
+/** The integration opt-ins a device action can ride: `allowReboot` (rule 115), `allowPoeReset` (rule 225). */
+export type IntegrationActionFlag = "allowReboot" | "allowPoeReset";
+const ACTION_FLAG_TEXT: Record<IntegrationActionFlag, { toggle: string; verb: string }> = {
+  allowReboot:   { toggle: "Allow reboots",    verb: "reboot it" },
+  allowPoeReset: { toggle: "Allow PoE resets", verb: "reset PoE on it" },
+};
+
+/**
+ * The integration-side opt-in for one device action, short of revealing
+ * anything: does this FortiGate / FortiManager integration carry the flag, and
+ * does the token it would send with exist? Shared by reboot (rule 115) and
+ * PoE reset (rule 225) so the two can never disagree on what "the
+ * integration's token works" means.
+ */
+export function integrationActionGrant(integration: IntegrationRow | null, deviceName: string | null, flag: IntegrationActionFlag): { ok: true; label: string } | { ok: false; why: string } {
+  const text = ACTION_FLAG_TEXT[flag];
   if (!integration) return { ok: false, why: "no FortiGate or FortiManager integration discovered it" };
-  if (integration.type !== "fortigate" && integration.type !== "fortimanager") return { ok: false, why: `a ${integration.type} integration cannot reboot it` };
+  if (integration.type !== "fortigate" && integration.type !== "fortimanager") return { ok: false, why: `a ${integration.type} integration cannot ${text.verb}` };
   const cfg = (integration.config ?? {}) as Record<string, unknown>;
-  if (cfg.allowReboot !== true) return { ok: false, why: `"Allow reboots" is off on the ${integration.name} integration` };
+  if (cfg[flag] !== true) return { ok: false, why: `"${text.toggle}" is off on the ${integration.name} integration` };
   if (integration.type === "fortigate") {
     if (!String(cfg.apiToken || "").trim() || !String(cfg.host || "").trim()) return { ok: false, why: `the ${integration.name} integration has no host or API token` };
   } else {
@@ -260,7 +279,7 @@ async function storedAuthoritiesFor(gate: AssetRow): Promise<StoredAuthority[]> 
 }
 
 /** The controlling FortiGate of a switch / AP as an asset, resolved the one way (fortinetParentKey). */
-async function controllerGateOf(child: AssetRow): Promise<{ gate: AssetRow | null; deviceName: string | null } | null> {
+export async function controllerGateOf(child: AssetRow): Promise<{ gate: AssetRow | null; deviceName: string | null } | null> {
   const stamp = readControllerStamp(child.fortinetTopology);
   if (!stamp.serial && !stamp.name) return null;
   const or = parentAssetWhereOr(stamp);
@@ -276,7 +295,7 @@ async function controllerGateOf(child: AssetRow): Promise<{ gate: AssetRow | nul
   return { gate, deviceName: stamp.name ?? (gate ? readFirewallDeviceName(gate.fortinetTopology) : null) };
 }
 
-async function loadIntegration(id: string | null | undefined): Promise<IntegrationRow | null> {
+export async function loadIntegration(id: string | null | undefined): Promise<IntegrationRow | null> {
   if (!id) return null;
   return prisma.integration.findUnique({ where: { id }, select: { id: true, name: true, type: true, config: true } });
 }
@@ -631,11 +650,19 @@ async function linkFor(plan: RebootPlan): Promise<GateLink> {
     if (typeof cfg.username !== "string" || typeof cfg.password !== "string" || !cfg.password) throw new RebootSendError(`the credential "${cred.name}" has no usable login`);
     return { kind: "login", host: from.host, port: 443, username: cfg.username, password: cfg.password, verifyTls: false, vdom: "root", expectedSerial: from.serial };
   }
-  const integ = from.integration;
-  const fresh = await loadIntegration(integ.id);
-  const grant = integrationRebootGrant(fresh, from.deviceName);
+  return integrationLinkFor(from.integration.id, from.deviceName, "allowReboot");
+}
+
+/**
+ * The live link an integration's own token gives — re-reading the
+ * integration and its opt-in at send time, so a flag switched off after the
+ * click still stops the send. Shared by reboot and PoE reset (rule 225).
+ */
+export async function integrationLinkFor(integrationId: string, deviceName: string | null, flag: IntegrationActionFlag): Promise<GateLink> {
+  const fresh = await loadIntegration(integrationId);
+  const grant = integrationActionGrant(fresh, deviceName, flag);
   if (!grant.ok) throw new RebootSendError(grant.why);
-  const t = await buildTransportForIntegration(fresh!, from.deviceName ?? "");
+  const t = await buildTransportForIntegration(fresh!, deviceName ?? "");
   if (t.kind === "fmg-proxy") return { kind: "fmg-proxy", fmgConfig: t.fmgConfig as FortiManagerConfig, deviceName: t.deviceName, integrationId: t.integrationId, vdom: t.vdom };
   return { kind: "token", host: t.fgConfig.host, port: t.fgConfig.port || 443, token: t.fgConfig.apiToken, verifyTls: t.fgConfig.verifySsl === true, vdom: t.vdom };
 }

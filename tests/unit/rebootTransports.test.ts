@@ -123,6 +123,17 @@ describe("token link", () => {
     expect(h.fgRequest).not.toHaveBeenCalled();
   });
 
+  it("resets PoE on a switch port by {mkey, port} (rule 225), refusing a port that is not a plain token", async () => {
+    h.fgRequest.mockResolvedValue({});
+    const ops = gateOps(TOKEN);
+    expect(await ops.poeReset("S248-LAB", "port5")).toEqual({});
+    expect(h.fgRequest.mock.calls[0].slice(2)).toEqual(["/api/v2/monitor/switch-controller/managed-switch/poe-reset", { query: { vdom: "root" }, body: { mkey: "S248-LAB", port: "port5" } }]);
+    for (const bad of ["port5; x", "port 5", ""]) {
+      await expect(asCall(() => ops.poeReset("S248-LAB", bad))).rejects.toBeInstanceOf(RebootSendError);
+    }
+    expect(h.fgRequest).toHaveBeenCalledTimes(1);
+  });
+
   it("an HTTP / auth / FortiOS error is a refusal (RebootSendError)", async () => {
     const ops = gateOps(TOKEN);
     for (const err of [
@@ -469,6 +480,11 @@ describe("ssh link", () => {
   it("a CLI error in the output is a refusal quoting it", async () => {
     fakeShell((input, emit) => { if (input.endsWith("\n")) emit(`${input.trim()}\r\nentry not found in datasource\r\nCommand fail. Return code -3\r\nFGT-HQ # `); });
     await expect(gateOps(SSH).restartSwitch("Core-9")).rejects.toThrow(/refused "execute switch-controller switch-action restart swtp Core-9": .*Command fail/);
+  });
+
+  it("refuses a PoE reset over the CLI — it is REST-only (rule 225)", async () => {
+    await expect(gateOps(SSH).poeReset("Core-9", "port5")).rejects.toBeInstanceOf(RebootSendError);
+    expect(h.withSshClient).not.toHaveBeenCalled();
   });
 
   it("a shell that cannot open, or an SSH connect failure, is a refusal", async () => {

@@ -36,6 +36,7 @@ import manufacturerProfilesRouter from "./routes/manufacturerProfiles.js";
 import { firmwareRouter, firmwareAssetRouter, firmwareGroupRouter, firmwareRunsRouter } from "./routes/firmware.js";
 import { workloadAssetRouter } from "./routes/workloads.js";
 import { rebootAssetRouter, operationNotifyPolicyRouter } from "./routes/reboot.js";
+import { poeResetAssetRouter } from "./routes/poeReset.js";
 import deviceIconsRouter from "./routes/deviceIcons.js";
 import searchRouter from "./routes/search.js";
 import mapRouter from "./routes/map.js";
@@ -243,6 +244,9 @@ router.use("/assets/:id/workload", workloadAssetRouter);
 // for the same first-match reason. assets:read to read, assets:write to reboot
 // or book, assets:fullwrite to change an agent host's opt-in — gated per route.
 router.use("/assets/:id/reboot", rebootAssetRouter);
+// Power-cycling PoE on one managed-FortiSwitch port (business rule 225), same
+// first-match reason. assets:read to read, assets:write + write scope to send.
+router.use("/assets/:id/poe-reset", poeResetAssetRouter);
 router.use("/assets", assetsRouter);
 router.use("/log-flag-rules", logFlagRulesRouter);
 router.use("/events", eventsRouter);

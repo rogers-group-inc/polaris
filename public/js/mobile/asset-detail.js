@@ -2176,6 +2176,73 @@
     }).join("");
   }
 
+  // ─── Reset PoE (business rule 225) ─────────────────────────────────────
+  // The desktop Interfaces row menu's Reset PoE, as a button on a PoE port's
+  // page. The server decides whether it can be sent (the gate integration's
+  // Allow PoE resets, a controlling FortiGate, nothing running on the switch);
+  // a device it does not apply to at all — not a FortiSwitch, no controller —
+  // gets no button. Sending is assets:write on THIS switch (rule 141 (e)).
+  var POE_HIDDEN_STATES = { unsupported: true, "not-managed": true };
+
+  function loadPoeResetSlot(slot, assetId, ifName) {
+    if (!api.assets.poeResetAvailability) return;
+    api.assets.poeResetAvailability(assetId).then(function (av) {
+      if (!slot.isConnected || !av || POE_HIDDEN_STATES[av.state]) return;
+      var canWrite = scopedVerb("assets", "canEdit", null);
+      var ok = !!av.available && canWrite;
+      var why = !canWrite ? "Needs asset write access on this switch." : (!av.available ? (av.reason || "Not available.") : "");
+      slot.innerHTML = '<button class="btn btn-tonal" id="iface-poe-reset-btn" style="width:100%;margin-top:12px;"' + (ok ? '' : ' disabled') + '>Reset PoE</button>'
+        + (why ? '<div class="muted" style="font-size:12px;margin-top:4px;">' + escapeHtml(why) + '</div>' : '');
+      var btn = slot.querySelector("#iface-poe-reset-btn");
+      if (!ok) return;
+      btn.addEventListener("click", function () {
+        confirmPoeReset(ifName, (av.via && av.via.label) || "its FortiGate").then(function (yes) {
+          if (!yes || !slot.isConnected) return;
+          btn.disabled = true;
+          api.assets.poeReset(assetId, ifName).then(function (res) {
+            btn.disabled = false;
+            PolarisTabs.showSnackbar(res && res.uncertain
+              ? "PoE reset on " + ifName + " was sent, but the answer was lost — check its PoE status after the next poll"
+              : "PoE reset sent on " + ifName + " — its PoE status updates on the next poll");
+          }).catch(function (err) {
+            btn.disabled = false;
+            PolarisTabs.showSnackbar(err && err.message ? err.message : "Could not reset PoE", { error: true });
+          });
+        });
+      });
+    }).catch(function () { /* no button when the check fails */ });
+  }
+
+  /** A confirm as a sheet (never window.confirm — suppressed in some installed PWAs). */
+  function confirmPoeReset(ifName, via) {
+    return new Promise(function (resolve) {
+      var scrim = document.createElement("div");
+      scrim.className = "scrim";
+      scrim.style.zIndex = "1010";
+      var sheet = document.createElement("div");
+      sheet.className = "sheet";
+      sheet.style.zIndex = "1011";
+      sheet.id = "poe-reset-confirm";
+      sheet.innerHTML = ''
+        + '<div class="sheet-handle"></div>'
+        + '<h3 class="sheet-title" style="margin:0 0 4px;">Reset PoE on ' + escapeHtml(ifName) + '?</h3>'
+        + '<p style="margin:0 0 8px;color:var(--md-on-surface-variant);font-size:14px;line-height:20px;">'
+        + 'Power to the port is cut for a moment, through ' + escapeHtml(via) + '. The device on it restarts.</p>'
+        + '<div style="display:flex;gap:12px;justify-content:flex-end;margin-top:16px;">'
+        + '  <button id="poe-reset-cancel" class="btn btn-outlined">Cancel</button>'
+        + '  <button id="poe-reset-ok" class="btn btn-error">Reset PoE</button>'
+        + '</div>';
+      document.body.appendChild(scrim);
+      document.body.appendChild(sheet);
+      var done = false;
+      function close(val) { if (done) return; done = true; scrim.remove(); sheet.remove(); resolve(val); }
+      scrim.addEventListener("click", function () { close(false); });
+      sheet.querySelector("#poe-reset-cancel").addEventListener("click", function () { close(false); });
+      sheet.querySelector("#poe-reset-ok").addEventListener("click", function () { close(true); });
+      if (PolarisTabs.attachSwipeToDismiss) PolarisTabs.attachSwipeToDismiss(sheet, function () { close(false); });
+    });
+  }
+
   function renderInterfacePage(el, iface, info, assetId, monitored) {
     // Rows: status, speed, ip, mac, errors. Keep it tight.
     var rows = [];
@@ -2297,6 +2364,9 @@
       + (canPollDevice()
         ? '<button class="btn btn-tonal" id="iface-page-poll-btn" style="width:100%;margin-top:12px;">Poll device</button>'
         : '')
+      // Reset PoE (business rule 225): filled by loadPoeResetSlot once the
+      // server says whether this switch can be reached for it.
+      + (iface.poeStatus ? '<div id="iface-poe-slot"></div>' : '')
       + (monitored
         ? ''
           + '<div style="font-weight:500;margin:16px 0 8px;">Usage</div>'
@@ -2328,6 +2398,9 @@
         ? '<div style="font-weight:500;margin:16px 0 8px;">Logged in</div>' + fcLogins
           + (neighbors.length ? '<div style="font-weight:500;margin:16px 0 8px;">Neighbor</div>' + neighborHtml : '')
         : '<div style="font-weight:500;margin:16px 0 8px;">Neighbor</div>' + neighborHtml);
+
+    var poeSlot = el.querySelector("#iface-poe-slot");
+    if (poeSlot) loadPoeResetSlot(poeSlot, assetId, iface.ifName);
 
     var pagePollBtn = el.querySelector("#iface-page-poll-btn");
     if (pagePollBtn) pagePollBtn.addEventListener("click", function () {

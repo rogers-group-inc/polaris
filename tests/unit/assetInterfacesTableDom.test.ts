@@ -68,6 +68,11 @@ const FN_NAMES = [
   "_ifaceIpForLookup",
   "_openInterfaceOrNetwork",
   "_rowMonToggleMenuItem",
+  // Reset PoE in the row menu (rule 225).
+  "_poeResetOffered",
+  "_poeResetAvailability",
+  "_poeResetMenuItem",
+  "_confirmPoeReset",
 ];
 
 /** A FortiSwitch-ish device: PoE ports, an aggregate + member, VLAN, tunnels. */
@@ -842,6 +847,78 @@ describe("interface name → interface or network", () => {
     await settle();
     expect(menuCalls).toHaveLength(0);
     expect(openedIface).toBe("port1");
+  });
+});
+
+// Business rule 225: a PoE port of a FortiSwitch gets Reset PoE in its row
+// menu. Whether it can be sent is the server's call (GET …/poe-reset), asked
+// only when a PoE port's menu opens, and the send goes through a confirm.
+describe("Reset PoE in the interface row menu", () => {
+  const clickName = (name: string) => rightClick(rowFor(name).querySelector(".asset-iface-link"));
+  const menuLabels = () => menuCalls[0].items.map((i) => i.label);
+  const item = (label: string) => menuCalls[0].items.find((i) => i.label === label) as any;
+  let confirmAnswer: boolean;
+
+  beforeEach(() => {
+    g._poeResetAvailability._cache = null;
+    confirmAnswer = true;
+    g.showConfirm = vi.fn(async () => confirmAnswer);
+    g.showToast = vi.fn();
+    g.canEditAsset = () => true;
+    g.api.assets.poeResetAvailability = vi.fn(async () => ({ available: true, reason: null, via: { assetId: "G1", label: "HUB1-a" } }));
+    g.api.assets.poeReset = vi.fn(async () => ({ port: "port2", uncertain: null }));
+  });
+
+  it("is offered on a PoE port, asks the server once, and sends the port after a confirm", async () => {
+    clickName("port2");
+    await settle();
+    expect(menuLabels()).toEqual(["Open interface", "Unmonitor", "Reset PoE"]);
+    expect(item("Reset PoE").disabled).toBe(false);
+    item("Reset PoE").onSelect();
+    await settle();
+    expect(g.showConfirm).toHaveBeenCalledWith(expect.stringContaining("Reset PoE on port2"));
+    expect(g.api.assets.poeReset).toHaveBeenCalledWith("AST1", "port2");
+    expect(g.showToast).toHaveBeenCalledWith(expect.stringContaining("PoE reset sent on port2"), "success");
+    // A second menu within the minute reuses the answer.
+    menuCalls.length = 0;
+    clickName("port3");
+    await settle();
+    expect(g.api.assets.poeResetAvailability).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing when the confirm is cancelled", async () => {
+    confirmAnswer = false;
+    clickName("port2");
+    await settle();
+    item("Reset PoE").onSelect();
+    await settle();
+    expect(g.api.assets.poeReset).not.toHaveBeenCalled();
+  });
+
+  it("is disabled with the server's reason when it is not available, and without write access", async () => {
+    g.api.assets.poeResetAvailability = vi.fn(async () => ({ available: false, reason: "\"Allow PoE resets\" is off", via: null }));
+    clickName("port2");
+    await settle();
+    expect(item("Reset PoE")).toMatchObject({ disabled: true, title: "\"Allow PoE resets\" is off" });
+    g._poeResetAvailability._cache = null;
+    g.api.assets.poeResetAvailability = vi.fn(async () => ({ available: true, reason: null, via: null }));
+    g.canEditAsset = () => false;
+    menuCalls.length = 0;
+    clickName("port2");
+    await settle();
+    expect(item("Reset PoE")).toMatchObject({ disabled: true, title: "Needs asset write access on this switch" });
+  });
+
+  it("is not offered on a port with no PoE status, and is left out when the check fails", async () => {
+    clickName("lag1");
+    await settle();
+    expect(menuLabels()).not.toContain("Reset PoE");
+    expect(g.api.assets.poeResetAvailability).not.toHaveBeenCalled();
+    g.api.assets.poeResetAvailability = vi.fn(async () => { throw new Error("500"); });
+    menuCalls.length = 0;
+    clickName("port2");
+    await settle();
+    expect(menuLabels()).toEqual(["Open interface", "Unmonitor"]);
   });
 });
 

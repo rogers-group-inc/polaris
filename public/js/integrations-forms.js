@@ -75,11 +75,28 @@ function allowRebootFormHTML(defaults) {
         'The token’s admin profile needs System read-write (and WiFi &amp; Switch read-write for switches and APs).' +
         '</span>' +
       '</label>' +
+    '</div>' +
+    // "Allow PoE resets" (business rule 225) — same section, same parity.
+    '<div style="display:flex;align-items:flex-start;gap:0.55rem;margin-top:0.75rem">' +
+      '<input type="checkbox" id="f-allowPoeReset" ' + (d.allowPoeReset === true ? "checked" : "") + ' style="margin-top:3px">' +
+      '<label for="f-allowPoeReset" style="margin:0">' +
+        '<strong>Allow PoE resets</strong><br>' +
+        '<span style="font-size:0.8rem;color:var(--color-text-secondary)">' +
+        'Lets this integration’s API token power-cycle PoE on one port of a FortiSwitch its FortiGates manage, ' +
+        'from the port’s row menu on the Interfaces tab, by anyone with Read-Write on Assets. The device on the port restarts. ' +
+        'The token’s admin profile needs WiFi &amp; Switch read-write.' +
+        '</span>' +
+      '</label>' +
     '</div>';
 }
 
 function readAllowRebootFromForm() {
   var el = document.getElementById("f-allowReboot");
+  return el ? el.checked === true : false;
+}
+
+function readAllowPoeResetFromForm() {
+  var el = document.getElementById("f-allowPoeReset");
   return el ? el.checked === true : false;
 }
 
@@ -216,6 +233,7 @@ function getFormConfig() {
     fortigateApiToken: val("f-fortigateApiToken"),
     fortigateVerifySsl: (function () { var el = document.getElementById("f-fortigateVerifySsl"); return el ? el.checked : false; })(),
     allowReboot: readAllowRebootFromForm(),
+    allowPoeReset: readAllowPoeResetFromForm(),
     verboseLogging: readVerboseLoggingFromForm(),
   };
 }
@@ -328,6 +346,7 @@ function getFgtFormConfig() {
     inventoryExcludeInterfaces: invMode === "exclude" ? invIfaces : [],
     inventoryIncludeInterfaces: invMode === "include" ? invIfaces : [],
     allowReboot: readAllowRebootFromForm(),
+    allowPoeReset: readAllowPoeResetFromForm(),
     verboseLogging: readVerboseLoggingFromForm(),
   };
 }

@@ -30,6 +30,16 @@
  *   POST /api/v2/monitor/wifi/managed_ap/restart   { wtpname: <wtp-id> }
  *   GET  /api/v2/monitor/web-ui/state              → results.utc_last_reboot (ms)
  *
+ * And one that is not a reboot but rides the same links (business rule 225),
+ * lab-verified on FortiOS 7.6.9 build3752 from the same schema (2026-12-18;
+ * `access_group: wifi`, "Reset PoE on a given FortiSwitch's port"):
+ *
+ *   POST /api/v2/monitor/switch-controller/managed-switch/poe-reset  { mkey: <switch-id>, port: <port name> }
+ *
+ * PoE reset is REST-only: it is authorised only by an integration's token
+ * (rule 225), which never builds an SSH link, so `sshOps` refuses it rather
+ * than carry a CLI form nothing has verified.
+ *
  * `mkey` is the switch's NAME (its switch-id), which a FortiLink fleet may
  * rename away from the serial — so the runner looks the device up on the
  * gate by SERIAL first, which also proves the gate manages it.
@@ -53,6 +63,7 @@ import { AppError } from "../utils/errors.js";
 
 const REBOOT_PATH = "/api/v2/monitor/system/os/reboot";
 const SWITCH_RESTART_PATH = "/api/v2/monitor/switch-controller/managed-switch/restart";
+const POE_RESET_PATH = "/api/v2/monitor/switch-controller/managed-switch/poe-reset";
 const AP_RESTART_PATH = "/api/v2/monitor/wifi/managed_ap/restart";
 const STATUS_PATH = "/api/v2/monitor/system/status";
 const HA_PATH = "/api/v2/cmdb/system/ha";
@@ -115,6 +126,8 @@ export interface GateOps {
   rebootSelf(message: string): Promise<SendResult>;
   restartSwitch(switchId: string): Promise<SendResult>;
   restartAp(wtpId: string): Promise<SendResult>;
+  /** Power-cycle PoE on one port of a managed FortiSwitch (rule 225). REST links only. */
+  poeReset(switchId: string, port: string): Promise<SendResult>;
   close(): Promise<void>;
 }
 
@@ -310,6 +323,7 @@ function restOps(a: RestAdapter, opts: { envelopeSerial: boolean }): GateOps {
     rebootSelf: (message) => a.post(REBOOT_PATH, { event_log_message: message }),
     restartSwitch: (switchId) => a.post(SWITCH_RESTART_PATH, { mkey: assertCliToken(switchId, "switch-id") }),
     restartAp: (wtpId) => a.post(AP_RESTART_PATH, { wtpname: assertCliToken(wtpId, "FortiAP id") }),
+    poeReset: (switchId, port) => a.post(POE_RESET_PATH, { mkey: assertCliToken(switchId, "switch-id"), port: assertCliToken(port, "port name") }),
     close: () => a.close(),
   };
 }
@@ -419,6 +433,7 @@ function sshOps(l: Extract<GateLink, { kind: "ssh" }>): GateOps {
     rebootSelf: () => send("execute reboot"),
     restartSwitch: (switchId) => send(`execute switch-controller switch-action restart swtp ${assertCliToken(switchId, "switch-id")}`),
     restartAp: (serial) => send(`execute wireless-controller reset-wtp ${assertCliToken(serial, "FortiAP serial")}`),
+    poeReset: async () => { throw new RebootSendError("a PoE reset is sent over the FortiOS REST API only, not the CLI"); },
     close: async () => undefined,
   };
 }
