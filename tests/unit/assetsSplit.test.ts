@@ -77,8 +77,8 @@ describe("assets split — declarations", () => {
   it("each original top-level function and var is declared exactly once across the files", () => {
     const fns = perFile.flatMap((p) => p.fns);
     const vars = perFile.flatMap((p) => p.vars);
-    expect(INVENTORY.functions.length).toBe(905);
-    expect(INVENTORY.vars.length).toBe(189);
+    expect(INVENTORY.functions.length).toBe(906);
+    expect(INVENTORY.vars.length).toBe(190);
     for (const n of INVENTORY.functions) expect(fns.filter((x) => x === n).length, n).toBe(1);
     for (const n of INVENTORY.vars) expect(vars.filter((x) => x === n).length, n).toBe(1);
     expect(fns.length).toBe(INVENTORY.functions.length);

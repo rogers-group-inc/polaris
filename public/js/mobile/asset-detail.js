@@ -3721,7 +3721,9 @@
       else if (ls === "partial") sub.push("tunnel partial");
       else if (ls === "dynamic") sub.push("dial-up");
       var hcChips = (m.healthChecks || []).map(function (h) {
-        var c = h.state === "up" ? "var(--md-success)" : "var(--md-error)";
+        // Alive but over its own SLA target → the warning tone, as the desktop
+        // pill turns yellow (`outOfSla` is absent on an older server).
+        var c = h.state !== "up" ? "var(--md-error)" : h.outOfSla === true ? "var(--md-warning)" : "var(--md-success)";
         var lat = (typeof h.latencyMs === "number") ? (Math.round(h.latencyMs * 100) / 100) + "ms" : "—";
         return '<span style="display:inline-block;margin:2px 4px 0 0;padding:1px 7px;border-radius:10px;font-size:11px;background:var(--md-surface-cont-highest);color:var(--md-on-surface-variant);">'
           + '<span style="color:' + c + '">●</span> ' + escapeHtml(h.healthCheck) + ' ' + escapeHtml(lat) + '</span>';

@@ -133,6 +133,7 @@ export const METRIC_STREAM: Record<string, CadenceStream> = {
   sdwanRuleStatus: "sdwan",
   sdwanSelectedMember: "sdwan",
   sdwanMemberState: "sdwan",
+  sdwanSlaState: "sdwan",
   ipsecThroughputBps: "systemInfo",
   ipsecStatus: "systemInfo",
   customWidgetValue: "systemInfo",

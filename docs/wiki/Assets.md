@@ -2355,13 +2355,14 @@ change.
 Each member's **Health Check Status** strip covers the **last 30 minutes**, one
 segment per SD-WAN poll. Each segment is one colour, or split in two:
 
-- **Red** — a health check reported the member dead at that poll, **or** the
-  member was alive but its latency, jitter or loss was above that health
-  check's own SLA target.
-- **Split red / green** (cut corner to corner, red above the diagonal, green
-  below) — red by the rule above, but at least one other health check still
-  had the member alive and within its SLA targets at that poll. One failing
-  performance monitor on an otherwise healthy link reads as split, not dead.
+- **Red** — a health check reported the member dead at that poll.
+- **Yellow** — the member was alive on every health check, but its latency,
+  jitter or loss was above a health check's own SLA target.
+- **Split** (cut corner to corner, red or yellow above the diagonal, green
+  below) — red or yellow by the rules above, but at least one other health
+  check still had the member alive and within its SLA targets at that poll.
+  One failing performance monitor on an otherwise healthy link reads as split,
+  not dead.
 - **A severity colour** — the member was alive and within its SLA targets, but
   the reading crosses a severity level of one of your SD-WAN
   [automations](Automation-Triggers#sd-wan). The colour is that severity's.
@@ -2371,6 +2372,14 @@ segment per SD-WAN poll. Each segment is one colour, or split in two:
 Hover a segment for its time and state: *down*, *out of SLA*, *down in some
 health checks, up in others*, *out of SLA in some health checks, in SLA in
 others*, or *up — warning by automation*. A poll that never ran leaves no segment.
+
+The **Health Checks** column has one pill per health check with its latest
+latency. The dot is green while the health check has the member alive and red
+when it calls it dead; a pill turns **yellow** when the member is alive but over
+that health check's SLA target, matching the strip. Hover a pill for its
+latency, jitter and loss against each SLA target. **Click a pill** to switch the
+Performance SLA graphs below to that health check, showing only that member
+(**Show all** in the legend brings the others back).
 
 A member's **Link** column is its interface's link state, except for an IPsec
 overlay: a tunnel has no physical link, so an overlay shows its **IPsec tunnel

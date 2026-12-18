@@ -22,7 +22,7 @@ import { logger } from "../../utils/logger.js";
 import { alarmStatusToFlag } from "../../utils/hardwareSensors.js";
 import { median } from "../../utils/stats.js";
 import { coreVector, coreConditionIsBelow, coreSeries, coresToName, formatCoreList } from "../../utils/cpuCores.js";
-import { sdwanDimensionMatch, sdwanChildrenYielding, sdwanOutageKeys, sdwanOutageKey, prepareSdwanWindow } from "../../utils/sdwanDimensions.js";
+import { sdwanDimensionMatch, sdwanChildrenYielding, sdwanOutageKeys, sdwanOutageKey, prepareSdwanWindow, sdwanSampleOutOfSla } from "../../utils/sdwanDimensions.js";
 import { SERIES_CAP, lookbackMsFor, aggregateSinceMs, aggregateFallbackSinceMs, type DbRule, type ScopeAssetRow, type Reading, compareNum, compareValue } from "./ruleModel.js";
 import { assetIsAnsweringProbes, interfaceIsPinned, poeFaultCoversUnpinned, interfaceDimLabel, tunnelIsPinned, storageIsPinned } from "./scope.js";
 import { widgetLevel } from "../../utils/widgetLevel.js";
@@ -1699,6 +1699,42 @@ export async function resolveAssetStateReadings(
       // Business rule 90: a dead wan2 explains its dead overlays.
       return yieldToSdwanParents(trigger, trigger.field, kept, opts?.sdwanYielded);
     }
+    case "sdwanSlaState": {
+      // Business rule 226: whether ONE WAN member meets ONE health check's own
+      // SLA targets, as the FortiGate judges them — `in-sla`, `out-of-sla`
+      // (alive, but latency / jitter / loss ABOVE that check's configured
+      // threshold) or `down` (the check calls it dead). The same rows,
+      // dimensions, dimKey and rule-90 / rule-98 handling as sdwanMemberState,
+      // and the same verdict the members table's yellow strip and pills show
+      // (utils/sdwanDimensions → sdwanSampleOutOfSla), so a rule written from
+      // what the operator sees cannot disagree with it. A metric the health
+      // check sets no target for never breaches — the targets travel on each
+      // row, so a changed SLA applies from the next scrape.
+      const since = new Date(Date.now() - lookbackMsFor(trigger));
+      const rows = await prisma.assetPerfSlaSample.findMany({
+        where: { assetId: { in: ids }, timestamp: { gte: since } },
+        orderBy: [{ assetId: "asc" }, { healthCheck: "asc" }, { link: "asc" }, { timestamp: "desc" }],
+        select: {
+          assetId: true, healthCheck: true, link: true, timestamp: true, state: true,
+          latencyMs: true, jitterMs: true, packetLoss: true,
+          latencyThresholdMs: true, jitterThresholdMs: true, packetLossThreshold: true,
+        },
+      });
+      const filtered = rows.filter((r) => sdwanDimensionMatch(r.healthCheck, df.healthCheck) && sdwanDimensionMatch(r.link, df.link));
+      const slaState = (x: typeof rows[number]): string =>
+        x.state !== "up" ? "down" : sdwanSampleOutOfSla(x) ? "out-of-sla" : "in-sla";
+      const memberReadings: Reading[] = groupSeries(filtered, (r) => `${r.assetId}|${r.healthCheck}|${r.link}`).map((g) => {
+        const r = g[0]!;
+        const a = index.get(r.assetId)!;
+        return {
+          ...mk(a, `${r.healthCheck}|${r.link}`, `${r.healthCheck} / ${r.link}`, slaState(r)),
+          series: g.slice(0, SERIES_CAP).map(slaState),
+          readingAt: r.timestamp,
+        };
+      });
+      const kept = await filterByMemberIp(df, memberReadings);
+      return yieldToSdwanParents(trigger, trigger.field, kept, opts?.sdwanYielded);
+    }
     case "sdwanRuleStatus": case "sdwanSelectedMember": {
       const rows = await prisma.assetSdwanRule.findMany({ where: { assetId: { in: ids } }, select: { assetId: true, ruleName: true, status: true, selectedMember: true, updatedAt: true } });
       const col = trigger.field === "sdwanRuleStatus" ? "status" : "selectedMember";
@@ -1854,7 +1890,7 @@ export interface SweepStateRow {
 
 /** The conditions that read what the SD-WAN cadence collects. */
 const SDWAN_TARGETS: ReadonlySet<string> = new Set([
-  "sdwanRuleStatus", "sdwanSelectedMember", "sdwanMemberState", "sdwanLatencyMs", "sdwanJitterMs", "sdwanPacketLoss",
+  "sdwanRuleStatus", "sdwanSelectedMember", "sdwanMemberState", "sdwanSlaState", "sdwanLatencyMs", "sdwanJitterMs", "sdwanPacketLoss",
 ]);
 
 /**
