@@ -994,8 +994,8 @@ engine's lookback — so the pin is a **gate**, never a side effect of retention
 
 ### SD-WAN member IP address
 
-**SD-WAN member state** and **SD-WAN latency / jitter / packet loss** conditions
-can be narrowed by each member's current address
+**SD-WAN member state**, **SD-WAN SLA status** and **SD-WAN latency / jitter /
+packet loss** conditions can be narrowed by each member's current address
 ([rule 98](Business-Rules#rule-98)). Add it with **+ Condition → SD-WAN member
 IP address**. It is a filter row, like a health-check or hostname filter, and it
 narrows every SD-WAN member condition in its group. Choose **is not** or **is**
@@ -1050,9 +1050,27 @@ Each fires only about its own ports, and the two never replace each other.
 ## SD-WAN
 
 The SD-WAN conditions are **SD-WAN latency**, **SD-WAN jitter** and **SD-WAN
-packet loss** (asset metrics) and **SD-WAN member state** (asset state). Each
-one is about a health check's view of a member. The condition row has a picker
-for each: **health check** and **member**.
+packet loss** (asset metrics) and **SD-WAN member state** and **SD-WAN SLA
+status** (asset state). Each one is about a health check's view of a member.
+The condition row has a picker for each: **health check** and **member**.
+
+### Alert when a member is out of SLA
+
+**SD-WAN SLA status** compares each member against the SLA targets set on the
+health check itself on the FortiGate, so you do not type a threshold
+([rule 226](Business-Rules#rule-226)). It reads one of three values:
+
+- **in-sla**: the health check has the member alive, and its latency, jitter
+  and packet loss are all at or under that health check's targets.
+- **out-of-sla**: the member is alive but at least one reading is above its
+  target. This is what the SD-WAN tab shows **yellow**.
+- **down**: the health check calls the member dead (the red on the tab).
+
+Use *SD-WAN SLA status is out-of-sla* to alert on the yellow only, or *is not
+in-sla* to alert on yellow and red together. A metric the health check sets no
+target for never counts. If someone changes a target on the FortiGate, the next
+poll uses the new one. Add *sustained for* a few polls if a single slow poll
+should not page anyone.
 
 ### Pick several health checks or members
 
@@ -1094,7 +1112,7 @@ packets, every overlay on it loses packets too. Polaris raises the wan2 alert
 and holds back the overlay alerts
 ([rule 90](Business-Rules#rule-90)).
 
-- It applies to all four SD-WAN conditions above.
+- It applies to all five SD-WAN conditions above.
 - An overlay is held back while its underlay is over the same line in the same
   automation, or while any automation has an open alert on the same condition
   about the underlay.
@@ -1111,9 +1129,9 @@ Polaris learns which port a tunnel rides from the FortiGate's IPsec
 configuration. A tunnel on a VLAN sub-interface (such as `wan1.100`) is traced
 back to its physical port.
 
-The **Health Check Status** strip on the device's SD-WAN tab also uses these
-automations: a poll that would cross one of their severity levels is coloured by
-that severity. See [Assets](Assets#sd-wan-fortigate-firewalls).
+The **Health Check Status** strip on the device's SD-WAN tab also uses the
+latency, jitter and packet loss automations: an in-SLA poll that would cross one
+of their severity levels is coloured by that severity. See [Assets](Assets#sd-wan-fortigate-firewalls).
 
 ### Averages forget an outage
 

@@ -446,6 +446,9 @@ export const FIELD_META: Record<string, { label: string; kind: "enum" | "bool" |
   // "up" | "down" in `normalizeSdwanState`, so both values are known up front
   // and a typed "dead" would build a rule that reads false forever.
   sdwanMemberState: { label: "SD-WAN member state", kind: "enum", values: ["up", "down"] },
+  // Rule 226 — closed for the same reason: readings.ts derives exactly these
+  // three from the row (dead → "down", over a target → "out-of-sla").
+  sdwanSlaState: { label: "SD-WAN SLA status", kind: "enum", values: ["in-sla", "out-of-sla", "down"] },
 };
 
 export const CHANGE_TYPE_META: Record<string, string> = {

@@ -721,6 +721,10 @@ export const ASSET_STATE_FIELDS = [
   // (health check, WAN member), so it is the member that gets named in the
   // alert rather than the gate.
   "sdwanMemberState",
+  // Business rule 226: whether that member meets the health check's OWN SLA
+  // targets — "in-sla" / "out-of-sla" / "down" — from the same sample rows and
+  // the same verdict as the members table's yellow (sdwanSampleOutOfSla).
+  "sdwanSlaState",
 ] as const;
 
 // ─── Host-metric trigger ────────────────────────────────────────────────────
