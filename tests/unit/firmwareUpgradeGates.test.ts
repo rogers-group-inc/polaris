@@ -554,3 +554,90 @@ describe("getUpgradeAvailability", () => {
     expect(a.reason).toMatch(/none for platform S548DF/);
   });
 });
+
+// Prod 2026-12-17: a FortiSwitch upgraded while its run sat at "Writing image
+// 87%" for an hour — the engine parked in a request with no deadline, the hold
+// still open, the General tab already reading 7.6.8. The watchdog ends a run
+// that stops reporting; the POLLED version decides how. Real timers, with
+// every budget cut to milliseconds (quiet limit 60 ms, total 150 ms).
+describe("the stall watchdog", { timeout: 20_000 }, () => {
+  type EngineCtx = { onStage: (s: string) => void; onLog: (l: string, m: string) => void; signal?: AbortSignal };
+  const tiny = {
+    timeouts: {
+      commandMs: 5, transferMs: 20, rebootDownMs: 10, rebootUpMs: 10, verifyRetries: 1, verifyRetryDelayMs: 5,
+      recoveryWaitMs: 10, recoveryPollMs: 5, switchUpgradeMs: 30, probeMs: 5, uploadIdleMs: 10, uploadAnswerMs: 10,
+      clusterSettleMs: 10, heartbeatMs: 5,
+    },
+  };
+  const startTiny = () => startFirmwareUpgrade({ assetId: "asset-1", imageId: "img-primary", actor: "tester", overrides: tiny });
+  const TERMINAL = new Set(["firmware.upgrade_succeeded", "firmware.upgrade_failed", "firmware.upgrade_aborted"]);
+  const terminal = () => eventLog.logEvent.mock.calls.map((c) => c[0] as { action: string; message: string; details: Record<string, unknown> }).filter((e) => TERMINAL.has(e.action));
+  const settle = () => vi.waitFor(() => expect(terminal()).toHaveLength(1), { timeout: 15_000, interval: 10 });
+  const lastWrite = async () => {
+    const { prisma } = await import("../../src/db.js");
+    return vi.mocked(prisma.firmwareUpgradeRun.update).mock.calls.at(-1)![0] as { data: { status: string; result: string; error: string | null; verifiedVersion: string | null; log: Array<{ msg: string }> } };
+  };
+  // Parked at deploying for good, deaf to the abort; `polled` is what discovery reads meanwhile.
+  const hangAtDeploy = (polled: string | null, chatter = false) => h.engineRun.mockImplementation(((c: EngineCtx) => {
+    c.onStage("deploying");
+    h.state.asset = { ...h.state.asset, osVersion: polled };
+    if (chatter) {
+      const t = setInterval(() => c.onLog("info", "still flashing"), 10);
+      c.signal!.addEventListener("abort", () => clearInterval(t), { once: true });
+    }
+    return new Promise(() => { /* never settles */ });
+  }) as never);
+  afterEach(() => { h.engineRun.mockImplementation(async () => h.state.engineOutcome); });
+
+  it("a silent run whose device now reads the target version ends succeeded, verified by monitoring, hold released", async () => {
+    hangAtDeploy("S108FF-v7.6.8-build1164,260709 (GA)");
+    await startTiny();
+    await settle();
+    const w = await lastWrite();
+    expect(w.data).toMatchObject({ status: "succeeded", result: "upgraded", verifiedVersion: "S108FF-v7.6.8-build1164,260709 (GA)" });
+    const log = w.data.log.map((l) => l.msg);
+    // Either limit may trip first at millisecond budgets on a loaded box.
+    expect(log.some((m) => /^the run stopped: (nothing reported for \d+ min during deploying|no result \d+ min after it started)/.test(m))).toBe(true);
+    expect(log.some((m) => /monitoring reads .*recorded as upgraded/.test(m))).toBe(true);
+    const ev = terminal()[0]!;
+    expect(ev.action).toBe("firmware.upgrade_succeeded");
+    expect(ev.details).toMatchObject({ verifiedBy: "monitoring", stalled: true, lastStage: "deploying" });
+    expect(h.releaseMaintenanceHold).toHaveBeenCalledTimes(1);
+  });
+
+  it("a silent run whose device still reads the old version fails, asking for a check by hand", async () => {
+    hangAtDeploy("7.4.3 build0542");
+    await startTiny();
+    await settle();
+    const w = await lastWrite();
+    expect(w.data).toMatchObject({ status: "failed", result: "failed" });
+    expect(w.data.error).toMatch(/^The run stopped \((nothing reported|no result) .*\); monitoring reads 7\.4\.3 build0542, not 7\.6\.8 build1164 — verify the device by hand$/);
+    expect(terminal()[0]!.action).toBe("firmware.upgrade_failed");
+    expect(h.releaseMaintenanceHold).toHaveBeenCalledTimes(1);
+  });
+
+  it("a bare major is not proof, and no version is not proof", async () => {
+    hangAtDeploy("7");
+    await startTiny();
+    await settle();
+    expect((await lastWrite()).data.status).toBe("failed");
+  });
+
+  it("a run that keeps talking but never finishes is ended by its total budget", async () => {
+    hangAtDeploy("7.4.3 build0542", true);
+    await startTiny();
+    await settle();
+    const w = await lastWrite();
+    expect(w.data.status).toBe("failed");
+    expect(w.data.error).toMatch(/no result \d+ min after it started \(its own budget is \d+ min\)/);
+  });
+
+  it("never fires on a run that finishes inside its limits", async () => {
+    await startTiny();
+    await settle();
+    expect(terminal()[0]!.action).toBe("firmware.upgrade_succeeded");
+    expect(terminal()[0]!.details.stalled).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 250));
+    expect(terminal()).toHaveLength(1);
+  });
+});

@@ -17,7 +17,7 @@ import { createServer, request, type Server } from "node:https";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { X509Certificate } from "node:crypto";
-import type { AddressInfo } from "node:net";
+import { createServer as createNetServer, type AddressInfo, type Server as NetServer, type Socket } from "node:net";
 import { PinnedTlsAgent, CertPinRefusedError } from "../../src/utils/pinnedTlsAgent.js";
 import { fortinetSerialPrecheck } from "../../src/services/firmwareEngines/deviceHttp.js";
 
@@ -89,6 +89,50 @@ describe("PinnedTlsAgent", () => {
     await get(port, agent);
     await get(port, agent);
     expect(calls).toBe(2);
+  });
+
+  // Prod 2026-12-17: a FortiSwitch mid-flash accepted TCP and never finished
+  // the handshake. The request has no socket yet, so its own timeout never
+  // armed — only the agent's connect budget can end it.
+  describe("connect budget", () => {
+    let silent: NetServer | null = null;
+    const held: Socket[] = [];
+    afterEach(async () => {
+      for (const s of held.splice(0)) s.destroy();
+      if (silent) await new Promise<void>((resolve) => silent!.close(() => resolve()));
+      silent = null;
+    });
+    async function serveSilent(): Promise<number> {
+      silent = createNetServer((s) => { held.push(s); /* accept, never speak TLS */ });
+      await new Promise<void>((resolve) => silent!.listen(0, "127.0.0.1", resolve));
+      return (silent.address() as AddressInfo).port;
+    }
+
+    it("fails a handshake that never completes after connectTimeoutMs", async () => {
+      const port = await serveSilent();
+      const agent = new PinnedTlsAgent(async () => ({ ok: true }), { connectTimeoutMs: 200 });
+      const t0 = Date.now();
+      await expect(get(port, agent)).rejects.toThrow(/did not complete within 200 ms/);
+      expect(Date.now() - t0).toBeLessThan(5_000);
+    });
+
+    it("uses the request's own timeout when it names one", async () => {
+      const port = await serveSilent();
+      const agent = new PinnedTlsAgent(async () => ({ ok: true }), { connectTimeoutMs: 60_000 });
+      const err = await new Promise<Error>((resolve) => {
+        const req = request({ host: "127.0.0.1", port, path: "/", method: "GET", agent, timeout: 150 }, () => resolve(new Error("answered")));
+        req.on("error", resolve);
+        req.end();
+      });
+      expect(err.message).toMatch(/did not complete within 150 ms/);
+    });
+
+    it("bounds a pin check that never settles", async () => {
+      const port = await serve();
+      const agent = new PinnedTlsAgent(() => new Promise(() => { /* the pin lookup hangs */ }), { connectTimeoutMs: 200 });
+      await expect(get(port, agent)).rejects.toThrow(/did not complete within 200 ms/);
+      expect(seen).toEqual([]);
+    });
   });
 });
 
