@@ -101,7 +101,7 @@ function installStubs() {
   g.__tooltipFns = [] as Array<(t: Element) => string>;
   g._wireChartTooltip = (_c: Element, fn: (t: Element) => string) => { g.__tooltipFns.push(fn); };
   g._sdwanTabState = { hiddenMembers: new Set() };
-  g._perfSlaShotStats = () => "";
+  g._perfSlaShotLegend = () => null;
 }
 
 beforeEach(() => {

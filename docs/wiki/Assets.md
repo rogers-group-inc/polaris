@@ -2341,7 +2341,9 @@ and overlays, grouped by zone, with per-health-check state), **SD-WAN Rules**
 highlighted) and **Performance SLA** (latency, jitter and packet-loss charts per
 health check). One member legend above the Performance SLA charts drives all
 three: click a member to hide or show it, double-click to show only that
-member, and **Show all** brings everything back.
+member, and **Show all** brings everything back. A Performance SLA chart's
+camera draws that legend into the image too — a colour swatch beside each
+member it shows — so a pasted chart says which line is which.
 
 The members table lists what the gate reported on its **most recent** SD-WAN
 poll. When you remove an interface from an SD-WAN zone (or delete a health
