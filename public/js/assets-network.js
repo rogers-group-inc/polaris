@@ -25,36 +25,42 @@ function _sdwanMemberColor(name, members) {
 // Compact "Health Check Status" strip — one segment per recent scrape.
 //
 // A segment is judged server-side (readSdwanMembers → sdwanSegmentVerdict):
-//   red    — dead in some health check, or alive but over that health check's
-//            own SLA target (`outOfSla`): the FortiGate's verdict wins outright;
+//   red    — dead in some health check (the FortiGate's liveness verdict);
+//   yellow — alive in every health check, but over some check's own SLA
+//            target (`outOfSla`). The FortiGate's SLA verdict, so it wins
+//            over any automation severity;
 //   severity colour — alive and in SLA, but an SD-WAN automation's severity
 //            tier would fire on the reading (`severity`), in the flat per-
 //            severity palette (PolarisChartSeverity.downColorOf) that holds on
 //            every theme;
 //   green  — alive, in SLA, and no automation tier crossed.
-//   red / green split — a red scrape (`partial`) in which at least one health
+//   split  — a red or yellow scrape (`partial`) in which at least one health
 //            check still read the member alive and in SLA: the segment is cut
-//            corner to corner (bottom-left → top-right), red above, green below,
-//            so one failing performance monitor no longer reads as a dead link.
+//            corner to corner (bottom-left → top-right), red / yellow above,
+//            green below, so one failing performance monitor no longer reads
+//            as a dead link.
 //
 // The strip is pure color: its segments carry no text at all. The table
 // screenshot rasterizes the live DOM, so the strip reaches the image as it
 // looks here — but its FALLBACK composer (_screenshotTableElText) re-draws cell
 // TEXT, and there the column came out blank. data-shot-text/-color hand that
 // path the summary the segments add up to instead.
+// The out-of-SLA yellow, shared by the strip and the Health Checks pills so the
+// two always agree. Flat on every theme, like the strip's red and green.
+var _SDWAN_SLA_YELLOW = "#f5c400";
 function _sdwanStripSegment(r) {
-  var UP = "#2ecc40", DOWN = "#e02020";
+  var UP = "#2ecc40", DOWN = "#e02020", SLA = _SDWAN_SLA_YELLOW;
   // `background` is what the segment paints; `color` stays the single colour
-  // the summary and screenshot fallback read (a split segment counts as red).
-  // "to bottom right" puts the 50% hard stop on the bottom-left → top-right
-  // diagonal whatever the segment's width.
-  var SPLIT = "linear-gradient(to bottom right, " + DOWN + " 50%, " + UP + " 50%)";
+  // the summary and screenshot fallback read (a split segment counts as its
+  // failing half). "to bottom right" puts the 50% hard stop on the
+  // bottom-left → top-right diagonal whatever the segment's width.
+  function split(c) { return "linear-gradient(to bottom right, " + c + " 50%, " + UP + " 50%)"; }
   if (!r.up) return r.partial
-    ? { color: DOWN, background: SPLIT, label: "down in some health checks, up in others" }
+    ? { color: DOWN, background: split(DOWN), label: "down in some health checks, up in others" }
     : { color: DOWN, label: "down" };
   if (r.outOfSla) return r.partial
-    ? { color: DOWN, background: SPLIT, label: "out of SLA in some health checks, in SLA in others" }
-    : { color: DOWN, label: "out of SLA" };
+    ? { color: SLA, background: split(SLA), label: "out of SLA in some health checks, in SLA in others" }
+    : { color: SLA, label: "out of SLA" };
   if (r.severity) {
     var cs = window.PolarisChartSeverity;
     return { color: cs && cs.downColorOf ? cs.downColorOf(r.severity) : DOWN, label: "up — " + r.severity + " by automation" };
@@ -65,11 +71,12 @@ function _sdwanStatusStripHTML(recent) {
   if (!recent || !recent.length) return '<span style="color:var(--color-text-tertiary)">—</span>';
   // `up` counts alive, in-SLA scrapes — a severity-shaded one is still up, and
   // the summary names the worst severity beside the count instead.
-  var up = 0;
+  var up = 0, anyDown = false;
   var worst = null;
   var order = (window.PolarisChartSeverity && window.PolarisChartSeverity.SEV_ORDER) || [];
   var segs = recent.map(function (r) {
     var seg = _sdwanStripSegment(r);
+    if (!r.up) anyDown = true;
     if (r.up && !r.outOfSla) {
       up++;
       if (r.severity && (worst === null || order.indexOf(r.severity) > order.indexOf(worst))) worst = r.severity;
@@ -78,7 +85,8 @@ function _sdwanStatusStripHTML(recent) {
       '" style="flex:1 1 auto;min-width:2px;height:16px;background:' + (seg.background || seg.color) + '"></span>';
   }).join("");
   var allUp = up === recent.length;
-  var shotColor = !allUp ? MONITOR_STATE_COLORS.down
+  // Not all up: red when a scrape was dead, yellow when every miss was an SLA miss.
+  var shotColor = !allUp ? (anyDown ? MONITOR_STATE_COLORS.down : _SDWAN_SLA_YELLOW)
     : worst ? _sdwanStripSegment({ up: true, severity: worst }).color : MONITOR_STATE_COLORS.up;
   return '<span data-shot-text="' + (allUp ? '▲ ' : '▼ ') + up + '/' + recent.length + ' up' + (worst ? ' · ' + worst : '') + '"' +
     ' data-shot-color="' + shotColor + '"' +
@@ -126,14 +134,28 @@ function _sdwanMembersTableHTML(members) {
   // the cell content (not td padding) so it survives applyTableLayout's
   // column resize/reorder.
   function memberRow(m, indented) {
+    // A pill's dot is the check's liveness; an alive check over its own SLA
+    // target (`outOfSla`, the strip's yellow by the same rule) turns the whole
+    // pill yellow. Its tooltip gives each reading against its target. A click
+    // opens the Performance SLA graphs on this health check with only this
+    // member shown (_sdwanShowPerfSla, wired in _wireSdwanTab).
     var hcChips = (m.healthChecks || []).map(function (h) {
-      var c = h.state === "up" ? MONITOR_STATE_COLORS.up : MONITOR_STATE_COLORS.down;
-      var lat = (typeof h.latencyMs === "number") ? (Math.round(h.latencyMs * 100) / 100) + "ms" : "—";
-      return '<span title="' + escapeHtml(h.healthCheck) +
-        ' · jitter ' + (typeof h.jitterMs === "number" ? (Math.round(h.jitterMs * 100) / 100) + "ms" : "—") +
-        ' · loss ' + (typeof h.packetLoss === "number" ? h.packetLoss + "%" : "—") +
-        '" class="badge hue-pill" style="--hue:var(--color-text-tertiary);margin:0 4px 2px 0;text-transform:none">' +
-        '<span data-shot-text="' + (h.state === "up" ? '▲' : '▼') + '" style="color:' + c + '">●</span> ' +
+      var dead = h.state !== "up";
+      var sla = !dead && h.outOfSla === true;
+      var c = dead ? MONITOR_STATE_COLORS.down : sla ? _SDWAN_SLA_YELLOW : MONITOR_STATE_COLORS.up;
+      function num(v, unit) { return typeof v === "number" ? (Math.round(v * 100) / 100) + unit : "—"; }
+      function vsTarget(v, t, unit) { return num(v, unit) + (typeof t === "number" ? " / SLA " + num(t, unit) : ""); }
+      var lat = num(h.latencyMs, "ms");
+      var tip = h.healthCheck + (dead ? " · dead" : sla ? " · out of SLA" : "") +
+        " · latency " + vsTarget(h.latencyMs, h.latencyThresholdMs, "ms") +
+        " · jitter " + vsTarget(h.jitterMs, h.jitterThresholdMs, "ms") +
+        " · loss " + vsTarget(h.packetLoss, h.packetLossThreshold, "%") +
+        " · click to show its Performance SLA graphs for " + m.link;
+      return '<span title="' + escapeHtml(tip) + '"' +
+        ' class="badge hue-pill sdwan-hc-pill" data-hc="' + escapeHtml(h.healthCheck) + '" data-link="' + escapeHtml(m.link) + '"' +
+        ' role="button" tabindex="0"' +
+        ' style="--hue:' + (sla ? _SDWAN_SLA_YELLOW : 'var(--color-text-tertiary)') + ';margin:0 4px 2px 0;text-transform:none;cursor:pointer">' +
+        '<span data-shot-text="' + (dead ? '▼' : sla ? '◆' : '▲') + '" style="color:' + c + '">●</span> ' +
         escapeHtml(h.healthCheck) + ' ' + lat + '</span>';
     }).join("") || '<span style="color:var(--color-text-tertiary)">—</span>';
     var link = _sdwanMemberLinkHTML(m);
@@ -422,6 +444,21 @@ function _wireSdwanTab(a, rules, links) {
     _loadPerfSlaForHealthCheck(a.id, hcNames[0], linksByHc[hcNames[0]] || [], range);
   }
 
+  // A Health Checks pill in the members table → the Performance SLA graphs
+  // below switch to that health check with only that member shown.
+  var membersTableEl = document.getElementById("sdwan-members-table");
+  if (membersTableEl) {
+    var openPill = function (e) {
+      var pill = e.target.closest && e.target.closest(".sdwan-hc-pill");
+      if (!pill) return;
+      if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      _sdwanShowPerfSla(pill.getAttribute("data-hc"), pill.getAttribute("data-link"));
+    };
+    membersTableEl.addEventListener("click", openPill);
+    membersTableEl.addEventListener("keydown", openPill);
+  }
+
   // Canonical column-layout template (resize + hover-gear chooser), persisted
   // by table-type so widths apply across every FortiGate's SD-WAN tab.
   if (typeof applyTableLayout === "function") {
@@ -458,11 +495,34 @@ function _wireSdwanTab(a, rules, links) {
   });
 }
 
+// Switch the Performance SLA section to `hcName` with only `link` shown — the
+// members table's Health Checks pill click. Same load as the health-check
+// selector (every member is fetched, so the legend can bring the others back
+// with Show all), then scrolls the section into view.
+function _sdwanShowPerfSla(hcName, link) {
+  var st = _sdwanTabState;
+  if (!st || !hcName || !st.linksByHc[hcName]) {
+    if (typeof showToast === "function") showToast("No Performance SLA history for " + hcName, "info");
+    return;
+  }
+  var sel = document.getElementById("sdwan-perfsla-select");
+  if (sel) sel.value = hcName;
+  st.hcName = hcName;
+  var custom = document.getElementById("sdwan-latency-chart");
+  var range = custom && custom.dataset.from && custom.dataset.to
+    ? { from: custom.dataset.from, to: custom.dataset.to }
+    : _getChartRangePref("assetSdwan", "24h");
+  _loadPerfSlaForHealthCheck(st.assetId, hcName, st.linksByHc[hcName], range, link);
+  var section = document.querySelector('[data-shot-section="perfSla"]');
+  if (section && section.scrollIntoView) section.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 // Load every member of a health-check in parallel and overlay them on the
 // three metric charts (one colored line per member). `members` is the array of
 // link objects (from /perf-sla-links) for this health-check; they share the
-// same SLA thresholds.
-async function _loadPerfSlaForHealthCheck(assetId, hcName, members, range) {
+// same SLA thresholds. `focusLink` (optional) starts with every OTHER member
+// hidden, as a legend double-click would.
+async function _loadPerfSlaForHealthCheck(assetId, hcName, members, range, focusLink) {
   var latEl  = document.getElementById("sdwan-latency-chart");
   var jitEl  = document.getElementById("sdwan-jitter-chart");
   var lossEl = document.getElementById("sdwan-loss-chart");
@@ -507,7 +567,8 @@ async function _loadPerfSlaForHealthCheck(assetId, hcName, members, range) {
     // Stash render state so the clickable legend can re-render all three charts
     // on toggle. Reset per-member visibility whenever the health-check changes.
     _sdwanTabState.perfSla = { series: series, copts: copts, thr: thr, data: first && first.data };
-    _sdwanTabState.hiddenMembers = new Set();
+    _sdwanTabState.hiddenMembers = new Set(focusLink && memberNames.indexOf(focusLink) >= 0
+      ? memberNames.filter(function (n) { return n !== focusLink; }) : []);
     _renderPerfSlaStats(stats, series, first && first.data, hcName);
     _renderAllPerfSlaCharts();
   } catch (err) {

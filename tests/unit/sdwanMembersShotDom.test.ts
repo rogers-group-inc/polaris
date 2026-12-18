@@ -94,6 +94,9 @@ beforeEach(() => {
   g._fmtTooltipTs = (t: unknown) => String(t);
   g._fmtBytes = (b: number) => `${b}B`;
   g._fmtBitsPerSec = (b: number) => `${b}bps`;
+  // The out-of-SLA yellow the strip and the pills share — a top-level var, not
+  // a function, so it is lifted out of the source on its own.
+  (0, eval)(assetsLines.find((l) => l.startsWith("var _SDWAN_SLA_YELLOW"))!);
   for (const name of FN_NAMES) (0, eval)(fnSrc(name));
 
   doc.body.innerHTML = g._sdwanMembersTableHTML(makeMembers());
@@ -132,7 +135,7 @@ describe("SD-WAN Members table — screenshot legibility", () => {
     expect(shotColor("Overlay-1", "hcstatus")).toBe(DOWN);
   });
 
-  it("paints an out-of-SLA scrape red and an automation-tiered one in its severity", () => {
+  it("paints an out-of-SLA scrape yellow and an automation-tiered one in its severity", () => {
     (win as any).PolarisChartSeverity = {
       SEV_ORDER: ["notice", "informational", "warning", "serious", "critical"],
       downColorOf: (s: string) => ({ warning: "#f9a825", serious: "#e65100" } as Record<string, string>)[s] ?? "#d32f2f",
@@ -146,7 +149,7 @@ describe("SD-WAN Members table — screenshot legibility", () => {
       { timestamp: ts, up: true, outOfSla: false, severity: "serious" },
     ]);
     const segs = Array.from(span.querySelectorAll("span[title]"));
-    expect(segs.map((s) => s.getAttribute("style")!.match(/background:([^;"]+)/)![1])).toEqual(["#2ecc40", "#e02020", "#f9a825", "#e65100"]);
+    expect(segs.map((s) => s.getAttribute("style")!.match(/background:([^;"]+)/)![1])).toEqual(["#2ecc40", "#f5c400", "#f9a825", "#e65100"]);
     expect(segs[1]!.getAttribute("title")).toContain("out of SLA");
     // Out of SLA is not "up" for the count; the tiered ones still are, and
     // the summary names the worst severity beside it.
@@ -164,11 +167,40 @@ describe("SD-WAN Members table — screenshot legibility", () => {
     const segs = Array.from(span.querySelectorAll("span[title]"));
     const bg = segs.map((s) => s.getAttribute("style")!.match(/background:([^"]+)/)![1]);
     expect(bg[0]).toBe("linear-gradient(to bottom right, #e02020 50%, #2ecc40 50%)");
-    expect(bg[1]).toBe(bg[0]);
+    // An SLA miss splits yellow / green, not red.
+    expect(bg[1]).toBe("linear-gradient(to bottom right, #f5c400 50%, #2ecc40 50%)");
     expect(bg[2]).toBe("#e02020");
     expect(segs[0]!.getAttribute("title")).toContain("down in some health checks");
     expect(g._shotCellText(span)).toBe("▼ 0/3 up");
     expect(g._shotCellColor(span)).toBe(DOWN);
+  });
+
+  it("summarises a strip whose only misses are SLA misses in yellow, not red", () => {
+    const ts = "2026-08-20T12:00:00.000Z";
+    const span = doc.createElement("div");
+    span.innerHTML = g._sdwanStatusStripHTML([
+      { timestamp: ts, up: true, outOfSla: true, severity: null, partial: false },
+      { timestamp: ts, up: true, outOfSla: false, severity: null, partial: false },
+    ]);
+    expect(g._shotCellText(span)).toBe("▼ 1/2 up");
+    expect(g._shotCellColor(span)).toBe("#f5c400");
+  });
+
+  it("turns an out-of-SLA health-check pill yellow and gives each reading against its target", () => {
+    const m = makeMembers();
+    m[0]!.healthChecks[0] = {
+      healthCheck: "Microsoft", state: "up", latencyMs: 214.03, jitterMs: 1, packetLoss: 0,
+      latencyThresholdMs: 150, jitterThresholdMs: 30, packetLossThreshold: 2, outOfSla: true,
+    } as never;
+    doc.body.innerHTML = g._sdwanMembersTableHTML(m);
+    const pills = Array.from(cell("wan1", "checks").querySelectorAll(".sdwan-hc-pill"));
+    expect(pills[0]!.getAttribute("style")).toContain("--hue:#f5c400");
+    expect(pills[0]!.getAttribute("title")).toContain("out of SLA");
+    expect(pills[0]!.getAttribute("title")).toContain("latency 214.03ms / SLA 150ms");
+    expect(pills[0]!.getAttribute("data-hc")).toBe("Microsoft");
+    expect(pills[0]!.getAttribute("data-link")).toBe("wan1");
+    // The in-SLA pill beside it keeps the neutral hue.
+    expect(pills[1]!.getAttribute("style")).toContain("--hue:var(--color-text-tertiary)");
   });
 
   it("colours an all-up strip's summary by the worst severity it carries", () => {
