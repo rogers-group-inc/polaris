@@ -876,7 +876,7 @@ describe("Reset PoE in the interface row menu", () => {
     expect(item("Reset PoE").disabled).toBe(false);
     item("Reset PoE").onSelect();
     await settle();
-    expect(g.showConfirm).toHaveBeenCalledWith(expect.stringContaining("Reset PoE on port2"));
+    expect(g.showConfirm).toHaveBeenCalledWith(expect.stringContaining("Reset PoE on port2"), { confirmLabel: "Reset PoE" });
     expect(g.api.assets.poeReset).toHaveBeenCalledWith("AST1", "port2");
     expect(g.showToast).toHaveBeenCalledWith(expect.stringContaining("PoE reset sent on port2"), "success");
     // A second menu within the minute reuses the answer.

@@ -2294,7 +2294,8 @@ function _confirmPoeReset(asset, ifName, av) {
   var name = asset.hostname || asset.ipAddress || "this switch";
   var via = (av && av.via && av.via.label) || "its FortiGate";
   showConfirm("Reset PoE on " + ifName + " of " + name + "?\n\n" +
-    "Power to the port is cut for a moment, through " + via + ". The device on it restarts.").then(function (ok) {
+    "Power to the port is cut for a moment, through " + via + ". The device on it restarts.",
+    { confirmLabel: "Reset PoE" }).then(function (ok) {
     if (!ok) return;
     api.assets.poeReset(asset.id, ifName).then(function (res) {
       if (res && res.uncertain) {
