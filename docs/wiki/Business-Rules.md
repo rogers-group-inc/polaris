@@ -4613,3 +4613,14 @@ FortiGate manages is refused. It needs Read-Write on Assets for the switch, and 
 refused while a firmware upgrade or reboot is running on it. Every reset is recorded as
 an Event on the switch. See [Integration: Fortinet](Integration-Fortinet#allow-poe-resets)
 and [Assets](Assets#reset-poe-on-a-switch-port).
+
+### Rule 226
+
+**An SD-WAN member is out of SLA when a reading is above its health check's own target, and
+that is alertable per health check and member.** The **SD-WAN SLA status** condition reads
+*in-sla*, *out-of-sla* or *down* for one member of one health check, from the newest poll.
+*Out-of-sla* means the health check has the member alive but its latency, jitter or packet
+loss is above the target set on that health check on the FortiGate (a metric with no target
+never counts). *Down* means the health check calls the member dead. It is the same test the
+SD-WAN tab's yellow uses, so an alert fires on exactly what the tab shows yellow. See
+[Automation triggers](Automation-Triggers#sd-wan).
