@@ -210,7 +210,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **What it owns:** Reboot one asset, now (business rule 115) — the ORCHESTRATION half: what may reboot and through what (the plan), who may sign it (the authority), the synchronous gates, the `RebootRun` row, the `device-reboot` hold, the Events, and the proof the device really cycled. The protocol half is `rebootTransports.ts`. Copies `firmwareUpgradeService`'s shape (sync gates → run row → Event → hold → runner on `setImmediate`, no queue).
 
-**Public API:** `getRebootAvailability` (`state` ∈ unsupported / no-address / no-credential / ha / blocked / running / agent-not-active / agent-disabled / agent-incapable / agent-too-old / agent-offline / available — the server owns every word the slide-over draws), `checkSchedulableReboot` (what a BOOKING takes: the plan, with today's state blockers returned as `warnings`; an `agent-offline` host may be booked), `startReboot` (`StartRebootInput`, `scheduleId?`, `note?` — rule 115(d)), `getRebootRunForAsset`, `listRebootRunsForAsset`, `failOrphanedRebootRuns`, `integrationRebootGrant` (does an integration's `config.allowReboot` cover this device), `haMembershipOf` (pure — `fortinetTopology` haMode / haRole), `RebootRunConflictError` (the 409 a booking waits on), `MIN_AGENT_REBOOT_VERSION` ("0.26.0"), `DEFAULT_REBOOT_TIMEOUTS` (`agentAckMs` 150 s, `downWaitMs` 5 min, `upWaitMs` 15 min, `recoveryWaitMs` 10 min), types `RebootMethod` / `RebootAvailability` / `RebootAvailabilityState` / `RebootRunSummary` / `RebootPlan` / `RebootTimeouts`.
+**Public API:** `getRebootAvailability` (`state` ∈ unsupported / no-address / no-credential / ha / blocked / running / agent-not-active / agent-disabled / agent-incapable / agent-too-old / agent-offline / available — the server owns every word the slide-over draws), `checkSchedulableReboot` (what a BOOKING takes: the plan, with today's state blockers returned as `warnings`; an `agent-offline` host may be booked), `startReboot` (`StartRebootInput`, `scheduleId?`, `note?` — rule 115(d)), `getRebootRunForAsset`, `listRebootRunsForAsset`, `failOrphanedRebootRuns`, `integrationRebootGrant` (does an integration's `config.allowReboot` cover this device), `integrationActionGrant(integration, deviceName, flag)` / `integrationLinkFor(integrationId, deviceName, flag)` (the same check and link for any integration opt-in — `allowReboot` or `allowPoeReset`, rule 225), `controllerGateOf` / `loadIntegration` / `ASSET_SELECT` / `AssetRow` / `isFortinet` (exported for poeResetService), `haMembershipOf` (pure — `fortinetTopology` haMode / haRole), `RebootRunConflictError` (the 409 a booking waits on), `MIN_AGENT_REBOOT_VERSION` ("0.26.0"), `DEFAULT_REBOOT_TIMEOUTS` (`agentAckMs` 150 s, `downWaitMs` 5 min, `upWaitMs` 15 min, `recoveryWaitMs` 10 min), types `RebootMethod` / `RebootAvailability` / `RebootAvailabilityState` / `RebootRunSummary` / `RebootPlan` / `RebootTimeouts`.
 
 **Cross-service deps:** `rebootTransports` (`gateOps` through `_rebootTransportSeams`, `RebootSendError`); `credentialService.{getCredential, credentialAllowsReboot}`; `firmwareRepositoryService.resolveFirmwareCredential` (the gate's login binding, tried first); `reservationPushService.buildTransportForIntegration` (the integration token: FMG proxy / FMG direct / standalone); `utils/fortinetParentKey` (`parentAssetWhereOr`, `buildInfraParentIndex`, `resolveInfraParentAsset`, `readControllerStamp`, `readFirewallDeviceName`) to find the controlling gate; `utils/fortinetRestCredential.restApiCredentialAuth`; `maintenanceScheduleService.{openMaintenanceHold, releaseMaintenanceHold}` (kind `device-reboot`, rule 80); `holdRecoveryWait.holdUntilMonitorAnswers` (with `rebootSince` = the run's `startedAt`, rule 115(a)); `rebootScheduleCancel.cancelPendingRebootAfterReboot` (cause `manual`, rule 115(b)); `agentCommandWake.publishCommandWake` (agent path); `rebootSettingsService.{resolveRebootNote, normalizeRebootNote}` (the reason, rule 115(d)); `utils/assetInvariants.UNMONITORABLE_STATUSES` (rule 10); `utils/version.versionAtLeast`; `eventLogService.logEvent`; `node:net` (the SSH-port down-then-up probe). Lazy import of `rebootScheduleService.notifyScheduledRebootFinished` (the schedule service imports this one).
 
@@ -220,6 +220,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - Reader of its rows, not a caller: `src/services/operationsCalendarService.ts` reads `RebootRun` by `startedAt` range for the Events page's Calendar tab — a new run status needs a colour there (`public/js/ops-calendar.js → statusClass()`).
 - `src/jobs/failOrphanedRebootRuns.ts` — the boot sweep.
 - `public/js/assets.js` — the slide-over header's Reboot button and agent card Reboots row, through the routes (`_startRebootPoll` polls the run).
+- `src/services/poeResetService.ts` — `controllerGateOf`, `loadIntegration`, `integrationActionGrant` / `integrationLinkFor` with `allowPoeReset` (rule 225). A change to how the gate or its integration is resolved moves the PoE reset with it.
 
 **Invariants:**
 - **The plan.** A FortiGate reboots itself — refused when it is an HA member (`haMembershipOf` at the click, the gate's own `system/ha` again in the run's preflight; rebooting one member fails the cluster over, which this does not orchestrate). A FortiSwitch / FortiAP with a controller stamp is restarted THROUGH the controlling gate (resolved via `utils/fortinetParentKey`, never by matching `controllerFortigate` against `Asset.hostname`; the restart API is addressed by the child's switch-id / wtp name, and the gate is addressed by its `controllerFortigate` device NAME through FMG); the gate's HA state does not matter. A switch / AP with no controller is rebooted over its own SSH CLI. An agent host gets `AgentCommand{action:"reboot"}`.
@@ -248,9 +249,10 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 **Cross-service deps:** `fortigateService.fgRequest` (kind `token` — rule 96 pacing); `fortimanagerService.fmgProxyRest` (kind `fmg-proxy`); `firmwareEngines/deviceHttp.DeviceHttpClient` + `firmwareEngines/fortigateHttps.gateLogin` (kind `login`) and `firmwareEngines/types.DEFAULT_FIRMWARE_TIMEOUTS`; `utils/remoteExec.withSshClient` (kind `ssh`); `utils/fortiosEnvelope.readSystemStatus`.
 
-**Used by:** `src/services/rebootService.ts` only.
+**Used by:** `src/services/rebootService.ts`; `src/services/poeResetService.ts` (`gateOps(link).managedSwitches` + `.poeReset`, rule 225).
 
 **Invariants:**
+- **`poeReset(switchId, port)`** (rule 225): `POST /api/v2/monitor/switch-controller/managed-switch/poe-reset {mkey, port}`, both through `assertCliToken`; lab-verified on FortiOS 7.6.9 build3752 from the gate's schema (`access_group: wifi`). REST only — `sshOps.poeReset` refuses (a PoE reset is authorised only by an integration token, which never builds an SSH link).
 - **2026-11-16:** on the `token` link, a fetch that failed with `cause.code` `ECONNREFUSED` / `ENOTFOUND` / `EHOSTUNREACH` (no request ever left) is a `RebootSendError`, not `{ uncertain }`; a timeout or a reset after send stays uncertain.
 - **2026-11-14:** `runFortiCli` (private) rejects when the shell closes or errors BEFORE the prompt appeared (the command was never typed) — `sshOps.send` turns that into a `RebootSendError` (a refusal), not `{ uncertain }`; a close AFTER the command was sent stays a lost answer.
 - **Four link kinds**: `token` (an integration's or a restapi credential's bearer), `login` (a device admin form login), `fmg-proxy` (through FortiManager), `ssh` (FortiOS CLI over an interactive shell: `execute reboot`, `execute switch-controller switch-action restart swtp <id>`, `execute wireless-controller reset-wtp <serial>`; `runFortiCli` answers the `(y/n)` prompt and pages `--More--`).
@@ -259,6 +261,27 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 - Lab-verified on FortiOS 7.6.7 and 8.0.1 (2026-10-13). A path or body change is checked against both.
 
 **When changing this:** a new endpoint goes in `GateOps` for EVERY link kind it can ride (or the plan must refuse that kind); keep it Prisma-free so tests drive it through the seam.
+
+## services/poeResetService.ts
+
+**What it owns:** Power-cycling PoE on one port of a FortiLink-managed FortiSwitch (business rule 225): whether it is offered for an asset, and the send. One call answered to the click — no run row, no hold, no queue.
+
+**Public API:** `getPoeResetAvailability(assetId)` → `PoeResetAvailability` (`state` ∈ unsupported / not-managed / no-grant / blocked / available, `available`, `reason`, `via`, `authority`); `resetPoePort({ assetId, port, actor })` → `{ port, via, authority, uncertain }`; types `PoeResetAvailability`, `ResetPoePortInput`, `ResetPoePortResult`.
+
+**Cross-service deps:** `rebootService.{ASSET_SELECT, controllerGateOf, loadIntegration, integrationActionGrant, integrationLinkFor, isFortinet}` (the gate resolution and the integration link, shared with reboot); `rebootTransports._rebootTransportSeams.gateOps` (`managedSwitches`, `poeReset`) and `RebootSendError`; `utils/assetInvariants.UNMONITORABLE_STATUSES`; `eventLogService.logEvent`. Reads `AssetInterface` (`poeStatus`), `FirmwareUpgradeRun` and `RebootRun` (live work blocks it).
+
+**Used by:**
+- `src/api/routes/poeReset.ts` — `GET /` (availability), `POST /` (the send).
+- `public/js/assets-system.js` (`_poeResetMenuItem` — the Interfaces row menu's Reset PoE) and `public/js/mobile/asset-detail.js` (`loadPoeResetSlot` — the interface page's button), through the routes.
+
+**Invariants:**
+- **The authority is the controlling gate's integration only**: a FortiManager or standalone FortiGate integration with `config.allowPoeReset` and a usable token (`integrationActionGrant`). A stored credential's `allowReboot` does not grant it, and a switch with no controller stamp is `not-managed`.
+- **Never `Asset.hostname`**: the gate comes from `controllerGateOf` (utils/fortinetParentKey), is addressed by its FortiManager device name, and the switch by the switch-id the gate lists for its SERIAL — a serial the gate does not list fails the send.
+- **The port is validated before anything is sent**: an `AssetInterface` row of this asset with `poeStatus` not null, else 400.
+- Gates in order: plan (400 unsupported / not-managed; 409 no-grant / blocked) → live work (a firmware run or reboot run in flight → 409) → port. The link is rebuilt from a fresh integration read at send time (`integrationLinkFor`), so a flag turned off after the menu opened still refuses.
+- **One `asset.poe_reset` Event (warning) per attempt that reached the send stage** — `details.outcome` sent / uncertain / failed, with port, via, authority, integrationId. A lost answer is 202 + `uncertain`, a gate refusal 502.
+
+**When changing this:** the rule 225 invariant and wiki; a new authority is a security boundary (rule 225 + the integration dialogs' copy); a CLI path needs the CLI form verified on a gate first (`sshOps.poeReset` refuses today). Pinned by `tests/unit/poeResetService.test.ts`, the transport cases in `tests/unit/rebootTransports.test.ts`, and the row-menu cases in `tests/unit/assetInterfacesTableDom.test.ts`.
 
 ## services/rebootScheduleService.ts
 

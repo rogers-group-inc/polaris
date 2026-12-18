@@ -1997,6 +1997,7 @@ function _intgEditFormSpec(intg, config) {
         inventoryIncludeInterfaces: config.inventoryIncludeInterfaces || [],
         inventoryExcludeInterfaces: config.inventoryExcludeInterfaces || [],
         allowReboot: config.allowReboot === true,
+        allowPoeReset: config.allowPoeReset === true,
         verboseLogging: config.verboseLogging === true,
         verboseLoggingEnabledAt: config.verboseLoggingEnabledAt,
       };
@@ -2035,6 +2036,7 @@ function _intgEditFormSpec(intg, config) {
         fortigateApiTokenPlaceholder: "Leave blank to keep current token",
         fortigateVerifySsl: config.fortigateVerifySsl === true,
         allowReboot: config.allowReboot === true,
+        allowPoeReset: config.allowPoeReset === true,
         verboseLogging: config.verboseLogging === true,
         verboseLoggingEnabledAt: config.verboseLoggingEnabledAt,
       };

@@ -2216,13 +2216,20 @@ function _openInterfaceOrNetwork(asset, ifName, row, anchor) {
   var canReadNetworks = typeof permAtLeast === "function" && permAtLeast("subnets", "read");
   var canLookup = typeof api !== "undefined" && api.assets && typeof api.assets.ipContext === "function";
   var monItem = _rowMonToggleMenuItem(anchor, ".asset-iface-toggle");
-  if (!ip || !canReadNetworks || !canLookup) {
+  var wantsNetwork = !!(ip && canReadNetworks && canLookup);
+  var wantsPoe = _poeResetOffered(asset, row);
+  if (!wantsNetwork && !wantsPoe) {
     showRowMenu(anchor, monItem ? [openIface, monItem] : [openIface], { label: ifName, menuAt: at });
     return;
   }
-  api.assets.ipContext(ip).then(function (ctx) {
-    var subnet = ctx && ctx.subnet;
-    if (!anchor || !document.body.contains(anchor)) {
+  var LOOKUP_FAILED = {};
+  var netP = wantsNetwork
+    ? api.assets.ipContext(ip).then(function (ctx) { return (ctx && ctx.subnet) || null; }, function () { return LOOKUP_FAILED; })
+    : Promise.resolve(null);
+  var poeP = wantsPoe ? _poeResetMenuItem(asset, ifName) : Promise.resolve(null);
+  Promise.all([netP, poeP]).then(function (r) {
+    var subnet = r[0];
+    if (subnet === LOOKUP_FAILED || !anchor || !document.body.contains(anchor)) {
       openInterfaceDetailPanel(asset, ifName, row);
       return;
     }
@@ -2234,9 +2241,70 @@ function _openInterfaceOrNetwork(asset, ifName, row, anchor) {
       } });
     }
     if (monItem) items.push(monItem);
+    if (r[1]) items.push(r[1]);
     showRowMenu(anchor, items, { label: ifName, menuAt: at });
+  });
+}
+
+// ─── Reset PoE (business rule 225) ──────────────────────────────────────────
+// Offered on a PoE port (the row reports a PoE status) of a FortiSwitch. The
+// server decides whether it can be sent — the gate integration's Allow PoE
+// resets, a controlling FortiGate, nothing running on the switch — so the
+// item is fetched lazily, once per asset per minute, only when a PoE port's
+// menu opens; a table of 48 ports costs nothing to render. The cache rides on
+// _poeResetAvailability itself (no file-scope var), so the function stands
+// alone when a test harness slices it out by name.
+function _poeResetOffered(asset, row) {
+  return !!(asset && asset.assetType === "switch" && row && row.poeStatus != null &&
+    typeof api !== "undefined" && api.assets && typeof api.assets.poeResetAvailability === "function");
+}
+
+function _poeResetAvailability(assetId, forget) {
+  var c = _poeResetAvailability._cache;
+  if (forget) { if (c && c.assetId === assetId) _poeResetAvailability._cache = null; return null; }
+  var now = Date.now();
+  if (!c || c.assetId !== assetId || now - c.at > 60000) {
+    c = { assetId: assetId, at: now, promise: api.assets.poeResetAvailability(assetId) };
+    _poeResetAvailability._cache = c;
+  }
+  return c.promise;
+}
+
+/** The row menu's Reset PoE item, or null when the check itself failed. Never rejects. */
+function _poeResetMenuItem(asset, ifName) {
+  return _poeResetAvailability(asset.id).then(function (av) {
+    var canWrite = typeof canEditAsset === "function" ? canEditAsset(asset) : false;
+    var ok = !!(av && av.available) && canWrite;
+    var title = !canWrite ? "Needs asset write access on this switch"
+      : (av && av.available) ? "Cut power to " + ifName + " for a moment, through " + ((av.via && av.via.label) || "the switch's FortiGate")
+      : ((av && av.reason) || "Not available");
+    return {
+      label: "Reset PoE",
+      disabled: !ok,
+      title: title,
+      onSelect: function () { if (ok) _confirmPoeReset(asset, ifName, av); },
+    };
   }, function () {
-    openInterfaceDetailPanel(asset, ifName, row);
+    _poeResetAvailability(asset.id, true);
+    return null;
+  });
+}
+
+function _confirmPoeReset(asset, ifName, av) {
+  var name = asset.hostname || asset.ipAddress || "this switch";
+  var via = (av && av.via && av.via.label) || "its FortiGate";
+  showConfirm("Reset PoE on " + ifName + " of " + name + "?\n\n" +
+    "Power to the port is cut for a moment, through " + via + ". The device on it restarts.").then(function (ok) {
+    if (!ok) return;
+    api.assets.poeReset(asset.id, ifName).then(function (res) {
+      if (res && res.uncertain) {
+        showToast("PoE reset on " + ifName + " was sent, but the answer was lost — check the port's PoE status after the next poll.", "warning");
+      } else {
+        showToast("PoE reset sent on " + ifName + ". Its PoE status updates on the next poll.", "success");
+      }
+    }, function (err) {
+      showToast("PoE reset failed — " + ((err && err.message) || "unknown error"), "error");
+    });
   });
 }
 

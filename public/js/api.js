@@ -1295,6 +1295,10 @@ const api = {
     updateRebootSchedule:   (id, sid, body) => _bookingWrite(request("PATCH",  `/assets/${id}/reboot/schedules/${encodeURIComponent(sid)}`, body)),
     cancelRebootSchedule:   (id, sid)       => _bookingWrite(request("DELETE", `/assets/${id}/reboot/schedules/${encodeURIComponent(sid)}`)),
     setAgentReboot:         (id, enabled)   => request("PUT",    `/assets/${id}/reboot/agent`, { enabled: !!enabled }),
+    // PoE reset on one managed-FortiSwitch port (business rule 225): whether
+    // it is offered (assets:read), and the send (assets:write + write scope).
+    poeResetAvailability:   (id)            => request("GET",    `/assets/${id}/poe-reset`),
+    poeReset:               (id, port)      => request("POST",   `/assets/${id}/poe-reset`, { port: port }),
     // Polaris Agent — operator-facing endpoints (see the polaris-agent skill "Polaris
     // Agent API surface"). GET answers 204 when no agent is installed, which
     // request() resolves to null (since 2026-11-06 — it was a 404 that put a

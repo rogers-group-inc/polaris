@@ -899,7 +899,12 @@
     "_renderApRadioStats",
     "_renderApRadioCharts",
     "_renderApRadioChart",
-    "_pathTlsNotBeforeHTML"
+    "_pathTlsNotBeforeHTML",
+    "_poeResetOffered",
+    "_poeResetAvailability",
+    "_poeResetMenuItem",
+    "_confirmPoeReset",
+    "_wlSignalHtml"
   ],
   "vars": [
     "ASSET_HISTORY_MAX",
