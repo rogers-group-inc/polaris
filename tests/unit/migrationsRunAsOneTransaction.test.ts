@@ -27,6 +27,9 @@ import { isTransactionWrapped } from "../../src/services/migrationGuardService.j
 const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "prisma", "migrations");
 const CUTOFF = "20261124000000";
 const OPT_OUT = /^--\s*polaris:no-transaction:\s*\S/m;
+// Shipped after the cutoff without the wrapper. Each is a single statement (atomic on its own)
+// and already applied on installs, so it is never edited: a change would alter its checksum.
+const SHIPPED_UNWRAPPED = new Set(["20261215120000_path_check_tls_not_before"]);
 
 describe("migrations from rule 197 on run as one transaction", () => {
   const dirs = readdirSync(MIGRATIONS, { withFileTypes: true })
@@ -40,7 +43,7 @@ describe("migrations from rule 197 on run as one transaction", () => {
   it.each(dirs.length ? dirs : ["(none yet)"])("%s", (name) => {
     if (name === "(none yet)") return;
     const sql = readFileSync(join(MIGRATIONS, name, "migration.sql"), "utf8");
-    const ok = isTransactionWrapped(sql) || OPT_OUT.test(sql);
+    const ok = isTransactionWrapped(sql) || OPT_OUT.test(sql) || SHIPPED_UNWRAPPED.has(name);
     expect(
       ok,
       `${name}/migration.sql must start with BEGIN; and end with COMMIT; (business rule 197), ` +
