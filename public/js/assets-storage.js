@@ -1201,31 +1201,14 @@ function _collectShotSections(panel) {
   return out;
 }
 
-// Current on-screen selection for a chart key — a range string ("1h"…"30d")
-// or {from, to} for a custom window. Dispatches to each chart's existing
-// getter so the options modal's range pickers default to what's displayed.
-function _currentChartSelection(chartKey) {
-  if (chartKey === "assetMonitor") return _currentMonitorSelection();
-  if (chartKey === "assetSystem") return _currentSystemTabRange();
-  if (chartKey === "assetSessions") return _currentSessionsRange();
-  if (chartKey === "assetSdwan") {
-    var btn = document.querySelector(".sdwan-range-btn.btn-primary");
-    return (btn && btn.getAttribute("data-range")) || _getChartRangePref("assetSdwan", "24h");
-  }
-  return "24h";
-}
-
-// Range-swap + capture + restore orchestration behind the options modal's
-// Capture button. `choices` is:
+// Capture orchestration behind the options modal's Capture button.
+// `choices` is:
 //   { exclude: [section wrapper els], hiddenIfaces: bool,
-//     charts: [{ chartKey, desired }],    // desired = string range or {from,to}
 //     output?: "pdf" }                    // omitted = copy PNG to clipboard
-// Charts re-render at the desired range (their loaders cancel their own
-// auto-refresh timers on entry), hidden interface rows are revealed for the
-// capture only, and EVERYTHING is restored in the finally — the operator's
-// on-screen ranges, row visibility, and range-button state end unchanged
-// (buttons + _setChartRangePref are never touched at all).
-var _screenshotBusy = false; // re-entrancy guard across the whole swap→capture→restore span
+// Charts are captured at the window the slide-in shows. Hidden interface
+// rows are revealed for the capture only, and row visibility is restored
+// in the finally.
+var _screenshotBusy = false; // re-entrancy guard across the whole capture → restore span
 async function _captureWithChoices(asset, choices) {
   if (_screenshotBusy) return;
   _screenshotBusy = true;
@@ -1246,31 +1229,7 @@ async function _captureWithChoices(asset, choices) {
 
 async function _captureWithChoicesInner(asset, choices) {
   choices = choices || {};
-  var charts = choices.charts || [];
-  var priors = {};
   var i;
-
-  async function loadChart(chartKey, selection) {
-    if (chartKey === "assetMonitor") {
-      await _loadMonitorHistoryFor(asset.id, selection, { silent: true });
-    } else if (chartKey === "assetSystem") {
-      await _loadSystemTabFor(asset.id, selection, asset, { chartOnly: !!_assetSystemSiCache, silent: true });
-    } else if (chartKey === "assetSessions") {
-      await _loadSessionsChartFor(asset.id, selection, asset, { silent: true });
-    } else if (chartKey === "assetSdwan") {
-      var st = _sdwanTabState;
-      if (st && st.hcName) {
-        await _loadPerfSlaForHealthCheck(asset.id, st.hcName, (st.linksByHc && st.linksByHc[st.hcName]) || [], selection);
-      }
-    }
-  }
-
-  // Swap each chart to the desired range. Sequential keeps the failure
-  // story simple; these are sub-second history fetches.
-  for (i = 0; i < charts.length; i++) {
-    priors[charts[i].chartKey] = _currentChartSelection(charts[i].chartKey);
-    await loadChart(charts[i].chartKey, charts[i].desired);
-  }
 
   // Reveal hidden interface rows for the capture. Queried NOW (not at
   // modal-confirm) so an interfaces-table rebuild in between can't orphan
@@ -1278,25 +1237,6 @@ async function _captureWithChoicesInner(asset, choices) {
   var revealed = [];
   var excl = new Set(choices.exclude || []);
 
-  // A swapped chart's range buttons still highlight the operator's on-screen
-  // selection (deliberately untouched), which would contradict the captured
-  // window — drop the buttons (and any open custom-range panel) from the
-  // image for swapped charts only.
-  var CHART_UI = {
-    assetMonitor:  { btnSel: ".asset-monitor-range-btn",  panelId: "asset-monitor-custom-panel" },
-    assetSystem:   { btnSel: ".asset-system-range-btn",   panelId: "asset-system-custom-panel" },
-    assetSessions: { btnSel: ".asset-sessions-range-btn", panelId: "asset-sessions-custom-panel" },
-    assetSdwan:    { btnSel: ".sdwan-range-btn",          panelId: null },
-  };
-  charts.forEach(function (c) {
-    var ui = CHART_UI[c.chartKey];
-    if (!ui) return;
-    document.querySelectorAll(ui.btnSel).forEach(function (b) { excl.add(b); });
-    if (ui.panelId) {
-      var p = document.getElementById(ui.panelId);
-      if (p) excl.add(p);
-    }
-  });
   if (choices.hiddenIfaces) {
     var ifaceWrap = document.querySelector('#asset-view-tab-system [data-shot-section="interfaces"]');
     if (ifaceWrap && !excl.has(ifaceWrap)) {
@@ -1337,11 +1277,6 @@ async function _captureWithChoicesInner(asset, choices) {
       hiddenForCapture[i].el.style.display = hiddenForCapture[i].prev;
     }
     for (i = 0; i < revealed.length; i++) revealed[i].style.display = "none";
-    for (i = 0; i < charts.length; i++) {
-      try {
-        await loadChart(charts[i].chartKey, priors[charts[i].chartKey]);
-      } catch (_) { /* one chart failing to restore shouldn't strand the rest */ }
-    }
   }
 }
 
@@ -1350,11 +1285,12 @@ async function _captureWithChoicesInner(asset, choices) {
 // copying a PNG. Lists
 // the active tab's sections (from the data-shot-section wrappers) with
 // include/exclude checkboxes, an "Include hidden interfaces" sub-option on
-// the Interfaces section, and a time-range picker (1h/12h/24h/7d/30d/Custom)
-// under each chart-bearing section defaulting to the chart's current
-// on-screen selection. Checkbox + hidden-iface choices persist per user+tab
-// (polaris-prefs-screenshot-<user>); ranges intentionally don't. Tabs with a
-// single plain section (SNMP Walk, Stations) skip the modal entirely.
+// the Interfaces section. There is no time-range picker: every chart is
+// captured at the window the slide-in shows (a preset or a drag-selected
+// custom range), so the image is what the operator is looking at. Checkbox +
+// hidden-iface choices persist per user+tab (polaris-prefs-screenshot-<user>).
+// Tabs with a single section and no hidden-interface option skip the modal
+// entirely.
 function _openScreenshotOptions(asset, output) {
   var isPdf = output === "pdf";
   var noun = isPdf ? "PDF export" : "Screenshot";
@@ -1366,7 +1302,7 @@ function _openScreenshotOptions(asset, output) {
   }
   if (_screenshotBusy) return;
   var sections = _collectShotSections(panel);
-  var hasOptions = sections.some(function (s) { return s.chartKey || s.hasHiddenIfaceSub; });
+  var hasOptions = sections.some(function (s) { return s.hasHiddenIfaceSub; });
   if (sections.length <= 1 && !hasOptions) {
     // Route through the orchestrator (no swaps/exclusions) for its
     // re-entrancy guard.
@@ -1379,25 +1315,6 @@ function _openScreenshotOptions(asset, output) {
   var prefs = _getScreenshotPrefs()[tabKey] || {};
   var savedSections = prefs.sections || {};
 
-  var RANGES = ["1h", "12h", "24h", "7d", "30d"];
-  function rangeSelectHTML(s) {
-    var cur = _currentChartSelection(s.chartKey);
-    var isCustom = typeof cur !== "string";
-    var opts = RANGES.map(function (r) {
-      return '<option value="' + r + '"' + (!isCustom && cur === r ? " selected" : "") + '>' + r + '</option>';
-    }).join("") + '<option value="custom"' + (isCustom ? " selected" : "") + '>Custom</option>';
-    var fromVal = isCustom ? _toLocalDatetimeInput(new Date(cur.from)) : "";
-    var toVal   = isCustom ? _toLocalDatetimeInput(new Date(cur.to))   : "";
-    return '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
-      '<span style="font-size:0.8rem;color:var(--color-text-secondary)">Time range</span>' +
-      '<select class="form-input shot-range" data-chart="' + s.chartKey + '" style="padding:2px 6px;font-size:0.82rem;width:auto">' + opts + '</select>' +
-      '<span class="shot-custom-wrap" data-chart="' + s.chartKey + '" style="display:' + (isCustom ? "inline-flex" : "none") + ';align-items:center;gap:4px;font-size:0.8rem">' +
-        'From <input type="datetime-local" class="form-input shot-from" data-chart="' + s.chartKey + '" value="' + fromVal + '" style="padding:2px 6px">' +
-        'To <input type="datetime-local" class="form-input shot-to" data-chart="' + s.chartKey + '" value="' + toVal + '" style="padding:2px 6px">' +
-      '</span>' +
-    '</div>';
-  }
-
   var rowsHtml = sections.map(function (s, idx) {
     var checked = savedSections[s.key] !== false;
     var subs = "";
@@ -1406,7 +1323,6 @@ function _openScreenshotOptions(asset, output) {
         '<input type="checkbox" id="shot-sub-hidden-ifaces"' + (prefs.includeHiddenIfaces === true ? " checked" : "") + '> Include hidden interfaces' +
       '</label>';
     }
-    if (s.chartKey) subs += rangeSelectHTML(s);
     var subBlock = subs
       ? '<div class="shot-sub" data-idx="' + idx + '" style="margin:0.35rem 0 0 1.6rem;display:' + (checked ? "flex" : "none") + ';flex-direction:column;gap:0.35rem">' + subs + '</div>'
       : "";
@@ -1434,12 +1350,6 @@ function _openScreenshotOptions(asset, output) {
       if (sub) sub.style.display = cb.checked ? "flex" : "none";
     });
   });
-  list.querySelectorAll(".shot-range").forEach(function (sel) {
-    sel.addEventListener("change", function () {
-      var wrap = list.querySelector('.shot-custom-wrap[data-chart="' + sel.getAttribute("data-chart") + '"]');
-      if (wrap) wrap.style.display = sel.value === "custom" ? "inline-flex" : "none";
-    });
-  });
 
   document.getElementById("btn-shot-capture").addEventListener("click", async function () {
     var secState = {};
@@ -1453,40 +1363,13 @@ function _openScreenshotOptions(asset, output) {
     });
     if (!anyChecked) { showToast("Select at least one section", "error"); return; }
 
-    // Resolve each checked chart section's desired range; validate customs.
-    var chartChoices = [];
-    var invalid = false;
-    sections.forEach(function (s) {
-      if (!s.chartKey || secState[s.key] === false) return;
-      var sel = list.querySelector('.shot-range[data-chart="' + s.chartKey + '"]');
-      if (!sel) return;
-      var desired;
-      if (sel.value === "custom") {
-        var fromEl = list.querySelector('.shot-from[data-chart="' + s.chartKey + '"]');
-        var toEl   = list.querySelector('.shot-to[data-chart="' + s.chartKey + '"]');
-        if (!fromEl.value || !toEl.value) { invalid = true; return; }
-        var fromD = new Date(fromEl.value);
-        var toD   = new Date(toEl.value);
-        if (!(fromD < toD)) { invalid = true; return; }
-        desired = { from: fromD.toISOString(), to: toD.toISOString() };
-      } else {
-        desired = sel.value;
-      }
-      // Skip charts already showing the desired window — no swap, no restore.
-      var cur = _currentChartSelection(s.chartKey);
-      var same = (typeof desired === "string")
-        ? desired === cur
-        : (typeof cur !== "string" && cur && cur.from === desired.from && cur.to === desired.to);
-      if (!same) chartChoices.push({ chartKey: s.chartKey, desired: desired });
-    });
-    if (invalid) { showToast("Custom range needs valid From/To with From before To", "error"); return; }
-
     var hiddenIfaces = false;
     var hiddenCb = document.getElementById("shot-sub-hidden-ifaces");
     if (hiddenCb && hiddenCb.checked && secState.interfaces !== false) hiddenIfaces = true;
 
     _setScreenshotPrefs(tabKey, { sections: secState, includeHiddenIfaces: hiddenCb ? hiddenCb.checked : prefs.includeHiddenIfaces === true });
     closeModal();
-    await _captureWithChoices(asset, { exclude: excludeEls, hiddenIfaces: hiddenIfaces, charts: chartChoices, output: output });
+    // No range swap: every chart is captured at the window the slide-in shows.
+    await _captureWithChoices(asset, { exclude: excludeEls, hiddenIfaces: hiddenIfaces, output: output });
   });
 }

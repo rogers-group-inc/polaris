@@ -521,9 +521,10 @@ The slide-over header carries two icon buttons, **Screenshot** (the camera) and
 not on the whole asset.
 
 **Screenshot** opens a picker first. Every section of the tab gets an include
-checkbox (your choices are remembered per tab), chart sections get a time-range
-choice that starts on whatever range the chart is currently showing, and the
-Interfaces section can be told to include the interfaces it is hiding. On
+checkbox (your choices are remembered per tab), and the Interfaces section can
+be told to include the interfaces it is hiding. Charts are captured at exactly
+the time range they are showing in the slide-over, a preset or a custom range
+you dragged, so pick the range on the tab before you capture. On
 **Capture**, Polaris renders the tab at a fixed width — so the image looks the
 same whether your window is wide or narrow, or the panel has been dragged to a
 new size — and copies it to the clipboard as a PNG. Charts, badges, colours and
