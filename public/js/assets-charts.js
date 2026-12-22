@@ -1123,18 +1123,20 @@ function _captureChartAsPng(container, meta, callback) {
   img.onload = function () {
     var scale = 2;
 
-    // Build header. Line 1 is "<Title> — <Subject>" (subject = interface or
-    // tunnel name when the chart is in a sub-panel). Line 2 is the asset.
-    // Line 3 is the From/To range — the x-axis ticks carry only times of
-    // day, so the date has to travel with the image. Line 4 is an optional
-    // stats summary (same one shown above the chart).
+    // Build header. Line 1 (bold) is the asset, so a pasted image says whose
+    // graph it is first. Line 2 is "<Title> — <Subject>" (subject = interface
+    // or tunnel name when the chart is in a sub-panel); with no asset it moves
+    // up to line 1 and takes the bold. Line 3 is the From/To range — the
+    // x-axis ticks carry only times of day, so the date has to travel with
+    // the image. Line 4 is an optional stats summary (same one shown above
+    // the chart).
     var titleParts = [];
     if (meta.title)   titleParts.push(meta.title);
     if (meta.subject) titleParts.push(meta.subject);
-    var headerLine1 = titleParts.join(" — ");
+    var graphLine = titleParts.join(" — ");
     var headerLines = [];
-    if (headerLine1)  headerLines.push({ text: headerLine1, bold: true });
-    if (meta.asset)   headerLines.push({ text: meta.asset });
+    if (meta.asset)   headerLines.push({ text: meta.asset, bold: true });
+    if (graphLine)    headerLines.push({ text: graphLine, bold: !meta.asset });
     if (meta.range)   headerLines.push({ text: meta.range });
     if (meta.stats)   headerLines.push({ text: meta.stats });
     if (meta.stale)   headerLines.push({ text: meta.stale, warn: true });
@@ -3222,12 +3224,14 @@ function _screenshotTableEl(tableEl, label, opts) {
           ctx.fillRect(0, 0, cw, ch);
           ctx.textBaseline = "alphabetic";
           ctx.fillStyle = clrText;
+          // The asset leads (bold), the table's name under it — the order
+          // every chart screenshot uses.
           ctx.font = "bold 15px " + fontSans;
-          ctx.fillText(label || "Table", pad, 22);
+          ctx.fillText(assetName || label || "Table", pad, 22);
           if (assetName) {
             ctx.fillStyle = clrMuted;
             ctx.font = "12px " + fontSans;
-            ctx.fillText(assetName, pad, 40);
+            ctx.fillText(label || "Table", pad, 40);
           }
           if (staleText) {
             ctx.fillStyle = clrWarn;
@@ -3365,12 +3369,13 @@ function _screenshotTableElText(tableEl, label, opts) {
 
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = clrText;
+  // Asset first (bold), the table's name under it, as in the DOM capture.
   ctx.font = "bold 15px " + fontFamily;
-  ctx.fillText(label || "Table", pad, 22);
+  ctx.fillText(assetName || label || "Table", pad, 22);
   if (assetName) {
     ctx.fillStyle = clrMuted;
     ctx.font = "12px " + fontFamily;
-    ctx.fillText(assetName, pad, 40);
+    ctx.fillText(label || "Table", pad, 40);
   }
   if (staleText) {
     ctx.fillStyle = clrWarn;
