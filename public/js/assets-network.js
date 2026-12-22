@@ -67,6 +67,71 @@ function _sdwanStripSegment(r) {
   }
   return { color: UP, label: "up" };
 }
+// The "why" lines under a segment's tooltip header: one line per health check
+// naming what made the segment its colour — dead, which reading broke which of
+// that check's own SLA targets, or in SLA — plus the automation tier behind a
+// severity shade. Built from `checks` / `severityCause`; an older server sends
+// neither, and the tooltip keeps just its header.
+// Readings are written as the Health Checks pills write them ("latency
+// 214.03ms / SLA 150ms") so the strip and the pills read alike.
+function _sdwanSegmentWhy(r) {
+  var METRICS = [
+    { v: "latencyMs", t: "latencyThresholdMs", label: "latency", unit: "ms" },
+    { v: "jitterMs", t: "jitterThresholdMs", label: "jitter", unit: "ms" },
+    { v: "packetLoss", t: "packetLossThreshold", label: "loss", unit: "%" },
+  ];
+  var CAUSE_METRIC = { sdwanLatencyMs: METRICS[0], sdwanJitterMs: METRICS[1], sdwanPacketLoss: METRICS[2] };
+  function num(v, unit) { return (Math.round(Number(v) * 100) / 100) + unit; }
+  var lines = [];
+  (r.checks || []).forEach(function (c) {
+    if (c.state !== "up") {
+      lines.push("✕ " + c.healthCheck + ": down, the health check gets no answer over this member");
+      return;
+    }
+    // Breached readings lead, so the cause is the first thing on the line.
+    var over = [], rest = [];
+    METRICS.forEach(function (m) {
+      var v = c[m.v], t = c[m.t];
+      if (typeof v !== "number") return;
+      var text = m.label + " " + num(v, m.unit) + (typeof t === "number" ? " / SLA " + num(t, m.unit) : "");
+      (typeof t === "number" && v > t ? over : rest).push(text);
+    });
+    var anyTarget = typeof c.latencyThresholdMs === "number" || typeof c.jitterThresholdMs === "number" ||
+      typeof c.packetLossThreshold === "number";
+    var verdict = over.length ? "▲ " + c.healthCheck + ": out of SLA, " + over.join(", ") + " over target"
+      : "✓ " + c.healthCheck + ": " + (anyTarget ? "in SLA" : "up, no SLA target set");
+    lines.push(verdict + (rest.length ? (over.length ? "; " : ", ") + rest.join(", ") : ""));
+  });
+  var sc = r.severityCause, m = sc && CAUSE_METRIC[sc.metric];
+  if (r.severity && m) {
+    lines.push("● " + r.severity + " automation tier: " + sc.healthCheck + " " + m.label + " " +
+      num(sc.value, m.unit) + " " + sc.operator + " " + num(sc.threshold, m.unit));
+  }
+  return lines;
+}
+function _sdwanSegmentTitle(r, seg) {
+  return [_fmtTooltipTs(r.timestamp) + " — " + seg.label].concat(_sdwanSegmentWhy(r)).join("\n");
+}
+// A member's current health from its health checks, for the Member column's
+// dot. `m.state` is "up" only when EVERY check is up, so one dead check
+// painted a member red while another check still carried it — a member is
+// red only when no health check reads it alive. Yellow ("degraded") when some
+// check is down, or alive but over its own SLA target (the pills' yellow);
+// green when every check is up and in SLA. No health checks (an older
+// server) falls back to m.state.
+function _sdwanMemberHealth(m) {
+  var hcs = (m && m.healthChecks) || [];
+  if (!hcs.length) {
+    var up = m && m.state === "up";
+    return { level: up ? "up" : "down", label: up ? "up" : "down" };
+  }
+  var down = hcs.filter(function (h) { return h.state !== "up"; }).length;
+  var sla = hcs.filter(function (h) { return h.state === "up" && h.outOfSla === true; }).length;
+  if (down === hcs.length) return { level: "down", label: "down in every health check" };
+  if (down) return { level: "degraded", label: "down in " + down + " of " + hcs.length + " health checks" };
+  if (sla) return { level: "degraded", label: "out of SLA in " + sla + " of " + hcs.length + " health checks" };
+  return { level: "up", label: "up and in SLA in every health check" };
+}
 function _sdwanStatusStripHTML(recent) {
   if (!recent || !recent.length) return '<span style="color:var(--color-text-tertiary)">—</span>';
   // `up` counts alive, in-SLA scrapes — a severity-shaded one is still up, and
@@ -81,7 +146,7 @@ function _sdwanStatusStripHTML(recent) {
       up++;
       if (r.severity && (worst === null || order.indexOf(r.severity) > order.indexOf(worst))) worst = r.severity;
     }
-    return '<span title="' + escapeHtml(_fmtTooltipTs(r.timestamp) + ' — ' + seg.label) +
+    return '<span title="' + escapeHtml(_sdwanSegmentTitle(r, seg)) +
       '" style="flex:1 1 auto;min-width:2px;height:16px;background:' + (seg.background || seg.color) + '"></span>';
   }).join("");
   var allUp = up === recent.length;
@@ -123,11 +188,16 @@ function _sdwanMemberLinkHTML(m) {
 // zone's members indented beneath it (dependency-tree style). When no member
 // reports a zone the table renders flat with no headers (unchanged behavior).
 function _sdwanMembersTableHTML(members) {
-  function statusDot(up) {
-    return '<span title="' + (up ? 'up' : 'down') + '" data-shot-text="' + (up ? '▲' : '▼') + '"' +
-      ' data-shot-color="' + (up ? MONITOR_STATE_COLORS.up : MONITOR_STATE_COLORS.down) + '"' +
+  // The member's dot follows _sdwanMemberHealth: green / yellow / red, with
+  // the screenshot glyph the pills use for the same three states.
+  function statusDot(m) {
+    var h = _sdwanMemberHealth(m);
+    var color = h.level === "up" ? MONITOR_STATE_COLORS.up : h.level === "degraded" ? _SDWAN_SLA_YELLOW : MONITOR_STATE_COLORS.down;
+    var glyph = h.level === "up" ? "▲" : h.level === "degraded" ? "◆" : "▼";
+    return '<span title="' + escapeHtml(h.label) + '" data-shot-text="' + glyph + '"' +
+      ' data-shot-color="' + color + '"' +
       ' style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:' +
-      (up ? MONITOR_STATE_COLORS.up : MONITOR_STATE_COLORS.down) + '"></span>';
+      color + '"></span>';
   }
   // One member row. `indented` adds a faint tree connector + indent in the
   // Member cell when the row sits under a zone header. The connector lives in
@@ -166,7 +236,7 @@ function _sdwanMembersTableHTML(members) {
       ? '<span style="display:inline-block;width:1.25rem;color:var(--color-text-tertiary)">└</span>'
       : '';
     return '<tr>' +
-        '<td data-col-id="member" data-col-required="true">' + indent + statusDot(m.state === "up") + escapeHtml(m.link) + '</td>' +
+        '<td data-col-id="member" data-col-required="true">' + indent + statusDot(m) + escapeHtml(m.link) + '</td>' +
         '<td data-col-id="ip">' + (m.ip ? escapeHtml(m.ip) : '<span style="color:var(--color-text-tertiary)">—</span>') + '</td>' +
         '<td data-col-id="hcstatus">' + _sdwanStatusStripHTML(m.recent) + '</td>' +
         '<td data-col-id="checks">' + hcChips + '</td>' +

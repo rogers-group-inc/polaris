@@ -42,6 +42,9 @@ function fnSrc(name: string): string {
 
 const FN_NAMES = [
   "_sdwanStripSegment",
+  "_sdwanMemberHealth",
+  "_sdwanSegmentWhy",
+  "_sdwanSegmentTitle",
   "_sdwanStatusStripHTML",
   "_sdwanMemberLinkHTML",
   "_sdwanMembersTableHTML",
@@ -116,15 +119,33 @@ const shotColor = (link: string, colId: string) =>
   g._shotCellColor(cell(link, colId), win as any, "rgb(0, 0, 0)");
 
 describe("SD-WAN Members table — screenshot legibility", () => {
-  it("flattens the member's status dot to an up/down glyph", () => {
+  it("flattens the member's status dot to an up / degraded / down glyph", () => {
     expect(shotText("wan1", "member")).toContain("▲");
     expect(shotText("wan1", "member")).toContain("wan1");
-    expect(shotText("Overlay-1", "member")).toContain("▼");
+    // Overlay-1: Northgate down, Microsoft up → degraded, not down.
+    expect(shotText("Overlay-1", "member")).toContain("◆");
   });
 
   it("paints the member cell in its state color", () => {
     expect(shotColor("wan1", "member")).toBe(UP);
+    expect(shotColor("Overlay-1", "member")).toBe("#f5c400");
+  });
+
+  it("paints a member red only when every health check is down, yellow when one is out of SLA", () => {
+    const m = makeMembers();
+    m[1]!.healthChecks[1]!.state = "down";
+    (m[0]!.healthChecks[0] as Record<string, unknown>).outOfSla = true;
+    doc.body.innerHTML = g._sdwanMembersTableHTML(m);
+    expect(shotText("Overlay-1", "member")).toContain("▼");
     expect(shotColor("Overlay-1", "member")).toBe(DOWN);
+    expect(shotText("wan1", "member")).toContain("◆");
+    expect(shotColor("wan1", "member")).toBe("#f5c400");
+    expect(cell("wan1", "member").querySelector("span[title]")!.getAttribute("title")).toBe("out of SLA in 1 of 2 health checks");
+  });
+
+  it("falls back to the member's state when it carries no health checks", () => {
+    expect(g._sdwanMemberHealth({ state: "up", healthChecks: [] }).level).toBe("up");
+    expect(g._sdwanMemberHealth({ state: "down" }).level).toBe("down");
   });
 
   it("replaces the color-only status strip with the summary it adds up to", () => {
@@ -173,6 +194,40 @@ describe("SD-WAN Members table — screenshot legibility", () => {
     expect(segs[0]!.getAttribute("title")).toContain("down in some health checks");
     expect(g._shotCellText(span)).toBe("▼ 0/3 up");
     expect(g._shotCellColor(span)).toBe(DOWN);
+  });
+
+  it("explains each segment's colour per health check in its tooltip", () => {
+    const ts = "2026-08-20T12:00:00.000Z";
+    const hc = (over: Record<string, unknown>) => ({
+      healthCheck: "Microsoft", state: "up", latencyMs: 30, jitterMs: 1, packetLoss: 0,
+      latencyThresholdMs: 150, jitterThresholdMs: 30, packetLossThreshold: 2, ...over,
+    });
+    const span = doc.createElement("div");
+    span.innerHTML = g._sdwanStatusStripHTML([
+      { timestamp: ts, up: false, outOfSla: false, severity: null, partial: true,
+        checks: [hc({ healthCheck: "Northgate", state: "down" }), hc({})] },
+      { timestamp: ts, up: true, outOfSla: true, severity: null, partial: false,
+        checks: [hc({ latencyMs: 214.03 })] },
+      { timestamp: ts, up: true, outOfSla: false, severity: "warning", partial: false,
+        checks: [hc({ packetLoss: 6, packetLossThreshold: null })],
+        severityCause: { healthCheck: "Microsoft", metric: "sdwanPacketLoss", value: 6, operator: ">=", threshold: 5 } },
+      { timestamp: ts, up: true, outOfSla: false, severity: null, partial: false,
+        checks: [hc({ latencyThresholdMs: null, jitterThresholdMs: null, packetLossThreshold: null })] },
+    ]);
+    const titles = Array.from(span.querySelectorAll("span[title]")).map((s) => s.getAttribute("title")!.split("\n"));
+    expect(titles[0]!.slice(1)).toEqual([
+      "✕ Northgate: down, the health check gets no answer over this member",
+      "✓ Microsoft: in SLA, latency 30ms / SLA 150ms, jitter 1ms / SLA 30ms, loss 0% / SLA 2%",
+    ]);
+    expect(titles[1]![1]).toBe("▲ Microsoft: out of SLA, latency 214.03ms / SLA 150ms over target; jitter 1ms / SLA 30ms, loss 0% / SLA 2%");
+    expect(titles[2]![2]).toBe("● warning automation tier: Microsoft loss 6% >= 5%");
+    expect(titles[3]![1]).toBe("✓ Microsoft: up, no SLA target set, latency 30ms, jitter 1ms, loss 0%");
+  });
+
+  it("keeps a header-only tooltip for a segment from an older server with no checks", () => {
+    const span = doc.createElement("div");
+    span.innerHTML = g._sdwanStatusStripHTML([{ timestamp: "2026-08-20T12:00:00.000Z", up: true, outOfSla: false, severity: null }]);
+    expect(span.querySelector("span[title]")!.getAttribute("title")!.split("\n")).toHaveLength(1);
   });
 
   it("summarises a strip whose only misses are SLA misses in yellow, not red", () => {

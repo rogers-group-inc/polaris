@@ -272,7 +272,7 @@ Everything else is shared on purpose and must stay so: the four group operators 
 **Pattern:** wrap each logical section (its header AND content container together) in a layout-neutral div:
 - `data-shot-section="<key>"` — stable key, unique within the tab (prefs are stored per user+tab under `polaris-prefs-screenshot-<username>`).
 - `data-shot-label="<Label>"` — human label for the checkbox row (escapeHtml dynamic values).
-- `data-shot-chart="assetMonitor|assetSystem|assetSdwan"` — only on chart-bearing sections; adds a 1h/12h/24h/7d/30d/Custom range picker defaulting to the chart's current selection, and requires a matching branch in `_currentChartSelection` + `_captureWithChoices.loadChart`.
+- `data-shot-chart="assetMonitor|assetSystem|assetSessions|assetSdwan"` — marks a chart-bearing section. The modal has **no time-range picker** (removed 2026-12-22, owner: "just always use what the user has in the slide-in"): every chart is captured at the window the slide-over shows, preset or drag-selected custom, and there is no swap / restore. Don't bring the picker back: the old one read the SD-WAN range from the preset button and offered "7d" while a custom window was on screen.
 - `data-shot-sub="hiddenIfaces"` — Interfaces only; surfaces the "Include hidden interfaces" sub-checkbox.
 
 **Key conventions:** wrappers with no rendered content (empty async mounts) are skipped by `_collectShotSections`, so conditional sections need no special handling. Excluded sections are pruned from the html-to-image clone via its `filter` option — never hide live DOM for exclusion. The Events tab gets no annotations (its header shows the Export dropdown, not Screenshot / PDF).

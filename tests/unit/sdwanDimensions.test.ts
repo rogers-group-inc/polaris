@@ -187,7 +187,17 @@ describe("sdwanSegmentVerdict", () => {
       [sample({ packetLoss: 6, packetLossThreshold: null }), sample({ healthCheck: "Primary WAN", packetLoss: 30, packetLossThreshold: null })],
       tiersFor, rank,
     );
-    expect(v).toEqual({ up: true, outOfSla: false, severity: "serious", partial: false });
+    // severityCause names the reading behind the shade, for the strip's tooltip.
+    expect(v).toEqual({
+      up: true, outOfSla: false, severity: "serious", partial: false,
+      severityCause: { healthCheck: "Primary WAN", metric: "sdwanPacketLoss", value: 30, operator: ">=", threshold: 25 },
+    });
+  });
+
+  it("gives no severityCause to a red, yellow or plain green segment", () => {
+    expect(sdwanSegmentVerdict([sample({ state: "down", packetLoss: 60 })], tiersFor, rank)).not.toHaveProperty("severityCause");
+    expect(sdwanSegmentVerdict([sample({ packetLoss: 30, packetLossThreshold: 2 })], tiersFor, rank)).not.toHaveProperty("severityCause");
+    expect(sdwanSegmentVerdict([sample()], tiersFor, rank)).not.toHaveProperty("severityCause");
   });
 
   it("asks for tiers per health check, so a rule filtered to one check shades only it", () => {

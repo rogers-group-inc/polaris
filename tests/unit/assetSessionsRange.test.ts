@@ -181,8 +181,4 @@ describe("assets.js source — sessions chart wiring", () => {
   it("gives the sessions section its own screenshot chart key", () => {
     expect(src).toContain('data-shot-section="sessions" data-shot-label="Active Sessions" data-shot-chart="assetSessions"');
   });
-
-  it("dispatches assetSessions in the screenshot selection getter", () => {
-    expect(src).toContain('if (chartKey === "assetSessions") return _currentSessionsRange();');
-  });
 });
