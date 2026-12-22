@@ -484,9 +484,11 @@ function _screenshotInterfacePanel(asset, ifName) {
   _rasterizeChartSvgToImage(tputContainer, function (tput) {
     _rasterizeChartSvgToImage(errContainer, function (errs) {
       if (!tput && !errs) { showToast("Screenshot failed", "error"); return; }
+      // The asset leads (bold) and the graph's name sits under it, as on
+      // every chart and table screenshot.
       _composeInterfaceScreenshot({
-        title: titleText,
-        asset: assetName,
+        title: assetName || titleText,
+        asset: assetName ? titleText : "",
         comment: commentText,
         stats: statsText,
         tput: tput,

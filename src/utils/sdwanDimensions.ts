@@ -138,6 +138,18 @@ export interface SdwanSegmentVerdict {
    *  it split diagonally, red-or-yellow / green, rather than solid. False
    *  otherwise. */
   partial: boolean;
+  /** Set only with `severity`: the reading that crossed the worst tier, so the
+   *  strip's tooltip can say why the segment is shaded. */
+  severityCause?: SdwanSeverityCause;
+}
+
+/** The health check reading behind a severity-shaded strip segment. */
+export interface SdwanSeverityCause {
+  healthCheck: string;
+  metric: SdwanStripMetric;
+  value: number;
+  operator: SdwanStripTier["operator"];
+  threshold: number;
 }
 
 /**
@@ -180,6 +192,7 @@ export function sdwanSegmentVerdict(
     return { up: !dead, outOfSla, severity: null, partial };
   }
   let worst: string | null = null;
+  let cause: SdwanSeverityCause | undefined;
   for (const s of samples) {
     const pairs: Array<[SdwanStripMetric, number | null]> = [
       ["sdwanLatencyMs", s.latencyMs], ["sdwanJitterMs", s.jitterMs], ["sdwanPacketLoss", s.packetLoss],
@@ -187,11 +200,16 @@ export function sdwanSegmentVerdict(
     for (const [metric, v] of pairs) {
       if (v === null || !Number.isFinite(v)) continue;
       for (const t of tiersFor(metric, s.healthCheck)) {
-        if (crosses(v, t) && (worst === null || severityRank(t.severity) > severityRank(worst))) worst = t.severity;
+        if (crosses(v, t) && (worst === null || severityRank(t.severity) > severityRank(worst))) {
+          worst = t.severity;
+          cause = { healthCheck: s.healthCheck, metric, value: v, operator: t.operator, threshold: t.threshold };
+        }
       }
     }
   }
-  return { up: true, outOfSla: false, severity: worst, partial: false };
+  return worst === null
+    ? { up: true, outOfSla: false, severity: null, partial: false }
+    : { up: true, outOfSla: false, severity: worst, partial: false, severityCause: cause };
 }
 
 // ── Outage window reset (business rule 67(a)) ───────────────────────────────
