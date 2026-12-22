@@ -48,7 +48,7 @@
 import { prisma } from "../db.js";
 import type { SampleTier } from "./sampleQueryRouter.js";
 import { coreVector, coreVectorWithGaps } from "../utils/cpuCores.js";
-import { sdwanSegmentVerdict, sdwanSampleOutOfSla, type SdwanStripMetric, type SdwanStripSample, type SdwanStripTier } from "../utils/sdwanDimensions.js";
+import { sdwanSegmentVerdict, sdwanSampleOutOfSla, type SdwanSeverityCause, type SdwanStripMetric, type SdwanStripSample, type SdwanStripTier } from "../utils/sdwanDimensions.js";
 import { severityRank } from "./notificationTypes.js";
 import { probeLossSeriesFrom } from "./alertChartService.js";
 import { FC_ERROR_COLUMNS, fcErrorsFrom, type FcErrorCounters } from "../utils/fibreChannel.js";
@@ -1606,6 +1606,12 @@ interface SdwanStripSegment {
   /** Red (down or out of SLA), yet at least one health check read the member
    *  alive and in SLA — drawn split diagonally red / green on the strip. */
   partial:   boolean;
+  /** Every health check's reading of the member at this scrape, with that
+   *  check's own SLA targets — the strip's tooltip explains the colour from
+   *  them (which check was down, which value broke which target). */
+  checks:    SdwanStripSample[];
+  /** With `severity`: the reading that crossed the worst automation tier. */
+  severityCause?: SdwanSeverityCause;
 }
 
 /** The tier lookup readSdwanMembers colours the strip with — the route hands
@@ -1743,7 +1749,10 @@ export async function readSdwanMembers(
   for (const g of stripGroups) {
     const v = sdwanSegmentVerdict(g.samples, (metric, hc) => (tiersFor ? tiersFor(metric, hc, g.link) : []), severityRank);
     if (!recentByLink.has(g.link)) recentByLink.set(g.link, []);
-    recentByLink.get(g.link)!.push({ timestamp: g.timestamp, up: v.up, outOfSla: v.outOfSla, severity: v.severity, partial: v.partial });
+    recentByLink.get(g.link)!.push({
+      timestamp: g.timestamp, up: v.up, outOfSla: v.outOfSla, severity: v.severity, partial: v.partial,
+      checks: g.samples, ...(v.severityCause ? { severityCause: v.severityCause } : {}),
+    });
   }
 
   const hcByLink = new Map<string, SdwanMemberHealthCheck[]>();

@@ -67,6 +67,51 @@ function _sdwanStripSegment(r) {
   }
   return { color: UP, label: "up" };
 }
+// The "why" lines under a segment's tooltip header: one line per health check
+// naming what made the segment its colour — dead, which reading broke which of
+// that check's own SLA targets, or in SLA — plus the automation tier behind a
+// severity shade. Built from `checks` / `severityCause`; an older server sends
+// neither, and the tooltip keeps just its header.
+// Readings are written as the Health Checks pills write them ("latency
+// 214.03ms / SLA 150ms") so the strip and the pills read alike.
+function _sdwanSegmentWhy(r) {
+  var METRICS = [
+    { v: "latencyMs", t: "latencyThresholdMs", label: "latency", unit: "ms" },
+    { v: "jitterMs", t: "jitterThresholdMs", label: "jitter", unit: "ms" },
+    { v: "packetLoss", t: "packetLossThreshold", label: "loss", unit: "%" },
+  ];
+  var CAUSE_METRIC = { sdwanLatencyMs: METRICS[0], sdwanJitterMs: METRICS[1], sdwanPacketLoss: METRICS[2] };
+  function num(v, unit) { return (Math.round(Number(v) * 100) / 100) + unit; }
+  var lines = [];
+  (r.checks || []).forEach(function (c) {
+    if (c.state !== "up") {
+      lines.push("✕ " + c.healthCheck + ": down, the health check gets no answer over this member");
+      return;
+    }
+    // Breached readings lead, so the cause is the first thing on the line.
+    var over = [], rest = [];
+    METRICS.forEach(function (m) {
+      var v = c[m.v], t = c[m.t];
+      if (typeof v !== "number") return;
+      var text = m.label + " " + num(v, m.unit) + (typeof t === "number" ? " / SLA " + num(t, m.unit) : "");
+      (typeof t === "number" && v > t ? over : rest).push(text);
+    });
+    var anyTarget = typeof c.latencyThresholdMs === "number" || typeof c.jitterThresholdMs === "number" ||
+      typeof c.packetLossThreshold === "number";
+    var verdict = over.length ? "▲ " + c.healthCheck + ": out of SLA, " + over.join(", ") + " over target"
+      : "✓ " + c.healthCheck + ": " + (anyTarget ? "in SLA" : "up, no SLA target set");
+    lines.push(verdict + (rest.length ? (over.length ? "; " : ", ") + rest.join(", ") : ""));
+  });
+  var sc = r.severityCause, m = sc && CAUSE_METRIC[sc.metric];
+  if (r.severity && m) {
+    lines.push("● " + r.severity + " automation tier: " + sc.healthCheck + " " + m.label + " " +
+      num(sc.value, m.unit) + " " + sc.operator + " " + num(sc.threshold, m.unit));
+  }
+  return lines;
+}
+function _sdwanSegmentTitle(r, seg) {
+  return [_fmtTooltipTs(r.timestamp) + " — " + seg.label].concat(_sdwanSegmentWhy(r)).join("\n");
+}
 function _sdwanStatusStripHTML(recent) {
   if (!recent || !recent.length) return '<span style="color:var(--color-text-tertiary)">—</span>';
   // `up` counts alive, in-SLA scrapes — a severity-shaded one is still up, and
@@ -81,7 +126,7 @@ function _sdwanStatusStripHTML(recent) {
       up++;
       if (r.severity && (worst === null || order.indexOf(r.severity) > order.indexOf(worst))) worst = r.severity;
     }
-    return '<span title="' + escapeHtml(_fmtTooltipTs(r.timestamp) + ' — ' + seg.label) +
+    return '<span title="' + escapeHtml(_sdwanSegmentTitle(r, seg)) +
       '" style="flex:1 1 auto;min-width:2px;height:16px;background:' + (seg.background || seg.color) + '"></span>';
   }).join("");
   var allUp = up === recent.length;

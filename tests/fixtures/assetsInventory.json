@@ -576,6 +576,8 @@
     "_sdwanMemberLinkHTML",
     "_sdwanMembersTableHTML",
     "_sdwanSectionHeaderHTML",
+    "_sdwanSegmentTitle",
+    "_sdwanSegmentWhy",
     "_sdwanShowPerfSla",
     "_sdwanStatusStripHTML",
     "_sdwanStripSegment",
