@@ -33,7 +33,7 @@
  */
 function _settingsTabVisible(key) {
   if (key === "firmware") return typeof permAtLeast === "function" && permAtLeast("firmware", "read");
-  if (typeof isAdmin === "function" && !isAdmin()) return key === "credentials";
+  if (typeof isAdmin === "function" && !isAdmin()) return key === "credentials" && typeof permAtLeast === "function" && permAtLeast("credentials", "read");
   return true;
 }
 

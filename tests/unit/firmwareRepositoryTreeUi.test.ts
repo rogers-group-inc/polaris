@@ -49,6 +49,7 @@ interface Sandbox {
 let sb: Sandbox;
 let level = "fullwrite";
 let admin = true;
+let credLevel = "none";
 const RANK: Record<string, number> = { none: 0, read: 1, write: 2, fullwrite: 3 };
 
 beforeAll(() => {
@@ -59,7 +60,7 @@ beforeAll(() => {
     escapeHtml: (x: unknown) => String(x ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string)),
     showToast: () => {},
     calloutHTML: (_v: string, title: string, body: string) => `<div class="callout"><b>${title}</b> ${body}</div>`,
-    permAtLeast: (key: string, want: string) => key === "firmware" && RANK[level] >= RANK[want],
+    permAtLeast: (key: string, want: string) => (key === "firmware" && RANK[level] >= RANK[want]) || (key === "credentials" && RANK[credLevel] >= RANK[want]),
     isAdmin: () => admin,
     api: { serverSettings: { downloadFirmwareImageUrl: (id: string) => "/api/v1/server-settings/firmware/images/" + id + "/download" } },
   });
@@ -399,13 +400,14 @@ describe("gating on the firmware key", () => {
     expect(text(node(root, "Fortinet").querySelector(".fw-binding-edit"))).toBe("Change login");
     expect(text(node(root, "Fortinet", "switch").querySelector(".fw-binding-edit"))).toBe("Set login");
   });
-  it("the Repository tab is visible on firmware=read alone, never via isAdmin", () => {
-    admin = false; level = "read";
+  it("the Repository and Credentials tabs follow their own keys, never isAdmin alone", () => {
+    admin = false; level = "read"; credLevel = "read";
     expect(sb._settingsTabVisible("firmware")).toBe(true);
     expect(sb._settingsTabVisible("identification")).toBe(false);
     expect(sb._settingsTabVisible("credentials")).toBe(true);
-    level = "none";
+    level = "none"; credLevel = "none";
     expect(sb._settingsTabVisible("firmware")).toBe(false);
+    expect(sb._settingsTabVisible("credentials")).toBe(false); // a non-admin without the credentials key
     admin = true;
     expect(sb._settingsTabVisible("firmware")).toBe(false); // admin with the key at none still cannot see it
     expect(sb._settingsTabVisible("identification")).toBe(true);

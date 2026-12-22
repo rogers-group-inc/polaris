@@ -6,21 +6,22 @@
  * blanket `serverSettingsSystem=read` floor on /server-settings, so it rides
  * its own key: `tags` (migration 20261103170000_dangerous_act_keys).
  *
- *   GET  /                  tags:read   the registry, each row with its filter view
+ *   GET  /                  (signed in) the registry, each row with its filter view
  *   POST /                  tags:write  create (name / category / colour / auto-assign filter)
- *   GET  /settings          tags:read   { enforce }
+ *   GET  /settings          (signed in) { enforce }
  *   PUT  /settings          tags:write
  *   GET  /filter-schema     tags:read   the condition builder's vocabulary
  *   PUT  /:id               tags:write  rename / recolour / move / filter — a rename is
  *                                       rewritten across blocks, subnets, assets, ports
  *   DELETE /:id             tags:write
- *   POST /preview-criteria  tags:read   dry-run a filter (sample hidden without assets:read)
+ *   POST /preview-criteria  (signed in) dry-run a filter (sample hidden without assets:read)
  *
  * Why its own key, and why an administrator's: a tag on a record is write
  * reach for every user who holds that tag (business rule 141, release 2), so
  * whoever may put a tag on a device — or write a filter that puts it on every
  * matching device — is handing out access. Read is the floor for every
- * built-in: the pickers need the registry's names and colours. Assigning a
+ * built-in, and the registry reads above carry no gate at all: every page's
+ * pickers need the names and colours, whatever the signed-in user's role. Assigning a
  * tag to a record is chained on this key at the record's own route
  * (assets, subnets, users, roles, group mappings).
  *

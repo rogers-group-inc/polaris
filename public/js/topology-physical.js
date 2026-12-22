@@ -1954,7 +1954,7 @@
       var bg = state.background;
       var isImage = bg && bg.kind === "image";
       showRowMenu(anchor, [
-        { heading: "Ground (floor 0)" },
+        { heading: "Ground (floor 1)" },
         { label: (isImage ? "" : "✓ ") + "OpenStreetMap", onSelect: async function () {
           if (!isImage) return;
           if (!(await confirmClear("the map"))) return;
@@ -2741,7 +2741,7 @@
           id: id,
           label: d.label || id,
           // A device on ANOTHER layer says which; selecting it goes there.
-          meta: on !== null && on !== state.layer ? (on === 0 ? "floor 0 · ground" : "floor " + on + (layerObj(on) && layerObj(on).name ? " · " + layerObj(on).name : ""))
+          meta: on !== null && on !== state.layer ? (on === 0 ? "floor 1 · ground" : "floor " + floorNumber(on) + (layerObj(on) && layerObj(on).name ? " · " + layerObj(on).name : ""))
             : hasCodes(codes) ? codesLabel(codes) : String(t).replace(/_/g, " "),
           inUse: on === state.layer,
           title: on !== null && on !== state.layer ? "Placed on floor " + on : "",
