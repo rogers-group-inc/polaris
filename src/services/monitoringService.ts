@@ -136,7 +136,7 @@ export { probeAsset, probeCredentialAgainstHost } from "./monitoring/probes.js";
 
 export { persistAgentAddressRows, recordSystemInfoResult, type AssetProcessInput, persistAssetProcesses } from "./monitoring/systemInfoPersist.js";
 
-export { telemetrySuccessStamps, systemInfoSuccessStamps, recordTelemetryResult, recordHardwareSensorResult, recordTelemetryPass } from "./monitoring/pollStamps.js";
+export { telemetrySuccessStamps, systemInfoSuccessStamps, recordTelemetryResult, recordTelemetryPass } from "./monitoring/pollStamps.js";
 
 export { type ProcessConnectionInput, persistProcessConnections, persistManagedApLldpNeighbors } from "./monitoring/neighborPersistence.js";
 

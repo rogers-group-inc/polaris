@@ -180,7 +180,7 @@ All three of the following reach the tree ONLY through `prisma`, which is a **de
 
 | Override | Why |
 |---|---|
-| `mysql2` | GHSA-3f6p-5ww8-9rcr: the client honours a server's auth-plugin switch to `mysql_clear_password`, leaking the plaintext password to a hostile or MITM server. Polaris has no MySQL datasource; the Prisma CLI just bundles every driver it can speak. Floored because `npm audit`'s suggested fix is a **prisma downgrade** — nonsense it will offer again every run |
+| `mysql2` | Floor `^3.25.0` since 2026-12-22 for GHSA-f763-mv98-7rv9 (SQL injection under the server's `NO_BACKSLASH_ESCAPES` mode). Before that, GHSA-3f6p-5ww8-9rcr: the client honours a server's auth-plugin switch to `mysql_clear_password`, leaking the plaintext password to a hostile or MITM server. Polaris has no MySQL datasource; the Prisma CLI just bundles every driver it can speak. Floored because `npm audit`'s suggested fix is a **prisma downgrade** — nonsense it will offer again every run |
 | `deepmerge-ts` | stack exhaustion on recursive object graphs. `@prisma/config` **exact-pins** `7.1.5`, so an override is the only lever and it forces a major on a pinned transitive of the CLI. The merged graph is our own `prisma.config.ts`, not attacker input |
 | `effect` | `Schema.TemplateLiteral` ReDoS (GHSA-7589-6fvf-x4pw, 2026-12-09; `npm audit` only, Dependabot had not raised it). `@prisma/config` **exact-pins** 3.20.0; the floor `^3.22.1` stays in the same major. `npm audit` again suggests a prisma downgrade |
 
