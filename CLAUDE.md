@@ -149,7 +149,7 @@ npm run test:fmg
 # Type check / lint / structural guards (the checks also run in CI + pre-commit)
 npm run typecheck
 npm run lint
-npm run check:docs && npm run check:versions && npm run check:deps && npm run check:wiki
+npm run check:docs && npm run check:versions && npm run check:deps && npm run check:wiki && npm run check:identifiers
 npm run check:dead    # knip: dead files/exports/deps (pre-commit + CI); backlog in docs/CODE-QUALITY-LEDGER.md
 npm run check:dup     # jscpd duplication report (informational)
 ```

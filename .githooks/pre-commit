@@ -19,6 +19,8 @@
 #   check-wiki.mjs      the operator wiki source, docs/wiki/ — a page missing
 #                       from _Sidebar.md, a path-style link, a dead page#anchor
 #                       or a relative image can't land (all silent on GitHub).
+#   check-identifiers   no word that identifies the environment Polaris was first
+#                       built in (stored as hashes only) — every commit.
 #   knip                the dead-code guard (npm run check:dead): a file nothing
 #                       imports, a dependency nothing uses, or an unresolved
 #                       import can't land. Config in knip.jsonc; the backlog it
@@ -29,6 +31,16 @@
 # Bypass for one commit:  git commit --no-verify
 
 changed=$(git diff --cached --name-only)
+
+# --- identifying words ----------------------------------------------------
+# Every commit, staged files only: a real site, host, person, serial or address
+# from the environment Polaris was first built in must not land in this public
+# repo. The words are stored only as hashes (scripts/identifier-hashes.json).
+node scripts/check-identifiers.mjs --staged || {
+  echo ""
+  echo "pre-commit: identifying words found (see above). Replace them with neutral examples."
+  exit 1
+}
 
 # --- doc drift ------------------------------------------------------------
 case "$changed" in
