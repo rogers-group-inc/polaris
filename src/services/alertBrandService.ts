@@ -83,7 +83,7 @@ export interface BrandLogoImage {
 export interface AlertBrandBlock {
   /** Right-aligned cell contents, or "" when there is nothing to say. */
   html: string;
-  /** "Polaris — Network Management Tool", or "". */
+  /** "Polaris — Monitoring and Asset Management", or "". */
   text: string;
   /** Attached only when the HTML actually references it. */
   attachment: InlineAttachment | null;

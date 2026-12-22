@@ -79,7 +79,7 @@ export function isOperatorSubject(subject: string | null | undefined): boolean {
  * rather than hidden behind anchors.
  */
 export const DEFAULT_ALERT_TEXT = [
-  // The letterhead's text form: "Polaris — Network Management Tool". No image
+  // The letterhead's text form: "Polaris — Monitoring and Asset Management". No image
   // here, so this is the only thing naming the sender, which is why it prints
   // the app name even in the shipped-branding case where the HTML leaves that
   // to the wordmark art. Renders away (and its blank line collapses) on an

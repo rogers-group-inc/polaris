@@ -19,7 +19,7 @@ import { buildTemplateContext, renderNotificationTemplate } from "../src/utils/n
 import { renderBrandBlock } from "../src/services/alertBrandService.js";
 import { fillComposedAckUrl } from "../src/services/notificationRecipientService.js";
 
-const BRAND = renderBrandBlock({ name: "Polaris", subtitle: "Network Management Tool", logo: null }, { html: true });
+const BRAND = renderBrandBlock({ name: "Polaris", subtitle: "Monitoring and Asset Management", logo: null }, { html: true });
 
 function chartPlaceholder(label: string): string {
   return `<div style="height:120px;background:#eef0f4;border:1px solid #e5e7eb;border-radius:4px;font-size:11px;color:#6b7280;line-height:120px;text-align:center">${label} chart (inline image in a real message)</div>`;

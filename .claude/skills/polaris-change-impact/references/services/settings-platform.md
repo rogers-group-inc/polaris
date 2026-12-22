@@ -52,7 +52,7 @@ Per-service touches (What it owns / Public API / Cross-service deps / Used by / 
 
 ## services/brandingService.ts
 
-**What it owns:** The `branding` Setting row — `appName` / `subtitle` / `logoUrl` / `logoAccent` / `logoOnLogin` / `logoOnSidebar` / `temperatureUnit` — plus `BRANDING_DEFAULTS`, `normalizeTemperatureUnit`, `normalizeBrandingFlag`, `hasCustomLogo` and `displayAppName`. Read-side only; the writers stay in the serverSettings routes.
+**What it owns:** The `branding` Setting row — `appName` / `subtitle` / `logoUrl` / `logoAccent` / `logoOnLogin` / `logoOnSidebar` / `temperatureUnit` — plus `BRANDING_DEFAULTS` (subtitle "Monitoring and Asset Management" since 2026-12-22; migration `20261222120000_branding_subtitle_default` moves a stored row still holding the old default "Network Management Tool", and leaves an operator-chosen subtitle alone; the same string is hard-coded as the no-branding fallback in app-sidebar.js, app.js, login.html, signed-out.html and device.html, so change them together), `normalizeTemperatureUnit`, `normalizeBrandingFlag`, `hasCustomLogo` and `displayAppName`. Read-side only; the writers stay in the serverSettings routes.
 
 **Public API:** `getBranding`, `BRANDING_DEFAULTS`, `normalizeTemperatureUnit`, `normalizeBrandingFlag`, `hasCustomLogo`, `displayAppName`, `getLogoVersion`, `logoVersionStamp` (pure), `logoCacheControl` (pure), the `BrandingSettings` + `TemperatureUnit` types
 
