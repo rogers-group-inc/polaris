@@ -42,6 +42,7 @@ function fnSrc(name: string): string {
 
 const FN_NAMES = [
   "_sdwanStripSegment",
+  "_sdwanMemberHealth",
   "_sdwanSegmentWhy",
   "_sdwanSegmentTitle",
   "_sdwanStatusStripHTML",
@@ -118,15 +119,33 @@ const shotColor = (link: string, colId: string) =>
   g._shotCellColor(cell(link, colId), win as any, "rgb(0, 0, 0)");
 
 describe("SD-WAN Members table — screenshot legibility", () => {
-  it("flattens the member's status dot to an up/down glyph", () => {
+  it("flattens the member's status dot to an up / degraded / down glyph", () => {
     expect(shotText("wan1", "member")).toContain("▲");
     expect(shotText("wan1", "member")).toContain("wan1");
-    expect(shotText("Overlay-1", "member")).toContain("▼");
+    // Overlay-1: Northgate down, Microsoft up → degraded, not down.
+    expect(shotText("Overlay-1", "member")).toContain("◆");
   });
 
   it("paints the member cell in its state color", () => {
     expect(shotColor("wan1", "member")).toBe(UP);
+    expect(shotColor("Overlay-1", "member")).toBe("#f5c400");
+  });
+
+  it("paints a member red only when every health check is down, yellow when one is out of SLA", () => {
+    const m = makeMembers();
+    m[1]!.healthChecks[1]!.state = "down";
+    (m[0]!.healthChecks[0] as Record<string, unknown>).outOfSla = true;
+    doc.body.innerHTML = g._sdwanMembersTableHTML(m);
+    expect(shotText("Overlay-1", "member")).toContain("▼");
     expect(shotColor("Overlay-1", "member")).toBe(DOWN);
+    expect(shotText("wan1", "member")).toContain("◆");
+    expect(shotColor("wan1", "member")).toBe("#f5c400");
+    expect(cell("wan1", "member").querySelector("span[title]")!.getAttribute("title")).toBe("out of SLA in 1 of 2 health checks");
+  });
+
+  it("falls back to the member's state when it carries no health checks", () => {
+    expect(g._sdwanMemberHealth({ state: "up", healthChecks: [] }).level).toBe("up");
+    expect(g._sdwanMemberHealth({ state: "down" }).level).toBe("down");
   });
 
   it("replaces the color-only status strip with the summary it adds up to", () => {

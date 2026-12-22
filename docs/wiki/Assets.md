@@ -2372,7 +2372,18 @@ segment per SD-WAN poll. Each segment is one colour, or split in two:
 
 Hover a segment for its time and state: *down*, *out of SLA*, *down in some
 health checks, up in others*, *out of SLA in some health checks, in SLA in
-others*, or *up — warning by automation*. A poll that never ran leaves no segment.
+others*, or *up — warning by automation*. Under that, one line per health check
+says why: down, out of SLA with the reading that broke the target (for example
+*latency 372.86ms / SLA 150ms over target*), in SLA, or up with no SLA target
+set. A segment coloured by an automation also names the reading and the level it
+crossed. A poll that never ran leaves no segment.
+
+The dot beside each **Member** name is its health right now. It is **red** only
+when every health check calls the member dead. It is **yellow** when some health
+checks call it dead while others still have it alive, or when it is alive but
+over a health check's SLA target. Otherwise it is **green**. Hover it to see how
+many health checks are down or out of SLA. The phone app colours the dot the
+same way.
 
 The **Health Checks** column has one pill per health check with its latest
 latency. The dot is green while the health check has the member alive and red

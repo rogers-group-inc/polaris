@@ -112,6 +112,26 @@ function _sdwanSegmentWhy(r) {
 function _sdwanSegmentTitle(r, seg) {
   return [_fmtTooltipTs(r.timestamp) + " — " + seg.label].concat(_sdwanSegmentWhy(r)).join("\n");
 }
+// A member's current health from its health checks, for the Member column's
+// dot. `m.state` is "up" only when EVERY check is up, so one dead check
+// painted a member red while another check still carried it — a member is
+// red only when no health check reads it alive. Yellow ("degraded") when some
+// check is down, or alive but over its own SLA target (the pills' yellow);
+// green when every check is up and in SLA. No health checks (an older
+// server) falls back to m.state.
+function _sdwanMemberHealth(m) {
+  var hcs = (m && m.healthChecks) || [];
+  if (!hcs.length) {
+    var up = m && m.state === "up";
+    return { level: up ? "up" : "down", label: up ? "up" : "down" };
+  }
+  var down = hcs.filter(function (h) { return h.state !== "up"; }).length;
+  var sla = hcs.filter(function (h) { return h.state === "up" && h.outOfSla === true; }).length;
+  if (down === hcs.length) return { level: "down", label: "down in every health check" };
+  if (down) return { level: "degraded", label: "down in " + down + " of " + hcs.length + " health checks" };
+  if (sla) return { level: "degraded", label: "out of SLA in " + sla + " of " + hcs.length + " health checks" };
+  return { level: "up", label: "up and in SLA in every health check" };
+}
 function _sdwanStatusStripHTML(recent) {
   if (!recent || !recent.length) return '<span style="color:var(--color-text-tertiary)">—</span>';
   // `up` counts alive, in-SLA scrapes — a severity-shaded one is still up, and
@@ -168,11 +188,16 @@ function _sdwanMemberLinkHTML(m) {
 // zone's members indented beneath it (dependency-tree style). When no member
 // reports a zone the table renders flat with no headers (unchanged behavior).
 function _sdwanMembersTableHTML(members) {
-  function statusDot(up) {
-    return '<span title="' + (up ? 'up' : 'down') + '" data-shot-text="' + (up ? '▲' : '▼') + '"' +
-      ' data-shot-color="' + (up ? MONITOR_STATE_COLORS.up : MONITOR_STATE_COLORS.down) + '"' +
+  // The member's dot follows _sdwanMemberHealth: green / yellow / red, with
+  // the screenshot glyph the pills use for the same three states.
+  function statusDot(m) {
+    var h = _sdwanMemberHealth(m);
+    var color = h.level === "up" ? MONITOR_STATE_COLORS.up : h.level === "degraded" ? _SDWAN_SLA_YELLOW : MONITOR_STATE_COLORS.down;
+    var glyph = h.level === "up" ? "▲" : h.level === "degraded" ? "◆" : "▼";
+    return '<span title="' + escapeHtml(h.label) + '" data-shot-text="' + glyph + '"' +
+      ' data-shot-color="' + color + '"' +
       ' style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:' +
-      (up ? MONITOR_STATE_COLORS.up : MONITOR_STATE_COLORS.down) + '"></span>';
+      color + '"></span>';
   }
   // One member row. `indented` adds a faint tree connector + indent in the
   // Member cell when the row sits under a zone header. The connector lives in
@@ -211,7 +236,7 @@ function _sdwanMembersTableHTML(members) {
       ? '<span style="display:inline-block;width:1.25rem;color:var(--color-text-tertiary)">└</span>'
       : '';
     return '<tr>' +
-        '<td data-col-id="member" data-col-required="true">' + indent + statusDot(m.state === "up") + escapeHtml(m.link) + '</td>' +
+        '<td data-col-id="member" data-col-required="true">' + indent + statusDot(m) + escapeHtml(m.link) + '</td>' +
         '<td data-col-id="ip">' + (m.ip ? escapeHtml(m.ip) : '<span style="color:var(--color-text-tertiary)">—</span>') + '</td>' +
         '<td data-col-id="hcstatus">' + _sdwanStatusStripHTML(m.recent) + '</td>' +
         '<td data-col-id="checks">' + hcChips + '</td>' +

@@ -3707,7 +3707,14 @@
   // per-health-check chips with current latency.
   function renderSdwanMembersList(members) {
     return members.map(function (m, i) {
-      var up = m.state === "up";
+      // The dot as the desktop Member column draws it (_sdwanMemberHealth):
+      // red only when every health check is down; warning when some check is
+      // down or out of SLA; green otherwise. No checks → m.state.
+      var hcs = m.healthChecks || [];
+      var nDown = hcs.filter(function (h) { return h.state !== "up"; }).length;
+      var nSla = hcs.filter(function (h) { return h.state === "up" && h.outOfSla === true; }).length;
+      var dotCls = !hcs.length ? (m.state === "up" ? "up" : "down")
+        : nDown === hcs.length ? "down" : (nDown || nSla) ? "warn" : "up";
       var sub = [];
       if (m.ip) sub.push('<span class="mono">' + escapeHtml(m.ip) + '</span>');
       if (m.zone) sub.push(escapeHtml(m.zone));
@@ -3730,7 +3737,7 @@
       }).join("");
       return ''
         + '<div class="list-item two-line" style="padding-left:0;padding-right:0;align-items:flex-start;">'
-        + '  <span class="leading" style="margin-top:2px;"><span class="dot ' + (up ? "up" : "down") + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;"></span></span>'
+        + '  <span class="leading" style="margin-top:2px;"><span class="dot ' + dotCls + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;"></span></span>'
         + '  <div class="content">'
         + '    <div class="headline">' + escapeHtml(m.link || "(member)") + '</div>'
         + (sub.length ? '    <div class="supporting">' + sub.join(" · ") + '</div>' : '')
