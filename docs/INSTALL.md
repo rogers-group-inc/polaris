@@ -1896,7 +1896,7 @@ SmartScreen is usually not the constraint in the first place: it only fires on f
 
 ### PKI-side setup (one-time)
 
-1. **Issue a code-signing certificate** from your internal CA. On AD CS this is the **Code Signing** template (or a duplicate of it with a longer validity). The subject CN is what Defender and App Control rules will match on, so name it for the publisher rather than the host — e.g. `CN=Example Co Polaris Agent`.
+1. **Issue a code-signing certificate** from your internal CA. On AD CS this is the **Code Signing** template (or a duplicate of it with a longer validity). The subject CN is what Defender and App Control rules will match on, so name it for the publisher rather than the host — e.g. `CN=Example Corp Polaris Agent`.
 2. **Export it as a PKCS#12 file** (`.pfx` / `.p12`) *with* its private key, protected by a strong password. Include the issuing chain in the export if your CA offers the option — it makes the signature verifiable without a separate chain fetch.
 3. **Distribute trust to the fleet** — the internal root (and any intermediates) into **Trusted Root Certification Authorities**, via GPO or Intune. This has to land on a host *before* an agent installs there, or the signature will read as untrusted.
 4. **Add the allow rule.** In Defender → **Settings → Endpoints → Indicators**, add the **leaf** signing certificate (`.cer`/`.pem`) with action **Allow**. Two caveats: only leaf certificates are supported, so a certificate renewal needs a new indicator; and indicator changes take up to **3 hours** to propagate. If you run App Control for Business, a publisher rule is the stronger equivalent.

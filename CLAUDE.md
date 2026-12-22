@@ -159,7 +159,7 @@ npm run check:dup     # jscpd duplication report (informational)
 ## Deployment posture — this is a public, open-source application
 
 Polaris is FOSS and installed by strangers, not only by us. Nothing may assume
-the Example Co install's shape. Concretely, a change must keep working when:
+the maintainers' own install's shape. Concretely, a change must keep working when:
 
 - **Auth is any of the five paths** — local accounts (optionally with TOTP),
   LDAP/AD, Azure SAML, OIDC, Entra App Proxy header SSO. Never fix a
