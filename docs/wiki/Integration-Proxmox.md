@@ -52,7 +52,7 @@ another source supplies them.
 
 When an existing asset that no integration links yet already has the name a new
 node, VM or container would take, Polaris does not merge them. It raises a
-pending [conflict](Conflict-Resolution) (Events → Conflicts) for you to decide.
+pending [conflict](Conflict-Resolution) (Events → Alerts → Conflicts) for you to decide.
 
 ### Guest addresses
 
@@ -421,5 +421,5 @@ shutdown, put the node and its guests in a
 | A node reads down but is running | its peers report it offline (check the cluster's own view), or it is no longer in the cluster |
 | Node memory looks lower than in Proxmox | Proxmox counts the ZFS ARC as used; Polaris shows it as its own **ZFS ARC** band |
 | No temperature on any Proxmox asset | correct. Proxmox publishes no sensors |
-| A new guest shows up as a Conflict | an unlinked asset already has that name. Resolve it in Events → Conflicts |
+| A new guest shows up as a Conflict | an unlinked asset already has that name. Resolve it in Events → Alerts → Conflicts |
 | A removed guest was not decommissioned | check the run's Events for a skipped or refused sweep (a guest configuration that could not be read, or too many workloads lost in one read) |

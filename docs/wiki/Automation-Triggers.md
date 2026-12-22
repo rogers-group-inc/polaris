@@ -53,7 +53,7 @@ that, its newest reading is used. See [rule 178](Business-Rules#rule-178).
 | `customWidgetValue` — **Custom widget value** | the widget's own | widget (a gauge, line or HTTP-check widget, picked by name) |
 | `customWidgetLevel` — **Custom widget level** | 0 normal, 1 warning, 2 critical | widget (optional — leave it empty to cover every widget whose profile sets a Warning at or Critical at level; [rule 181](Business-Rules#rule-181)). *At or above 1* alerts on warning; add a severity band at 2 for critical. The alert reads "Bank 2 Current is in critical state" |
 | `customStateValue` — Device state flag | 0/1 | state probe, row |
-| `entityRowState` — **Table row state** | 0 healthy, 1 problem | table, row (both optional). One alert per row of a *table with history* ([rule 202](Business-Rules#rule-202)): a virtual server, an outlet, a peer. A row switched off on purpose is not a problem. The alert reads "vs_reports_443 is in a problem state" |
+| `entityRowState` — **Table row state** | 0 healthy, 1 problem | table, row (both optional). One alert per row of a *table with history* ([rule 202](Business-Rules#rule-202)): a virtual server, an outlet, a peer. A row switched off on purpose is not a problem. The alert reads "vs_web_443 is in a problem state" |
 | `entityRowLevel` — **Table row level** | 0 normal, 1 warning, 2 critical | table, row (both optional). Each row is read against the warning and critical levels on its own value columns. *At or above 1* alerts on warning; add a severity band at 2 for critical |
 
 The path check metrics are not here — they have their own trigger type,
@@ -251,8 +251,8 @@ Three things it does that no other metric does
   a whole burst and carries packets sent / received, so an asset with burst rows
   in the window is measured from those sums. Otherwise it falls back to the row
   ratio.
-- **Only an answering device reports loss.** The resolver admits `up` and
-  `warning` only. A dark passive device would otherwise sit at 100 % with no
+- **Only an answering device reports loss.** Loss is read only while the
+  device is Up or Warning. A dark passive device would otherwise sit at 100 % with no
   asset-down alert to supersede it.
 - **A reading at or above the rule's `ignoreAtOrAbove` ceiling is not a
   reading** — default 100, so only a total outage is suppressed. Polaris opts its own baseline rule out at **90**.
@@ -508,13 +508,6 @@ To cover every stream with one automation, join the four conditions with
   memory for CPU & memory; the hottest temperature sensor for hardware sensors;
   the fullest storage mount; the busiest port's traffic for interfaces (pinned
   mounts and ports first). Other charts are left out.
-- **Automations saved on the old minutes fields** (`telemetryFailingMinutes`,
-  `systemInfoFailingMinutes`) were converted when Polaris was updated, at the
-  default interval: CPU & memory minutes became the same number of polls
-  (1 minute each), interface minutes were divided by 10 (10 minutes each),
-  rounded up. If such an automation also had a **Sustained for (polls)** value,
-  that value became its count. Check those automations if you had changed the
-  interval.
 
 ### `ifIpAddress` — a gate, not an alarm
 
@@ -617,14 +610,14 @@ from "the subject is a device":
 
 - An event naming **no asset** — an integration, a user, a login, the host
   itself — cannot satisfy a device filter, so a *filtered* automation never
-  fires on one. An unconstrained one still does, which is how the twelve seeded
-  event automations keep working.
+  fires on one. An unconstrained one still does, which is how the seeded event
+  automations (Agent disconnected, Integration discovery failed and the rest) keep working.
 - Neither does an event whose asset row is **already gone** (`asset.deleted`).
 
-"Unconstrained" is asked first and separately: `{allAssets: true}`, a bare `{}`,
-or a condition tree with no rules. That distinction is load-bearing — a stored
-`{}` on an event automation means "any device", while a builder-authored empty
-scope selects *nothing*.
+An automation whose Devices step selects all assets (or has no conditions)
+counts as unconstrained, so it still fires on events about integrations, users
+and logins. Add any device condition and it fires only on events about a
+matching device.
 
 ---
 
@@ -989,8 +982,8 @@ different device filters **never carve each other out**.
 ([rule 57](Business-Rules#rule-57)). An empty list reads as *the gate*, not as
 "this device has no ports". A filter that could never fire cannot be authored.
 
-Every stream writes samples for unpinned members too, permanently inside the
-engine's lookback — so the pin is a **gate**, never a side effect of retention.
+Polaris keeps short-term samples for unpinned ports and mounts too, so pinning
+decides what may alert, not what is stored.
 
 ### SD-WAN member IP address
 
@@ -1152,7 +1145,7 @@ Use an **SD-WAN member state** automation to alert on a member that is down.
 
 ## Testing the trigger
 
-**"Test against current data"** on the step, and on step 7 (the review) a full
+**"Test against current data"** on the step, and on step 7 (**Summary**) a full
 *Devices this automation affects* preview:
 
 - Headlined by **distinct devices**, with **readings** spelled out separately —

@@ -29,12 +29,11 @@ that opted in ([Reboots](#reboots)).
 | **`unprivileged`** (default) | nothing extra | all monitoring |
 | **`ptrace`** | `CAP_SYS_PTRACE` **and** `CAP_DAC_READ_SEARCH` | Application Map connection attribution |
 
-> **The pair is load-bearing — do not grant one without the other.** A foreign
-> `/proc/<pid>/fd` is an owner-only directory whose *open* is a plain DAC check
-> that only `CAP_DAC_READ_SEARCH` passes; `CAP_SYS_PTRACE` is consulted only at
-> the readlink step. A SYS_PTRACE-only unit fails at the open, every socket
-> comes back unattributed, and **the agent collects zero connection rows while
-> looking perfectly healthy.**
+> **Polaris always grants both capabilities together.** A unit with only
+> `CAP_SYS_PTRACE` **collects no connections while looking perfectly healthy**:
+> another process's `/proc/<pid>/fd` directory can be opened only with
+> `CAP_DAC_READ_SEARCH`, and `CAP_SYS_PTRACE` is needed to read the links inside
+> it.
 >
 > A unit that holds only `CAP_SYS_PTRACE` stays broken until reinstalled — the
 > unit text is written only at install or reinstall.
@@ -140,14 +139,11 @@ that folder to SYSTEM and Administrators, before it writes anything there. The
 agent (0.26.1+) protects each rewrite of the file the same way before the
 token goes into it ([rule 117](Business-Rules#rule-117)).
 
-> **One Linux trap worth knowing**, because its failure mode is silent from
-> Polaris's side: the installer must chown `agent.conf` to the **state
-> directory's owner**, never to root. systemd chowns the *StateDirectory* to the
-> dynamic UID at start but leaves files already inside it alone — so a
-> root-owned conf is readable on a **first** install and **unreadable on every
-> reinstall**. The installer exits 0, the row reaches "enrolling", and the host
-> crash-loops on a permission error forever with nothing marked failed, until
-> the enrollment token expires.
+> **If a Linux agent stays at "enrolling" after a reinstall** and the host's
+> journal shows a permission error on `agent.conf`, the file is owned by root
+> instead of the agent's service user. Polaris marks nothing failed in this
+> case. Reinstall from a current Polaris, which writes the file with the right
+> owner.
 
 ---
 
@@ -355,13 +351,15 @@ remediation.
 
 ### Publishing
 
-Two vehicles, each opt-in per integration:
+Both are optional, and each is opt-in per integration. Without them, download
+the scripts and run them with your own tooling (Group Policy, SCCM, an RMM,
+Ansible):
 
 - **[Intune](Integration-Directory#publishing-scripts-to-intune)** — Windows
   only, and Polaris **never assigns** the Remediation.
 - **[Azure Arc Run Command](Integration-Azure-Arc#publishing-scripts-via-run-command)** —
-  Windows **and Linux**, the only vehicle reaching Linux or Windows Server, with
-  explicit target selection as the review gate.
+  Windows **and Linux**, including Windows Server, with explicit target
+  selection as the review gate.
 
 ---
 
@@ -382,8 +380,8 @@ Trust-on-first-use:
 
 Pins are per (host, port) in their own table, never on the credential. WinRM
 over HTTPS gets the same treatment for its TLS certificate when *Verify TLS
-certificate* is off. Both kinds of pin are in one list, under **Windows SSH
-Deployment → Pinned server identities** and **Server Settings → Web Server →
+certificate* is off. Both kinds of pin are in one list, under **Integrations → Agents →
+SSH Deployment → Pinned server identities** and **Server Settings → Web Server →
 Pinned server identities**. **View pinned identities** opens a side panel
 with every SSH host key and TLS certificate, each with the asset at that
 address. One filter bar narrows it. Type an IP address, hostname, subject,
@@ -447,6 +445,7 @@ administrator. These are the same steps Polaris's own uninstall runs:
 |---|---|
 | **Linux** | `systemctl stop polaris-agent` and `systemctl disable polaris-agent`; delete `/etc/systemd/system/polaris-agent.service` and run `systemctl daemon-reload`; delete `/var/lib/polaris-agent`, `/var/lib/private/polaris-agent` and `/usr/local/bin/polaris-agent`. Where reboots were enabled for the host, also remove the reboot marker and polkit rule ([Reboots](#reboots)) |
 | **Windows** | stop the `polaris-agent` service and remove it (`sc.exe delete polaris-agent`); delete `%ProgramFiles%\Polaris\Agent` and `%ProgramData%\Polaris\agent` |
+| **macOS** | `sudo launchctl unload /Library/LaunchDaemons/com.polaris.agent.plist` and delete that plist; delete `/etc/polaris-agent`, `/usr/local/bin/polaris-agent` and `/var/log/polaris-agent.log` |
 
 ## TLS certificate pinning
 
@@ -461,7 +460,7 @@ forever at "enrolling".
 
 ### Rotating the certificate without breaking the fleet
 
-**Server Settings → Maintenance → Polaris Agent → Cert pin rotation.** Each
+**Integrations → Agents → Polaris Agent card → Cert pin rotation.** Each
 agent carries a canonical pin plus a list of staged additional pins; the **union
 is its trust set**.
 
@@ -767,7 +766,8 @@ the detail.
 
 The **Polaris Agent** card on **Integrations → Agents** carries the build: cross-compile the agent
 for the platform matrix from the Go toolchain on the Polaris host, with an
-optional **code-signing** step for Windows binaries against your internal CA.
+optional **code-signing** step for Windows binaries with a code-signing
+certificate you supply (for example from an internal CA).
 
 Go is needed only for this. Java is needed only for signing. Without either,
 nothing else changes — you can download prebuilt binaries instead.
@@ -777,8 +777,8 @@ under the app or state directory (or `/opt/polaris/tools/jsign.jar`), and a jar
 elsewhere is named with the `POLARIS_JSIGN_JAR` environment variable, because the
 jar is run as code by the service account ([rule 107](Business-Rules#rule-107)).
 
-The **server URL** the agents call back to can be overridden under Server Settings
-→ Agents. It must be a plain `http://` or `https://` address with an optional
+The **server URL** the agents call back to can be overridden on this card
+(**Server URL stamped into agent.conf**). It must be a plain `http://` or `https://` address with an optional
 port and path of letters, digits and `. _ ~ - /`; anything else is refused.
 
 ---

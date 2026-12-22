@@ -1,6 +1,7 @@
 # Integrations
 
-The page where you connect Polaris to the systems that know things.
+The page where you connect Polaris to the systems that already know your
+devices, so they can be inventoried and monitored.
 
 Gated by `integrations`. Reads at `read`; creating, editing and running
 discovery at `write`.
@@ -9,13 +10,13 @@ discovery at `write`.
 > discovery is something you turn on, not something you turn off. An install
 > with none still works on hand-entered assets and address space.
 >
-> But this page is the point of the product: pulling the systems you already run
-> into one dashboard, where a device known to four of them is **one record
-> carrying four sources** rather than four rows to reconcile by hand.
+> But integrations are what fill the inventory Polaris monitors: a device known
+> to four systems is **one record carrying four sources** rather than four rows
+> to reconcile by hand.
 
 ---
 
-## The eleven types
+## The thirteen types
 
 | Type | Reads | Produces | Page |
 |---|---|---|---|

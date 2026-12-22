@@ -221,7 +221,7 @@ an automation on the widget's value (see
 [Automation-Triggers](Automation-Triggers)).
 
 The widgets appear on the asset page's **Widgets** tab, beside any widgets the
-asset's [manufacturer profile](Server-Settings) defines. They need no polling
+asset's [manufacturer profile](Manufacturer-Profiles) defines. They need no polling
 method of their own. They are read on the CPU / memory schedule, so the asset
 needs a CPU / memory method.
 

@@ -1,7 +1,8 @@
 # Business rules
 
-Polaris carries **119 rule numbers**, 1 to 119: 117 rules in force plus rules
-78a, 78b and 80a, with 81 and 88 not in use. Each one records a decision *and* the reasoning
+Polaris's rules are numbered 1 to 226, with a few lettered additions (59a, 70a,
+78a, 78b, 80a, 159a). Numbers 81, 88, 184, 185 and 211 are not in use; a number
+that is not in use is never reused. Each rule records a decision *and* the reasoning
 behind it. The reasoning is the point — a great deal
 of Polaris's behaviour is a considered rule rather than an accident, and this is
 where the reasons live.
@@ -11,9 +12,22 @@ of this wiki cite "rule 23". They are never renumbered; a retired rule is retire
 in place.
 
 > The full narrative for every rule — the failure mode it prevents and the
-> alternatives considered — lives in the repository under
-> `.claude/skills/polaris-business-rules/`. This page is the index, in the rules'
-> own terms.
+> alternatives considered — is kept with the source code, in
+> `.claude/skills/polaris-business-rules/references/` in the repository. This page
+> is the index, in the rules' own terms.
+
+## Reading a rule correctly
+
+Three habits make these easier to apply:
+
+1. **The invariant is the contract; the narrative is the reason.** When you need
+   to know whether something is allowed, read the invariant. When you need to
+   know whether to change it, read the narrative first.
+2. **Most of these guard against a specific failure** — often a silent one.
+   Where a rule looks over-careful, it is usually because the obvious simpler
+   version fails invisibly.
+3. **Never paraphrase a rule when quoting it.** The wording is load-bearing, and
+   half of them turn on a distinction one adjective carries.
 
 ---
 
@@ -179,7 +193,7 @@ the connection**. An internal error refuses rather than silently skipping. See
 certificates.
 
 ### Rule 22
-**The Location column (titled "Sources" until rule 199) is `location ||
+**The Location column is `location ||
 learnedLocation`, and the source order is fixed.** It feeds the **projection**, not just rendering. Invariant: **a
 source blob may never be built from the projection's own output** — doing so
 launders one source's value (an AD OU path) into another's field (a
@@ -414,12 +428,13 @@ it serves, but the [Conflicts](Conflict-Resolution#chassis-replaced) page shows
 them as **one card** with one *Adopt* for every network, and the nav badge
 counts the swap once. Adopting can also **merge the old gate's asset into the
 new one**. And the old gate's asset is **decommissioned by discovery** when
-FortiManager lists the same name with a different serial, so a swap that keeps
+FortiManager (or the gate's own FortiGate integration) lists the same name with a
+different serial, so a swap that keeps
 the name does not leave the old record active. Its switches and APs are not
 touched, because they belong to the new gate.
 
 **A renamed gate still accounts for the switches and APs it left behind.**
-When a FortiGate is renamed in FortiManager (moved to a new site, say), the
+When a FortiGate is renamed, in FortiManager or on the gate (moved to a new site, say), the
 switches and APs it still manages pick up the new name on the next discovery.
 The ones it no longer has are found by the gate's **serial** and decommissioned,
 with the old name shown in the Event ("formerly …"). A switch or AP whose
@@ -434,7 +449,7 @@ refusal**, and it **destroys nothing**.
 
 ### Rule 43
 **A grant is only as narrow as the act it names.** Deploying the agent is
-its own key, `agentDeploy` (it was `assets:fullwrite` until 2026-11-03), not
+its own key, `agentDeploy`, not
 `assets:write`. `assetsProbe` is a **read-only key**.
 `credentials` carries the ownership dimension, testing a stored row included.
 
@@ -594,8 +609,8 @@ is read on its own interface (system-info) interval — **10 minutes by default*
 — not every minute. Turn interface polling off for a device (or turn its
 monitoring off) and Polaris stops asking and **clears** the value, so an
 automation sees no reading rather than a stale `up`; no event is logged for the
-clear. A device in maintenance keeps its last value. `POLARIS_FORTILINK_SWEEP_SEC`
-is ignored since 2026-11-16. Operator decision 2026-11-16.
+clear. A device in maintenance keeps its last value. There is no separate sweep
+interval to set.
 
 ### Rule 60
 **A footer that tells the reader who else knows must never name a Bcc.** A blind
@@ -635,6 +650,8 @@ passkeys at all and return a **reason**; two more are misconfigured proxies
 wearing those refusals.
 
 ---
+
+## Rules 65–99
 
 ### Rule 65
 **A delivery test is a specimen of the alert, not a rehearsal against live
@@ -740,8 +757,9 @@ commit.
 when the read was whole.** Deleting a computer object, or disabling a device
 account, is how an operator retires a machine — so Active Directory and Entra ID
 can act on it, the way the vCenter integration acts on a VM that leaves
-the inventory. The pass is **opt-in** per integration (*Decommission devices
-that leave the directory*, off by default) because the first run of a sweep
+the inventory. The pass is **opt-in** per integration (*Decommission computers
+that leave the directory* on Active Directory, *Decommission devices that leave
+Entra ID* on Entra ID; off by default) because the first run of a sweep
 nobody asked for is a fleet-wide status change.
 
 **What decides** is the **Managed by** row on the asset's System tab, not its
@@ -782,19 +800,6 @@ safeguards as [rule 70](#rule-70), plus one of its own:
 
 It is off by default. Off, nothing changes when a machine leaves Arc.
 
-## Reading a rule correctly
-
-Three habits make these easier to apply:
-
-1. **The invariant is the contract; the narrative is the reason.** When you need
-   to know whether something is allowed, read the invariant. When you need to
-   know whether to change it, read the narrative first.
-2. **Most of these guard against a specific failure** — often a silent one.
-   Where a rule looks over-careful, it is usually because the obvious simpler
-   version fails invisibly.
-3. **Never paraphrase a rule when quoting it.** The wording is load-bearing, and
-   half of them turn on a distinction one adjective carries.
-
 ### Rule 71
 **A figure Polaris reports about itself accounts for itself, and a measurement
 whose mechanism broke says so instead of reading zero.** The Maintenance tab's
@@ -817,8 +822,8 @@ major-version upgrade. **"Hypertable sizing is degraded"** means
 Polaris could not read TimescaleDB's chunk catalog, so the sample tables are
 listed at their parent size — near zero — and their real bytes appear under
 *Unattributed*. Neither condition is left to be inferred from a number that
-looks small: a degraded reading can show a 78.2 GB database whose largest
-listed table is 1.4 GB, and nothing else on the card would look wrong.
+looks small: a degraded reading can show a database of tens of gigabytes whose
+largest listed table is about one gigabyte, and nothing else on the card would look wrong.
 
 See [Server-Settings](Server-Settings) for the card itself.
 
@@ -1414,7 +1419,7 @@ describes whether that source can reach the target, so:
 - **Response bodies are not kept by default.** Every run stores a fingerprint
   (SHA-256) and the size of the body. Up to 4 KB of the body itself is kept
   only when a run fails, so you can see what came back, or when you turn on
-  *Keep body excerpt* for that check.
+  *Keep a body excerpt on every run* for that check.
 - **Some targets are refused.** Loopback, link-local (including cloud
   metadata addresses), multicast, IPv6 addresses, URLs with a user name or
   password in them, and the Polaris server itself cannot be a check target.
@@ -1597,7 +1602,7 @@ when the version really changes. The same version written differently
 Starting an upgrade needs **Read-Write on Assets**: whoever may edit an
 asset may upgrade it. The `firmware` key covers the Repository only — Read
 to see it, Read-Write to upload and manage images. Every role with Assets
-Read-Write can therefore reboot a switch, access point or firewall; the approval
+Read-Write can therefore flash (and so restart) a switch, access point or firewall; the approval
 dialog and the checks above are what stand between a click and a flash. An
 upgrade booked for later takes the same approval and the same checks — see
 [rule 93](#rule-93).
@@ -1689,7 +1694,7 @@ number (or address) beside it, so you can tell them apart before you click.
 
 See [Dependency suppression → Rules that keep the graph honest](Dependency-Suppression#rules-that-keep-the-graph-honest).
 
-**A DHCP hostname cannot move a monitored asset.** A device chooses the
+**91(b) A DHCP hostname cannot move a monitored asset.** A device chooses the
 hostname it puts in its DHCP request. When a lease or a FortiGate's
 detected-device list shows a MAC that no asset has, under the name of an asset
 that is monitored or has credentials attached, Polaris records the MAC as
@@ -1697,8 +1702,8 @@ that is monitored or has credentials attached, Polaris records the MAC as
 not the type, location or users. Otherwise it would start polling the newcomer
 with that asset's credentials. Each case writes a
 `discovery.hostname_adopt_refused` warning on the asset. An unverified MAC is
-never used to recognise the device on a later run. Since 91(f), below, a DHCP
-hostname no longer matches any asset at all, so this case no longer arises.
+never used to recognise the device on a later run. Under 91(f), below, a DHCP
+hostname matches no asset at all, so this case does not arise in practice.
 
 **91(c) A managed switch or access point is recognised by its serial on its
 own address.** A FortiSwitch or FortiAP takes its management address by DHCP
@@ -1706,9 +1711,8 @@ from its FortiGate, and the FortiGate lists that client under the device's
 serial number instead of its name. When the lease or detected-device row is on
 the address the FortiSwitch or FortiAP discovery itself reported for that
 device, Polaris treats it as that device: the MAC is added to the switch or
-access point, and no separate "other" asset is created for it. That separate
-asset used to appear on every new switch whose MAC was not yet known, and it
-raised a Duplicate IP conflict until the next discovery run merged it. The
+access point, and no separate "other" asset is created for it, so a new switch
+whose MAC is not yet known raises no Duplicate IP conflict. The
 switch keeps its own name, address, type and firmware version. The row adds
 only the MAC and fills blank fields. A row that carries the serial on any other
 address is still only a name the client sent, and changes nothing on the
@@ -1741,8 +1745,8 @@ in use behind many gates at once.
 **91(f) Devices that share a hostname are never merged for it.** Whole product
 lines send the same name in their DHCP requests: every iPhone sends `iPhone`,
 every ESP32 board sends `espressif`, and a time-clock model can send its model
-name. Polaris used to attach a newcomer's MAC and address to whichever asset
-already had the name, so a single asset could collect dozens of devices. Now:
+name. Matching on the name would let a single asset collect dozens of devices,
+so:
 
 - A DHCP lease or detected-device entry is matched to an asset only by its MAC
   (or, for a managed switch or access point, by its serial on its own address,
@@ -1757,18 +1761,17 @@ wired and a Wi-Fi connection, can show as two assets until a directory record,
 the Polaris Agent or an operator merge links them (select both on the Assets
 page and choose **Merge**).
 
-Assets merged together before this change keep the MACs and addresses they
-collected. To separate one, remove the extra MACs from the asset
-([Rule 79](#rule-79)) or delete it. The next discovery run then creates one
-asset per device.
+An asset that was merged by hand keeps the MACs and addresses it collected. To
+separate one, remove the extra MACs from the asset ([Rule 79](#rule-79)) or
+delete it. The next discovery run then creates one asset per device.
 
 **91(g) A managed FortiSwitch is matched by the MAC its own FortiGate sees at
 its management address.** FortiOS reports no MAC for a managed switch, but the
 switch takes its management address from its FortiGate by DHCP. That gate's
 client list, DHCP leases and ARP table therefore show the switch's management
-MAC at that address, and discovery gives the switch that MAC. The FortiGate
-client-list asset that used to appear beside the switch (same name, same
-address, OS "FortiSwitch OS") is merged into the switch on the next run. As in
+MAC at that address, and discovery gives the switch that MAC. A FortiGate
+client-list asset beside the switch (same name, same address, OS
+"FortiSwitch OS") is merged into the switch on the next run. As in
 91(e), discovery reads only the switch's own FortiGate, and does not match when
 the gate's sources name two different MACs for the address, or when two
 switches or access points on the gate report the same address.
@@ -1780,13 +1783,10 @@ page and choose **Merge**).
 
 **91(h) A FortiSwitch in a FortiGate's client list is not an endpoint.** The
 FortiGate's client list also reports each managed switch's own management
-traffic, with the switch's name, address and MAC. Discovery used to turn that
-into a second asset beside the switch, which then showed as a duplicate-IP
-conflict. Discovery now ignores a client-list entry whose hardware family is
-FortiSwitch; the switch itself is still discovered from the FortiGate's managed
-switch list. A duplicate created before this change is not refreshed again:
-the next discovery run merges it into the switch when the gate's lease or ARP
-entry gives the switch the same MAC, and otherwise you can delete it.
+traffic, with the switch's name, address and MAC. Turning that into a second
+asset beside the switch would raise a duplicate-IP conflict, so discovery
+ignores a client-list entry whose hardware family is FortiSwitch; the switch
+itself is discovered from the FortiGate's managed switch list.
 
 **91(i) Devices that share a discovered name are named apart by MAC.** When
 discovery finds a device under a name another asset already carries (every
@@ -2081,6 +2081,10 @@ So on a Docker, podman or Unraid install:
   409.
 
 See [Server Settings → Capacity Advisor](Server-Settings#capacity-advisor).
+
+---
+
+## Rules 100–149
 
 ### Rule 100
 
@@ -2658,7 +2662,7 @@ granter.**
   records.
 - **Roles flagged for review** — custom roles, and the editable built-in roles
   where they differ from what they ship with, holding Read-Write on a
-  permission that became stronger in the September 2026 update — are listed
+  permission whose meaning was widened by an update — are listed
   until an administrator saves them or marks them reviewed. Nothing is taken
   away automatically.
 - **An IdP group mapping is a grant.** Mapping a group to a role, changing the
@@ -2772,8 +2776,8 @@ reboot an automation books emails only its result.
   patterns, asset-type match rules, HTTP checks and path checks. However the
   pattern is written, matching takes time proportional to the text.
 - **Lookahead, lookbehind and backreferences are not supported.** Saving a
-  pattern that uses one is refused with a message saying so. A pattern saved
-  before this applied is **skipped** (it matches nothing) and listed: the Events
+  pattern that uses one is refused with a message saying so. A stored pattern
+  that uses one is **skipped** (it matches nothing) and listed: the Events
   page shows a `regex.pattern_unusable` warning for each, and the capacity card
   counts them until they are rewritten.
 - **Wildcards** (`*`, `?`) and automation event patterns match as they always
@@ -2788,20 +2792,25 @@ reboot an automation books emails only its result.
 **The host keeps Polaris's secrets and privileges to the Polaris account and
 the HA peer.**
 
-- **Updates restart Polaris through one fixed root unit.** The updater
+Most of this rule applies to a script install (RHEL or Ubuntu with systemd), marked
+*(script install)* below. In a container the image and the compose file take the updater's
+place, and high availability is a script-install feature. The `.env`, backup-permission,
+agent and Unraid bullets apply everywhere.
+
+- **Updates restart Polaris through one fixed root unit.** *(script install)* The updater
   (Server Settings → Maintenance) starts `polaris-update-sync.service`. That
   unit syncs the shipped unit files, the nginx GUI helpers and the HA files,
   then restarts `polaris.target`. The `polaris` account may start that unit
   and start, stop or restart the Polaris units. It may not run any other unit
   or command as root.
-- **Unit files and the sudoers entry are checked before they are installed.**
+- **Unit files and the sudoers entry are checked before they are installed.** *(script install)*
   A Polaris unit must run as `polaris`, may not run anything with full
   privileges, may hold only one capability (binding a low port), and may
   depend only on Polaris, network, database and nginx units. The sudoers entry
   may grant only the nginx helper. A file that fails is **not** installed, the
   one already in place stays, and the refusal is in the journal under
   `polaris-updater`.
-- **Root helpers wait for an administrator.** Some files root runs directly:
+- **Root helpers wait for an administrator.** *(script install)* Some files root runs directly:
   the nginx helper, the update helper itself, the polkit rule, and on an HA
   node the reconciler, its unit and timer, the SSH command and Patroni's
   drop-in. An update never installs a new version of these. It holds them, the
@@ -2810,26 +2819,26 @@ the HA peer.**
   --apply-helpers`. That shows each change against the installed copy and
   installs the ones you confirm. Nothing the `polaris` account can write is
   ever run as root without an administrator.
-- **Root runs the reviewed copies of the manual scripts.** `update-linux.sh`
+- **Root runs the reviewed copies of the manual scripts.** *(script install)* `update-linux.sh`
   and the HA setup script are installed as `polaris-update-linux` and
   `polaris-ha-setup`, reviewed like every root helper, and a copy run from
   `/opt/polaris` hands over to them. The HA setup script copies its root files
   only from a source the Polaris account cannot write; otherwise it hands them
   to the update helper, which shows each one and asks.
 - **Re-running an installer, `update-linux.sh` or `migrate-to-nginx.sh` asks
-  too.** On an existing install they hand the unit files, sudoers and root
+  too.** *(script install)* On an existing install they hand the unit files, sudoers and root
   helpers to the installed update helper, which checks the unit files and
   shows each changed helper and asks before installing it. Pass `--yes` to
   `update-linux.sh` (or set `POLARIS_YES=1` for the installers) to install
   without asking; without a terminal, changed helpers stay pending.
 - **`.env` is written by the Polaris account, never by root,** and is never
   readable by anyone else, not even while it is being created.
-- **The nginx config Polaris installs is checked before it goes live.** It
+- **The nginx config Polaris installs is checked before it goes live.** *(script install)* It
   may use only the settings Polaris itself writes, with its certificate and
   key at Polaris's own paths and requests passed only to Polaris on this
   host. A config that does anything else is refused and the running one
   stays.
-- **The Web Server tab's root steps run in their own unit.** Save & Apply,
+- **The Web Server tab's root steps run in their own unit.** *(script install)* Save & Apply,
   certificate rotation, reload and the listener check start
   `polaris-nginx-apply@<step>.service`, which the `polaris` account may start
   for those four steps only. The web process itself is sandboxed and cannot
@@ -2849,7 +2858,7 @@ the HA peer.**
   The pre-upgrade dump from `upgrade-node.sh` goes to the root-only
   `/var/backups/polaris` and is deleted once the upgrade succeeds (keep it
   with `--keep-backup`).
-- **The HA peers trust each other only after you confirm it.** The file sync
+- **The HA peers trust each other only after you confirm it.** *(script install)* The file sync
   connects only to a host key you pinned with `polaris-ha-role pin-peer`. That
   is a fingerprint you confirmed, or the one the peer reported when it
   enrolled. Until a key is pinned, the sync refuses and says what to run. The
@@ -2862,12 +2871,12 @@ the HA peer.**
   a mutation or a subscription anywhere is refused, and every query run is
   recorded as an `integration.query` event. Block strings (`"""…"""`) are
   refused too; use an ordinary `"string"` or a variable.
-- **An HA node's bundle is collected once, by the node that asked for it.**
+- **An HA node's bundle is collected once, by the node that asked for it.** *(script install)*
   The handle the bootstrap script polls with is stored only as a hash. The
   download must come from the address that registered, within 10 minutes of
   your approval, and a registration older than 30 minutes can no longer be
   approved — generate a new script instead.
-- **A new HA cluster's Patroni REST API uses TLS**, with each node's cluster
+- **A new HA cluster's Patroni REST API uses TLS** *(script install)*, with each node's cluster
   certificate, so its write credentials never cross the link between the
   database nodes in clear text. An existing cluster keeps plain HTTP until you
   switch it over (see *Patroni REST API over TLS* in `docs/UPGRADING.md`); the
@@ -3046,7 +3055,7 @@ device with no IPv4 address at all is monitored on its primary IPv6 address
 **A standalone FortiGate integration always monitors its gate.** Discovery
 already talks to the gate through its API token, so the integration's
 FortiGate class has no "Auto-Monitor" toggle: every gate it discovers is
-monitored, including gates on integrations created before this rule. Switches
+monitored. Switches
 and APs behind the gate keep their own toggles, and FortiManager integrations
 keep the FortiGate toggle. Two things still keep a gate unmonitored: turning
 monitoring off on the asset yourself (discovery keeps that choice), and the gate
@@ -3097,8 +3106,7 @@ asset's hardware-sensor interval, whatever its CPU/memory polling is set to,
 using the first SNMP credential on the asset (custom widget, then hardware
 sensors, then CPU/memory, then the general monitor credential). Every switch
 is recorded in the asset's Events. Widgets from a Generic API integration have
-no switch and are unchanged. On upgrade, every widget that had collected data
-in the previous 7 days was switched on for those assets.
+no switch and are unchanged.
 
 ### Rule 131
 
@@ -3193,9 +3201,7 @@ deletes them, and a device filter on one only adds.** Every install has
 name, colour or category or delete them, whatever their role. The only thing
 you can edit is the device filter. A filter adds the tag to the devices it
 matches and removes only what it added. Priority tags you put on assets or
-interfaces by hand always stay. On upgrade, a tag that still has one of the
-five names is brought back into **Priority** with its colour and keeps its
-devices. A missing one is re-created. See [Server Settings](Server-Settings).
+interfaces by hand always stay. See [Server Settings](Server-Settings).
 
 **(e) A down automation can take its severity from the Priority tag.** On a
 *monitor status is down* or *interface oper status is down* automation, the
@@ -3215,8 +3221,8 @@ itself. The match is per gate, because the same VLAN number means a different
 network at another site, and within a gate it is per interface: the network's
 VLAN must sit on the FortiLink (or aggregate, hardware or software switch) the
 switch is managed through, because one gate can carry VLAN 30 on two of them.
-A network discovered before this rule hands nothing down until its next
-discovery run records that interface. A port carries the VLAN when it is the native VLAN or
+A network whose interface discovery has not yet recorded hands nothing down
+until a discovery run records it. A port carries the VLAN when it is the native VLAN or
 one of the tagged VLANs. A trunk that allows all VLANs never inherits. Every tag
 is handed down except `region:` and `azure:` tags and the `dhcp-discovered` /
 integration markers. The switch gets every tag its ports inherit, so a switch
@@ -3295,14 +3301,13 @@ and [Users, Roles and Permissions](Users-Roles-and-Permissions#disabling-an-acco
 role carries no tags.** Merging two asset records (**Merge Assets**),
 deploying the Polaris Agent (**Agent Deploy**) and clearing an alert
 (**Alert Clear**) are permissions of their own rather than the Full
-read-write rung of Assets and Alerts; the update gave each one to exactly the
-roles that held that rung, so nobody gained or lost an act. Putting a tag on
+read-write rung of Assets and Alerts. Putting a tag on
 anything — a device, a port, a network, a block, a user, a group mapping — or
 taking one off is the **Tags** permission, the same one that manages the
 registry: a tag is write reach for everyone who holds it, so tagging is an
 administrator's act. Every role may read the registry; only `admin` changes
-it after the update, which means `assetsadmin` and `networkadmin` no longer
-tag devices until granted Tags. A form that may not tag still shows a
+it by default, so `assetsadmin` and `networkadmin` cannot tag devices until
+granted Tags. A form that may not tag still shows a
 record's tags and saves them unchanged. A role carries no tags: tags live on
 users and on group mappings, and a user's scope is the two together.
 
@@ -3314,10 +3319,9 @@ record carrying one of them; Full Read-Write changes any record. A device
 integration discovery brought in has no owner and no tags, so only Full
 Read-Write reaches it until someone tags it. Verbs that act on the whole
 fleet (a filter-based maintenance window, an automation's reboot action, the
-imports, the fleet-wide lookups and settings) are Full Read-Write. The update
-raised every existing Read-Write on those keys to Full Read-Write, so nobody
-lost reach the day it landed; an administrator opts a role in by lowering it
-to Read-Write and assigning tags. Lists and details say per row what you may
+imports, the fleet-wide lookups and settings) are Full Read-Write. An
+administrator opts a role in to tag scoping by lowering it to Read-Write and
+assigning tags. Lists and details say per row what you may
 change, so a verb is only offered where it will succeed.
 
 **A duplicate-reservation conflict is a reservations task.** Anyone with Read
@@ -3425,7 +3429,7 @@ on, so the polygon picker offers no floors). Under each room the picker lists th
 junction boxes its devices are in, each on its own line, as information only: they are placed in
 the room's Room view, not drawn. A save changes only the levels
 that the polygon and the floor layer set: a building polygon leaves a device's room as it is, and
-no polygon changes its rack. A room polygon (or a junction-box polygon drawn before 2026-11-18) can have its own Room view (Polaris
+no polygon changes its rack. A room polygon can have its own Room view (Polaris
 asks when you draw it); while it does, the devices inside it are hidden on the map while viewing
 and a double-click opens the view. Deleting that Room view asks whether to remove the shape too;
 kept, the shape gets the view's devices back inside it. A Rack
@@ -3437,6 +3441,10 @@ or Wall view changes only the levels its region names, so a junction box below a
 devices, polygons, the uploaded image and racks. If you accept, the view starts again in the
 new mode with the default device types; a Rack view gets one empty 42U rack. The view's name is
 kept, and location codes already written to descriptions stay.
+
+---
+
+## Rules 150–226
 
 ### Rule 150
 
@@ -3674,9 +3682,7 @@ them.** Each device type chooses where its matching rules run: **Directory disco
 FortiGate or FortiManager detects on its networks. In firewall device inventory a rule can test
 the gate's OS fingerprint, the network card's vendor (Manufacturer), the hostname, and any model
 or product type the asset already has. A device whose type is already set is never re-typed.
-When this option arrived, every type that ran under Directory discovery was switched on for
-firewall device inventory too, so existing behaviour carries over; untick it on a type to stop
-that. **Apply rules to existing "Other" assets** uses both Directory discovery and firewall
+**Apply rules to existing "Other" assets** uses both Directory discovery and firewall
 device inventory rules. See [Server Settings](Server-Settings).
 
 ### Rule 165
@@ -3724,8 +3730,8 @@ Deleting any of these now stops with a message naming what still depends on it:
   including escalation steps, severity levels, the all-clear and reset actions;
 - a **credential** that a Discovery still tries (a private Discovery is counted, not named).
 
-Point those at something else, then delete. Before this, the delete went through and the
-automation, the poll or the Discovery quietly stopped working.
+Point those at something else, then delete. Otherwise the automation, the poll or the
+Discovery would quietly stop working.
 
 The same applies to what an automation's condition is narrowed to. A **path check**, a
 **custom widget** or a **state probe** that an automation names cannot be deleted, and neither
@@ -3775,8 +3781,8 @@ scheduled reboots and firmware upgrades, and an alert email for a recipient with
 timezone of their own — uses the timezone set on Server Settings → **Web Server** → **Server Timezone**, or the host's
 timezone when none is set. A change reaches every Polaris process within about 30 seconds,
 with no restart. Polaris never changes the host's clock, its timezone or its time service;
-keeping the host's clock accurate is the host's job, which is why the NTP server settings
-that used to sit on the old Time tab were removed. See [Server Settings](Server-Settings#server-timezone).
+keeping the host's clock accurate is the host's job, which is why Polaris has no NTP
+server settings. See [Server Settings](Server-Settings#server-timezone).
 
 ### Rule 171
 
@@ -3805,10 +3811,7 @@ per stream.** An SNMP stream on an asset's Monitoring tab (and on an integration
 setting's) shows a read-only **MIB** line instead of a dropdown. Response Time always reads
 SNMPv2-MIB, Interfaces IF-MIB and LLDP LLDP-MIB. CPU/Memory and Hardware Sensors read the
 manufacturer profile that covers the asset, then the standard MIB (HOST-RESOURCES-MIB,
-ENTITY-SENSOR-MIB). To change which profile applies, set the asset's **Manufacturer**. The old
-MIB dropdown changed nothing on most streams and, on those two, silently switched the asset to
-another manufacturer's profile; on upgrade, every asset where it could have done that gets a
-warning in its Events naming the MIB, and every pin is cleared.
+ENTITY-SENSOR-MIB). To change which profile applies, set the asset's **Manufacturer**.
 
 ### Rule 174
 
@@ -3835,9 +3838,8 @@ expiry date passes:
 An expiry does not disconnect a device that is using the address; releasing the reservation
 does.
 
-Networks that were left marked *reserved* by an expiry before this was fixed are not changed,
-because a network can also be marked reserved on purpose. Instead, each network marked
-reserved that no reservation holds is named once in [Events](Events) as a warning, so you can
+A network marked *reserved* that no reservation holds is not changed, because a network can
+also be marked reserved on purpose. Instead, each one is named once in [Events](Events) as a warning, so you can
 set it back to *available* if it should be.
 
 ### Rule 176
@@ -3845,10 +3847,8 @@ set it back to *available* if it should be.
 **A change to monitoring settings takes effect within about 30 seconds, with no restart.**
 When you change how often something is polled, which method a stream uses or which
 credential it signs in with — on an integration, on a device class or in the manual
-defaults — every Polaris process picks the change up within about 30 seconds.
-
-Before this, the change was saved and shown correctly but the monitoring processes went on
-using the old settings until Polaris was next restarted or updated.
+defaults — every Polaris process picks the change up within about 30 seconds, with no
+restart.
 
 ### Rule 177
 
@@ -3884,8 +3884,8 @@ its automatic route.
 
 ### Rule 180
 
-**Monitoring work starts as soon as it is queued, and an idle server stays quiet.** In the
-pg-boss queue mode, the processes that run monitoring and discovery jobs are told by the
+**Monitoring work starts as soon as it is queued, and an idle server stays quiet.** When the
+**Monitor queue** on the [Server Settings](Server-Settings) Maintenance tab is pg-boss, the processes that run monitoring and discovery jobs are told by the
 database the moment a job is queued, instead of each of their workers asking every one to five
 seconds. A worker that finds work keeps going until the queue is empty; an idle one checks in
 only every 30 seconds as a safety net. Each such process holds one extra database connection
@@ -3914,7 +3914,7 @@ saved from AutoCAD. Polaris reads it, lets you choose its units and which layers
 DXF itself is not kept. DWG files are not read: save them from AutoCAD as DXF first. The
 drawing is placed by the location it carries, by lining it up with another floor drawn in
 the same coordinates (as levels of one survey are), or by clicking two places on the
-drawing and the same two on the map. The ground (floor 0) can carry a CAD drawing too, laid
+drawing and the same two on the map. The ground (floor 1) can carry a CAD drawing too, laid
 over the map or site plan. Moving it never moves the ground's devices, which stay where they
 are on the map. On a floor's **Adjust** bar, **Line up with** another floor copies that
 floor's placement again; it is a one-time copy, not a link.
@@ -3931,14 +3931,11 @@ new address needs the integration's secret typed again ([rule 111](#rule-111)).
 
 ### Rule 184
 
-**Retired 2026-11-16 — see [rule 188](#rule-188).** (Was: a cable run belongs to its site, has its own
-permission, and a trench is never drawn by hand.) Polaris no longer draws its own cable runs; ArcGIS lines
-took their place.
+Not in use — the number is not reused. See [rule 188](#rule-188).
 
 ### Rule 185
 
-**Retired 2026-11-16 — see [rule 188](#rule-188).** (Was: cable runs are written one way to one ArcGIS
-layer.) Polaris never writes to ArcGIS.
+Not in use — the number is not reused. See [rule 188](#rule-188).
 
 ### Rule 186
 
@@ -4096,19 +4093,15 @@ keep the gate's own counters, and a tunnel's history charts are unchanged.
 **An update's database migrations never freeze monitoring.** While an in-app update runs its
 migrations, the running Polaris keeps writing to the database. A migration that needs a lock
 on a busy table waits at most 10 seconds for it. If it cannot get the lock, it gives up and
-rolls back, and the update tries again after a short pause until its 5-minute limit. Before
-this, such a migration could wait behind another transaction for minutes and hold up every
-write behind it, so devices missed polls and showed Down. The Run migrations step names the
+rolls back, and the update tries again after a short pause until its 5-minute limit, so it
+never holds up the writes behind it and devices do not miss polls. The Run migrations step names the
 session that held the lock. If the update times out, Polaris cancels the migration's database
 session so it does not keep running after the update has stopped, and re-running the update
 picks up where it left off.
 
-The same holds when Polaris restarts after an update. Its start-up re-applied the sample
-tables' compression settings every time, even though they never change, and the address
-confidence history scan ran at every start. On a large install, the first could wait behind
-the second for many minutes, and every probe result and chart read waited behind it, so the
-Device Map stayed on "Loading FortiGates". Now the settings are re-applied only when they
-differ, never wait more than 5 seconds for a lock, and the history scan runs once per install.
+At start-up Polaris re-applies the sample tables' compression settings only when they
+differ, never waits more than 5 seconds for a lock, and runs the address-confidence history
+scan once per install.
 
 ### Rule 198
 
@@ -4116,13 +4109,11 @@ differ, never wait more than 5 seconds for a lock, and the history scan runs onc
 A FortiGate's detected-device list fingerprints each client's OS ("Linux", "8.10"). Polaris
 records that on the device's FortiGate source (the Sources tab shows it), and the asset's OS
 and OS Version come from the best source the device has: the Polaris Agent, then Azure Arc,
-then Intune / Entra / Active Directory, then the FortiGate. Before this, every FortiManager or
-FortiGate discovery wrote the gate's OS Version onto the device first and put the better value
-back later in the same run, so for a few minutes each run an Arc- or Intune-managed device
-showed the gate's coarser version, and nothing appeared on its Events tab. A device only the
+then Intune / Entra / Active Directory, then the FortiGate. A discovery run never writes the
+gate's coarser version over a better one, even for a moment. A device only the
 FortiGate knows still gets the FortiGate's OS.
 
-**(a)** A pending review card (Events → Conflicts) whose discovered device is already linked
+**(a)** A pending review card (Events → Alerts → Conflicts) whose discovered device is already linked
 to the card's own asset, for example after an earlier card was accepted or the device was
 merged, is closed automatically at the start of that integration's next discovery, with an
 Event that says why. A card whose device is linked to a *different* asset is left for you to
@@ -4139,7 +4130,7 @@ Sources tab. A source from Unraid, TrueNAS SCALE, Proxmox VE, Cohesity or Pure S
 names its integration — the server, cluster or array — as in *Unraid (Tower)*. The column's
 filter is a tick-list of source kinds plus **(No source)**;
 it does not sort. Where a device is learned
-is the **Location** column (rule 22), which this column's name used to belong to.
+is the **Location** column (rule 22).
 
 ### Rule 200
 
@@ -4271,8 +4262,7 @@ needs read access to Assets, and the spreadsheet is private to its conversation.
 **Map** box stays greyed out until its **Monitor** box is ticked. Unticking Monitor on a mapped
 service also removes it from the Application Map, and its collected connections go with it.
 The same rule holds for the API: a request that maps a service without monitoring it is
-refused. Services that were mapped but not monitored before this rule were switched to
-monitored when Polaris was updated. Processes are not affected. See
+refused. Processes are not affected. See
 [Assets](Assets).
 
 ### Rule 207
@@ -4281,8 +4271,9 @@ monitored when Polaris was updated. Processes are not affected. See
 can read the host.** An install made by a setup script or the compose stack never runs the
 [first-run wizard](First-Run-Setup), so when Polaris starts and finds no accounts at all it
 creates the administrator `admin` with a long random password, and writes that password to
-`initial-admin-password` in the state directory (`/opt/polaris` on a script install,
-`./state` for compose), readable only on the host. The log names the file but never prints
+`initial-admin-password` in the state directory (`POLARIS_STATE_DIR` if set; otherwise
+`/opt/polaris` on a script install, `./state` for compose, and the mapped appdata folder on
+Unraid), readable only on the host. The log names the file but never prints
 the password. Sign in, change it, and the file is deleted at the next start. An install that
 already has any account — local, SSO or LDAP — is left alone. See
 [Installation](Installation#after-the-install).
@@ -4292,8 +4283,6 @@ install was created with — `admin` from the step above, or the one you named i
 wizard — is your local way in when single sign-on is down. Its row menu on the Users page has no
 **Change Role** and no **Delete**, and the API refuses both. If you don't want it usable,
 **Disable account** it from another administrator's session; you can enable it again later.
-On an install that predates this rule, a local account named `admin` with the built-in admin
-role is treated as the default administrator.
 
 ### Rule 208
 
@@ -4342,6 +4331,10 @@ and shows each as its own column, under its MIB name, in its own form: a number,
 enumerated name, an IP address, text, or a MAC address or WWN in colon hex. Hover a row for
 the raw index. If the MIBs do not describe the index, or a row does not fit it, the card shows
 the index as before.
+
+### Rule 211
+Not in use — the number is not reused.
+
 ### Rule 212
 
 **Polaris remembers each browser a user signs in from.** The first time an account signs in
@@ -4410,7 +4403,7 @@ devices both report are never used this way. See [Conflict Resolution](Conflict-
 **A first-time sign-in with no group mapping gets no access.** When someone signs in for the
 first time through SSO (Azure SAML or OIDC), LDAP or Entra App Proxy, and none of their groups
 matches a group mapping, Polaris creates their account on the built-in **`restricted`** role
-and flags it for role review. (Before this rule it used `readonly`.) `restricted` can do nothing:
+and flags it for role review. `restricted` can do nothing:
 every permission is *none*, including permissions added in later versions. It cannot be edited,
 renamed or deleted, and no custom role may take its name. The account's dashboard, and the phone
 app, tell them they have restricted access and to contact their Polaris administrator. An
@@ -4443,6 +4436,23 @@ An account that has never chosen uses the default an administrator sets in
 [Server Settings → Customization](Server-Settings#customization). See
 [Navigation and Account](Navigation-and-Account).
 
+### Rule 217
+
+**An install may require every reboot and firmware upgrade to email someone, and name
+who always hears.** The Assets page **Settings → Reboots & Firmware Upgrades**
+section (an administrator's setting) has a switch and an optional **Always notify**
+To / Cc / Bcc list. While the switch is on, a reboot or upgrade started now must email
+someone (the dialogs lock **Email notifications** on and show the list in the To / Cc /
+Bcc boxes as grey pills that cannot be removed — the operator adds around them; over the
+API, no recipients means the list's, or a refusal), and a reboot an automation books sends its scheduled and
+started emails too. The list is added to every reboot and firmware upgrade email,
+worked out when each one is sent, each address once; a group upgrade's summary
+goes to it as well. The list's **Delivery** picks the email channel it is sent
+through: on the same channel as the operator's email it is added to that
+message, on a different one it gets its own copy. A settings read that fails
+counts as off, so it never stops a reboot. See
+[Assets](Assets#reboots--firmware-upgrades).
+
 ### Rule 218
 
 **A table with history can reserve its rows' addresses, and who already holds an
@@ -4469,6 +4479,23 @@ released. A virtual server's reservation is never pushed to a FortiGate and cann
 be edited or released by hand. See [IPAM](IPAM#virtual-server-reservations) and
 [Conflict resolution](Conflict-Resolution#address-in-use).
 
+### Rule 219
+
+**Raw monitoring data is stored in one-day pieces and compressed once it is a day
+old.** Polaris keeps its monitoring history in TimescaleDB tables cut into time
+chunks. Every table of raw samples (response time and packet loss, CPU and memory,
+sensors, interfaces, storage, IPsec, SD-WAN, path checks, processes, logs and the
+rest) uses one-day chunks. A chunk is compressed once its day has been over for a
+day, typically to a tenth of its size or less. Interfaces, storage and IPsec wait
+two days. The hourly and daily summaries keep one-week chunks and are compressed
+after seven days, never sooner than three, because Polaris still rewrites their
+last few days.
+
+`TIMESCALE_COMPRESS_AFTER_DAYS` overrides the window for every table, within those
+floors. `0` turns compression off. The steady-state projection behind the
+[Server Settings](Server-Settings) Maintenance tab's capacity warnings takes
+compression into account once a table has compressed its first chunk.
+
 ### Rule 220
 
 **A role is for people or for API tokens, never both.** A role that any user
@@ -4479,10 +4506,10 @@ role and use the copy. A revoked token no longer counts. Without this rule, a
 permission change made for a script would also change what everyone holding the
 role can do, and the reverse.
 
-Roles that were already shared when the rule arrived keep working. The Roles
-table names them above the list, and no new person or token can be added to
-them. That includes the built-in `admin` role: while a live token is bound to
-it, no other account can be made `admin`. To separate a shared role, clone it,
+A role that already serves both, such as one in a restored older backup, keeps
+working. The Roles table names it above the list, and no new person or token can
+be added to it. That includes the built-in `admin` role: while a live token is
+bound to it, no other account can be made `admin`. To separate a shared role, clone it,
 mint the tokens again on the copy, update the callers, then revoke the old
 tokens. See [Users, Roles and Permissions](Users-Roles-and-Permissions#api-tokens).
 
@@ -4535,46 +4562,6 @@ installs the same certificate.
 Uploading a certificate by hand turns automatic renewal off. Polaris asks first, so that the next
 renewal cannot silently replace your certificate. See
 [Server Settings](Server-Settings#automatic-renewal).
-
-### Rule 219
-
-**Raw monitoring data is stored in one-day pieces and compressed once it is a day
-old.** Polaris keeps its monitoring history in TimescaleDB tables cut into time
-chunks. Every table of raw samples (response time and packet loss, CPU and memory,
-sensors, interfaces, storage, IPsec, SD-WAN, path checks, processes, logs and the
-rest) uses one-day chunks. A chunk is compressed once its day has been over for a
-day, typically to a tenth of its size or less. Interfaces, storage and IPsec wait
-two days. The hourly and daily summaries keep one-week chunks and are compressed
-after seven days, never sooner than three, because Polaris still rewrites their
-last few days.
-
-Before this rule, most raw tables used one-week chunks and were deleted at seven
-days, the same moment they became old enough to compress. Nothing was ever
-compressed, and a table could hold up to two weeks of uncompressed data. A busy
-install's response-time table reached 35 GB that way. After an update, chunks that
-already exist keep their old size, so the saving arrives over the following week.
-
-`TIMESCALE_COMPRESS_AFTER_DAYS` overrides the window for every table, within those
-floors. `0` turns compression off. The steady-state projection behind the
-[Server Settings](Server-Settings) Maintenance tab's capacity warnings takes
-compression into account once a table has compressed its first chunk.
-
-### Rule 217
-
-**An install may require every reboot and firmware upgrade to email someone, and name
-who always hears.** The Assets page **Settings → Reboots & Firmware Upgrades**
-section (an administrator's setting) has a switch and an optional **Always notify**
-To / Cc / Bcc list. While the switch is on, a reboot or upgrade started now must email
-someone (the dialogs lock **Email notifications** on and show the list in the To / Cc /
-Bcc boxes as grey pills that cannot be removed — the operator adds around them; over the
-API, no recipients means the list's, or a refusal), and a reboot an automation books sends its scheduled and
-started emails too. The list is added to every reboot and firmware upgrade email,
-worked out when each one is sent, each address once; a group upgrade's summary
-goes to it as well. The list's **Delivery** picks the email channel it is sent
-through: on the same channel as the operator's email it is added to that
-message, on a different one it gets its own copy. A settings read that fails
-counts as off, so it never stops a reboot. See
-[Assets](Assets#reboots--firmware-upgrades).
 
 ### Rule 223
 

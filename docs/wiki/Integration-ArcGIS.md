@@ -49,8 +49,7 @@ message ArcGIS returned, such as *Invalid token.* or *Invalid username or
 password.*
 
 The Polaris server makes these requests, not the browser, so the server needs
-to reach the portal. Check with your IT team that the portal is reachable from
-the Polaris host and that the provider is approved.
+outbound HTTPS to the portal (and to Esri's hosts for World Imagery).
 
 ## Basemap
 

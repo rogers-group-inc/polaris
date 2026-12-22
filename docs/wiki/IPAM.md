@@ -9,14 +9,15 @@ address panel you reach by opening a network.
 |---|---|
 | `ipBlocks:read` / `subnets:read` | see the page |
 | `ipBlocks:write` | add, edit and delete blocks |
-| `subnets:write` | create, edit and move **your own** rows |
-| `subnets:fullwrite` | edit anyone's, plus archive and exclusions |
-| `reservations:write` / `:fullwrite` | same ownership split on reservations |
+| `subnets:write` | create, edit and move networks **you created or that carry one of your tags** |
+| `subnets:fullwrite` | edit any network, plus archive and exclusions |
+| `reservations:write` / `:fullwrite` | the same split on reservations |
 
-`subnets`, `reservations`, `contacts` and `credentials` carry an **ownership
-dimension**: at `write` you reach only rows whose `createdBy` is you. A
-discovered row has `createdBy = null` and is therefore **unowned** — only
-`fullwrite` reaches it. That is deliberate, and it is why archiving a network is
+`subnets` and `reservations` are **tag-scoped**: at `write` you reach rows you
+created plus rows carrying one of your tags (a reservation also counts its
+network's or device's tags). `contacts` and `credentials` are owner-only: at
+`write` you reach only rows you created. A discovered row has no owner, and no
+tags unless someone tags it, so only `fullwrite` is sure to reach it. That is deliberate, and it is why archiving a network is
 `fullwrite`: retiring a site's address space is not an own-rows action.
 
 ---
@@ -95,7 +96,8 @@ address list has ever had. (Deleting a network still removes that history, and
 the delete confirmation names the full row count it will take with it.)
 
 A network holding active reservations cannot be deleted — the firewall's own
-interface IP excepted — until they are released. An administrator instead sees
+interface IP excepted — until they are released. A user whose role has **Full Read-Write on both
+Users and Roles** instead sees
 a second warning and can delete it anyway; see [rule 4](Business-Rules#rule-4).
 
 **Utilization** is that count over the addresses the CIDR can hand out — a /24

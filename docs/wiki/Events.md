@@ -48,7 +48,7 @@ what you created or did yourself does not count. With no tags on your account,
 |---|---|
 | a username | a person, via the UI |
 | `api:<token name>` | a bearer token |
-| `system:<what>` | Polaris itself — `system:dns-resolved`, `system:maintenance`, `system:automation`, `system:upstream-chain`, `system:auto-resolved` |
+| `system:<what>` | Polaris itself — `system:dns-resolved`, `system:maintenance`, `system:automation`, `system:upstream-chain` (dependency suppression), `system:auto-resolved` |
 
 The `system:` prefix is worth knowing: it tells you a change was made by a rule
 rather than by a person, and which rule.
@@ -370,7 +370,7 @@ a device that went `down`) or a saturated reading.
 | `ssh.host_key.deleted` / `tls.cert.deleted` | **warning** | a pin was deleted, so the next connection trusts whatever answers |
 | `event_archive.export_failed` | **warning** | the archive export failed, so old events were **not** pruned that hour |
 | `event_archive.host_key_forgotten` | **warning** | the archive server's pinned host key was forgotten |
-| `role.grant_review_needed` | **warning** | a custom role holds Read-Write on a permission the September 2026 update made stronger; review it ([rule 114](Business-Rules#rule-114)) |
+| `role.grant_review_needed` | **warning** | a custom role holds Read-Write on a permission that a past update made stronger; review it ([rule 114](Business-Rules#rule-114)) |
 | `role.grant_reviewed` | info | an administrator confirmed a flagged role's grants are intended |
 | `regex.pattern_unusable` | **warning** | a stored pattern uses lookahead, lookbehind or a backreference, so it is skipped until rewritten ([rule 116](Business-Rules#rule-116)) |
 | `logflagrule.pattern_unusable` | **warning** | the same, for a log-flag rule |

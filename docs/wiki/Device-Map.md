@@ -2,6 +2,13 @@
 
 A geographic map of your FortiGates, and the topology graph behind each site.
 
+The map's pins are the firewall assets that have a latitude and longitude, in
+practice FortiGates discovered by a
+[FortiManager or FortiGate integration](Integration-Fortinet); the topology
+graph behind each site is built from what that integration reports. Every
+integration is optional: with no located firewall the map has no pins. The
+[Site Map widget](#the-site-map-widget) draws the same sites.
+
 Gated by **`deviceMap:read`** — the whole mount, not just the page.
 
 Drawing regions needs `mapRegions`.
@@ -71,7 +78,7 @@ than mixing values.
 > OpenStreetMap blocks referer-less tile requests, so a stripped `Referer` turns
 > every tile into "Access blocked". This is the single most common map problem.
 
-Tiles come from one host, and the OSM usage policy applies to your install.
+Tiles come from the OpenStreetMap tile server, so each browser needs to reach it; the OSM tile usage policy applies to your install.
 
 ---
 
@@ -155,20 +162,17 @@ renaming, recolouring and deleting a region are saved the moment you do
 them, so undo cannot reverse them.
 
 The two region layers **hand off rather than stack**: entering edit mode hides
-the read-only overlay and disables the Regions button; leaving restores it and **drops
-the memoised payload**, since an edit can have changed every level in the tree.
+the read-only overlay and disables the Regions button; leaving edit mode restores it
+and reloads the regions, since an edit can change every region's level.
 
 ### What a rename or delete does to scopes
 
-The columns holding region assignments on users, roles and group mappings hold
-**bare names with no foreign key**. So:
+Users, roles and group mappings refer to a region by its name. So:
 
-- **A rename carries them with it.** Leaving them behind would revoke every
-  scoped operator's region **in silence** — tag present, matching no region, and
-  every name-resolving consumer quietly reaching nobody.
-- **A delete never strips them.** There is no new name to move an assignment to,
-  so the assignment survives and a **warning Event names who now holds a dangling
-  one**.
+- **A rename carries them with it.** Otherwise every user scoped to that region
+  would silently lose it.
+- **A delete leaves them in place.** There is no new name to move them to, so a
+  **warning Event names everyone still assigned to the deleted region**.
 
 ### Retired names and orphaned tags
 
@@ -176,13 +180,8 @@ Renaming or deleting a region records the retired name, and a sweep strips
 `region:<name>` from every asset and network still carrying it — **both halves
 required** ([rule 54](Business-Rules#rule-54)).
 
-Both halves are needed because the two existing strip paths are blind to this
-case by design: the reconcile removes only pairs it recorded, keyed by **region
-id**, which a rename does not change and a delete drops outright.
-
-The obvious fix — strip every `region:` tag matching no region — is the one thing
-this must **not** do, because manual attachments survive every reconciler forever
-and an operator could hand-apply `region:Narnia` to a printer.
+Polaris removes only the tags it put there itself. A `region:` tag someone added
+by hand to a device is never touched, even when no region of that name exists.
 
 **A name that is live again is reclaimed, not stripped.**
 
@@ -197,8 +196,8 @@ and an operator could hand-apply `region:Narnia` to a printer.
 
 ## The topology graph
 
-Opens from a site. A Cytoscape graph of the gates, switches and APs at that
-site, with a column solver for layout and a dagre fallback. The gate sits at
+Opens from a site. A graph of the gates, switches and APs at that site, laid
+out automatically in columns. The gate sits at
 the left and each switch one column further right than its uplink; a
 switch's APs stack beneath it in the column to its right. A link that leaves
 a switch for a child switch on another row turns up or down right next to the
@@ -271,10 +270,8 @@ Switch, Access Point).
 switches is dependency-down, down or recovering, drawn with long faded dashes. Polaris
 stops fully polling such a switch, so nothing refreshes the evidence for its links; the
 map keeps them where they were last seen, for up to seven days, and the link's tooltip
-says when. Before this, those links disappeared about an hour after the switch went
-dark and the site redrew as if every switch hung straight off the FortiGate. A link
-between two switches Polaris still polls fully disappears an hour after its evidence
-goes, as before.
+says when. A link between two switches Polaris still polls fully disappears an
+hour after its evidence goes.
 
 A link between two location boxes runs in the gutters between boxes and never
 through another device: when a switch sits in the target's column, the line
@@ -301,12 +298,12 @@ While editing the map (**Edit Map**), right-click a device to edit its
 description in place; viewing the map never changes an asset. That is the quick way
 to put it into a location box. The codes are `a:` area, `b:` building, `f:`
 floor, `r:` room, `ra:` rack, `u:` rack unit and `jb:` junction box, written
-anywhere in the description (`a:Depot b:Shop f:2 r:North Closet ra:R2 jb:112-305`);
+anywhere in the description (`a:Campus b:Warehouse f:2 r:North Closet ra:R2 jb:JB-12`);
 each value runs until the next code. `u:` is the U a racked device sits on; the
 Room view writes it and no location box is drawn for it. A rack sits inside a room, and a junction box can sit
 inside a rack. Each level is a box inside the one above it, and the editor shows
 that nesting as a small diagram in the map's own box colours. Skip any level
-you don't need: `b:Shop f:2` puts a device in floor 2 of Shop with no area.
+you don't need: `b:Warehouse f:2` puts a device in floor 2 of Warehouse with no area.
 The asset **Edit** form's Description field shows the same diagram.
 
 Boxes are kept as small as their contents allow. When a box holds exactly the
@@ -441,7 +438,7 @@ moved devices and boxes, drawn lines, snapping, and a **Load layout** pick.
 | **Grid** | while editing; per user; show or hide the two-weight grid (it hides whenever editing ends) |
 | **Snap devices** | while editing; per user; lands device drags on the grid's thick lines and re-snaps everything on enable |
 | **Snap line points** | while editing; per user; lands dragged bend points on any grid line |
-| **Base / area / building / floor / room / junction box chips** | top left, only when a device carries a location code below area (`b:`, `f:`, `r:`, `ra:` or `jb:`). **Base** is the whole site; under it are the areas (plus anything tagged with no area), or the buildings when no area is tagged. Picking a chip shows its devices and lists the next level beneath it, whatever that is for each device: an area's buildings, a building's floors, a floor's rooms, a room's junction boxes. A device that skips a level shows up at the next level it has, so a room tagged straight into an area (`a:Depot r:North Closet`) is listed beside that area's buildings, and a junction box tagged straight into a building beside its floors. The FortiGate shows only in **Base** and in the views its own codes place it in. Elsewhere, a dashed **→ Base** stub stands in for it only when a device in that view links to it directly; tapping the stub takes you there. A view whose devices reach the FortiGate through other switches shows no firewall stub. Instead, every view shows a dashed stub for each neighbouring group: **← Gate House** for a group the view is fed from (drawn on the left, a line from each device that links to it) and **→ Depot** for a group it feeds (on the right). A neighbour with no location code at the view's level shows as its nearest coded group (a building with no area, in an area view), and one with no code at all as **Base**. Tap a stub to open that group's view. In a view with a saved layout, a stub the layout has no saved spot for is placed beside the devices it links to; **Reset to baseline** on that view lays everything out afresh. Each view keeps its own saved layout |
+| **Base / area / building / floor / room / junction box chips** | top left, only when a device carries a location code below area (`b:`, `f:`, `r:`, `ra:` or `jb:`). **Base** is the whole site; under it are the areas (plus anything tagged with no area), or the buildings when no area is tagged. Picking a chip shows its devices and lists the next level beneath it, whatever that is for each device: an area's buildings, a building's floors, a floor's rooms, a room's junction boxes. A device that skips a level shows up at the next level it has, so a room tagged straight into an area (`a:Campus r:North Closet`) is listed beside that area's buildings, and a junction box tagged straight into a building beside its floors. The FortiGate shows only in **Base** and in the views its own codes place it in. Elsewhere, a dashed **→ Base** stub stands in for it only when a device in that view links to it directly; tapping the stub takes you there. A view whose devices reach the FortiGate through other switches shows no firewall stub. Instead, every view shows a dashed stub for each neighbouring group: **← Warehouse** for a group the view is fed from (drawn on the left, a line from each device that links to it) and **→ Campus** for a group it feeds (on the right). A neighbour with no location code at the view's level shows as its nearest coded group (a building with no area, in an area view), and one with no code at all as **Base**. Tap a stub to open that group's view. In a view with a saved layout, a stub the layout has no saved spot for is placed beside the devices it links to; **Reset to baseline** on that view lays everything out afresh. Each view keeps its own saved layout |
 | **Fullscreen** | |
 | **Export** | top right of the map: screenshots, PDF or Visio — see below |
 | **Mouse controls** | the mouse button beside Export: how to pan, select and open devices. While editing it becomes a mouse with a pencil, listing the editing gestures instead (moving devices, bending lines, undo, grid and snap, right-click to edit a description). The panel stays open while you work the map, swaps its list when you start or finish editing, and closes only when you click the button again |
@@ -457,9 +454,7 @@ arrow at the right edge brings the pane back. Both remember your choice in
 this browser. The Device Map's own status legend, the Application Map's and
 the Status Map widget's fold into their button instead.
 
-**Save** is an explicit checkpoint that writes the live layout **and** the
-restore point in one statement, so a checkpoint can never be of a layout the
-server has not stored.
+**Save** stores the layout and makes it the restore point at the same time.
 
 ### Exporting the topology
 
@@ -694,9 +689,9 @@ a Room polygon for that room (same area and building, on the same floor) and it
 replaces the outline.
 
 **Rooms can be containers.** After you draw a Room polygon, Polaris asks
-whether to create a Room view for it, named after the room. (A Junction box
-polygon drawn before 2026-11-18 works the same way, its view named after the
-box; new ones can't be drawn.) Say no and the shape just groups its devices, which
+whether to create a Room view for it, named after the room. (An older Junction box
+polygon works the same way, its view named after the box; new ones can't be
+drawn.) Say no and the shape just groups its devices, which
 stay on the map; you can create the view later from the shape's menu
 (**Create Room view**). With a Room view, the devices inside the shape are not
 drawn while you are viewing (they are in the Room view) and their connections end
@@ -857,7 +852,7 @@ Then choose how to place it:
   in longitude and latitude. It lands in place, north up, at its own scale.
 - **Line up with** another floor — offered for every floor that already has a CAD drawing.
   It uses that floor's placement, which is right when both drawings share coordinates, as
-  the levels of one mine survey do; the dialog shows how much the two drawings overlap.
+  the floors of one building survey do; the dialog shows how much the two drawings overlap.
   It is a one-time copy, not a link: adjusting that floor later doesn't move this one. To
   bring them back in line, open **Adjust floor plan** on this floor and press **Line up
   with <floor>** on its bar (a menu when several floors have drawings). Undo reverses it.
@@ -865,11 +860,11 @@ Then choose how to place it:
 - **Line it up by hand** — the default when the drawing has no location of its own and no
   other floor to line up with. The drawing opens ready to adjust: drag to move it, drag a
   corner to resize it (the opposite corner stays put; it keeps its shape, Ctrl stretches freely), Alt + drag to turn it, and **right-drag** to
-  move the whole map. Line a few features you can see on both (a portal, a shaft, a
+  move the whole map. Line a few features you can see on both (a column, a stair core, a
   property corner) up with the floor above. While you adjust, the floor above and the
   ground show at 35 % instead of 5 % so you can see them.
 - **Place with two points** — click a place you can find on both the drawing and the map
-  (a portal, a shaft), then the same place on the map, and repeat for a second place as far
+  (a building corner, a road junction), then the same place on the map, and repeat for a second place as far
   away as you can. Satellite makes the map side easier. Polaris works out where the drawing
   goes and checks its scale against the drawing's own units ("your points make one unit
   1.003 ft, 0.3 % off"); a big difference usually means a point was clicked in the wrong
@@ -957,7 +952,7 @@ use ([rule 168](Business-Rules#rule-168)).
 menu shows the site's areas, buildings, floors, rooms, racks and junction boxes
 as a tree. Each name is used once per site (a floor once per building), so a
 description can say just `r:Closet` or `ra:rack1` and the map knows it is in
-Depot › Shop › 1 › Closet. **Build from descriptions** fills the tree from the
+Campus › Warehouse › 1 › Closet. **Build from descriptions** fills the tree from the
 codes the site's descriptions already carry; it only adds, never removes or
 renames anything. Use **Add region**, and each region's **⋯** menu (Rename,
 Move, Merge into, Delete), to keep the tree right. Renaming, moving or merging a
@@ -978,14 +973,6 @@ has a view asks nothing; open the view to place the device. **Don't map** is rem
 either way. This needs Read-Write on the Device Map, and in the Edit form it
 works for FortiGates, FortiSwitches and FortiAPs (the map's own editor covers
 every device).
-
-**Rack and Wall views became Room views (2026-11).** If your install had them,
-the update converted every one: a room's Rack and Wall views became one Room
-view (with the oldest one's name), its walls became junction boxes, and a Rack
-item that hung on a wall became a rack in the room. No description changed. The
-**Events** page has one *Topology views converted* entry per Room view, naming
-what was folded together and any device that had been placed twice (it keeps its
-rack spot).
 
 **Changing a view's mode resets it.** Polaris first shows what the change
 removes: placed devices, group polygons, the uploaded background, racks and
@@ -1019,8 +1006,9 @@ search opens the device's asset page instead.
 ## The Site Map widget
 
 A different surface: the **Site Map** dashboard widget is a geographic map of
-monitored **sites** with status dots and **live weather radar** (proxied
-server-side, with a direct-CDN fallback).
+monitored **sites** with status dots and **live weather radar** from RainViewer,
+fetched through the Polaris server (which needs outbound internet access;
+otherwise the browser fetches it directly).
 
 The **Device Map** widget is the gate-level map: double-click a gate for its
 read-only topology, or pick a single gate in the widget's gear to show only

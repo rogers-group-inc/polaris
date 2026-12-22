@@ -1,6 +1,7 @@
 # Dependency suppression
 
-When a FortiGate goes dark, everything behind it stops answering too. Without
+When a firewall, switch or hypervisor goes dark, everything behind it stops
+answering too. Without
 suppression that is one outage reported as two hundred — and the two hundred
 bury the one that matters.
 
@@ -43,6 +44,10 @@ Edges live on the asset and come from these sources:
 **Layer assignment is physical-first**: a breadth-first walk from any FortiGate
 (layer 1), using interface, LLDP and mesh adjacency as the primary signal, with
 controller edges as a fallback for assets the physical pass did not reach.
+
+Without a FortiGate or FortiManager integration there is no firewall to anchor
+that computed network layer, so suppression comes mainly from hypervisor
+placement (vCenter, Proxmox VE, Unraid, TrueNAS) and from API overrides.
 
 A switch, firewall or access point that no FortiGate manages (a Cisco Fibre Channel
 switch, a third-party core switch) is placed the same way when FortiLink, interface naming
@@ -162,9 +167,9 @@ at **Recovering** afterwards.
 ### One automation may speak for it anyway
 
 Silence is the right default for the NOC, and the wrong one for the people who
-only care about one device. A plant operator subscribed to a PLC's down
-automation hears nothing when the switch above the PLC dies, because the PLC
-is Dep. Down and the switch is somebody else's alert.
+only care about one device. A building manager subscribed to an HVAC
+controller's down automation hears nothing when the switch above the controller
+dies, because the controller is Dep. Down and the switch is somebody else's alert.
 
 A `monitor status is down` automation can opt out of the silence with the
 **Dependency-Down Bypass** row on its Actions step, under the In-app Alert card
@@ -180,7 +185,8 @@ A `monitor status is down` automation can opt out of the silence with the
 - its email **draws the dependency path** under the alert's details: the device
   that is actually down on the left, this device on the right, every device in
   the location box its `a:` / `b:` / `f:` / `r:` / `ra:` / `jb:` codes put it in on the
-  [Device Map](Device-Map) (a device with no codes sits in a plain box named
+  [Device Map](Device-Map) (the [location codes](Device-Map#the-topology-graph)
+  in its description: area, building, floor, room, rack, junction box) (a device with no codes sits in a plain box named
   after its **Location**), and the port names on each link where LLDP knows
   them. At most four devices are drawn: a longer chain shows the two at each
   end with a **+N more** gap between. The plain-text email gets the same chain
@@ -272,10 +278,11 @@ Membership can only **reject** an edge, never assert one.
 on its root AP, not on its controller. A FortiLink switch bridged behind a
 FortiAP depends on the AP.
 
-**Parent resolution never matches a FortiGate by hostname.** It goes through the
-shared parent-key resolver, because `controllerFortigate` holds FortiManager's
-*device name* and "no parent" is a legitimate state — so the mismatch fails
-silently, in exactly the invisible-but-total way described above.
+**Parent resolution never matches a FortiGate by hostname.** Polaris matches a
+switch or AP to its FortiGate by serial and device identity, because
+FortiManager's device name often differs from the gate's hostname — and since
+"no parent" is a legitimate state, a hostname mismatch would fail silently, in
+exactly the invisible-but-total way described above.
 
 **A hostname shared by several switches or access points is settled by where the
 device sits, or not at all** ([rule 91](Business-Rules#rule-91)). FortiLink
@@ -313,16 +320,13 @@ a site gate is the last-seen device for the entire site.
 
 ## Testing it
 
-Pick a live FortiGate, drive its `monitorStatus` to `down`, and wait one
-reconciler tick (≤ 60 s). The child switches and APs should flip to Dep. Down
-and emit `monitor.dependency_suppressed`.
-
-There is also an **outage simulation** for testing dependency behaviour without
-a real outage: **Simulate Down**, left of the Status pill on the System tab of a
+To test dependency behaviour without a real outage, use **Simulate Down**, left of the Status pill on the System tab of a
 monitored firewall, switch or access point. It asks for a duration (1–240
 minutes, 30 by default); for that long the device counts as down for its
 children, which turn Dep. Down exactly as for a real failure, while its own
-probes keep running. Its pill reads **Dependency Test**, the dependency tree
+probes keep running. Within one reconciler tick (60 seconds at most) the
+children flip to Dep. Down and Polaris writes `monitor.dependency_suppressed`
+Events. Its pill reads **Dependency Test**, the dependency tree
 marks it, and it clears itself at the deadline — or at once with **Clear Dep.
 Test**, after which children resume within about a minute.
 

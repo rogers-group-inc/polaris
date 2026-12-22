@@ -3,7 +3,7 @@
 The device inventory, and the page most operators live on. Everything Polaris
 knows about a device is reachable from here.
 
-![The Assets table: hostname, IP, serial, type, state, monitor status, monitoring transport, sources, tags and last seen, with a per-column filter row and a bulk-action bar above it.](https://raw.githubusercontent.com/rogers-group-inc/polaris/main/docs/img/screenshots/desktop-noon-assets.png)
+![The Assets table: hostname, IP, serial, type, state, monitor status, monitoring transport, sources, tags and last seen, with a per-column filter row; right-click a selection for bulk actions.](https://raw.githubusercontent.com/rogers-group-inc/polaris/main/docs/img/screenshots/desktop-noon-assets.png)
 
 | Gate | Grants |
 |---|---|
@@ -40,9 +40,13 @@ the list, and each view tab keeps its own set.
 **Edit** → Location & Ownership), else where discovery learned it — the FortiGate
 it sits behind, its AD OU, its vCenter cluster, and so on. When several sources
 know the device, the first in a fixed order that has an answer wins: the FortiGate
-that sighted it, then the cloud directories (Azure Arc, Intune, Entra ID), then
-the vCenter cluster or host, then the AD OU, then a FortiSwitch's or FortiAP's
-controller.
+that sighted it, then a Generic API integration's mapped location, then the cloud
+directories (Azure Arc, Intune, Entra ID, Arc-enabled Kubernetes), then the
+vCenter VM or host (or, for a VM or container, the Unraid, TrueNAS SCALE or
+Proxmox VE host it runs on), then the AD OU, then a FortiSwitch's or FortiAP's
+controller. The order is fixed and cannot be changed. The merge dialog uses the
+same order to choose each field's default, and a source kind not in the list
+ranks last.
 
 **Sources** names the systems that report the device, the same list as its
 **Sources** tab. One source shows its name; several show **N sources**, and
@@ -93,7 +97,7 @@ Hover it for the CIDR; a device whose IP is in no recorded network shows `-`.
 tags**: the same coloured tag chips as the asset's Edit form, grouped by
 category and all shown at once. Tags mirrored from Azure by the Azure Arc
 integration appear too, under **Azure Tags** in the colours Server Settings →
-Tags gives them, though you can't add them in the Edit form. An **Other tags in
+Identification gives them, though you can't add them in the Edit form. An **Other tags in
 use** group lists tags that are on assets but not in the tag list (ones added by
 discovery, for example). Discovery's `prev-entra:` and `prev-ad:` bookkeeping
 tags are left out. Click chips to select as many as you like, then click **OK**.
@@ -346,8 +350,8 @@ region-scoped user's and alert rule's view. To take a region tag off, pick it
 and use **Remove**. Replace with nothing picked clears every other tag, and asks
 first.
 
-A selection past the 500-id cap is refused **with the count**, rather than
-400-ing after you have filled in the form.
+**Maintenance** and **Quarantine** take at most 500 devices; a larger selection
+is refused with the count, before you fill in the form.
 
 ### Group firmware upgrades
 
@@ -675,11 +679,9 @@ a discovery tag comes back on the next run. `azure:` tags are never offered in
 the picker and are kept on every save, because the Azure Arc integration owns them
 ([Azure tags on devices](Integration-Azure-Arc#azure-tags-on-devices)).
 
-Resolution never matches a FortiGate by hostname. `fortinetTopology.controllerFortigate`
-holds FortiManager's *device name*, which diverges from the gate's configured
-hostname on real fleets; matching on it fails silently across dependency
-suppression, Device Map membership, region tags and auto-monitor. An unresolved
-name comes back as the name with no asset — a legitimate state, not an error.
+Polaris never matches a FortiGate by its hostname: the name FortiManager
+reports for a gate can differ from the gate's configured hostname. A name
+Polaris cannot tie to an asset is shown as plain text, which is normal.
 
 **Where the firewall row comes from, in order:** the freshest FortiGate sighting
 → failing that, the gate that owns the containing network. The second is an
@@ -1293,8 +1295,8 @@ time, yourself) — kept apart from the firmware upgrade's.
 rebooted (one line, up to 500 characters). It is recorded on the asset's
 Events, shown beside the last reboot in the dialog and in a run's log, on the
 [Events](Events) calendar, and in the results email of a scheduled reboot. It
-is optional unless your install has turned on **Require a reason for every
-reboot** ([Assets Settings](#reboots--firmware-upgrades)); then the field is marked
+is optional unless your install has turned on **Require Reboot Reason**
+([Assets Settings](#reboots--firmware-upgrades)); then the field is marked
 with a red asterisk and the reboot or booking cannot be sent without it — the
 same applies on the phone and over the API ([rule 115](Business-Rules#rule-115)).
 A reboot an automation books gives the automation's name as its reason.
@@ -1410,10 +1412,9 @@ scheduled upgrade shows its note; clear the field to remove it.
 behind the gate goes down with it for several minutes, and that Polaris does
 **not** check Fortinet's supported upgrade path — only that the image is
 newer and fits the gate's platform — so choosing an image that is a supported
-step from the running version is up to you. FortiGate upgrades have only been
-run on lab gates so far; see the warning on
-[Server Settings → Repository](Server-Settings#repository) before using one
-on a production gate. The upgrade signs in to the gate itself (its own admin
+step from the running version is up to you. Test a FortiGate upgrade on a
+non-production gate first; see the warning on
+[Server Settings → Repository](Server-Settings#repository). The upgrade signs in to the gate itself (its own admin
 login, a REST API token, or the API token of the integration that discovered
 it), checks the gate's serial and that it is standalone (not HA) before
 sending anything, sends the image over the FortiOS REST API — never through
@@ -1555,7 +1556,7 @@ see [Mobile and Dash](Mobile-and-Dash#assets-and-networks).
 **Managed by** names the integration that owns this asset's monitoring
 configuration — whose class settings and stored credential it inherits, whose
 discovery sweep can decommission it — with the parent FortiGate appended for a
-managed FortiSwitch or FortiAP (`FortiManager: FMG-CORE → YARDS-FG-01`), since
+managed FortiSwitch or FortiAP (`FortiManager: fmg-01 → BRANCH-FG-01`), since
 that is the device that actually answers polls for it. An asset nobody
 discovered reads `Manual`.
 
@@ -1718,7 +1719,7 @@ condition-built scope (`Device type equals server`) rather than showing `—`.
 **The tab itself strobes** in the colour of the worst of them, so the operator
 who opened the panel from a strobing row can see which tab it was about.
 
-The active table is **[select] · Time · Severity · Detail · Message · Actions**.
+The active table is **Time · Severity · Detail · Message · Actions**.
 
 **Detail is the dimension** — the interface, sensor or mount the alert was
 raised for — and it is what makes the list readable: a per-interface automation
@@ -1753,11 +1754,9 @@ alert covers. Ones still affected come first, worst first. Ones that have
 recovered stay on the list, greyed, with the time they came back. This works
 for anyone who can see the tab; it needs no `alerts` permission.
 
-The note prompt is a Polaris modal, never `window.prompt` — the browser box is
-unstyled, dead in an installed PWA, suppressed outright by some browsers, and
-cannot mark a field required, which a note-requiring automation needs. The
-question is a **placeholder, never a value**, so an untouched box submits as no
-note at all.
+Acknowledging or clearing asks for a note in a Polaris dialog. The grey
+question in the box is only a hint: leave it untouched and no note is saved. An
+automation can require a note.
 
 The second table, **This Asset's Automations**, lists the automations whose
 scope matches this device: **Name · Trigger · Scope**, where Trigger is the
@@ -2432,10 +2431,9 @@ Visio) — see [Exporting the path graph](Path-Monitor#exporting-the-path-graph)
 
 ### Sources
 
-Every `AssetSource` row — one per system that reported this device — with what
-each one said, side by side. This is where you go when a field looks wrong: the
-projection shows the highest-priority source's answer, and this tab shows all of
-them.
+One card per system that reports this device, with what each one said, side by
+side. When a field looks wrong, look here: the asset shows the highest-ranked
+source's answer, and this tab shows all of them.
 
 A source that **no longer finds the device** — a computer deleted from Active Directory, a
 device removed from Entra ID, a VM gone from vCenter, a switch dropped from its FortiGate —
@@ -2480,7 +2478,7 @@ name and range) and when it was first and last seen.
 On this tab, clicking any IP address or MAC address (in the sightings, IP History
 or a source card) copies it to the clipboard.
 
-The inverse is **Split**, shown to the admin role on each non-manual source
+The inverse is **Split**, shown with Read-Write on Assets on each non-manual source
 card of an asset with more than one source: it detaches that
 source onto a new asset that starts clean, while monitoring, IP history,
 sightings and quarantine stay on the original — the recovery for a bad merge.
@@ -2502,11 +2500,9 @@ phone, in the menu the name opens). `POST /assets/:id/rediscover` narrows a
 discovery run to **one device**. For a FortiSwitch or FortiAP it scopes to the
 **controller gate**.
 
-A scoped run never stamps the integration's last-discovery time, never feeds the
-duration baseline, and **skips all four asset-only post-sync passes** — agent
-auto-deploy, interface/storage auto-monitor, presence verification and directory
-sync — which read the database fleet-wide. Auto-deploy in particular would start
-agent installs across the whole fleet from one click.
+A Discover Now run does not count as the integration's scheduled discovery. It
+does not deploy agents, auto-monitor interfaces or storage, or run the
+fleet-wide checks a full run does. Those wait for the next scheduled run.
 
 On a FortiGate (and so on its switches and access points) the run is the
 gate's **full** discovery, dependency tree included — see
@@ -2541,9 +2537,8 @@ cross-references it and reports, in this order:
 3. The gate the address sits behind, **and why that gate is believed** — its ARP
    table resolved it / it serves the network's DHCP / a device was sighted
    behind it.
-4. The lease or reservation already on it, phrased from `sourceType` **and**
-   `dhcpBinding` together: *"In use by a managed FortiAP … the gate leases it
-   dynamically."*
+4. The lease or reservation already on it, and how it was assigned: *"In use
+   by a managed FortiAP … the gate leases it dynamically."*
 5. The switch port its MAC was learned on, and the AP a wireless station on it
    is associated to.
 
@@ -2722,8 +2717,7 @@ them; everyone else who opens the modal sees whether they are on.
   reason. While it is on and the device has an active alert, the dialog opens
   with that alert as the reason (the most severe, then the newest, with a count
   of any others) — change it if the reboot is for something else. Turning it
-  on or off is recorded as an Event. (This was on Server
-  Settings → Customization until 2026-12-08.)
+  on or off is recorded as an Event.
 
 The two below make every reboot and firmware upgrade email someone
 ([rule 217](Business-Rules#rule-217)):
@@ -2751,22 +2745,6 @@ The two below make every reboot and firmware upgrade email someone
   goes through the same channel, the list is simply added to it; when it goes
   through a different one, the list gets its own copy through this Delivery.
 
-### Sources
-
-The drag-to-reorder **learned-location priority list** behind the **Location**
-column ([rule 22](Business-Rules#rule-22)). Contributors come from the server
-catalogue, each with a "what this contributes" hint, so a new source kind needs
-no client change. Two kinds exist: **field** contributors carry a real location
-string; **label** contributors contribute their own name.
-
-The same order decides the merge modal's per-field defaults. An unranked kind
-ranks **last** there, never first.
-
-One invariant is worth knowing because its failure mode is silent: **a source
-blob may never be built from the projection's own output.** Doing so launders
-one source's value into another's — an AD OU path lands in a FortiGate-sourced
-field and gains another prefix every cycle.
-
 ### Manual Monitoring
 
 The polling-method tier for **orphan assets** — ones with no integration behind
@@ -2784,17 +2762,13 @@ The manual way to **pin and unpin** interfaces, IPsec tunnels, storage mounts
 and services across many devices at once. It is the subtractive counterpart to the
 integrations' auto-monitor pass, which is additive only by design.
 
-It mounts the shared condition builder over the automations device vocabulary,
-lists the matched assets' inventory aggregated by name with **tri-state**
-checkboxes (checked = pinned on every reporting device, partial = some),
-expandable to per-device checkboxes, and **stages** edits until one Apply.
-
-The aggregate-row click cycle is explicit, because an indeterminate checkbox
-reports `checked === false`: not-all-pinned → pin on all; fully checked → unpin
-on all.
-
-A matched set over 1000 answers `overCap` instead of truncating — "pinned on all
-matched devices" is only honest over the complete set.
+Choose devices with the same conditions an automation uses. The matched
+devices' interfaces, tunnels, mounts and services are listed by name, each with
+a checkbox that is ticked (pinned on every device), partly ticked (some) or
+clear; expand a row for each device. Changes are staged until **Apply**.
+Clicking a partly ticked row pins it on all devices; clicking a ticked row
+unpins it on all. If more than 1000 devices match, Polaris says so and lists
+nothing rather than a partial set.
 
 **Services** lists the service units the [Polaris Agent](Polaris-Agent) reports
 on the matched devices; tick **Include processes** to add process programs. Each

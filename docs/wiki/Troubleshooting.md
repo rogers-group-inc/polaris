@@ -18,8 +18,8 @@ real explanation.
 | **"Backups cannot run on this host"** on the Maintenance tab | The resolved `pg_dump` or `psql` cannot work against this server — the banner names the versions, the path and the fix. [Backup and restore](Backup-and-Restore#1-a-pg_dump-older-than-the-server) |
 | **"In-app updates are disabled in Docker"** | Correct — a container image has no git checkout. Pull the new image and recreate the container. [Updates](Updates) |
 | `/health`, `/health/ready` or `/metrics` answers **401** | The setup wizard generated `HEALTH_TOKEN` / `METRICS_TOKEN`. Send `Authorization: Bearer <token>` from your monitor, load balancer or Prometheus. [First-run setup](First-Run-Setup#step-3--application-settings) |
-| **Save & Apply** on Web Server → nginx Proxy shows *Internal server error* on a systemd install | A known problem: neither the tab nor the updater can currently rewrite nginx on the systemd split-role layout. Edit the config by hand as root. [Server Settings](Server-Settings#repository) |
-| On RHEL, nginx serves only its default page on port 80, or every request is a **502** | SELinux. udp/443 (the HTTP/3 listener) is not a web port in RHEL 9's policy, so nginx drops the whole Polaris server block; and nginx may not connect to Polaris on port 3000. The installer sets both since 2026-10-15. On an older host: `sudo semanage port -a -t http_port_t -p udp 443`, `sudo setsebool -P httpd_can_network_connect 1`, then restart nginx |
+| **Save & Apply** on Web Server → nginx Proxy fails on a systemd install (a read-only error, or *access denied*) | The root helper that applies the nginx config has not been approved on this host yet. Run `sudo /usr/local/sbin/polaris-update-sync --apply-helpers` (a second time if it installs a newer `polaris-update-sync`), then apply again. [Server Settings](Server-Settings#nginx-proxy) |
+| On RHEL, nginx serves only its default page on port 80, or every request is a **502** | SELinux. udp/443 (the HTTP/3 listener) is not a web port in RHEL 9's policy, so nginx drops the whole Polaris server block; and nginx may not connect to Polaris on port 3000. The installer sets both; on a host installed before it did, run: `sudo semanage port -a -t http_port_t -p udp 443`, `sudo setsebool -P httpd_can_network_connect 1`, then restart nginx |
 | An update restarts only the web process, or the host log shows `polaris-update-sync` **Access denied** | The host has no polkit (a minimal RHEL install), so nothing reads Polaris's rule. `sudo dnf install -y polkit` (Ubuntu: `polkitd`). Ubuntu 22.04's polkit 0.105 cannot read the rule at all |
 | A compose stack stores credentials in plaintext | `POLARIS_SECRET_KEY` was never written to `./state/.env` — compose does not run the setup wizard, so nothing generates it. [Installation](Installation#install-paths) |
 
@@ -36,7 +36,7 @@ real explanation.
 | Header SSO does not log anyone in | The connector IP is not allowlisted. An **empty allowlist disables header login, failing closed**. The Test button reports the IP as Polaris sees it |
 | A new SSO / LDAP user sees only "restricted access" | No group mapping matched. New users get the `restricted` role (no access) plus a review flag. Give them a role on the Users page, or map their group ([rule 214](Business-Rules#rule-214)) |
 | Azure group mapping matches nothing | Azure AD emits group **object IDs**. Map the GUIDs unless the IdP is configured to emit names |
-| "Too many login attempts" when clicking **Sign in with Microsoft**, before typing anything | SSO sign-in has its own allowance, separate from the password form's budget of 10 attempts per 15 minutes per source address, so a site behind one NAT address that exhausts the password budget keeps SSO. If the SSO allowance itself is spent, wait for its window to pass |
+| "Too many login attempts" when clicking your SSO sign-in button (for example **Sign in with Microsoft**), before typing anything | SSO sign-in has its own allowance, separate from the password form's budget of 10 attempts per 15 minutes per source address, so a site behind one NAT address that exhausts the password budget keeps SSO. If the SSO allowance itself is spent, wait for its window to pass |
 
 ### Passkeys
 
@@ -57,7 +57,7 @@ rather than an opaque browser error ([rule 64](Business-Rules#rule-64)):
 | Symptom | Cause |
 |---|---|
 | A device reads **`passive`** | **No down automation covers it**, so Polaris renders no verdict ([rule 36](Business-Rules#rule-36)). Check your down rule's Devices step and [precedence](Automations#precedence--the-single-most-important-behaviour) |
-| A switch reads `up` but passes no traffic | Check **`fortilinkStatus`** — the gate's view of its own FortiLink session. A dead session still answers every ping ([rule 59](Business-Rules#rule-59)) |
+| A switch reads `up` but passes no traffic | Check the **FortiLink** row on the switch's General tab — the gate's view of its own FortiLink session. A dead session still answers every ping ([rule 59](Business-Rules#rule-59)) |
 | A whole site went `down` at once | [Dependency suppression](Dependency-Suppression) should have prevented that. Check whether the children resolve a parent at all — a child resolving **no** parent never suppresses, and fails silently |
 | The whole virtual fleet went `down` | vCenter unreachable must produce **skips**, not misses |
 | The loss chart says *avg 40%* under an alert that fired at 8% | **Correct, and deliberate.** They answer different questions — only the caption's is reconstructible from the picture |
@@ -80,7 +80,7 @@ rather than an opaque browser error ([rule 64](Business-Rules#rule-64)):
 | Alerts from two automations about one outage | Same-rank ties **both fire**. That is also why Clone and Import create **disabled** |
 | A recipient gets nothing, and the automation looks right | Check the **Addresses** column's hover breakdown. Then check whether they have an email address at all, or (for push) an enrolled browser — the builder warns about both |
 | Push delivers to nobody | Push is opt-in **per browser**, and the boot-time reconcile **never prompts**. The account must pick the preference **on that browser** once |
-| An escalation paged the division instead of the site | An **orphaned region tag**. Level routing abstains entirely rather than promoting the container ([rule 58](Business-Rules#rule-58)), and it is invisible from every UI surface |
+| An escalation paged a higher region level instead of the device's own | The device carries an **orphaned region tag** — a region tag whose region no longer exists. Level routing abstains rather than promoting the container ([rule 58](Business-Rules#rule-58)). Remove or fix the tag |
 | An alert paged during a quiet period | Either the automation has a **quiet time of its own** (global ones then do not apply to it), the alert's **severity** is not among those the quiet time holds (critical usually is not), or the quiet time holds **only reminders and escalations**. Also check the global quiet time's device filter and alert kinds ([rule 92](Business-Rules#rule-92)) |
 | No summary email arrived after a quiet period | Nothing was **outstanding** (every held alert recovered) and nothing recurred past the threshold — the Settings modal's recent summaries show an `empty` row. Otherwise look for `quiet_time.summary_unroutable` (no email channel) or `quiet_time.summary_failed` in Events, fix the channel, and click **Resend** on the row under Settings → Global Quiet Times; a send time set on the quiet time delays the summary until then |
 | A held alert never showed a Resolved email | By design: the all-clear of an alert nobody was told about sends nothing. Once a summary has named it, its all-clear is sent |
@@ -95,14 +95,14 @@ rather than an opaque browser error ([rule 64](Business-Rules#rule-64)):
 |---|---|
 | A gate shows pre-upgrade firmware while FortiManager shows the right version | The run **could not read it**. Check the **unread** count and the `devices_unread` Event. **"It is being monitored fine" is not evidence that anything has read it** ([rule 53](Business-Rules#rule-53)) |
 | A `chassis-replaced` card about a box nobody swapped | Address space shared across sites. Add a [network exclusion](IPAM#exclusions), do not reject the card |
-| A managed switch has no parent, and suppression never fires | Something matched `controllerFortigate` against a **hostname**. That field holds FortiManager's *device name* |
+| A managed switch has no parent, and suppression never fires | Polaris could not match its controlling FortiGate. Check that the FortiGate's asset exists and is not decommissioned, then run discovery again |
 | A VM was decommissioned that still exists | It left the vCenter inventory **and had no other source**. An incomplete read should skip the pass entirely |
-| VMs disappeared after editing `vmInclude` | They should not — pre-filter retention exists for this. Check the run's Events |
+| VMs disappeared after editing the integration's **VM Filter** | They should not — pre-filter retention exists for this. Check the run's Events |
 | A device appears twice, once from AD and once from Entra | The **SID match** failed. Look for a hostname-collision conflict |
 | Windows 11 clients show as Windows 10 | The build-threshold normalisation is **not retroactive** — it applies at the next write ([rule 28](Business-Rules#rule-28)) |
 | An address-book keystroke 403s | Directory **search** is on without the directory-read grant |
 | Auto-monitor pinned nothing | The agent had not reported at that cycle. Self-healing — check after the next one |
-| Coordinates did not change after enabling `pullSnmpLocation` | `useSnmpLocationCoords` is the **separate** toggle that lets it drive coordinates |
+| Coordinates did not change after enabling **Pull SNMP sysLocation from each FortiGate** | **Use sysLocation for map coordinates** is the **separate** toggle that lets it drive coordinates |
 | RPC `-11` "no valid session" churn | Something called `/sys/logout`, or two processes share one api-key session |
 | After cancelling a run, **Discover** queues and then errors without polling anything | The cancel was not honoured within 2 minutes, so Polaris restarted the discovery process (an `integration.discover.force_exit` Event). The run's queue job is released on the way out, and any job left behind by a process that died some other way is cleared within a couple of minutes — retry after that |
 
@@ -130,7 +130,7 @@ rather than an opaque browser error ([rule 64](Business-Rules#rule-64)):
 | Every map tile says **"Access blocked"** | A reverse proxy is adding its own **`Referrer-Policy`**. OpenStreetMap blocks referer-less tile requests |
 | A region change appeared to revoke people's scope | A **rename** carries the assignments with it. A **delete** deliberately does not, and writes a warning Event naming who holds a dangling assignment |
 | A tag stayed on assets under a dead region name | Only names a rename or delete recorded as retired are swept; a `region:` tag that never matched a region (a typo, a hand-applied tag) is left alone on purpose. Remove it by hand. [rule 54](Business-Rules#rule-54) |
-| A nav entry is missing | Your role lacks the key. A typed URL for the same page bounces — the two gates are kept in lockstep |
+| A nav entry is missing | Your role lacks the key. A typed URL for the same page bounces — for every entry except Server Settings the two gates match ([Getting around](Navigation-and-Account#sidebar)) |
 | The Conflict Queue widget looks empty | Without `discoveryConflicts` at Read the list is always empty. Check your role's grant before assuming there are no conflicts |
 
 ---

@@ -2,7 +2,7 @@
 
 A chat assistant in the bottom-right corner of every page, backed by a language
 model **you run** — Ollama, LM Studio, vLLM, the llama.cpp server, LocalAI or
-Open WebUI — or an **Azure AI Foundry** GPT deployment. Ask it about your devices, alerts, networks and events, have it build
+Open WebUI — or an **Azure AI Foundry** deployment (GPT or Claude). Ask it about your devices, alerts, networks and events, have it build
 a report you can download, ask it to help correlate an outage, or ask how
 something in Polaris works.
 
@@ -512,7 +512,7 @@ See [rule 95](Business-Rules#rule-95).
 | Answers on an Azure **model-router** deployment are vague or wrong | open **Events** and look at the *Assistant answered …* entry: it names the model the router picked for each answer. If the poor answers came from a small model, change the router's mode in Foundry (for example from Cost to Quality), or deploy a single model for the assistant |
 | Test Connection says "Ollama loaded … with a 4096-token context" | Ollama is running the model with a smaller window than **Context window** says — set `OLLAMA_CONTEXT_LENGTH` on the Ollama server (then restart it), or lower the field to the number shown |
 | "Polaris ran no lookup for this answer" under a reply | asked again, the model still looked nothing up — do not trust its figures; ask again naming the device or list you want |
-| "Help is not available on this install" | the `docs/wiki` folder is missing from this install |
+| "Help is not available on this install" | the help files (`docs/wiki`) were not shipped with this install — reinstall or update from a complete release |
 | Azure: "refused the API key (HTTP 401)" | the key is wrong or was regenerated — paste Key 1 or Key 2 again |
 | Azure: "Entra ID refused the token request … AADSTS…" | the tenant ID, client ID or secret is wrong, or the secret expired; the AADSTS code says which |
 | Azure: "refused the app registration (HTTP 403)" | the app has no data-plane access — grant its service principal **Cognitive Services OpenAI User** on the resource (role assignments can take a few minutes to apply) |

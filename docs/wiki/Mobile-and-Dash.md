@@ -444,9 +444,8 @@ identity — name and icons — is generated per install from your
 Long-press the installed icon (Android) for shortcuts straight to **Alerts**,
 **Assets**, **Networks** and the **Device Map**.
 
-The manifest and icon routes are deliberately **unauthenticated**: a
-`<link rel="manifest">` is fetched with credentials omitted, so a gated manifest
-would 401 for everyone.
+The app's name and icons can be fetched without signing in, which browsers
+require to install a web app. They contain only your branding.
 
 > **On iOS, Web Push only works from a home-screen-installed app.** Apple grants
 > it to installed PWAs only — but the browser reports push support in plain
@@ -466,8 +465,8 @@ browser settings"*.
 That split matters: the preference can be perfectly saved and still reach
 nothing here.
 
-Push enrollment is reconciled **at boot**, not only when the More tab is opened
-— the point of storing the preference on the account is that a device you never
+Each time the app opens, it brings this phone's push sign-up in line with your
+account's preference, not only when the More tab is opened, so a device you never
 touch again still honours a choice made somewhere else.
 
 It **never prompts** on boot (a page load has no user activation), so it can only
@@ -492,8 +491,8 @@ the reason above: add Polaris to your Home Screen first and the offer follows.
 Search results carry the same statement reduced to a **dot** — deliberately not
 a tap target, since the row opens the device.
 
-Acknowledge notes and clear confirmations use **sheets, never `window.prompt` or
-`confirm`**, which are suppressed in some installed PWAs.
+Acknowledge notes and clear confirmations open in the app's own sheets, which
+work in every installed app.
 
 ## Push notifications
 
@@ -601,14 +600,12 @@ The **Refresh** button left of the pencil reloads every widget's data at once,
 as it does on the [Dashboard](Dashboard#working-with-the-canvas), on linked tabs
 and your own alike.
 
-A session-less caller gets **public rows only**, and **every write verb 405s
-app-wide** — so a wallboard viewer can build a local layout or show a published
-one, and can never save either to the server.
+Without a login the wallboard sees only **public** dashboards and can **never
+save anything to the server**. A viewer can arrange a local layout or show a
+published one.
 
 Links are stored with the layout and restored at boot, so a rebooted kiosk comes
-back to the same screen at once, before the first re-read. A wallboard that was
-set to a published dashboard before linked tabs existed has that dashboard
-linked to its active tab on its first boot after the update.
+back to the same screen at once, before the first re-read.
 
 ## Publishing a dashboard for it
 

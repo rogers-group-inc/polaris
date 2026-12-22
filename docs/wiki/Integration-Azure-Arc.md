@@ -258,8 +258,8 @@ Its grant is an **Azure RBAC role assignment** carrying
 `Microsoft.HybridCompute/machines/runCommands/write`, assigned at a subscription
 or resource-group scope — **not** a Graph API permission like the Intune side.
 
-The route carries a **chained** gate: `fullwrite` on **both**
-`serverSettingsSystem` **and** `integrations`. The blanket `integrations:write`
+The route carries a **chained** gate: Read-Write (the top rung) on
+`serverSettingsSystem` **and** Full Read-Write on `integrations`. The blanket `integrations:write`
 on that router must not confer tenant writes. Ticking the agent install also
 needs **Agent Deploy** Read-Write, which is checked before anything runs.
 

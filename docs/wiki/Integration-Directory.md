@@ -20,14 +20,14 @@ Intune is enabled.
 | Client secret | — | secret |
 | **Enable Intune** | off | adds the managed-device read |
 | **Read installed software (Intune detected apps)** | off | needs Intune; see [Installed software](#installed-software) |
-| `deviceInclude` / `deviceExclude` | — | wildcards against the device name |
-| **Include disabled** | **on** | a disabled device syncs as *decommissioned*; off skips it entirely |
+| **Device Filter** (Include / Exclude these devices by display name) | — | wildcards against the device name (`deviceInclude` / `deviceExclude` in the API) |
+| **Include disabled devices** | **on** | a disabled device syncs as *decommissioned*; off skips it entirely |
 | **Decommission devices that leave Entra ID** | **off** | see [Decommissioning what leaves the directory](#decommissioning-what-leaves-the-directory) |
 | **Verify presence** | **on** | the post-sync presence pass |
-| **Enable directory search** | off | live GAL typeahead, stores nothing |
-| **Enable directory sync** | off | stores the roster as contacts |
+| **Search this directory from the address book** | off | live address-book search as you type, stores nothing |
+| **Sync this directory into the address book** | off | stores the roster as contacts |
 | Directory sync filter | — | see [below](#the-directory-sync-filter) |
-| **Publish to Intune** | off | see [below](#publishing-scripts-to-intune) |
+| **Allow Polaris to publish scripts to Intune** | off | see [below](#publishing-scripts-to-intune) |
 | Workstation / Server monitor blocks | — | per-class polling + auto-monitor |
 | Verbose logging | off | |
 
@@ -130,11 +130,11 @@ Reads LDAP or LDAPS, hard-filtered to `objectClass=computer`.
 | Bind password | — | secret |
 | Base DN | — | |
 | Search scope | `sub` | `sub` or `one` |
-| `ouInclude` / `ouExclude` | — | OU filters |
-| **Include disabled** | **on** | a disabled computer object is still a record |
+| **OU Filter** (Include / Exclude these OUs) | — | wildcards against the distinguished name (`ouInclude` / `ouExclude` in the API) |
+| **Include disabled computer accounts** | **on** | a disabled computer object is still a record, and syncs as *decommissioned* |
 | **Decommission computers that leave the directory** | **off** | see [Decommissioning what leaves the directory](#decommissioning-what-leaves-the-directory) |
 | Verify presence | on | |
-| Enable directory search / sync | off | |
+| Search / Sync this directory (address book) | off | |
 | Workstation / Server monitor blocks | — | |
 
 > The bind credential doubles as the **integration-tier fallback** for
@@ -169,16 +169,16 @@ act on:
   often a bind failure, a wrong base DN or a withdrawn Graph consent than a
   genuinely emptied directory;
 - a run where the number of missing devices is implausibly large — more than
-  50, or more than a fifth of what the integration holds. That is the guard for
+  50 devices or more than a fifth of what the integration holds, **whichever is
+  larger**. That is the guard for
   the cases nothing else can detect: a base DN narrowed by one level, an OU
   delegated away, a service principal that lost its read over half the tenant.
 
 Each refusal writes a **warning** on the Events page naming the reason, and
 leaves every source row untouched.
 
-**Filters and disabled accounts are not deletions.** Editing `ouInclude` /
-`ouExclude` / `deviceInclude` / `deviceExclude`, or turning *Include disabled*
-off, narrows what the sync processes — it does not decommission what you
+**Filters and disabled accounts are not deletions.** Editing the **OU Filter**
+or **Device Filter**, or turning *Include disabled* off, narrows what the sync processes — it does not decommission what you
 excluded, and re-widening the filter picks the same assets back up. A disabled
 device is decommissioned but **keeps** its directory source row, because it has
 not left the directory.
@@ -197,9 +197,8 @@ by this toggle.
 ## Hybrid join
 
 A device in both directories is linked by its **on-prem SID** — AD's
-`objectSid` matched against Entra's `onPremisesSecurityIdentifier`. That is the
-second rung of the re-discovery ladder, above a MAC match and above a hostname
-collision.
+`objectSid` matched against Entra's `onPremisesSecurityIdentifier`. That match is
+checked before MAC and hostname matching.
 
 Projection priority between them: **AD FQDN > Intune > Entra** for hostname;
 for OS and OS version, whichever of them is not lagging — see below.
@@ -282,7 +281,7 @@ Two **separate, independently opt-in** forms of directory access, on the same
 **Directory** tab. Same grants, different decision — because one reads and one
 stores.
 
-### Search (`enableDirectorySearch`, off)
+### Search (*Search this directory from the address book*, off)
 
 A live typeahead fanned out to Graph (`/users`, mail-enabled `/groups`, org
 `/contacts`) and an LDAP user/group/contact search, merged and deduplicated by
@@ -293,7 +292,7 @@ someone picks becomes a rule recipient or a saved contact. Failures degrade
 per-integration rather than erroring the typeahead, and query strings are never
 written to Events.
 
-### Sync (`enableDirectorySync`, off)
+### Sync (*Sync this directory into the address book*, off)
 
 Materialises the roster as `Contact` rows, as the **fourth** post-sync pass of
 the owning integration's discovery run — last, so a directory outage cannot
@@ -321,21 +320,22 @@ they can *answer*, not in what you want to exclude.
 
 | Field | |
 |---|---|
-| Exclude disabled | |
-| Exclude shared mailboxes | |
-| Include groups | mail-enabled groups as entries |
-| Include org contacts | |
-| `ouInclude` / `ouExclude` | up to 100 each |
-| `groupExclude` | up to 50 |
-| `domainInclude` / `domainExclude` | up to 50 each |
-| `nameExclude` | up to 100 |
-| `maxEntries` | up to 50 000 |
+| Skip disabled accounts | |
+| Skip shared, room and equipment mailboxes | |
+| Include distribution lists | mail-enabled groups as entries |
+| Include external org contacts | |
+| Only these OUs / Exclude these OUs | up to 100 each |
+| Exclude members of these groups | up to 50 |
+| Only these email domains / Exclude these email domains | up to 50 each |
+| Exclude by name or address | up to 100 |
+| Maximum entries per run | up to 50 000 |
 
 ---
 
 ## Publishing scripts to Intune
 
-**`publishToIntune`**, off by default, with its own **Script Publishing** tab.
+**Allow Polaris to publish scripts to Intune** (`publishToIntune` in the API),
+off by default, with its own **Script Publishing** tab.
 
 It lets Polaris publish the generated [SSH onboarding scripts](Polaris-Agent#ssh-deployment)
 to Intune as a **Remediation**, instead of you downloading and uploading them.
@@ -366,7 +366,8 @@ object's own **disabled** flag. A machine deleted from AD does not disappear
 from Polaris on its own — deliberately, because a device is not gone just
 because a directory record is.
 
-Switch on *Decommission devices that leave the directory* and it does. See
+Switch on *Decommission devices that leave Entra ID* (Entra) or *Decommission
+computers that leave the directory* (Active Directory) and it does. See
 [Decommissioning what leaves the directory](#decommissioning-what-leaves-the-directory)
 above for what it acts on, what refuses it, and why a filter edit is not a
 deletion.

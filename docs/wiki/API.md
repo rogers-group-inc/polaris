@@ -697,8 +697,8 @@ by optional tokens from `.env`:
 | Endpoint | |
 |---|---|
 | **`GET /health`** | liveness. 200 whenever the process is up, and **checks nothing at all** — the setup wizard polls it before a database exists. Gated by `HEALTH_TOKEN` when set |
-| **`GET /health/ready`** | readiness. 200 only when the local PostgreSQL is a **writable primary**; else 503 with a reason (`in-recovery` / `db-error` / `timeout`). Never cached. Gated by `HEALTH_TOKEN` too. **This is the one a load balancer should monitor** |
-| **`GET /metrics`** | Prometheus. Gated by `METRICS_TOKEN` when set, and by an nginx `allow` block (the Web Server tab's Prometheus allow-list) in production |
+| **`GET /health/ready`** | readiness. 200 only when the configured PostgreSQL database is a **writable primary**; else 503 with a reason (`in-recovery` / `db-error` / `timeout`). Never cached. Gated by `HEALTH_TOKEN` too. **This is the one a load balancer should monitor** |
+| **`GET /metrics`** | Prometheus. Gated by `METRICS_TOKEN` when set, and, on an install that uses the bundled nginx front end, by its `allow` block (the Web Server tab's Prometheus allow-list) |
 
 The [setup wizard](First-Run-Setup#step-3--application-settings) generates both
 tokens, so on a wizard-built install all three answer `401` until the caller
@@ -746,5 +746,4 @@ A Claude Code plugin, **`polaris-toolbox`**
 to this API generated from the in-app `/api` page and regenerated whenever that
 page changes, plus skills for building manufacturer profiles, configuring
 automations and writing automation scripts, and scripts that apply and export
-profiles and automations over this API. It replaced the separate
-`polaris-api-conventions` and `polaris-automation` plugins.
+profiles and automations over this API.

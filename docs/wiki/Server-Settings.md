@@ -1,12 +1,12 @@
 # Server Settings
 
-Ten tabs at the bottom of the sidebar. Most of it is gated on
-`serverSettingsSystem` or `serverSettingsData`; the **Credentials** and
-**Repository** tabs have their own keys, so a role holding only `credentials`
-or only `firmware` sees that tab and nothing else. Every other tab is shown
-only to an administrator.
+Nine tabs, opened from **Server Settings** at the bottom of the sidebar. On the
+server, most of it is gated on `serverSettingsSystem` or `serverSettingsData`;
+the **Credentials** and **Repository** tabs have their own keys, so a role
+holding only `credentials` or only `firmware` sees that tab and nothing else.
+Every other tab is shown only to an administrator, whatever keys a role holds.
 
-| Tab | Gate | Holds |
+| Tab | Key (server-side) | Holds |
 |---|---|---|
 | **Identification** | `serverSettingsSystem` | DNS, MAC & vendor identification, device icons, device types, tags |
 | **Credentials** | `credentials` | stored SNMP / SSH / WinRM / REST / HTTP secrets, plus the MIB Database (`mibDatabase`) and Manufacturer Profiles (`manufacturerProfiles`) cards |
@@ -107,13 +107,12 @@ closed**. See [Polaris Agent](Polaris-Agent#ssh-host-key-verification).
 
 ### Secrets at rest
 
-Every secret leaf is **sealed** by the database layer
-([rule 20b](Business-Rules#rule-20)). Sealing is per model; **opening is
-all-models**, because relation reads never fire per-model hooks. **Raw SQL
-bypasses the extension entirely.**
+Every stored secret is encrypted in the database
+([rule 20b](Business-Rules#rule-20)). Tools that read the database directly
+(psql, a raw dump) see only ciphertext.
 
-The key is `POLARIS_SECRET_KEY` in `.env`. **Losing it loses every stored
-secret.**
+The key is `POLARIS_SECRET_KEY` in `.env` (or the container's environment
+variables). **Losing it loses every stored secret.**
 
 ### Device admin logins
 
@@ -167,10 +166,9 @@ no upgrade action. A FortiGate-managed FortiAP usually has its local web UI
 disabled, and an upgrade attempt will report the device as unreachable — that
 is the AP, not the repository.
 
-**FortiGates — read this first.** FortiGate upgrades have been run only on
-two lab FortiGate 61F gates (FortiOS 7.6.7 → 8.0.1, once with an API
-token and once with an admin login), not on older FortiOS builds or
-on any other model; try one on a lab or spare gate before a production one,
+**FortiGates — read this first.** FortiGate upgrades have been tested only on
+the FortiGate 61F (FortiOS 7.6.7 → 8.0.1, with an API token and with an
+admin login), not on older FortiOS builds or on any other model; try one on a lab or spare gate before a production one,
 and have console access ready. A gate in an **HA
 cluster is not upgraded** — its Firmware card says so. FortiGate-VM is not
 offered images (its serial does not name a hardware platform). Polaris checks
@@ -432,20 +430,16 @@ link-local / cloud-metadata (`169.254.x.x`) address is refused
 **Read-Write** on `serverSettingsSystem` and is recorded as an Event (without
 the key).
 
-**The logo is picked by theme *family*, never by id** ([rule 27](Business-Rules#rule-27)).
-The shipped art is theme-paired, so painting the wrong variant makes the logo
-*disappear* rather than look off. One module decides for all four surfaces —
-desktop login, mobile login, sidebar, and the preview on this tab — and the two
-variants of a pair are normalised to one geometry, so a theme flip moves nothing.
+**Polaris shows the light or dark version of the shipped logo to match the
+theme** ([rule 27](Business-Rules#rule-27)), on the login pages, the sidebar
+and the preview on this tab. An uploaded logo is shown as-is.
 
 **The Application Name is a caption for a custom logo only.** Where the shipped
 wordmark is in play the name is hidden, so `appName` may legitimately be stored
 empty.
 
-The **favicon follows an operator upload only**. The shipped default is the
-light-inked symbol (for the PWA icon's dark canvas), so swapping it in
-unconditionally would force light ink onto light browser chrome and make the icon
-vanish.
+An uploaded logo also becomes the **favicon**; without one, the shipped
+favicon is kept.
 
 ---
 
@@ -638,14 +632,11 @@ timezone is recorded on the Events page.
 Individual users set their own **display** timezone from the
 [account menu](Navigation-and-Account#timezone); that changes rendering only.
 
-> Until 2026-11 this card had a tab of its own, **Time & NTP**, which also held
-> NTP servers, a mode and a Test Sync button. Nothing ever applied those servers
-> to the host, so they were removed; a saved timezone override carried over.
-
 ### Local Login Access
 
 A **read-only summary** of the local-login source-IP restriction. The setting
-is edited on **Users → Authentication → Settings**, beside the password and
+is edited on the Users page under **Authentication settings** (the gear) →
+**Authentication** tab, beside the password and
 passkey policies — see
 [Users](Users-Roles-and-Permissions#restricting-the-login-page-by-source-ip).
 
@@ -663,7 +654,7 @@ for watch, amber for a warning, red for critical. When all is well the card has
 no edge, just the same thin border all the way round. That
 is the Database, Capacity Advisor (amber while it has recommendations),
 Platform Lifecycle and Scheduled Backups (red when the last run failed) cards
-here, and the HTTPS Certificate card on the Certificates tab (amber inside 30
+here, and the HTTPS Certificate card on the **Web Server** tab (amber inside 30
 days of expiry, red inside 7 or once expired).
 
 When any card on this tab is amber or red, a **Needs attention** strip above
@@ -685,8 +676,9 @@ that hide behind one generic error message.
 
 ### Updates
 
-The in-app updater. **This is how a production Polaris is updated** — it also
-syncs the shipped systemd units and nginx config, which a `git pull` does not.
+The in-app updater, for systemd installs: it also syncs the shipped systemd
+units and nginx config, which a `git pull` does not. Container installs (Docker,
+podman, Unraid) update by pulling a new image instead.
 
 It shows the update train, the resolved source repository and where that came
 from. See [Updates](Updates).
@@ -863,8 +855,9 @@ disk — neither of which this check relies on. When both are fine nothing is
 shown; when either is not, a **"Backups cannot run on this host"** banner
 above the backup history names the versions, the path and the fix.
 
-> The agent binary build lives on **Integrations → Agents**, and
-> certificate pin rotation on the **Web Server** tab's
+> The agent binary build lives on **Integrations → Agents** (the Polaris Agent
+> card), and certificate pin staging and retiring are on the same card
+> (**Cert pin rotation**). **Rotate certificate** is on the **Web Server** tab's
 > [HTTPS Certificate](#https-certificate) card.
 
 ---
@@ -938,8 +931,8 @@ keys to the install is `serverSettingsSystem:write` — the key's top rung.
 > may *read* the registry (the pickers need its colours); only `admin` may
 > change it. See [Tags are an administrator's grant](Users-Roles-and-Permissions#tags-are-an-administrators-grant).
 
-The last card on the **Identification** tab, gated `serverSettingsSystem` with
-mutations at `write`.
+The last card on the **Identification** tab. Changing the registry needs
+**Tags** Read-Write (see the note above).
 
 The registry holds every tag, its category and colour, and optionally a
 **filter that auto-assigns it** (the **Auto-assign by filter** switch in Add /
@@ -1005,6 +998,5 @@ Three locked behaviours:
   asset writes refuse a newly *added* `region:` tag that names no region. Neither
   guard is retroactive — see [rule 54](Business-Rules#rule-54).
 
-The picker-shaped read is deliberately **auth-only**, not gated on
-`serverSettingsSystem`: the shared tag picker renders on asset, block and network
-forms, and none of those roles hold that key.
+Any signed-in user can read the tag list, because the tag picker appears on
+asset, block and network forms.

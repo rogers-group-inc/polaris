@@ -43,7 +43,7 @@ address**.
 
 When an existing asset that no integration links yet already has the name a new
 VM or App would take, Polaris does not merge them. It raises a pending
-[conflict](Conflict-Resolution) (Events → Conflicts) for you to decide.
+[conflict](Conflict-Resolution) (Events → Alerts → Conflicts) for you to decide.
 
 ---
 
@@ -328,4 +328,4 @@ presets cover the common reads.
 | An App reads neither up nor down for a while | it is in a transition state such as DEPLOYING, which is skipped |
 | Every App went quiet at once, and the host is down | correct: the host's API is unreachable, so its workloads are skipped and suppressed |
 | A removed App was not decommissioned | check the run's Events for a skipped or refused sweep (Apps not configured, or too many workloads lost in one read) |
-| A new App shows up as a Conflict | an unlinked asset already has that name. Resolve it in Events → Conflicts |
+| A new App shows up as a Conflict | an unlinked asset already has that name. Resolve it in Events → Alerts → Conflicts |

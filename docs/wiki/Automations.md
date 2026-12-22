@@ -12,7 +12,8 @@ Polaris a monitoring tool rather than an inventory.
 | `automationManagement:write` | create, edit, clone, delete, preview a draft against current data, run test deliveries |
 | `automationScripts:read` / `:write` | the Scripts tab; attaching a script action needs **write** |
 | `contacts:read` | the Address Book tab |
-| `alerts:read` / `:write` / `:fullwrite` | see alerts / acknowledge / clear |
+| `alerts:read` / `:write` / `:fullwrite` | see alerts / acknowledge alerts on devices you added or that carry one of your tags / acknowledge any alert |
+| `alertClear:write` | clear alerts |
 
 **Read these in order:** this page, then
 [Triggers and conditions](Automation-Triggers), then
@@ -62,9 +63,7 @@ the schedule). Filter on it to see which automations page through the night.
 
 **Devices**, **Trigger**, **Reset** and **Actions** each hold that part of the automation **in the builder's own
 words**, so two automations can be told apart without opening either. Trigger
-and Reset come from the same sentence factory the wizard renders its own steps
-from — a second phrasing here is how the list and the editor would come to
-describe one automation differently.
+and Reset use the same wording as the wizard's own steps.
 
 **Addresses** answers the question the other four cannot: *who does this
 automation actually reach?* The cell is the flat deduplicated address list, so
@@ -160,7 +159,7 @@ operator decides which, and each has its negation:
 
 The value box suggests networks for CIDR and network names for a name, and
 clears itself when you switch to an operator that takes a different kind of
-value. A name rule follows the IPAM registry: `Bay-*` also covers a plant
+value. A name rule follows the IPAM registry: `Bay-*` also covers a bay
 network added next month, and a renamed network reaches the rule within a
 minute. Deprecated networks never match. Every value is checked when you save —
 a backwards range or a malformed CIDR is refused, not stored. **IP block**
@@ -239,8 +238,9 @@ The editor holds a name, an **Enabled** checkbox, **One alert per** (**Device**,
 - **Recipients are copied once, from the first member that has any**, the first
   time the group is saved with none of its own — together with that
   automation's escalation chain, email layout and reset actions. Changing that
-  automation afterwards does **not** change the group. This screen cannot edit
-  recipients or escalation yet; change them through the [API](API).
+  automation afterwards does **not** change the group. This screen does not edit
+  recipients or escalation; change them through the [API](API)
+  (`PUT /api/v1/automations/groups/:id`).
 - **Turning a group off** does not turn its automations off: they go back to
   alerting on their own. **Deleting** one does not delete them either, and the
   confirmation names any member that has no recipients of its own and would go
@@ -316,10 +316,6 @@ automation while only one is involved and after the **group** once several are.
 Like **Automation** and **Subnet**, it also accepts automations about the whole
 device. The alert ends when the last device recovers. The counts cover every
 device and check, however long the list in the email body gets.
-
-Until October 2026 this choice meant one alert per device for each automation.
-Updating Polaris ends any alerts raised that way, and the next check raises
-them again as the group's one alert.
 
 The groups list marks a group that folds any way but **Device** with a badge.
 

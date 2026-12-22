@@ -161,7 +161,8 @@ lists the checks it left ([rule 85](Business-Rules#rule-85)). Reactivating it
 does not tick it again.
 
 A host runs at most 20 checks. If it matches more, it runs the oldest 20, and
-Polaris writes a `path_check.agent_over_cap` event naming it.
+Polaris writes a `path_check.agent_over_cap` event naming it. An install can
+have at most 50 enabled checks.
 
 ## Reading the results
 
@@ -347,7 +348,7 @@ on every run. Two Path Monitor automations cover the usual needs:
 
 | Kept | For how long |
 |---|---|
-| Each run's result, timings, status, fingerprint (SHA-256) and size of the body | the *Path checks* row of the Retention card (Server Settings → Maintenance), default 7 days raw / 30 days hourly / 365 days daily |
+| Each run's result, timings, status, fingerprint (SHA-256) and size of the body | the *Path checks* row of **Server Settings → Retention**, default 7 days raw / 30 days hourly / 365 days daily |
 | Up to 4 KB of the response body — **only when the run failed**, or on every run when *Keep a body excerpt* is on | the same |
 | Traceroutes | the *Path traceroutes* row, default 30 days |
 
@@ -367,7 +368,7 @@ out on the retention schedule.
 | Symptom | Look at |
 |---|---|
 | A host never shows results | the agent version (0.21.0+), and whether the host appears on the check's Results view. A host that is not listed is not ticked on the Sources step (matching the filter is not enough) |
-| The Polaris server row never shows results | that the check is enabled and *Run from this Polaris server* is on. Server-run checks start within a minute of saving and run on the **web** role, so on a split install look at that service's log |
+| The Polaris server row never shows results | that the check is enabled and *Run from this Polaris server* is on. Server-run checks start within a minute of saving and run in the web process: the `polaris-web` service on a systemd install, the `web` container under Docker Compose, or the one process when everything runs together. Check that process's log |
 | The server's traces have no hops and a note about a missing tool | install `traceroute` on the Polaris host and restart Polaris. The check itself is unaffected |
 | An ICMP check from the server fails with `icmp unsupported on this server` | the system `ping` could not run for the Polaris service account. The same `ping` serves Polaris's own ICMP monitoring, so fix it there |
 | ICMP check fails with `icmp unsupported on this host (ping_group_range)` | Linux only. See [Polaris Agent → Troubleshooting](Polaris-Agent#troubleshooting) for the one-line fix. HTTP, TCP and traceroute are unaffected |

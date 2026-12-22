@@ -1,7 +1,8 @@
 # Updates
 
-**Production Polaris is updated through the in-app updater**, at
-**Server Settings → Maintenance → Application Updates**.
+**A script-installed (systemd) Polaris is updated through the in-app
+updater**, at **Server Settings → Maintenance → Application Updates**.
+Container installs update by pulling a new image (below).
 
 > Do **not** use `git pull` and a manual restart. The updater also syncs the
 > shipped **systemd units and nginx configuration**, which a pull does not — so a
@@ -149,16 +150,6 @@ alerts** for the devices it covers (alerts already open stay open and resolve
 normally afterwards) — but the Polaris host restarting is
 something your own automations may notice.
 
-### An install last updated before June 2026
-
-Polaris is pre-1.0 and does not promise a direct update from any older release.
-An install whose code predates **2026-06-03** must first update to commit
-`47dcfb643` (version `0.9.5447`, image tag `sha-47dcfb6`) and start once, so the
-boot-time data conversions removed after it can run; then it updates normally.
-The steps are *Updating an install older than June 2026* in
-**[`docs/UPGRADING.md`](https://github.com/rogers-group-inc/polaris/blob/main/docs/UPGRADING.md)**.
-An install updated at any point since then needs nothing extra.
-
 ---
 
 ## Platform Lifecycle
@@ -198,10 +189,10 @@ a host that already runs Polaris, you want `UPGRADING.md`.
 | Fetch fails on a TLS-inspecting network | *Networks that inspect TLS* in `INSTALL.md` for the fix. This is the one environment problem that can leave an install unable to update — and if the update **already** failed this way, the recovery runbook is *Recovering an install whose update already failed on TLS interception* in `UPGRADING.md` |
 | Container refuses to boot after the image upgrade | *"another host holds a fresh active-instance heartbeat"* — see below |
 | Run migrations failed: "could not get a lock" | another session held a long transaction on the table the migration needed; the message names it (application, pid, how long its transaction had been open). The migration rolled back, so re-run the update once that session is gone ([rule 197](Business-Rules#rule-197)) |
-| Run migrations failed: "does not run as one transaction … may already be applied" | a migration written before November 2026 was interrupted. Compare the database with the migration's SQL, then, from the install directory, run `sudo -u polaris node node_modules/prisma/build/index.js migrate resolve --applied <name>` (or `--rolled-back`) before re-running the update |
+| Run migrations failed: "does not run as one transaction … may already be applied" | a migration that cannot run as one transaction was interrupted. Compare the database with the migration's SQL, then, on a script install, run from the install directory `sudo -u polaris node node_modules/prisma/build/index.js migrate resolve --applied <name>` (or `--rolled-back`) before re-running the update |
 | Migration fails on table ownership | check who owns the queue tables; a migration cannot alter tables owned by another role |
 | The override repo appears ignored | the URL contained a disallowed character; the log names it |
-| A new nginx block never arrives (systemd split-role install) | a known problem: the update cannot currently rewrite nginx there. Add the block by hand — see the [Repository](Server-Settings#repository) section for the one that matters today |
+| A new nginx block never arrives (systemd split-role install) | the updater does not rewrite nginx on this layout. Add the block by hand — see [Repository](Server-Settings#repository) |
 
 ### "Another host holds a fresh active-instance heartbeat"
 
@@ -229,7 +220,8 @@ cannot.
 
 ## The fallback script
 
-`sudo /usr/local/sbin/polaris-update-linux` — the reviewed, installed copy of
+On a script (systemd) install, `sudo /usr/local/sbin/polaris-update-linux` —
+the reviewed, installed copy of
 `deploy/update-linux.sh` — exists for a host where the in-app updater cannot
 run. Run that, not the copy under `/opt/polaris`: root runs the script, and
 the tree copy sits where the Polaris account can change it. A tree copy run

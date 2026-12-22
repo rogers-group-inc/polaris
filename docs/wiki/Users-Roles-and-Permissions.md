@@ -43,9 +43,8 @@ maintenance window on the devices it names (a window with a device *filter*
 is Full Read-Write — it reaches devices nobody has yet), a conflict on any of
 its members, a site layout on the site's FortiGate, a stale reservation on its
 network. Lists and details say per row what you may change, and a bulk action
-with one row out of your reach does nothing. The update of 2026-11-04 raised
-every existing Read-Write on those keys to Full Read-Write, so nobody lost
-reach that day; opt a role in by lowering it to Read-Write and assigning tags.
+with one row out of your reach does nothing. To limit a role to its owner's
+and tagged records, give it Read-Write (not Full) and assign tags.
 
 On the other three — `contacts`, `credentials`, `networkScan` — the records
 carry no tags, so the rule is the original one:
@@ -66,9 +65,9 @@ someone else's owned one. It manages only those with no owner
 
 ### Tags are an administrator's grant
 
-A tag on a device is **write reach**: release 2 of the write-scope change
-(rule 141) makes Read-Write on the asset-side keys reach the rows you own *or
-that carry one of your tags*. So whoever may put a tag on a record is handing
+A tag on a device is **write reach**: Read-Write on the asset-side keys
+reaches the rows you own *or that carry one of your tags*
+([rule 141](Business-Rules#rule-141)). So whoever may put a tag on a record is handing
 out access, and that is the **Tags** key's grant — not Assets, Subnets or
 Users write:
 
@@ -78,9 +77,8 @@ Users write:
 | `write` | manage the registry (create, rename, recolour, delete, auto-assign filters, the *force predefined tags* setting) **and** put a tag on, or take one off, any record: a device, a port, a network, a block, a user, an IdP group mapping |
 
 A form that may not edit tags still shows the record's tags, as fixed chips,
-and posts them back unchanged. Only the built-in `admin` holds Tags Read-Write
-after the update: `assetsadmin` and `networkadmin`, who could tag devices at
-`assets:write` before, cannot until an administrator grants them Tags.
+and posts them back unchanged. Only the built-in `admin` holds Tags Read-Write;
+grant it to other roles deliberately.
 
 ### Short ladders
 
@@ -91,7 +89,7 @@ decision the operator did not really make.
 
 | Ladder | Keys | Why |
 |---|---|---|
-| `none \| read` | `assetsProbe` | A probe dials the device and writes nothing in Polaris, so Read *is* the whole grant |
+| `none \| read` | `assetsProbe`, `assistant` | Nothing on them writes anything in Polaris (a probe dials the device; the assistant uses your own permissions), so Read *is* the whole grant |
 | `none \| read \| write` | 16 keys — see the tables below | No route asks for Full Read-Write on them. It means something only where it lifts an ownership filter or reserves a more dangerous act |
 | `none \| write` | `serverSettingsData`, `assetMerge`, `agentDeploy`, `alertClear` | Nothing on them is merely viewable. The Data key's reads sit on the System key's floor and everything it gates changes the database or hands over a copy of it; each of the three act keys names one dangerous act and nothing else |
 | all four | the 12 ownership keys and 5 named exceptions | Marked in the tables below |
@@ -111,7 +109,7 @@ the only thing that justifies the rung existing.
 
 The keys are grouped by **the page where you manage what they gate**, in the
 sidebar's order, and the role editor's permission table uses the same headers.
-Server Settings, which opens from the account menu, follows the sidebar pages.
+Server Settings, at the bottom of the sidebar, follows the sidebar pages.
 A key whose grant also reaches other pages, such as a credential picker or a
 tab in the asset panel, says **Also used on** in both places.
 
@@ -125,7 +123,7 @@ tab in the asset panel, says **Also used on** in both places.
 
 | Key | Top rung | |
 |---|---|---|
-| `deviceMap` | Read-Write | the geographic map and topology graphs; Read-Write saves a site's layout |
+| `deviceMap` | Full RW | the geographic map and topology graphs — **ownership**; Read-Write saves layouts on sites whose FortiGate you added or that carry your tags, Full RW any site |
 | `mapRegions` | Read-Write | draw / edit / delete region polygons |
 
 ### Application Map
@@ -156,21 +154,21 @@ tab in the asset panel, says **Also used on** in both places.
 | `assets` | Full RW | inventory CRUD and export. **Read-Write also starts a firmware upgrade** on a switch, access point or FortiGate, or schedules, changes and cancels one for later. **Full RW** today = manage ownerless saved filters and folders ([rule 140](Business-Rules#rule-140)); deploying the agent and merging are their own keys, below. Putting a tag on a device is **Tags** Read-Write, not this key. A new address on a device a FortiManager or FortiGate integration manages also needs `integrations` Read-Write ([rule 111](Business-Rules#rule-111)) |
 | `assetMerge` | Read-Write (no Read) | **merge any two asset records** into one — one record is deleted. Every merge path: the asset panel, the selection menu, the duplicate-IP / duplicate-serial / chassis-swap conflict cards |
 | `agentDeploy` | Read-Write (no Read) | **deploy the Polaris Agent**: install / retry / reinstall / upgrade / uninstall, bulk deploy, an integration's auto-deploy toggle, an agent host's reboot opt-in, a process's log-path glob. *Also used on: Integrations.* |
-| `assetsQuarantine` | Read-Write | push MAC quarantine to FortiGates, release, verify |
+| `assetsQuarantine` | Full RW | push MAC quarantine to FortiGates, release, verify — **ownership**; Read-Write reaches devices you added or that carry your tags, Full RW any device and the sighting settings |
 | `assetsProbe` | **Read-Only** | probe-now, SNMP walk, DNS lookup — a probe writes nothing here |
 | `networkScan` | Full RW | [active-scan Discoveries](Network-Discovery) — **ownership** |
 | `assetMonitorSettings` | Full RW | monitor cadence and retention overrides at every tier, plus the auto-decommission thresholds. **Full RW = the outage simulation**. *Also used on: Integrations.* |
-| `alerts` | Full RW | **Read** = view · **Read-Write** = acknowledge. Clearing is `alertClear`; the Full RW rung is kept for the write-scope change (rule 141, release 2). *Also used on: Dashboard.* |
+| `alerts` | Full RW | **Read** = view · **Read-Write** = acknowledge. Clearing is `alertClear`. Full RW = acknowledge alerts on any device (Read-Write reaches only devices you added or that carry your tags). *Also used on: Dashboard.* |
 | `alertClear` | Read-Write (no Read) | **clear** (dismiss) an alert — it ends the alert, stops escalation and runs the automation's reset actions. *Also used on: Dashboard.* |
-| `maintenanceManagement` | Read-Write | maintenance windows; Read-Write is schedule CRUD. *Also used on: Events, Path Monitor.* |
+| `maintenanceManagement` | Full RW | maintenance windows — **ownership**; Read-Write reaches windows you created or on chosen devices you added or that carry your tags, Full RW any window and filter-based windows. *Also used on: Events, Path Monitor.* |
 
 ### Events
 
 | Key | Top rung | |
 |---|---|---|
 | `events` | Read-Write | the audit log, its retention, and syslog / SFTP archival; the Events page's [Calendar](Events#calendar), which also shows maintenance windows only with `maintenanceManagement` Read and reboots and firmware upgrades only with `assets` Read |
-| `discoveryConflicts` | Read-Write | accept / reject / merge conflicts |
-| `staleReservations` | Read-Write | snooze / ignore stale DHCP reservation alerts + the threshold |
+| `discoveryConflicts` | Full RW | accept / reject / merge conflicts — **ownership**; Read-Write resolves a conflict with a member you added or that carries your tags, Full RW any |
+| `staleReservations` | Full RW | snooze / ignore stale DHCP reservation alerts — **ownership**; Read-Write reaches reservations you created or whose network carries your tags, Full RW any, plus the threshold |
 
 ### Automations
 
@@ -260,10 +258,7 @@ are.
 | **`restricted`** | protected, hidden from the Roles list | **nothing**. Every permission is *none*, including ones added in later versions. A first-time SSO / LDAP / App Proxy user whose groups match no group mapping lands here, and their dashboard tells them to contact an administrator ([rule 214](Business-Rules#rule-214)) |
 
 Only **`admin`** holds **Merge Assets**, **Agent Deploy** and **Tags** Read-Write;
-`admin` and `assetsadmin` hold **Alert Clear**. The update of 2026-11-03 seeded
-each act key onto exactly the roles that held the rung it used to live on, so
-nobody gained or lost an act — except tagging, which left `assets:write` on
-purpose (above).
+`admin` and `assetsadmin` hold **Alert Clear**.
 
 **`readonly` is the floor** for the roles that exist to do something (`restricted`
 exists to do nothing). No such built-in role reaches *less* of Polaris than the
@@ -338,11 +333,11 @@ closed.
 
 ### Roles flagged for review
 
-Read-Write on **Server Settings → System**, **Server Settings → Data**, **Automation
-Scripts**, **Automations** and **Maintenance** reaches more than it did before the
-September 2026 permission update. Custom roles that held Read-Write on any of
-them carry a **Review grants** badge in the Roles list, and the capacity card
-names them. Nothing was taken away. Check that the access is intended, then
+Installs upgraded from a pre-1.0 version only: Read-Write on **Server Settings →
+System**, **Server Settings → Data**, **Automation Scripts**, **Automations** and
+**Maintenance** reaches more than it did in earlier versions. Custom roles that
+held Read-Write on any of them carry a **Review grants** badge in the Roles list,
+and the capacity card names them. Nothing was taken away. Check that the access is intended, then
 save the role or choose **Mark reviewed** from its menu
 ([rule 114](Business-Rules#rule-114)).
 
@@ -352,10 +347,9 @@ save the role or choose **Mark reviewed** from its menu
 
 `User` and `GroupMapping` each carry two operator-typed tag dimensions:
 **region tags** and **other tags**. Empty means **unrestricted**. **A role
-carries no tags** (since 2026-11-03): a role says what a person may *do*, a tag
+carries no tags**: a role says what a person may *do*, a tag
 says *which records* — so tags live on assets, on users and on IdP group
-mappings, and a role is the permission matrix alone. Tags a role carried before
-the update were dropped, not moved; assign them on the account or the group.
+mappings, and a role is the permission matrix alone.
 
 A session's effective scope is the **union** of user and group-derived
 tags, per dimension. Group-derived tags are re-resolved live on every
@@ -378,10 +372,9 @@ key**:
   assignment to, so the assignment survives and a **warning Event names who now
   holds a dangling one**.
 
-> That second case is why [rule 58](Business-Rules#rule-58) exists: an orphaned
-> region tag makes an automation's level-scoped routing **abstain entirely**
-> rather than promote the container region — because dropping the leaf would page
-> the division while the site's own people hear nothing.
+> An orphaned region tag makes region-based routing send nothing, rather than
+> wrongly widening the alert to the parent region
+> ([rule 58](Business-Rules#rule-58)).
 
 **Region scope never narrows an administrator's alerts.** An admin-equivalent
 role (Full Read-Write on both `users` and `roles`) sees and can acknowledge
@@ -399,7 +392,10 @@ map colour, then tags in their registry colour.
 
 ## Authentication
 
-**Users → Authentication.** Five providers; every one must keep working.
+**Users → Authentication settings** (the gear), one tab per provider (SAML,
+OIDC, LDAP, App Proxy). Session behaviour and the password, passkey and
+login-access policies are on its **Authentication** tab. Local accounts need no
+provider set up.
 
 | Provider | Notes |
 |---|---|
@@ -409,9 +405,8 @@ map colour, then tags in their registry colour.
 | **LDAP / AD bind** | routes through the ordinary login form |
 | **Entra App Proxy header SSO** | see below |
 
-> **Never fix a login-adjacent bug for the provider you happen to run.** The
-> five have different transport semantics, and the SAML/OIDC difference above is
-> the one that bites.
+> The SAML callback is a cross-site POST, so a reverse proxy or WAF in front of
+> Polaris must allow it.
 
 ### Disabling an account
 
@@ -745,8 +740,9 @@ are retired: they are ignored, and the start-up log says so.
 **What it does and does not prove.** The registration is a secret kept by the
 browser. It stops a stolen password from being used on another machine. It does
 not prove the hardware, and software running on a registered machine could
-copy it. Where devices are company-managed, Entra Conditional Access with a
-compliant-device requirement is stronger and should be preferred.
+copy it. Where devices are centrally managed, a device-compliance check at your
+identity provider (for example Entra Conditional Access with a compliant-device
+requirement) is stronger.
 
 ### Entra App Proxy header SSO
 
@@ -798,15 +794,16 @@ JSON API.
 | On a settings read error | **fails open** |
 | The save | **refuses a scope excluding your own IP** |
 
-The GET returns `callerIp` as Polaris resolves it, precisely because this is only
-as true as that value.
+The settings card shows your address as Polaris sees it. Check it before
+saving: the restriction is only as accurate as that address.
 
 The restriction holds however the path is typed: `/API/V1/AUTH/LOGIN/` is the same
 route and is gated the same way.
 
 ### Password policy
 
-**Users → Authentication → Settings** ([rule 63](Business-Rules#rule-63)).
+**Users → Authentication settings** (the gear) → **Authentication** tab
+([rule 63](Business-Rules#rule-63)).
 
 Minimum length (clamped to **8–128**, NIST SP 800-63B's floor) and four
 character-class toggles. **Turning every class off is a legitimate posture**, not
@@ -869,7 +866,7 @@ Each token is **bound to a role at mint time** and passes the same
 `requirePermission` gates a session does — so it reaches exactly what its role
 grants, filter-don't-403 surfaces included.
 
-- The value (`polaris_` plus a 32-character tail) is shown **once**, at
+- The value (`polaris_` plus a random tail of about 30 characters) is shown **once**, at
   creation; afterwards the list shows only its prefix, with the role, scoped
   integrations, trusted hosts, creator, **last used** time and **expiry**. An
   expiry is optional — blank means never. **Revoke** stops a token
