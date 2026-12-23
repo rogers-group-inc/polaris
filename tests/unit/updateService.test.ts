@@ -235,7 +235,7 @@ describe("checkForUpdates — remote, train and ref selection", () => {
       { match: "git rev-list -n 1 origin/HEAD", out: "2222222bbbb" },
       { match: "git rev-list --count 1111111..origin/HEAD", out: "1\n" },
       { match: "git show origin/HEAD:package.json", out: JSON.stringify({ version: "1.1.0" }) },
-      { match: "git rev-parse -q --verify refs/tags/v1.1.0^{commit}", out: "e".repeat(40) + "\n" },
+      { match: 'git rev-parse -q --verify "refs/tags/v1.1.0^{commit}"', out: "e".repeat(40) + "\n" },
       { match: "git merge-base --is-ancestor v1.1.0 origin/HEAD", out: "" },
       { match: "git rev-list --count v1.1.0..origin/HEAD", out: "4\n" },
     ]);

@@ -110,9 +110,12 @@ export async function resolveReleasePatch(ref: string, majorMinor: string, run: 
 
 /** Joins git argv into one shell command for an exec()-style runner. Every
  *  argument outside a plain-word set is double-quoted (sh and cmd.exe both
- *  honour that); none of the rule's arguments contains a double quote. Pure. */
+ *  honour that); none of the rule's arguments contains a double quote. `^` and
+ *  braces are NOT plain: cmd.exe eats an unquoted caret, so
+ *  `refs/tags/v1.0.0^{commit}` would reach git as `refs/tags/v1.0.0{commit}`
+ *  on a Windows host. Pure. */
 export function gitArgsToCommand(args: string[]): string {
-  return ["git", ...args].map((a) => (/^[A-Za-z0-9._\/@^:={}%-]+$/.test(a) ? a : `"${a}"`)).join(" ");
+  return ["git", ...args].map((a) => (/^[A-Za-z0-9._\/@:=%-]+$/.test(a) ? a : `"${a}"`)).join(" ");
 }
 
 const gitSync: GitRunSync = (args) => {
