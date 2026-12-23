@@ -512,7 +512,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 
 ## services/settingsStore.ts
 
-**What it owns:** The generic TTL-cached accessor for JSON-blob Setting rows — `createSettingStore<T>({key, ttlMs, parse})` returning `{get, peek, save, invalidate}`. The store owns the read cache, the row I/O, and cache priming on save; callers keep their parse (defaults merge) and write-side validation/merge rules.
+**What it owns:** The generic TTL-cached accessor for JSON-blob Setting rows — `createSettingStore<T>({key, ttlMs, parse})` returning `{get, peek, save, createIfAbsent, invalidate}`. The store owns the read cache, the row I/O, and cache priming on save; callers keep their parse (defaults merge) and write-side validation/merge rules.
 
 **Public API:** `createSettingStore`, `SettingStore<T>`.
 
@@ -523,6 +523,7 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 **Invariants:**
 - The cache is per-process, exactly like the hand-rolled copies it replaced — a write in one role propagates to other roles only after their ttlMs expires. Don't shorten a TTL without checking what read frequency it implies (dash consults its store on every request).
 - `save` primes the cache with the written value (it does not invalidate) — callers that need a post-save DB re-read must call `invalidate()` themselves.
+- `createIfAbsent` is the one-statement insert-if-absent (`createMany` + `skipDuplicates`) for a FIRST decision that must never overwrite one made meanwhile; a read-then-`save` races. It primes the cache when it wrote, drops it when a row was already there.
 - `parse` runs on every cache miss and must be total (handle `undefined` = missing row).
 
 **When changing this:** anything altering cache semantics changes every adopter at once — check each adopter's TTL expectation (auth gates, the dash listener's per-request read) before touching expiry behavior.
@@ -563,10 +564,11 @@ Plus the per-asset **change-event builders** (`computeFirmwareChange`, `buildFir
 **Used by:** `src/index.ts` (`installIpv6DnsGate` before app.js loads, every configured role — rule 128(e)), `dnsService` (`ipv6Enabled()` gates the AAAA step of every forward lookup mode), `jobs/initIpv6Setting.ts` (the install-time decision), `api/routes/serverSettings.ts` (`GET|PUT /server-settings/ipv6`), `api/routes/auth.ts` (`/auth/me → ipv6Enabled`, `ipv6Dialable`), `fortigateService` / `fortimanagerService` (skip the dhcp6 / RA / IPv6 lease reads, `NO_INTERFACE_IPV6`), `discovery/discoveryEngine → syncDhcpSubnets` (`withoutIpv6`), `interfaceInventoryService` / `monitoringService` / `api/routes/agents.ts` (`splitInterfaceAddresses(…, ipv6Enabled())`), `monitoringService → dial()` and `jobs/monitorAssets.ts` (`assetDialAddress(…, ipv6Dialable())`, loss sweep), `primaryIpv6Service`, `api/routes/assets.ts` / `mibs.ts` / `credentials.ts` (SNMP walk, agent-install target).
 
 **Invariants:**
-- The switch moves only twice over an install's life: once at install (`initializeIpv6Setting`, which never overwrites a decision — the row is its marker) and whenever an operator saves the toggle. The host gaining or losing IPv6 changes nothing; the card only says so.
+- The switch moves only twice over an install's life: once at install (`initializeIpv6Setting`, which never overwrites a decision — the row is its marker; it writes with `store.createIfAbsent`, so an operator decision landing between its read and its write wins; only a legacy undecided row is replaced with `save`) and whenever an operator saves the toggle. The host gaining or losing IPv6 changes nothing; the card only says so.
 - Undecided (no row yet — a monitor / discovery role booting before web) answers the same host detection the install-time decision writes.
 - `ipv6Enabled()` / `ipv6Dialable()` never await — read on every interface write and probe target. A settings-read failure keeps the last answer.
 - Each process role has its own cache: a toggle reaches monitor / discovery within ~60s + the store TTL.
+- A refresh does not publish an answer that is older than a write: `writeGeneration` is bumped by every write (toggle, install decision, test reset), and a `getIpv6Status` that started before it returns its result to its caller but leaves the cache alone. The route probe can hold a refresh for a second, long enough to land after the writer's own refresh.
 - Off stops new IPv6 writes; it does not purge IPAM (observed rows expire, others stay). `primaryIpv6Service` clears unpinned primaries.
 - **Off sends no AAAA query (rule 128(e)).** `installIpv6DnsGate` wraps `dns.lookup` / `dns.promises.lookup` for the whole process (`utils/dnsFamilyGate.ts`): unspecified family → 4, explicit family 6 → ENOTFOUND with no query. That reaches every transport (fetch, undici, http(s), net, tls, ldapts, ssh2, net-snmp, pg) and every explicit `dns.lookup`. It does NOT reach the c-ares Resolver, DoH / DoT (dnsService gates those) or a spawned binary that resolves on its own (`icmpPing` adds `-4` for a name). Until the first settings read lands, host detection answers; `installIpv6DnsGate` waits up to 5 s for it.
 - Dialling reads `ipv6Dialable()`, never `ipv6Enabled()`: on without reach (a container on an IPv4-only network) must leave an IPv6-only asset unpolled, not polled into down. `hasIpv6Route` is a UDP `connect()` to 2000::1 — a route lookup, no packet sent.

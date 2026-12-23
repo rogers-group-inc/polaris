@@ -88,6 +88,8 @@ function advance(ms: number): void {
 }
 function stored(value: unknown): void {
   stubbed(prisma.setting.findUnique).mockResolvedValue(value === null ? null : { key: "ipv6Config", value });
+  // The insert-if-absent write creates a row only when there is none.
+  stubbed(prisma.setting.createMany).mockResolvedValue({ count: value === null ? 1 : 0 });
 }
 /** Let a background refresh (store read + route check) settle. */
 async function flush(): Promise<void> {
@@ -269,10 +271,11 @@ describe("initializeIpv6Setting", () => {
   it("on a host with a routable IPv6 switches ON, records the addresses, and audits", async () => {
     h.ifaces = V6_HOST;
     expect(await initializeIpv6Setting()).toEqual({ initialized: true, enabled: true });
-    expect(prisma.setting.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { key: "ipv6Config" },
-      update: { value: { enabled: true, setBy: "install", installHostAddresses: ["2001:db8::5"] } },
-    }));
+    expect(prisma.setting.createMany).toHaveBeenCalledWith({
+      data: [{ key: "ipv6Config", value: { enabled: true, setBy: "install", installHostAddresses: ["2001:db8::5"] } }],
+      skipDuplicates: true,
+    });
+    expect(prisma.setting.upsert).not.toHaveBeenCalled();
     expect(eventLog.logEvent).toHaveBeenCalledTimes(1);
     expect(eventLog.logEvent.mock.calls[0][0]).toMatchObject({
       action: "settings.ipv6.initialized",
@@ -311,11 +314,45 @@ describe("initializeIpv6Setting", () => {
     expect(await initializeIpv6Setting()).toEqual({ initialized: true, enabled: false });
   });
 
+  it("keeps a decision that lands between its read and its write (an operator, or another role booting)", async () => {
+    h.ifaces = V6_HOST;
+    // The read finds no row; by the time the insert runs, an operator has saved OFF.
+    stubbed(prisma.setting.findUnique)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ key: "ipv6Config", value: { enabled: false, setBy: "operator" } });
+    stubbed(prisma.setting.createMany).mockResolvedValue({ count: 0 });
+    expect(await initializeIpv6Setting()).toEqual({ initialized: false, enabled: false });
+    expect(prisma.setting.upsert).not.toHaveBeenCalled();
+    expect(eventLog.logEvent).not.toHaveBeenCalled();
+  });
+
+  it("replaces a row that holds no decision ({ mode: 'auto' }) instead of inserting", async () => {
+    stored({ mode: "auto" });
+    expect(await initializeIpv6Setting()).toEqual({ initialized: true, enabled: false });
+    expect(prisma.setting.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: { value: { enabled: false, setBy: "install", installHostAddresses: [] } },
+    }));
+  });
+
   it("reads the row fresh, not a value cached before another role decided", async () => {
     await getIpv6Status(); // caches "no row" in the store
     stored({ enabled: true, setBy: "operator" });
     expect(await initializeIpv6Setting()).toEqual({ initialized: false, enabled: true });
     expect(prisma.setting.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("a refresh that started before a write", () => {
+  it("does not put the old answer back when it finishes after the write's own refresh", async () => {
+    stored({ enabled: false, setBy: "operator" });
+    h.sockMode = "hang"; // this refresh read OFF, then waits on the route probe (1 s timeout)
+    const stale = getIpv6Status();
+    await flush();
+    h.sockMode = "ok";
+    await setIpv6Enabled(true, "test");
+    expect(ipv6Enabled()).toBe(true);
+    expect((await stale).enabled).toBe(false); // it still answers its caller what it read…
+    expect(ipv6Enabled()).toBe(true); // …but does not overwrite the newer cache
   });
 });
 

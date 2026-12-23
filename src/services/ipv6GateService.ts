@@ -155,9 +155,15 @@ export function hasIpv6Route(timeoutMs = 1000): Promise<boolean> {
 
 let cached: { status: Ipv6Status; at: number } | null = null;
 let refreshing: Promise<Ipv6Status> | null = null;
+// Bumped by every write of the switch. A refresh remembers the value it started
+// under and does not publish its answer when a write landed meanwhile: it read
+// the setting BEFORE that write, and the route probe can hold it for a second,
+// long enough to land after the writer's own refresh and put the old answer back.
+let writeGeneration = 0;
 
 /** Read the setting + the host, and refresh the cache. */
 export async function getIpv6Status(): Promise<Ipv6Status> {
+  const generation = writeGeneration;
   let config: Ipv6Config;
   try {
     config = await store.get();
@@ -182,7 +188,7 @@ export async function getIpv6Status(): Promise<Ipv6Status> {
     hasRoute,
     dialable: decideIpv6Dialable(enabled, hostAddresses, hasRoute),
   };
-  cached = { status, at: Date.now() };
+  if (generation === writeGeneration) cached = { status, at: Date.now() };
   return status;
 }
 
@@ -235,7 +241,16 @@ export async function initializeIpv6Setting(): Promise<{ initialized: boolean; e
   if (config.enabled !== null) return { initialized: false, enabled: config.enabled };
   const hostAddresses = routableHostIpv6(networkInterfaces());
   const enabled = hostAddresses.length > 0;
-  await store.save({ enabled, setBy: "install", installHostAddresses: hostAddresses });
+  const decision: Ipv6Config = { enabled, setBy: "install", installHostAddresses: hostAddresses };
+  // Insert-if-absent, never read-then-save: an operator (or another role) can
+  // decide between the read above and this write, and that decision wins.
+  if (!(await store.createIfAbsent(decision))) {
+    const now = await store.get();
+    if (now.enabled !== null) return { initialized: false, enabled: now.enabled };
+    // A row with no decision in it (a pre-release { mode: "auto" }): replace it.
+    await store.save(decision);
+  }
+  writeGeneration++;
   await getIpv6Status();
   await logEvent({
     action: "settings.ipv6.initialized",
@@ -256,6 +271,7 @@ export async function initializeIpv6Setting(): Promise<{ initialized: boolean; e
 export async function setIpv6Enabled(enabled: boolean, actor: string): Promise<Ipv6Status> {
   const before = await getIpv6Status();
   await store.save({ enabled, setBy: "operator", installHostAddresses: before.installHostAddresses });
+  writeGeneration++;
   const after = await getIpv6Status();
   await logEvent({
     action: "settings.ipv6.updated",
@@ -293,5 +309,6 @@ export async function installIpv6DnsGate(waitMs = 5_000): Promise<void> {
 /** Tests only: forget the cache. */
 export function _resetIpv6GateForTests(): void {
   cached = null;
+  writeGeneration++;
   store.invalidate();
 }

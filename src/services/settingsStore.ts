@@ -33,6 +33,14 @@ export interface SettingStore<T> {
   peek(): T | null;
   /** Upsert the value and prime the cache with it. Validate/merge BEFORE calling. */
   save(value: T): Promise<T>;
+  /**
+   * Write the value only when the row does not exist yet, in one statement — so
+   * a value another writer saved between a read and this call is never
+   * overwritten (a read-then-save would). True when this call created the row
+   * (the cache is primed with it); false when a row was already there (the cache
+   * is dropped, so the next get() reads the winner).
+   */
+  createIfAbsent(value: T): Promise<boolean>;
   /** Drop the cache so the next get() hits the DB (tests / cross-service writes). */
   invalidate(): void;
 }
@@ -63,6 +71,15 @@ export function createSettingStore<T>(opts: {
       });
       cache = { value, expiry: Date.now() + ttlMs };
       return value;
+    },
+    async createIfAbsent(value: T): Promise<boolean> {
+      const { count } = await prisma.setting.createMany({ data: [{ key, value: value as never }], skipDuplicates: true });
+      if (count === 1) {
+        cache = { value, expiry: Date.now() + ttlMs };
+        return true;
+      }
+      cache = null;
+      return false;
     },
     invalidate(): void {
       cache = null;
