@@ -39,9 +39,9 @@ vi.mock("node:fs/promises", () => ({
   }),
 }));
 
-const branding = { appName: "Polaris", subtitle: "Network Management Tool", logoUrl: DEFAULT_LOGO_URL, version: "0.0.0" };
+const branding = { appName: "Polaris", subtitle: "Monitoring and Asset Management", logoUrl: DEFAULT_LOGO_URL, version: "0.0.0" };
 vi.mock("../../src/services/brandingService.js", () => ({
-  BRANDING_DEFAULTS: { appName: "Polaris", subtitle: "Network Management Tool", logoUrl: "/img/brand/polaris-symbol-dark.png" },
+  BRANDING_DEFAULTS: { appName: "Polaris", subtitle: "Monitoring and Asset Management", logoUrl: "/img/brand/polaris-symbol-dark.png" },
   // Mirrors the real predicate: the current default AND the retired one, so a
   // pre-upgrade branding row is not mistaken for an operator upload.
   isDefaultLogoUrl: (u: string) => u === "/img/brand/polaris-symbol-dark.png" || u === "/logo.png",

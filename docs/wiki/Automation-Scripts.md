@@ -6,8 +6,9 @@ alert.
 
 > ## Read this before you enable it
 >
-> **This is an RCE-equivalent surface.** A server script runs as the `polaris`
-> service user. An agent script runs as the agent's user — unprivileged on
+> **This is an RCE-equivalent surface.** A server script runs as the account
+> the Polaris service runs as: `polaris` on a script install, the image's
+> unprivileged `node` user in a container. An agent script runs as the agent's user — unprivileged on
 > Linux, **LocalSystem on Windows**. Anyone who can write a script here, or
 > attach one to an automation, can execute arbitrary code on your estate.
 >
@@ -139,8 +140,7 @@ into a shell string, on either the server or the agent.
 > escape for a quote, expands `%` and `!` at parse time, and treats CR / LF /
 > NUL / 0x1A as line or file enders.
 >
-> The Go agent applies the identical escaping (agent ≥ 0.17.2). The two move in
-> lockstep.
+> Agents from 0.17.2 apply the identical escaping.
 >
 > **If you can express the job in `powershell` instead, do.**
 

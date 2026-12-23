@@ -87,9 +87,10 @@ rule rather than an accident, and the rules are written down.
 ## The shape of an install
 
 Polaris is one Node.js application over one PostgreSQL 17 database with
-TimescaleDB. It can run as a single process or split into four roles —
+TimescaleDB. The setup scripts and the compose file split it into four roles —
 `web`, `monitor`, `discovery`, `dash` — sharing that database, which is how a
-large fleet is scaled. TLS terminates wherever you put it: direct, behind
+large fleet is scaled; the Unraid single container runs every role in one
+process. TLS terminates wherever you put it: direct, behind
 nginx, behind a corporate load balancer, or nowhere at all on a lab VM.
 
 ```

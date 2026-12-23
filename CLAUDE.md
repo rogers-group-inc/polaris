@@ -149,7 +149,7 @@ npm run test:fmg
 # Type check / lint / structural guards (the checks also run in CI + pre-commit)
 npm run typecheck
 npm run lint
-npm run check:docs && npm run check:versions && npm run check:deps && npm run check:wiki
+npm run check:docs && npm run check:versions && npm run check:deps && npm run check:wiki && npm run check:identifiers
 npm run check:dead    # knip: dead files/exports/deps (pre-commit + CI); backlog in docs/CODE-QUALITY-LEDGER.md
 npm run check:dup     # jscpd duplication report (informational)
 ```
@@ -159,7 +159,7 @@ npm run check:dup     # jscpd duplication report (informational)
 ## Deployment posture — this is a public, open-source application
 
 Polaris is FOSS and installed by strangers, not only by us. Nothing may assume
-the Example Co install's shape. Concretely, a change must keep working when:
+the maintainers' own install's shape. Concretely, a change must keep working when:
 
 - **Auth is any of the five paths** — local accounts (optionally with TOTP),
   LDAP/AD, Azure SAML, OIDC, Entra App Proxy header SSO. Never fix a

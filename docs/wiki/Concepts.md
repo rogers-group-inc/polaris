@@ -69,7 +69,51 @@ eight: `responseTime`, `cpuMemory`, `temperature`, `interfaces`, `lldp`,
 
 ---
 
-## The address-space side
+## The alerting side
+
+**Automation** (`NotificationRule`) — the whole unit: which devices, what to
+watch, at what severity, what to do about it, when it resets. Built in a
+seven-step wizard: Name, Devices, Trigger, Reset, Actions, Quiet time, Summary.
+
+**Alert** (`Notification`) — one live instance of an automation firing about
+one device (and, where the metric has dimensions, one interface or sensor or
+mount). It has a lifecycle: raised → optionally acknowledged → cleared.
+
+**Trigger** — what the automation watches: a device metric threshold, a
+device-state field, a [path check](Path-Monitor)'s results, the Polaris
+server's own health, an event arriving, a field changing, or a composite tree
+combining several. See [Triggers](Automation-Triggers).
+
+**Severity band** — an extra tier stacked on the base trigger, so one alert
+climbs and eases in place rather than firing several. Severities must strictly
+increase. See [rule 19](Business-Rules#rule-19).
+
+**Action** — what happens when it fires: `notify`, `api_call`, `script`,
+`event` or `reboot` (book a reboot of the device). The in-app alert card is **not** an action — it always happens,
+because everything else keys on its id.
+
+**Escalation** — a chain of further actions taken when nobody handles the
+alert. Per severity, not per action.
+
+**Reminder** (`repeat`) — re-sending the notify actions on a clock while the
+alert stays live. Per action, so "page the on-call every five minutes and leave
+the nightly digest alone" is one automation.
+
+**Reset** — what has to become true again for the alert to end. Defaults to the
+trigger inverted.
+
+**Dimension** — the part of a device an alert is about: an interface name, a
+sensor name, a storage mount, an IPsec tunnel, an SD-WAN rule. A per-dimension
+automation raises one alert per matching part.
+
+**Pin** — the operator's statement that a sub-asset may alert. Interfaces,
+IPsec tunnels and storage mounts each have a pin array on the asset, and **an
+unpinned member never alerts** ([rule 57](Business-Rules#rule-57)), however
+much sample data exists for it.
+
+---
+
+## The address registry (IPAM)
 
 **IP block** — the outermost container. A block is a CIDR you own or have been
 allocated (`10.0.0.0/8`, `192.168.0.0/16`). Blocks hold networks.
@@ -117,54 +161,11 @@ would collide with every site that serves it. See
 
 ---
 
-## The alerting side
-
-**Automation** (`NotificationRule`) — the whole unit: which devices, what to
-watch, at what severity, what to do about it, when it resets. Built in a
-seven-step wizard: Name, Devices, Trigger, Reset, Actions, Quiet time, Summary.
-
-**Alert** (`Notification`) — one live instance of an automation firing about
-one device (and, where the metric has dimensions, one interface or sensor or
-mount). It has a lifecycle: raised → optionally acknowledged → cleared.
-
-**Trigger** — what the automation watches: a device metric threshold, a
-device-state field, a [path check](Path-Monitor)'s results, the Polaris
-server's own health, an event arriving, a field changing, or a composite tree
-combining several. See [Triggers](Automation-Triggers).
-
-**Severity band** — an extra tier stacked on the base trigger, so one alert
-climbs and eases in place rather than firing several. Severities must strictly
-increase. See [rule 19](Business-Rules#rule-19).
-
-**Action** — what happens when it fires: `notify`, `api_call`, `script`,
-`event` or `reboot` (book a reboot of the device). The in-app alert card is **not** an action — it always happens,
-because everything else keys on its id.
-
-**Escalation** — a chain of further actions taken when nobody handles the
-alert. Per severity, not per action.
-
-**Reminder** (`repeat`) — re-sending the notify actions on a clock while the
-alert stays live. Per action, so "page the on-call every five minutes and leave
-the nightly digest alone" is one automation.
-
-**Reset** — what has to become true again for the alert to end. Defaults to the
-trigger inverted.
-
-**Dimension** — the part of a device an alert is about: an interface name, a
-sensor name, a storage mount, an IPsec tunnel, an SD-WAN rule. A per-dimension
-automation raises one alert per matching part.
-
-**Pin** — the operator's statement that a sub-asset may alert. Interfaces,
-IPsec tunnels and storage mounts each have a pin array on the asset, and **an
-unpinned member never alerts** ([rule 57](Business-Rules#rule-57)), however
-much sample data exists for it.
-
----
-
 ## Cross-cutting
 
-**Integration** — a configured connection to an external system. Eleven types.
-Every one is optional and absent by default.
+**Integration** — a configured connection to an external system. Thirteen
+discovery types, plus the AI Assistant and ArcGIS connections, which discover
+nothing. Every one is optional and absent by default.
 
 **Discovery run** — one execution of an integration's discovery, in numbered
 phases. Manual or on the integration's `pollInterval`.
@@ -175,7 +176,8 @@ address, a firewall chassis that appears to have been replaced, an IP override
 discovery disagrees with. Conflicts queue for a human.
 
 **Event** — the audit log. Every create, update, delete and discovery result
-writes one. Events older than 7 days are pruned; syslog (RFC 5424 or 3164) and SFTP/SCP
+writes one. Events are pruned after a retention period (7 days by default,
+configurable); syslog (RFC 5424 or 3164) and SFTP/SCP
 archival are configurable.
 
 **Tag** — a label on an asset, block or network, from a registry. Tags can be
@@ -190,7 +192,7 @@ stored as `region:<name>` in a locked registry category.
 rest. Credentials carry an ownership dimension: at `write` you reach only the
 ones you created.
 
-**Function key** — one of 35 permission keys. Each route declares the key it
+**Function key** — one of the permission keys. Each route declares the key it
 gates plus a level: `none` / `read` / `write` / `fullwrite`. See
 [Users, roles and permissions](Users-Roles-and-Permissions).
 

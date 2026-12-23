@@ -9,14 +9,14 @@
 
 **Screens**
 - [Dashboard](Dashboard)
-- [IPAM](IPAM)
 - [Assets](Assets)
-- [Device Map](Device-Map)
 - [Application Map](Application-Map)
 - [Path Monitor](Path-Monitor)
 - [Events](Events)
 - [Automations](Automations)
 - [Integrations](Integrations)
+- [Device Map](Device-Map)
+- [IPAM](IPAM)
 - [Users](Users-Roles-and-Permissions)
 - [Server Settings](Server-Settings)
 - [Mobile app & Dash wallboard](Mobile-and-Dash)

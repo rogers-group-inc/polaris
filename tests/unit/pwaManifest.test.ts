@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { buildManifest, shortNameFor } from "../../src/api/routes/pwa.js";
 
-const DEFAULT = { appName: "Polaris", subtitle: "Network Management Tool" };
+const DEFAULT = { appName: "Polaris", subtitle: "Monitoring and Asset Management" };
 
 describe("shortNameFor", () => {
   it("keeps short names verbatim", () => {

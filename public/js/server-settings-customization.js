@@ -15,7 +15,7 @@ var _brandingLoaded = false;
 // is still stored by installs seeded before then; only the pre-upgrade fallback
 // below consults this. Mirrors DEFAULT_LOGO_URLS in services/brandingService.ts.
 var DEFAULT_LOGO_URLS = ["/img/brand/polaris-symbol-dark.png", "/logo.png"];
-var _brandingData = { appName: "Polaris", subtitle: "Network Management Tool", logoUrl: "/img/brand/polaris-symbol-dark.png" };
+var _brandingData = { appName: "Polaris", subtitle: "Monitoring and Asset Management", logoUrl: "/img/brand/polaris-symbol-dark.png" };
 
 // The Default theme card (business rule 216): what was loaded, and the card's
 // unsaved state. null = no server default (accounts keep their browser's
@@ -87,7 +87,7 @@ function renderCustomizationTab() {
         '<input type="text" id="f-brand-appname" value="' + escapeHtml(_brandingData.appName || "") + '" placeholder="e.g. Polaris">' +
       '</div>' +
       '<div class="form-group"><label>Subtitle</label>' +
-        '<input type="text" id="f-brand-subtitle" value="' + escapeHtml(_brandingData.subtitle || "") + '" placeholder="e.g. Network Management Tool">' +
+        '<input type="text" id="f-brand-subtitle" value="' + escapeHtml(_brandingData.subtitle || "") + '" placeholder="e.g. Monitoring and Asset Management">' +
         '<p class="hint">Shown beneath the application name on the sidebar and login page.</p>' +
       '</div>' +
       '<button class="btn btn-primary" id="btn-brand-save">Save</button>' +

@@ -426,7 +426,7 @@ function entraIdFormHTML(defaults) {
     '<p class="hint">Lists each Intune device\'s detected apps and versions on its <strong>Software</strong> tab. Needs Intune device sync on and no extra permission. A device is re-read only after it checks in with Intune again, and skipped while a Polaris Agent on it reports its own list. Intune lists unmanaged apps only on <em>corporate-owned</em> devices.</p>' +
     '<div class="form-group" style="display:flex;align-items:center;gap:8px">' +
       '<input type="checkbox" id="f-includeDisabled" ' + (includeDisabled ? "checked" : "") + ' style="width:auto">' +
-      '<label for="f-includeDisabled" style="margin:0">Include disabled devices (as <em>disabled</em>)</label>' +
+      '<label for="f-includeDisabled" style="margin:0">Include disabled devices (as <em>decommissioned</em>)</label>' +
     '</div>' +
     checkboxRow("f-decommissionMissing", "Decommission devices that leave Entra ID", decommissionMissing) +
     '<div style="background:color-mix(in srgb, var(--color-accent) 8%, transparent);border:1px solid color-mix(in srgb, var(--color-accent) 20%, transparent);border-radius:var(--radius-md);padding:0.6rem 0.75rem;margin-top:0.5rem;margin-bottom:1rem;font-size:0.82rem;color:var(--color-text-secondary);line-height:1.5">When on, an asset <strong style="color:var(--color-text-primary)">this integration manages</strong> is set to <em>decommissioned</em> once its device record is deleted from the tenant or disabled there — other sources still describing it do not keep it active. Assets managed by another integration are never touched. A partial, cancelled or empty read, a change to the device filter, and any run that would decommission an implausibly large share of the fleet are all refused and logged instead.</div>' +
@@ -506,7 +506,7 @@ function activeDirectoryFormHTML(defaults) {
     '</div>' +
     '<div class="form-group" style="display:flex;align-items:center;gap:8px">' +
       '<input type="checkbox" id="f-includeDisabled" ' + (includeDisabled ? "checked" : "") + ' style="width:auto">' +
-      '<label for="f-includeDisabled" style="margin:0">Include disabled computer accounts (as <em>disabled</em>)</label>' +
+      '<label for="f-includeDisabled" style="margin:0">Include disabled computer accounts (as <em>decommissioned</em>)</label>' +
     '</div>' +
     checkboxRow("f-decommissionMissing", "Decommission computers that leave the directory", decommissionMissing) +
     '<div style="background:color-mix(in srgb, var(--color-accent) 8%, transparent);border:1px solid color-mix(in srgb, var(--color-accent) 20%, transparent);border-radius:var(--radius-md);padding:0.6rem 0.75rem;margin-top:0.5rem;margin-bottom:1rem;font-size:0.82rem;color:var(--color-text-secondary);line-height:1.5">When on, an asset <strong style="color:var(--color-text-primary)">this integration manages</strong> is set to <em>decommissioned</em> once its computer object is deleted from the directory or disabled there — other sources still describing it do not keep it active. Assets managed by another integration are never touched. A partial, cancelled or empty search, a change to the base DN scope or OU filter, and any run that would decommission an implausibly large share of the fleet are all refused and logged instead.</div>' +

@@ -60,7 +60,7 @@ only things that stop the pipeline are a failing check, a merge conflict, or `ma
    ran `npm install` has no client, and the checks below then fail 270+ files with errors that
    read like the branch broke them (seven sessions lost a full suite run to this by 2026-10-29).
    Then `npm run check:docs && npm run typecheck`, plus `npm run check:versions` when a pin
-   moved and `npm run check:wiki` when `docs/wiki/` changed. A failure stops the pipeline;
+   moved and `npm run check:wiki` when `docs/wiki/` changed, and always `npm run check:identifiers` (no real-environment names in a public repo). A failure stops the pipeline;
    report the output.
    **The pipeline does not run the unit suite** (operator decision 2026-11-02). It runs at the
    end of every task, before the end-of-work commit (`polaris-worktree-workflow` → End of a

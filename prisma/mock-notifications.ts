@@ -84,7 +84,7 @@ async function main() {
   // ── Example rules ──
   const rules = [
     {
-      name: "Mock: Polaris host memory high", severity: "error", clearBehavior: "auto",
+      name: "Mock: Polaris host memory high", severity: "serious", clearBehavior: "auto",
       trigger: { type: "host_metric", metric: "memUsedPct", aggregation: "latest", windowSec: 0, operator: ">", threshold: 85, forDurationSec: 0 },
       scope: {}, messageTemplate: "Polaris host memory at {value}% (threshold {threshold}%)",
       // email by tag + explicit address — routes through the Mock SMTP channel.
@@ -103,7 +103,7 @@ async function main() {
       scope: { assetTypes: ["server"] }, messageTemplate: "{asset} CPU at {value}% (threshold {threshold}%)",
     },
     {
-      name: "Mock: High device temperature", severity: "error", clearBehavior: "auto",
+      name: "Mock: High device temperature", severity: "serious", clearBehavior: "auto",
       trigger: { type: "asset_metric", metric: "hwSensorValue", aggregation: "latest", windowSec: 0, operator: ">", threshold: 70, forDurationSec: 0, dimensionFilter: { sensorClass: "temperature" } },
       scope: { allAssets: true }, messageTemplate: null,
     },
@@ -113,7 +113,7 @@ async function main() {
       scope: {}, messageTemplate: null,
     },
     {
-      name: "Mock: LLDP neighbor added", severity: "info", clearBehavior: "manual",
+      name: "Mock: LLDP neighbor added", severity: "informational", clearBehavior: "manual",
       trigger: { type: "change", changeType: "lldp_neighbor_added" },
       scope: { allAssets: true }, messageTemplate: null,
     },
@@ -148,13 +148,13 @@ async function main() {
   // ── A few already-triggered notifications so the View tab is populated now ──
   await prisma.notification.createMany({
     data: [
-      { severity: "error", assetId: db?.id ?? null, assetHostname: db?.hostname ?? "db-srv-01",
+      { severity: "serious", assetId: db?.id ?? null, assetHostname: db?.hostname ?? "db-srv-01",
         message: "Mock demo: CPU at 92% on db-srv-01", regionTags: ["Atlanta"], triggeredAt: new Date(now.getTime() - 5 * 60_000) },
       { severity: "warning", assetId: sw?.id ?? null, assetHostname: sw?.hostname ?? "core-sw-01",
         message: "Mock demo: monitor status changed to down", regionTags: [],
         acknowledged: true, acknowledgedBy: "demo.admin", acknowledgedAt: new Date(now.getTime() - 2 * 60_000),
         acknowledgeNote: "Investigated — transient link flap during maintenance window.", triggeredAt: new Date(now.getTime() - 10 * 60_000) },
-      { severity: "info", assetId: null, assetHostname: "Polaris host",
+      { severity: "informational", assetId: null, assetHostname: "Polaris host",
         message: "Mock demo: Polaris host memory at 91%", regionTags: [], triggeredAt: new Date(now.getTime() - 15 * 60_000) },
     ],
   });

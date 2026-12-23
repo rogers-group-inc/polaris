@@ -286,7 +286,7 @@ async function fetchBranding() {
     var b = await api.serverSettings.getBranding();
     applyBranding(b);
   } catch (_) {
-    if (!_branding) applyBranding({ appName: "Polaris", subtitle: "Network Management Tool", logoUrl: "/img/brand/polaris-symbol-dark.png", version: "" });
+    if (!_branding) applyBranding({ appName: "Polaris", subtitle: "Monitoring and Asset Management", logoUrl: "/img/brand/polaris-symbol-dark.png", version: "" });
   }
 }
 

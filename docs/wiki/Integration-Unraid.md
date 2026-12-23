@@ -49,7 +49,7 @@ Entra / Intune, the agent, a managed switch or AP) is never merged this way.
 
 When an existing asset that no integration links yet already has the name a new
 VM or container would take, Polaris does not merge them. It raises a pending
-[conflict](Conflict-Resolution) (Events → Conflicts) for you to decide.
+[conflict](Conflict-Resolution) (Events → Alerts → Conflicts) for you to decide.
 
 ---
 
@@ -364,6 +364,6 @@ common reads.
 | Every container went quiet at once, and the host is down | correct: the host's API is unreachable, so its workloads are skipped and suppressed |
 | A container came back as a new asset after an update | it should not; containers are keyed on name. Check whether it was renamed |
 | A container that was removed was not decommissioned | check the run's Events for a skipped or refused sweep (Docker service stopped, or too many workloads lost in one read) |
-| A new container shows up as a Conflict | an unlinked asset already has that name. Resolve it in Events → Conflicts |
+| A new container shows up as a Conflict | an unlinked asset already has that name. Resolve it in Events → Alerts → Conflicts |
 | Container CPU is missing or flat | the stats window is short (4 s). Verify on your host that the API's container stats are populated |
 | A container is reported down although it is running | it may have an address Polaris cannot reach. Check its **Network** row: a container on host or bridge networking is checked through Unraid, not pinged. One whose address you typed yourself keeps ICMP until you change its Response Time method |

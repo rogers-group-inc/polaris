@@ -12,9 +12,10 @@ map of it, plus the decisions you make before you start.
 > legacy single-process install, and recovering an install whose update already
 > failed on TLS interception.
 >
-> And to update **Polaris itself**, use the in-app updater at **Server Settings →
-> Maintenance → Updates** — it also syncs the shipped systemd units and nginx
-> config, which a `git pull` does not. See [Updates](Updates).
+> And to update **Polaris itself**: on a script install, use the in-app updater at
+> **Server Settings → Maintenance → Application Updates** — it also syncs the
+> shipped systemd units and nginx config, which a `git pull` does not; a
+> container install pulls the new image instead. See [Updates](Updates).
 
 ---
 
@@ -73,12 +74,11 @@ A `-nodb` install takes its connection URL from `POLARIS_DATABASE_URL` or a
 hidden prompt, so the password never sits on a command line
 ([rule 117](Business-Rules#rule-117)).
 
-**Every production install is split-role.** The workload runs as separate
-processes — `web` (HTTP, schedulers, the updater), `monitor` (one or more
-replicas), `discovery`, `dash` (the wallboard) and a one-shot `migrate` —
-coordinated through a job queue in PostgreSQL. The setup scripts and the
-compose file install that layout; there is no single-process production unit
-(`UPGRADING.md` moves a single-process install across). Read *The split-role
+**The setup scripts and the compose file install the split-role layout.** The
+workload runs as separate processes — `web` (HTTP, schedulers, the updater),
+`monitor` (one or more replicas), `discovery`, `dash` (the wallboard) and a
+one-shot `migrate` — coordinated through a job queue in PostgreSQL. The Unraid
+single container runs every role in one process instead. Read *The split-role
 deployment* to understand or customise it, and *Sizing — connections multiply*
 before adding monitor replicas.
 
@@ -98,7 +98,7 @@ install's identity.
 
 ### 1. Where does TLS terminate?
 
-Polaris supports all of these, and a change must keep working in each:
+Polaris supports all of these:
 
 - **Direct** — Polaris holds the certificate.
 - **nginx** — shipped config in `deploy/nginx/`, managed from Server Settings →
@@ -164,8 +164,9 @@ looks for the tracer once per process, so restart after installing it.
 2. **The Unraid single container** runs the [first-run setup wizard](First-Run-Setup)
    instead: browse to the host, give it the [setup token](First-Run-Setup#the-setup-token)
    Polaris printed when it started, and create the first admin account there.
-3. Add your first [integration](Integrations), or start entering
-   [address space](IPAM) by hand.
+3. Add your first [integration](Integrations), or add assets by hand, then
+   set up [automations](Automations) so the right people hear when something
+   goes down.
 
 ## Where things live
 

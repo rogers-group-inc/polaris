@@ -82,8 +82,8 @@ owner can rename, publish, delete or hand one on, public ones included
 | `savedDashboards:fullwrite` | manage dashboards that have no owner, and take any one as your own (**Make private to me**). Only the owner deletes an owned one, public included ([rule 140](Business-Rules#rule-140)) |
 
 A role with `savedDashboards` at **None** does not see the **Dashboards ▾**
-menu at all. Custom roles created before saved dashboards existed were given
-None, so if a user is missing the menu, raise that key on their role.
+menu at all. If a user is missing the menu, check that their role grants
+**Saved Dashboards**.
 
 Publishing is the escalated level on purpose: a public dashboard is visible on a
 NOC wallboard that has no session at all. See
@@ -117,7 +117,7 @@ imported tab is not linked to anything: it is yours to change.
 |---|---|
 | **Status Summary** | at-a-glance counts of monitored assets by state, infra uptime %, active alerts |
 | **Active Alerts** | alerts your automations have raised from a reading or a state change and nothing has cleared, most severe first — **with Acknowledge and Clear in place** |
-| **Event Alerts** | the same, for alerts raised by **event-triggered** automations — an agent disconnecting, a failed sync, a discovery error. These used to share Active Alerts behind a Show / Hide setting; add this widget wherever you want them |
+| **Event Alerts** | the same, for alerts raised by **event-triggered** automations — an agent disconnecting, a failed sync, a discovery error. Add this widget wherever you want them |
 | **Down Assets** | monitored assets currently down, newest outages first, grouped by site or division. Dependency-down assets are excluded unless the gear says otherwise. An outage whose alert has been acknowledged stays listed but is greyed out, with an **ack** pill naming who took it, so unowned outages stand out. Hover the pill to read the acknowledgement note |
 | **Sites With Issues** | sites where an asset carries an active alert, worst alert severity first, with a count per severity; expand for the alerted nodes. A missed poll alone does not list a site |
 | **Asset Types** | breakdown of monitored assets by type; click a slice to drill into the matching asset list |
@@ -126,10 +126,10 @@ imported tab is not linked to anything: it is yours to change.
 
 | Widget | Shows |
 |---|---|
-| **Top CPU** | highest average CPU load, averaged over the last N polls (gear-configurable, default 10) |
-| **Top Memory** | same for memory |
+| **Highest Avg CPU** | highest average CPU load, averaged over the last N polls (gear-configurable, default 10) |
+| **Highest Avg Memory** | same for memory |
 | **Slowest Response** | highest average response time over the last 10 probes |
-| **Temperature** | hottest hardware sensors across monitored assets, per sensor |
+| **Highest Temperature** | hottest hardware sensors across monitored assets, per sensor |
 | **Packet Loss** | highest recent probe loss. **Fully-down assets (100 %) are excluded** — that is what Down Assets is for |
 | **Stale Polls** | monitored assets overdue for their next response-time probe |
 | **Active Maintenance** | the maintenance schedules in effect right now — what each one holds, and when its window expires. The one widget about the devices the others deliberately leave out |
@@ -154,7 +154,7 @@ The flapping and compliance figures are worked out together about every two minu
 
 | Widget | Shows |
 |---|---|
-| **Disk Usage** | monitored filesystems with the highest used percentage, per volume |
+| **Highest Disk Usage** | monitored filesystems with the highest used percentage, per volume |
 | **Storage Forecast** | growing filesystems ranked by projected days until full, from a 30-day trend |
 
 ### Address space
@@ -171,13 +171,13 @@ The flapping and compliance figures are worked out together about every two minu
 |---|---|
 | **Discovery Activity** | in-flight integration discoveries with per-run progress and slow-run amber telemetry |
 | **Conflict Queue** | pending discovery conflicts of every kind — needs `discoveryConflicts:read`; see [Conflict resolution](Conflict-Resolution) for who can act on each |
-| **Capacity Health** | overall capacity severity pill + the top reasons driving it. Admin only |
+| **Capacity Health** | overall capacity severity pill + the top reasons driving it. Needs **Server Settings → System** at Read |
 
 ### Maps
 
 | Widget | Shows |
 |---|---|
-| **Device Map** | geographic map of FortiGates — monitor-health dots, clustering; double-click a gate for its topology. Pick one gate in its gear and it shows that gate's topology instead of a map ([below](#device-map-widget)) |
+| **Device Map** | geographic map of FortiGates (needs a FortiManager or FortiGate integration; empty otherwise) — monitor-health dots, clustering; double-click a gate for its topology. Pick one gate in its gear and it shows that gate's topology instead of a map ([below](#device-map-widget)) |
 | **Site Map** | geographic map of monitored sites — status dots and live weather radar |
 
 On both maps a **down site whose alert has been acknowledged is faded**: it

@@ -1155,7 +1155,7 @@ function renderNav() {
     <div class="sidebar-brand">
       <img alt="" class="sidebar-logo brand-mark brand-mark-sidebar" decoding="sync" style="visibility:hidden">
       <h1 style="font-size:1.1rem;font-weight:600;margin:0.5rem 0 0;color:var(--color-text-primary);text-align:center;visibility:hidden;display:none">Polaris</h1>
-      <p style="font-size:0.78rem;color:var(--color-text-tertiary);margin:0.15rem 0 0;text-align:center;visibility:hidden">Network Management Tool</p>
+      <p style="font-size:0.78rem;color:var(--color-text-tertiary);margin:0.15rem 0 0;text-align:center;visibility:hidden">Monitoring and Asset Management</p>
     </div>
     <ul class="sidebar-nav">
       ${visibleItems.map(item => {
@@ -1194,7 +1194,7 @@ function renderNav() {
       <div id="update-status" class="query-status update-status" style="display:none"></div>
       <div id="query-status" class="query-status" style="display:none"></div>
       <div id="capacity-critical-alert" class="capacity-critical-alert" style="display:none"></div>
-      ${(isAdmin() || canManageAssets() || permAtLeast("credentials", "write") || permAtLeast("firmware", "read")) ? `<div style="padding:0.5rem 0.5rem 0;border-top:1px solid var(--color-border-light)">
+      ${(isAdmin() || permAtLeast("serverSettingsSystem", "read") || permAtLeast("credentials", "write") || permAtLeast("firmware", "read")) ? `<div style="padding:0.5rem 0.5rem 0;border-top:1px solid var(--color-border-light)">
         <a href="/server-settings.html" class="sidebar-bottom-link${current === '/server-settings.html' ? ' active' : ''}">${ICONS.settings}<span>Server Settings</span></a>
       </div>` : ''}
       <!-- The theme band sits here, below Server Settings and above the

@@ -15,7 +15,7 @@ or from the **Active Maintenance** dashboard widget.
 
 - Stops **all** server-driven polling for the device.
 - Counts the device as **down for child dependency suppression** — unless the
-  schedule's *suppress children* option is off.
+  schedule's **Mark dependent devices as down** option is off.
 - Silences notifications for it **and for every dependency-suppressed child**.
 - Holds `Asset.status = "maintenance"`, parking the previous status so it comes
   back afterwards.
@@ -155,8 +155,8 @@ ranges**.
 So one day produces **zero or more occurrences**, and **each range is its own
 occurrence with its own start**.
 
-That matters because the operator-release check identifies an occurrence by its
-**start**: an operator who ends maintenance during the 09:00 window stays
+That matters because ending maintenance early releases the device for *that*
+occurrence only, identified by its **start**: an operator who ends maintenance during the 09:00 window stays
 released for that window and **re-enters for the 14:00 one** — behaviour a
 single range per day could not express.
 
@@ -179,7 +179,7 @@ editor asks the server what that is.
 
 This is not pedantry. A browser that prefilled a `datetime-local` from its
 **own** clock would post the operator's digits for the server to read as its own
-— and on a UTC-clocked host with a Central operator, *"now → now + 2 hours"*
+— and on a UTC-clocked host with an operator five hours behind UTC, *"now → now + 2 hours"*
 would become a window that started five hours ago and **had already ended**. The
 schedule would save cleanly and nothing would ever enter maintenance.
 
@@ -301,7 +301,7 @@ open when the operation starts and end when the agent reconnects.
 | | |
 |---|---|
 | **Which operations** | agent upgrade, reinstall, uninstall, a **firmware upgrade** of a switch, access point or FortiGate ([Assets](Assets#firmware)), a **workload restart or update** of an Unraid / TrueNAS VM or container ([rule 94](Business-Rules#rule-94)), and a **reboot** sent from the asset's Reboot button or booked by an automation's [reboot action](Automation-Actions#reboot) ([Assets](Assets#reboot), [rule 115](Business-Rules#rule-115)) — taken when the reboot starts, not when one is booked. A workload *stop* takes no window: it pauses monitoring of the workload instead, until Polaris starts it again. A first install and a retry take no window — there is no agent running to disconnect, and silencing the host would hide a real problem |
-| **What you see** | the device reads **maintenance** while it runs, and its Maintenance tab names the operation ("Polaris Agent upgrade", "Firmware upgrade", "Workload restart", "Workload update", "Reboot") and the time it ends by. A firmware window suppresses everything behind the switch, exactly as a scheduled window with *mark dependents down* does — a rebooting switch takes them with it |
+| **What you see** | the device reads **maintenance** while it runs, and its Maintenance tab names the operation ("Polaris Agent upgrade", "Firmware upgrade", "Workload restart", "Workload update", "Reboot") and the time it ends by. A firmware window suppresses everything behind the switch, exactly as a scheduled window with **Mark dependent devices as down** does — a rebooting switch takes them with it |
 | **When it ends** | when the agent reconnects — not when the installer finishes, because the disconnect can be noticed up to a minute later. An uninstall ends when the uninstall does. A firmware upgrade that failed ends at once. A workload restart or update ends when Unraid / TrueNAS reports the action finished. One that reached the reboot ends when Polaris's own monitoring answers the device again, up to 10 minutes after the device confirmed its new version: its web interface comes back before the SNMP agent monitoring polls. Because the window itself keeps scheduled polling off the device, Polaris runs the device's monitoring probe every 15 seconds during that wait, using the same polling method (a managed FortiSwitch or FortiAP is back when its FortiGate reports it connected, not when it answers a ping). A reboot, once Polaris has proof the device restarted, ends when monitoring has **recorded the reboot** (the uptime reset that writes the `device.reboot` Event) — or, for a device whose monitoring reads no uptime, when monitoring answers again — up to 10 minutes after the device is back. That keeps the reboot's own `device.reboot` Event inside the window, so the *Device recently rebooted* automation does not alert about a reboot you asked for. On an agent host the agent reconnecting does not end it: the agent reconnects before it reports the new uptime |
 | **If the operation fails** | it ends immediately. An agent that is down because its upgrade failed is a real problem and you should hear about it |
 | **If nothing ends it** | it expires on its own — 20 minutes for an agent upgrade or uninstall, 30 for a reinstall, 10 for a workload restart, 30 for a workload update, 20 for a reboot, 45 for a firmware upgrade (a switch flash is about fifteen minutes and the reboot up to another fifteen), extended to cover the wait for monitoring to answer when a run reaches it — at most eleven minutes past the moment the device confirmed its version. A device in maintenance is not being watched, so this can never be left open by a crash |
@@ -333,9 +333,9 @@ something.
 
 ## Who holds the truth
 
-Open `AssetMaintenanceWindow` rows are the **restart-safe** source of truth, and
-the scheduler manages the status flips. Nothing else should write
-`status = "maintenance"`.
+Polaris records every open window in its database, so a restart picks up where
+it left off, and the scheduler moves devices in and out of maintenance. Don't
+set an asset's status to Maintenance by hand; use a window.
 
 Because rule 10 forces `monitored = false` on the four unmonitorable statuses,
 the parked previous status can only ever be `active` — every other status is

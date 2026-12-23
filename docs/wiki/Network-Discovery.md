@@ -143,9 +143,8 @@ Discoveries hold `write`, not `fullwrite`.
 
 ## Import and export
 
-A Discovery travels as a `.discovery.json` file. Route schemas are **shape
-only**; the semantic rules live in one validator, because an imported file has to
-pass exactly the same checks a form does.
+A Discovery travels as a `.discovery.json` file. An imported file goes through
+exactly the same checks as the form.
 
 ---
 

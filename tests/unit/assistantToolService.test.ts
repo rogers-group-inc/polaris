@@ -25,7 +25,7 @@ vi.mock("../../src/services/notificationService.js", () => ({ listNotifications:
 vi.mock("../../src/services/searchService.js", () => ({ searchAll: h.searchAll }));
 vi.mock("../../src/services/regionScopeService.js", () => ({ getEffectiveRegionTags: async () => [], getEffectiveTagScopes: h.tagScopes }));
 vi.mock("../../src/services/eventLogService.js", () => ({ queryEventsPage: vi.fn(async () => ({ events: [], total: 0 })) }));
-vi.mock("../../src/services/dependencyTreeService.js", () => ({ resolveDependencyBlame: vi.fn(async () => null), BLAME_MAX_HOPS: 16 }));
+vi.mock("../../src/services/dependencyTreeService.js", () => ({ resolveDependencyBlame: vi.fn(async () => null), BLAME_MAX_HOPS: 16, newBlameLoadCache: () => ({ states: new Map(), parents: new Map(), edgesLoaded: new Set() }) }));
 vi.mock("../../src/services/sampleQueryRouter.js", () => ({ pickSampleTierForAsset: h.tier }));
 vi.mock("../../src/services/eventArchiveService.js", () => ({ getRetentionSettings: async () => ({ retentionDays: 7 }) }));
 

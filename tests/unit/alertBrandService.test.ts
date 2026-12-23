@@ -105,11 +105,11 @@ describe("buildAlertBrandBlock — shipped branding (rule 27)", () => {
   });
 
   it("keeps the subtitle either way, and names the sender in alt from displayAppName", async () => {
-    m.getBranding.mockResolvedValue(branding({ appName: "  ", subtitle: "  Network Management Tool " }));
+    m.getBranding.mockResolvedValue(branding({ appName: "  ", subtitle: "  Monitoring and Asset Management " }));
     const b = await buildAlertBrandBlock();
     expect(b.html).toContain('alt="Polaris"');
-    expect(b.html).toContain(">Network Management Tool</div>");
-    expect(b.text).toBe("Polaris — Network Management Tool");
+    expect(b.html).toContain(">Monitoring and Asset Management</div>");
+    expect(b.text).toBe("Polaris — Monitoring and Asset Management");
   });
 
   it("never consults the uploaded-file or accent rungs without a custom logo", async () => {

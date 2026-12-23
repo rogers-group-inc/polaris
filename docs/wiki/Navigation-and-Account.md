@@ -21,9 +21,12 @@ search box and your user badge on the right, and the page's own content below.
 | **Users** | admin only |
 | **Server Settings** (bottom) | `serverSettingsSystem:read`; or `credentials:write` for the Credentials tab alone, or `firmware:read` for the Firmware tab alone |
 
-**A nav entry you cannot see is a page you cannot open.** The sidebar gate and
-the server-side page gate are kept in lockstep, so a typed URL for a page your
-role lacks bounces rather than loading an empty list.
+**A nav entry you cannot see is a page you cannot open.** For every entry
+except Server Settings, the sidebar gate matches the server-side page gate, so a
+typed URL for a page your role lacks bounces rather than loading an empty list.
+The Server Settings page itself is gated as the table says; what decides
+whether you can open it is that page gate, not whether the sidebar shows the
+entry.
 
 Below Server Settings sits the **theme band** (or, with a Default or Custom
 theme, the theme's name — see [Themes](#themes)) and the version line.
@@ -241,8 +244,8 @@ values in your browser's own zone.
 
 **Alert emails are not affected.** An alert is one message to everyone the
 automation names ([rule 25](Business-Rules#rule-25)), so it is written on the
-Polaris server's clock and names that zone in its footer — "Times shown in CDT
-(America/Chicago)". Rendering per reader would mean a separate copy per zone,
+Polaris server's clock and names that zone in its footer — "Times shown in CET
+(Europe/Berlin)". Rendering per reader would mean a separate copy per zone,
 and a copy per zone is a To line that no longer shows you who else is on the
 alert.
 

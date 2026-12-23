@@ -76,9 +76,9 @@ describe("renderBrandBlock", () => {
   it("prints no name beside the shipped wordmark, but keeps the subtitle", () => {
     // Rule 27: the Polaris art carries the wordmark, so a name beside it says
     // the same thing twice. The subtitle is the operator's own copy either way.
-    const html = renderBrandBlock({ name: "", subtitle: "Network Management Tool", logo: LOGO }, { html: true });
+    const html = renderBrandBlock({ name: "", subtitle: "Monitoring and Asset Management", logo: LOGO }, { html: true });
     expect(html).toContain(`cid:${BRAND_LOGO_CID}`);
-    expect(html).toContain("Network Management Tool");
+    expect(html).toContain("Monitoring and Asset Management");
     expect(html).not.toContain(">Polaris<");
   });
 
@@ -96,8 +96,8 @@ describe("renderBrandBlock", () => {
   it("names the sender in the text body even where the HTML leaves it to the art", () => {
     // A text body has no image, so the alt text (which is always the resolved
     // app name) is the only thing identifying who sent the page.
-    const text = renderBrandBlock({ name: "", subtitle: "Network Management Tool", logo: LOGO }, { html: false });
-    expect(text).toBe("Polaris — Network Management Tool");
+    const text = renderBrandBlock({ name: "", subtitle: "Monitoring and Asset Management", logo: LOGO }, { html: false });
+    expect(text).toBe("Polaris — Monitoring and Asset Management");
     expect(text).not.toContain("<");
   });
 });
@@ -179,8 +179,8 @@ describe("the two-column header", () => {
 
   it("leads the text body with the letterhead and collapses it away when empty", () => {
     const text = renderNotificationTemplate(DEFAULT_ALERT_TEXT, CTX, { unknown: "blank" });
-    const filled = pruneEmptyTextLines(substituteBrandTokens(text, "Polaris — Network Management Tool"));
-    expect(filled.split("\n")[0]).toBe("Polaris — Network Management Tool");
+    const filled = pruneEmptyTextLines(substituteBrandTokens(text, "Polaris — Monitoring and Asset Management"));
+    expect(filled.split("\n")[0]).toBe("Polaris — Monitoring and Asset Management");
     const bare = pruneEmptyTextLines(substituteBrandTokens(text, ""));
     expect(bare.split("\n")[0]).toBe("CRITICAL: Monitor status is down");
   });

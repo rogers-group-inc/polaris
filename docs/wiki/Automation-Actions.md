@@ -1,5 +1,8 @@
 # Automation actions and recipients
 
+What happens when the automation fires, and who hears
+about it.
+
 Step 5 of the wizard, laid out as a stack of cards: the **In-app Alert** every
 fire creates, the two rows that describe that alert (**Require Acknowledgement**
 and, on a down automation, **Dependency-Down Bypass**), then per severity the
@@ -7,9 +10,6 @@ and, on a down automation, **Dependency-Down Bypass**), then per severity the
 **Reset Action** list. The two rows sit above the action list because they are
 facts about the alert being raised rather than about what is sent, and they stay
 visible when a severity's actions are folded away.
-
-What happens when the automation fires, and who hears
-about it.
 
 ---
 
@@ -515,7 +515,7 @@ The same variable list sits above the body in both view modes.
 > alert is a thing a team handles together, and a private copy hides who else
 > is already on it. Two consequences follow. Times are rendered in the
 > **Polaris server's** timezone rather than each reader's, so `{time.zone}`
-> ("CDT (America/Chicago)") rides the default footer and every timestamp
+> (for example "CET (Europe/Berlin)") rides the default footer and every timestamp
 > carries its abbreviation. And the **Acknowledge** button goes to everyone,
 > including a reader whose role cannot acknowledge — they are told so on the
 > acknowledge page rather than by quietly receiving a different email.

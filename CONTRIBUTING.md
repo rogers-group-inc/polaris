@@ -30,7 +30,21 @@ npm run typecheck                 # tsc over src/ and tests/, zero errors
 npm run lint                      # eslint over src/ and tests/, zero warnings
 npx vitest run tests/unit         # unit suite
 npm run check:docs                # structural doc-drift guard (also a pre-commit hook + CI job)
+npm run check:identifiers         # no real-environment identifiers (also a pre-commit hook + CI job)
 ```
+
+### Example data
+
+Tests, fixtures, seed scripts, docs and comments use invented examples, never
+data copied from a real network: hostnames like `CYPRESS-112F-1` or
+`db-srv-01`, `example.com` domains and addresses, documentation or private IP
+ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, RFC 1918), and
+serials that are obviously made up (`FGT60FTK20000001`). When a bug report
+arrives with real values, swap them out before they land in a test.
+`npm run check:identifiers` refuses words known to identify the environment
+Polaris was first built in. The list holds only SHA-256 hashes; to add a word,
+run `node scripts/check-identifiers.mjs --hash <word>` and add the output to
+`scripts/identifier-hashes.json`.
 
 Integration tests need a Postgres (TimescaleDB recommended) and run **serially**
 — they share one database and wipe tables in `beforeEach`:

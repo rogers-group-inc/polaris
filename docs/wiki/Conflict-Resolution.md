@@ -34,8 +34,7 @@ shown only where your role and the device allow it).
 
 | Gate | |
 |---|---|
-| `discoveryConflicts:read` | see the queue |
-| `discoveryConflicts:read` | see the conflicts — including the duplicate-reservation cards, which Reservations Read-Write resolves (below) |
+| `discoveryConflicts:read` | see the queue and every conflict — including the duplicate-reservation cards, which Reservations Read-Write resolves (below) |
 | `discoveryConflicts:write` | accept / reject / adopt / dismiss — at Read-Write only a conflict with a member you added or that carries one of your tags ([rule 141](Business-Rules#rule-141)); Full Read-Write any |
 | **plus `assets:write`** | **chained**, for the duplicate-IP verbs that change an asset's address (*Apply* a new address, *Clear*), and for accepting a **decommissioned agent** check-in, which reactivates the asset |
 | **plus `assetMerge:write`** | **chained**, for the duplicate-IP and duplicate-serial merge verbs and a chassis swap's *merge the old asset* — they delete a record |
@@ -70,8 +69,7 @@ interface, FortiSwitch or FortiAP on an address an operator reserved by hand,
 and its hostname, owner or project reference differs. (A FortiSwitch or FortiAP
 on the address *you reserved for it* is not a conflict.) Values that read the
 same are not a difference: leading, trailing, doubled or invisible spaces are
-ignored, and a hostname is compared without regard to case. A card raised
-before this rule closes on the next discovery run or restart.
+ignored, and a hostname is compared without regard to case.
 
 | Verb | Does |
 |---|---|
@@ -138,8 +136,7 @@ So duplicates are found by a **sweep every 10 minutes** and reported
 ([rule 40](Business-Rules#rule-40)). The seeded "IP conflict detected"
 automation alerts on it.
 
-The decisions below shape what gets reported — rule 40's lettered clauses (the
-tenth, (j), is the *Clear* verb under (e)).
+The decisions below shape what gets reported — rule 40's lettered clauses.
 
 ### (a) Only network-present assets count
 
@@ -199,9 +196,8 @@ sitting in the queue.
 
 One common case resolves without anyone clicking. A device Polaris polls, such as a switch,
 reports its port MACs, and the gate sees one of those ports as a DHCP client or a detected
-device. Polaris used to record that port as a separate "other" asset on the device's address,
-which raised a card. Discovery now recognises the port as the device's own, and the 30-minute
-duplicate clean-up merges any port asset already created into the device
+device. Discovery recognises such a port as the device's own, and the 30-minute
+duplicate clean-up merges any port asset into the device
 ([rule 213](Business-Rules#rule-213)). The card then closes itself.
 
 ### (g) One claimant has to be equipment somebody addressed on purpose
@@ -218,8 +214,8 @@ Eligibility is tested on the **current** claims, so a departed switch's leftover
 record cannot license a conflict between two live laptops.
 
 It is a constant, not a setting — a claim about which equipment has deliberate
-addressing, not a per-install preference. `hypervisor` and `router` are
-deliberately outside it pending a decision.
+addressing, not a per-install preference. `hypervisor` and `router` do
+not currently qualify.
 
 ### (h) Or the address was assigned on purpose, and the claimants came from
 different integrations
@@ -274,8 +270,8 @@ confirmed, whether it is pinned — and offers:
 - **Save & submit for conflict review** — the save lands and the Duplicate IP
   card is raised immediately, with the `conflict.detected` event your
   automations already alert on. This is the choice for everyone.
-- **Save & review merge with …** — shown only when you hold Assets **full
-  read-write** and there is exactly one current holder. It saves, then opens the
+- **Save & review merge with …** — shown only when you hold **Merge Assets**
+  (`assetMerge:write`) and there is exactly one current holder. It saves, then opens the
   merge review between your record and the holder — the answer when the
   "collision" is one device recorded twice. With several holders, merge from the
   conflict card instead.
@@ -396,7 +392,7 @@ device could have, or a merge that failed. The verbs below are for those.
 | **Review & merge** | opens the full [comparison](Conflict-Resolution#merging-assets-by-hand) first; the card closes as soon as that merge completes |
 | **Reject** | they really are different units; the same set will not re-raise |
 
-Merging needs **full read-write on Assets** — it deletes a record.
+Merging needs the **Merge Assets** permission (`assetMerge:write`) — it deletes a record.
 
 Polaris ignores serials that identify nothing rather than reporting them: the
 placeholders some hardware ships (`To Be Filled By O.E.M.`, `Default string`,
@@ -491,7 +487,7 @@ listed underneath with its own **Review reservations**, and the decision once:
 
 - **Adopt for all N networks** — every network takes the new chassis.
 - **Merge the old gate's asset into the new one** (ticked by default; needs
-  Assets full read-write) — the new gate's record keeps the old one's notes,
+  **Merge Assets**) — the new gate's record keeps the old one's notes,
   location, monitoring settings and dependent devices. The old box's serial
   source and MAC addresses are dropped, since they belong to hardware that is
   gone. Monitoring history is not carried.
@@ -540,8 +536,8 @@ The **Sources** tab's merge modal, or **Merge** in the Assets selection's menu
 (right-click one of exactly two selected rows) — or, from the asset form's duplicate-address dialog, *Save & review
 merge*.
 
-**Merging requires Assets full read-write.** A merge edits one record and
-deletes another, so it takes the same level as deploying the agent, on every
+**Merging requires the Merge Assets permission.** A merge edits one record and
+deletes another, so it has its own permission (`assetMerge:write`), on every
 path: the modal, the Duplicate IP and Duplicate Serial cards' *Merge into this* and
 *Review & merge* buttons, and the API. Reassigning an address from the card needs only Assets
 write — it deletes nothing.

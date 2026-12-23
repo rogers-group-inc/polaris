@@ -23,12 +23,9 @@ band's own.
 On an action row, *"if this stays unhandled, do more"* would read as *"if this
 email goes unanswered"*, while the one chain actually fires for the whole tier.
 
-A stored per-action chain is **hoisted and merged** into its severity's chain
-when you open the automation: tiers concatenate and sort by `afterMin`, and
-since each tier carries its own actions the deliveries and their timings are
-unchanged. The action-level chains are then stripped so the sweep cannot fire
-both. Per-action chains stay in the schema, so a rule this wizard has not
-re-saved keeps working.
+Automations saved by older versions with escalation on an individual action are
+shown with that escalation moved to the severity section; nothing about when or
+to whom it sends changes.
 
 Each tier (**+ Escalation Action**; up to five per chain) carries:
 
@@ -55,8 +52,8 @@ When the alert ends, a reset Notify can tell those tiers too
 ### The pattern this exists for
 
 > The trigger notifies `Asset's L1 Region Users` — the site's own people.
-> Tier 1, after 15 minutes, notifies `Asset's L2 Region Users` — the division
-> over them.
+> Tier 1, after 15 minutes, notifies `Asset's L2 Region Users` — the wider
+> region over them.
 
 One automation, two honest audiences, no duplication.
 
@@ -76,12 +73,10 @@ answers, and no per-automation or per-severity cadence can say it.
 
 It is offered on the **firing** lists only — never on reset actions, and never
 on an escalation tier (which has its own
-`repeatEveryMin`). A recovery has nothing to chase.
+**Repeat every** setting). A recovery has nothing to chase.
 
-**Presence, not truthiness.** An action declaring `repeat: null` is an *answer*
-("this one does not chase"); an action carrying no key at all inherits the
-rule-level clock. Saving the step writes an explicit answer onto each action —
-but only when you have actually opened the step.
+A reminder left off on an action stays off; an action you never opened follows
+the automation's older default.
 
 `stopAfterHours` is wall time from the fire, **quiet time included**. The wizard
 warns about that pairing rather than extending the deadline.

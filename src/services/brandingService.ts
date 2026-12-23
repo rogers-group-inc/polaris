@@ -77,7 +77,7 @@ const DEFAULT_LOGO_URL: string = DEFAULT_LOGO_URLS[0];
 
 export const BRANDING_DEFAULTS: BrandingSettings = {
   appName: "Polaris",
-  subtitle: "Network Management Tool",
+  subtitle: "Monitoring and Asset Management",
   // The light-inked symbol: this value's only rendered consumer is the PWA icon
   // rasterizer, whose canvas is ICON_BG (#111418) and which iOS composites onto
   // black. Every in-app surface paints the theme-aware art from brand-logo.js

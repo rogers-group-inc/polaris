@@ -3,11 +3,10 @@
 Discovery is how devices, networks, reservations and VIPs get into Polaris
 without anyone typing them.
 
-Eleven integration types feed it. Every one is **optional and absent by
-default** — but they are what Polaris is built around. An install with none
-still works (hand-entered assets, monitored over SNMP / SSH / WinRM / ICMP or
-the agent, plus the address registry), it just does the smaller half of the
-job.
+Thirteen integration types feed it. Every one is **optional and absent by
+default**. An install with none still works: hand-entered assets, monitored
+over SNMP / SSH / WinRM / ICMP or the agent. Integrations save you typing the
+fleet in, and add the multi-source detail below.
 
 | Type | Reads | Produces |
 |---|---|---|
@@ -21,6 +20,9 @@ job.
 | **[Unraid](Integration-Unraid)** | Unraid GraphQL API | host, VMs, containers |
 | **[TrueNAS SCALE](Integration-TrueNAS)** | TrueNAS JSON-RPC WebSocket API | host, VMs, Apps |
 | **[Proxmox VE](Integration-Proxmox)** | Proxmox VE REST API (read-only) | cluster nodes, VMs, LXC containers |
+| **[Cohesity](Integration-Cohesity)** | the cluster's REST API (read-only) | the cluster and its nodes (Storage) |
+| **[Pure Storage](Integration-Pure-Storage)** | each array's REST API, or the Pure1 cloud API | FlashArray / FlashBlade arrays (Storage) |
+| **[Generic API](Integration-Generic-API)** | any REST API returning JSON, mapped field by field | assets, and optionally networks, leases and reservations |
 
 Runs are triggered manually, or by the scheduler on each integration's
 `pollInterval` (hours).
@@ -131,9 +133,11 @@ After the type-specific phases, a run performs up to four fleet-wide passes:
 | **Network-presence verification** | AD / Entra / Arc / vCenter | **on** |
 | **Directory (GAL) sync** | Entra / AD | **off** |
 
-Unraid, TrueNAS and Proxmox VE run none of them: their class blocks carry no
-agent or auto-monitor settings, and the host's (or cluster's) own answer is the
-presence signal.
+Unraid, TrueNAS, Proxmox VE, Cohesity and Pure Storage run none of them: their
+class blocks carry no agent or auto-monitor settings, and the host's (or
+cluster's, or array's) own answer is the presence signal. Generic API runs only
+network-presence verification (on by default), because a record in a feed is
+not evidence the device is online.
 
 **Presence verification** establishes `Asset.lastSeen` for directory-sourced
 assets, cheapest signal first: already-fresh lastSeen → agent heartbeat →
@@ -189,6 +193,8 @@ Polaris picks the right integration and the right scope:
 | Arc machine | by ARM resource id |
 | Unraid / TrueNAS host, VM or container | **not offered** — Discover Now is disabled on these; the integration's own Discover reads the whole host in one call |
 | Proxmox VE node, VM or container | **not offered**, for the same reason — the integration's own Discover reads the whole cluster in one pass |
+| Cohesity node, Pure Storage array | **not offered** — Cohesity reads the cluster and its nodes together, and Pure1 reads every array in one sweep |
+| Generic API asset | **not offered** — a feed is a list endpoint with no "fetch one record" request, so the integration's own Discover is the refresh |
 
 A scoped run:
 
@@ -246,9 +252,11 @@ differences are deliberate.
 | FortiManager / FortiGate | absence from the roster, with HA-awareness and a CMDB vouching pass |
 | vCenter | **absence, but only if nothing else claims the asset** |
 | Entra / Intune / AD | the directory object's own **disabled** flag; plus, **only when *Decommission missing* is turned on** (off by default), absence from the directory — judged by which integration *manages* the asset, and refused on a partial, empty or suspiciously shrunken read ([rule 70](Business-Rules#rule-70)) |
-| Azure Arc | **never writes status at all** |
+| Azure Arc | a *Disconnected* agent never changes status. Only when **Decommission machines that leave Azure Arc** is turned on (off by default), deletion from Azure — refused on a partial, empty or implausibly large read ([rule 70a](Business-Rules#rule-70a)) |
 | Unraid / TrueNAS | absence of a VM or container from the host, if nothing else claims the asset — skipped on a partial read, refused when one read loses more than max(50, 20%) of the host's workloads |
 | Proxmox VE | the same rule across the cluster, plus **a node removed from the cluster** — nodes are checked against the same guard separately. A guest that migrated to another node is moved, not missing |
+| Cohesity / Pure Storage | the same rule for a node removed from the cluster or an array that leaves the read, if nothing else claims the asset. An array a Pure1 name filter drops is left as it is |
+| Generic API | only when **Decommission an asset when its record leaves the feed** is turned on (off by default): absence after a complete read, never an asset another integration still owns, refused when most records vanish at once |
 
 **The vCenter rule is the one to internalise**: when a VM or host leaves the
 inventory, the stale vCenter source rows are deleted — and an asset thereby left

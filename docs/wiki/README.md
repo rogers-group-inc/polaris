@@ -5,7 +5,7 @@ Every file in this directory is one page of the **GitHub wiki** at
 here*: this directory is the source of truth, the wiki is the rendering.
 
 The **Help** entry in the account menu (click your username, top right) opens
-that wiki. The URL is one constant, `WIKI_URL` in `public/js/app.js` — a fork
+that wiki. The URL is one constant, `WIKI_URL` in `public/js/app-sidebar.js` — a fork
 publishing its own documentation changes that line and nothing else.
 
 ## How the files map to wiki pages
@@ -45,8 +45,8 @@ README, deletes wiki pages the source no longer has, writes LF and re-reads ever
 committed blob to prove it, and pushes `master`. Each publish commit is titled
 `wiki: sync from polaris@<sha>`; the next run reports how far `docs/wiki/` has
 moved since. A fork gets its own wiki for free — the URL is derived from
-`origin` (`--wiki-url` overrides). `/deploy` runs the publish whenever
-the plan shows the live wiki is behind `docs/wiki/`.
+`origin` (`--wiki-url` overrides). Run the plan after merging documentation
+changes to see whether the live wiki is behind `docs/wiki/`.
 
 The traps it handles — worth knowing when it reports one:
 
@@ -100,17 +100,16 @@ overwritten in place.
 ## Keeping it true
 
 A wiki that documents behaviour the app no longer has is worse than no wiki:
-it is read as current. `/polaris-docs-sync` carries a routing row for this
-directory — when a change lands that alters a page, a screen, a permission
-key, an integration field, an automation control or an API endpoint, the
-matching page here is updated in the **same commit** as the code.
+it is read as current. When a change alters a page, a screen, a permission
+key, an integration field, an automation control or an API endpoint, update
+the matching page here in the **same commit** as the code.
 
 Pages describe Polaris **as it is today**. The wiki teaches how to use the
 application and how it works, so it carries no change history: no "before X
 was added", no dated "since / until" notes, no retired features, no
 troubleshooting rows that only apply to older builds. Where a past incident
 explains a design, state the reason in the present tense ("without X, Y would
-happen"). The incident narratives live in the skills.
+happen").
 
 Pages also describe what Polaris **does**, not what it lacks: no "there is no X
 control", no out-of-scope lists. A negative stays only when it tells the
@@ -120,11 +119,13 @@ guarantee, or points to where the thing is done instead.
 `npm run check:wiki` (pre-commit hook and CI) enforces the structure a flat wiki
 needs and GitHub never reports: every page linked from `_Sidebar.md`, links as
 bare page names that exist, every `Page#anchor` matching a real heading, no
-relative images. It cannot tell whether a page is still *true*: the per-commit
-routing only refreshes pages a change touches, so a rarely touched page drifts.
-The periodic whole-wiki audit for that is
-`.claude/skills/polaris-docs-sync/references/wiki-audit.md`.
+relative images. It cannot tell whether a page is still *true*: updating pages alongside the
+code only refreshes the pages a change touches, so a rarely touched page
+drifts. Re-read the whole wiki against the application from time to time;
+when a page and the code disagree, the code is right and the page is stale.
 
-The pages are written from the project skills under `.claude/skills/`, which
-are themselves kept in sync by `/polaris-docs-sync`. When the two disagree, the
-skills are right and the wiki is stale.
+*Maintainers' tooling:* the maintainers automate the steps above with Claude
+Code skills under `.claude/skills/` (`polaris-docs-sync`, whose periodic
+whole-wiki audit checklist is
+`.claude/skills/polaris-docs-sync/references/wiki-audit.md`). A contributor
+does not need them; the steps above are the whole process.

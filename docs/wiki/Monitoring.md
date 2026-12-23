@@ -42,8 +42,8 @@ and worker pool. The interval is set per integration, 60 seconds by default
 
 ## What "monitored" means
 
-`Asset.monitored` is the operator's statement that Polaris should poll this
-device. It gates:
+The **Monitored** switch on an asset is your statement that Polaris should poll
+this device. It gates:
 
 - whether the device is polled at all;
 - whether it appears in the dashboard's fleet counts;
@@ -51,8 +51,8 @@ device. It gates:
   ([rule 37](Business-Rules#rule-37)).
 
 Four statuses **cannot** carry monitoring — `decommissioned`, `disabled`,
-`storage`, `quarantined` ([rule 10](Business-Rules#rule-10)). Staging one of
-them clears the flag in every write path.
+`storage`, `quarantined` ([rule 10](Business-Rules#rule-10)). Setting an asset
+to one of them turns monitoring off, whichever screen or integration does it.
 
 `quarantined` is on that list because a quarantined device is isolated at the
 FortiGate, so **every probe fails by design** — monitoring it would turn a
@@ -94,11 +94,8 @@ transport actually answered nothing about a device it could reach.
 
 ### A re-queued job is not a second reading
 
-The probe queue lets one job queue behind an active job with the same key, and a
-batched ICMP chunk can outlive the 5-second publisher tick, so the same poll can
-be queued twice, seconds apart. Jobs carry their resolved interval and the worker
-re-runs the due check at pickup; a duplicate records nothing at all, so a cycle
-never yields **two samples, or two misses toward the threshold**.
+A poll that gets queued twice records once, so one cycle never counts as **two
+samples, or two misses toward the threshold**.
 
 ---
 
@@ -218,8 +215,8 @@ a new widget, Polaris lists every device it applies to (every device the
 profile covers, including through **Also applies when**, narrowed by the
 widget's model pattern if it has one) with a
 checkbox each. Tick the devices to start polling it on and press **Enable**,
-or **Skip for now**. Until then the widget shows on those devices' Manufacturer
-tab but collects nothing. The widget's **Devices** button reopens the same
+or **Skip for now**. Until then the widget shows on those devices' **Manufacturer
+Profile** tab but collects nothing. The widget's **Devices** button reopens the same
 list later, with the current choices ticked; unticking a device stops polling
 it and keeps what was already collected. Both need `assets:write` as well as
 the Manufacturer Profiles permission. A switched-on widget polls on each
@@ -450,7 +447,8 @@ install.
 ## Observability
 
 Polaris exports Prometheus metrics at `GET /metrics`, gated by `METRICS_TOKEN`
-when set and additionally by an nginx `allow` block in production. Grafana
+when set. The shipped nginx config also restricts `/metrics` with an `allow`
+list; if you terminate TLS elsewhere, restrict it at your own proxy. Grafana
 dashboards ship in
 [`docs/grafana/`](https://github.com/rogers-group-inc/polaris/tree/main/docs/grafana).
 
@@ -463,3 +461,7 @@ the local PostgreSQL is a **writable primary**, otherwise 503 with a reason
 (`in-recovery`, `db-error`, `timeout`). It runs on its own one-connection pool
 over the direct database URL, never the application pool — a saturated pool must
 not be able to flap a healthy site out of a load balancer.
+
+Both health routes require `Authorization: Bearer <HEALTH_TOKEN>` when
+`HEALTH_TOKEN` is set (the setup wizard generates one); without the header they
+answer 401.

@@ -18,6 +18,9 @@ name: Check docs
 #   check-wiki      the operator wiki source (docs/wiki/): every page in the
 #                   sidebar, bare page-name links that resolve, anchors that match
 #                   a heading, no relative image paths — all silent on GitHub.
+#   check-identifiers  no word that identifies the environment Polaris was first
+#                   built in (a real site, host, person, serial or address) in any
+#                   tracked file; the words are stored only as SHA-256 hashes.
 #
 # The workflow name and job id stay "Check docs" / check-docs on purpose: they are
 # the status-check name any branch protection rule refers to, and renaming a
@@ -74,3 +77,7 @@ jobs:
       - name: Operator wiki structure check
         if: ${{ !cancelled() }}
         run: node scripts/check-wiki.mjs
+
+      - name: Identifying-word check
+        if: ${{ !cancelled() }}
+        run: node scripts/check-identifiers.mjs

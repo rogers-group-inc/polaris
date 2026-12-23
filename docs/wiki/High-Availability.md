@@ -3,6 +3,11 @@
 Polaris can run as an **active/standby pair** with a witness — two application
 nodes over a replicated PostgreSQL, with automatic failover.
 
+HA applies to script-installed (systemd) hosts with a local database. Container
+installs (Docker / podman compose, the Unraid single container) and installs
+on an external or managed PostgreSQL are not supported; `docs/HA.md` lists the
+supported platforms.
+
 > The full operator procedure, phase by phase, is
 > **[`docs/HA.md`](https://github.com/rogers-group-inc/polaris/blob/main/docs/HA.md)**
 > in the repository. This page is what it is, what it costs, and the decisions
@@ -149,8 +154,7 @@ any query runs.
 The bootstrap script is minted and returned in **one call** — the raw token
 exists only in that response, so there is no later download to gate.
 
-`GET /ha/status` returns **presence flags only**, never a value. An integration
-test asserts that no private key material appears in it.
+`GET /ha/status` returns **presence flags only**, never a value.
 
 ### Rehearse before you enable automatic failover
 

@@ -43,8 +43,8 @@ The transport settings are **not** on General. They sit at the top of the
 > **Never configure Polaris to call `/sys/logout`.** It authenticates with a
 > predefined REST API Admin api-key, which per Fortinet's own best-practices
 > guide is permanent and **shares one session per user**. A logout tears that
-> shared session out from under the split-role monitor and discovery processes
-> and produces RPC `-11` "no valid session" churn.
+> shared session out from under Polaris's other processes (monitoring and
+> discovery run separately) and produces RPC `-11` "no valid session" churn.
 >
 > Also note FortiManager 7.4.7+ / 7.6.2+ does not accept an `access_token`
 > query string; Polaris uses the Bearer header exclusively.
@@ -102,7 +102,7 @@ the gate is **always monitored**
 working API session to it. Its switches and APs keep their own toggles, and a
 FortiManager integration keeps the FortiGate toggle. To stop monitoring one
 gate, turn monitoring off on the asset itself; discovery keeps that choice. An
-HA standby member stays unmonitored as before.
+HA standby member is not monitored.
 
 Plus `monitorCredentialId` (SNMP) and `sshCredentialId`, used when a stream's
 resolved method needs them.
@@ -239,8 +239,7 @@ toggles, the same [Allow reboots](#allow-reboots) and
 [Allow PoE resets](#allow-poe-resets) toggles, and the same
 per-class monitoring blocks.
 
-Feature parity with FMG is a standing rule for this project — if a feature
-exists on one and could sensibly exist on the other, it does.
+Anything that makes sense on both integrations is available on both.
 
 ---
 
@@ -412,12 +411,11 @@ field is kept too, dated by when the gate last saw the device. The newest of
 all of these is the device's **Last Logged-On User** ([Assets](Assets),
 [Rule 186](Business-Rules#rule-186)).
 
-**Resolving a managed switch's or AP's parent never matches against a
-hostname.** `controllerFortigate` holds FortiManager's *device name*, which
-diverges from the gate's configured hostname on real fleets. Because "no parent"
-is a legitimate state, that mismatch **fails silently** — across dependency
-suppression, Device Map membership, region tags and FortiLink auto-monitor
-alike.
+A managed switch or AP is tied to its FortiGate by the gate's **serial
+number** (recorded at each discovery run), not by the gate's hostname, so a gate
+whose hostname differs from its FortiManager device name, or that is renamed,
+keeps its switches and APs. That parent link drives dependency suppression, Device Map
+membership, region tags and FortiLink auto-monitor.
 
 ### Geographic coordinates
 
@@ -438,14 +436,14 @@ Each tier validates the pair **as a whole** (rejecting null, NaN, (0,0) and
 out-of-range); a half-valid tier falls through rather than mixing values.
 
 **When the lookup fails.** Polaris asks OpenStreetMap first and the US Census
-geocoder second. Rural roads are often in neither, and then the pin keeps
+geocoder second (US addresses only). Rural roads are often in neither, and then the pin keeps
 tier 2 or 3 — which may be an old pair from before the gate moved. Two things
 say so: the row holding the address that was looked up (**SNMP Location**, or
 **Address** for the address metavariable) reads *⚠ lookup failed — address not
 recognised* (or *geocoder unreachable*) beside the address, and
 an `asset.location.geocode_failed` warning lands on the asset's **Events** tab.
 A no-match is remembered for 90 days, so the same text is not retried; change
-the text (a city, state and ZIP usually resolves), or set the coordinates
+the text (a town and postcode usually resolves), or set the coordinates
 directly — a manual pin on the asset, the FortiManager `Latitude` / `Longitude`
 metavariables, or the gate's own GUI coordinates.
 
@@ -538,5 +536,5 @@ inventory.
 | Every FortiOS stream reports "API token not configured" | proxy mode with no FortiGate API token — see above |
 | RPC `-11` "no valid session" churn | something is calling `/sys/logout`, or two processes share one api-key session |
 | A `chassis-replaced` card about a box nobody swapped | shared address space across sites — add a [network exclusion](IPAM#exclusions) |
-| A managed switch has no parent, and suppression never fires for its subtree | the parent-key resolution trap: something is matching `controllerFortigate` against a hostname |
+| A managed switch has no parent, and suppression never fires for its subtree | run discovery on its FortiGate's integration. If it persists, report it as a bug with the switch and gate names |
 | Coordinates are wrong after enabling `pullSnmpLocation` | `useSnmpLocationCoords` is the separate toggle that lets it drive coordinates |

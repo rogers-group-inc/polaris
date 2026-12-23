@@ -8,9 +8,9 @@ per stream from a four-tier hierarchy.
 ## The hierarchy
 
 ```
-per-asset  *Polling column
-  → MonitorClassOverride
-    → Integration.config.monitorSettings.polling
+per-asset setting (the asset's Monitoring tab)
+  → Class override
+    → Integration (its Monitoring tab)
       (or the Manual tier, for assets with no integration)
         → the source default
 ```
@@ -30,7 +30,7 @@ what draws the tier badges in the asset modal.
 
 Every **Inherit** option is labelled with what you would actually inherit, so
 you can see the fallback without clicking through. Where a tier sets the method
-it names the tier and the method — *"Inherit (FMG-CORE: REST API)"*,
+it names the tier and the method — *"Inherit (FortiManager: REST API)"*,
 *"Inherit (class override: SNMP)"* — and otherwise the source default:
 *"Inherit (Source Manual: ICMP)"*, or *"… : not delivered"* for a stream the
 source has no default for. Manual Monitoring, the bottom tier, has no Inherit
@@ -335,7 +335,7 @@ method on the asset.
 
 **Response-time only**, on the FortiManager source only. It asks FortiManager's
 own device database instead of touching the device: one native `/dvmdb` call
-covers the whole fleet, so ~200 gates cost **one round trip** — and it reaches a
+covers the whole fleet, so a fleet of hundreds of gates costs **one round trip** — and it reaches a
 gate Polaris has no route to, since only FortiManager must be reachable.
 
 Keyed by **serial, never the FMG device name**. FortiManager's device name
@@ -389,7 +389,7 @@ FortiManager 7.4.7+ / 7.6.2+ do not accept an `access_token` query string.
 Polaris uses the Bearer `Authorization` header exclusively, and the standalone
 FortiGate integration uses the same pattern.
 
-> **Never call `/sys/logout`.** Polaris authenticates with a predefined REST API
+> **Polaris never calls `/sys/logout`.** It authenticates with a predefined REST API
 > Admin api-key, which per Fortinet's own best-practices guide is permanent and
 > shares one session per user. A logout tears that shared session out from
 > under the split-role monitor and discovery processes and causes RPC `-11`

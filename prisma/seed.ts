@@ -52,7 +52,7 @@ async function main() {
     update: {},
     create: {
       key:   "branding",
-      value: { appName: "Polaris", subtitle: "Network Management Tool", logoUrl: "/img/brand/polaris-symbol-dark.png" },
+      value: { appName: "Polaris", subtitle: "Monitoring and Asset Management", logoUrl: "/img/brand/polaris-symbol-dark.png" },
     },
   });
 
