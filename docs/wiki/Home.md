@@ -113,10 +113,11 @@ with one is worth more than an install with none.
 
 ## Versions
 
-The version in the sidebar reads `<major>.<minor>.<commit count>`. The major
-and minor live in `package.json`; the patch is the git commit count, computed
-at runtime. It is embedded in backup filenames, so a backup always names the
-build that produced it.
+The version in the sidebar reads `<major>.<minor>.<patch>`. A release is
+tagged `v<major>.<minor>.0`, and the patch counts the commits since it, so it
+starts again at every release (1.0.0, 1.0.1 … then 1.1.0). It is embedded in
+backup filenames, so a backup always names the build that produced it. See
+[Updates](Updates#versions).
 
 ## A note on scale
 

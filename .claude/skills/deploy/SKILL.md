@@ -156,7 +156,7 @@ operator-set → a default in `deploy/setup-*.sh` if the install scripts write `
 
 - `POLARIS_PROXY_CERT_PATH` and `POLARIS_PUBLIC_URL` are required in production; boot fails fast without them. `TRUST_PROXY` defaults to `"1"` behind nginx.
 - `SESSION_SECRET` is required in production. `POLARIS_SECRET_KEY` unset = secrets stored in plaintext (a watch-severity reason); set it and restart to seal, and keep a copy off-host.
-- The version patch is the git commit count (`src/utils/version.ts`, `POLARIS_BUILD_COMMIT_COUNT` in Docker); never edit the patch in `package.json`.
+- The version patch counts commits since the `v<major>.<minor>.0` tag (else the last package.json version bump) — `src/utils/version.ts`, `POLARIS_BUILD_VERSION` in Docker; never edit the patch in `package.json`. A feature release = bump the minor, merge, then tag the merge commit `v<major>.<minor>.0` and push the tag, only on the user's go-ahead.
 - Operator unit customization lives in `<unit>.d/*.conf` drop-ins — direct edits to the synced unit files or `/etc/nginx/conf.d/polaris.conf` are clobbered on the next update.
 - The wizard is unauthenticated; `.setup-complete` stops it from re-running on a host whose `.env` vanished.
 - Disk severity tiers: watch 20–30 % free, amber 10–20 %, red < 10 % (sidebar banner).

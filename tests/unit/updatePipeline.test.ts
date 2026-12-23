@@ -680,6 +680,7 @@ d("checkForUpdates — measures against the RUNNING commit, not the checkout's H
   const RUNNING = "a".repeat(40);
   const PULLED = "b".repeat(40);
   const REMOTE_NEWER = "c".repeat(40);
+  const BUMP = "d".repeat(40);
 
   /** git as seen by checkForUpdates on the nightly train (origin/HEAD resolves). */
   function stubGit(opts: { head: string; remote: string; running: string | null | undefined }) {
@@ -688,7 +689,9 @@ d("checkForUpdates — measures against the RUNNING commit, not the checkout's H
       stdout: {
         "git rev-list -n 1 HEAD": opts.head + "\n",
         "git rev-list -n 1 origin/HEAD": opts.remote + "\n",
-        "git rev-list --count origin/HEAD": "2792\n",
+        // No v0.9.0 tag: the target's patch counts from its last version bump.
+        "git log -1 --format=%H": BUMP + "\n",
+        [`git rev-list --count ${BUMP}..origin/HEAD`]: "2792\n",
         "git rev-list --count ": "5\n",
         "git log --oneline ": "cccccc1 fix: one\ncccccc2 fix: two\n",
         "git show origin/HEAD:package.json": JSON.stringify({ version: "0.9.0" }),

@@ -49,7 +49,10 @@ vi.mock("node:fs", async (orig) => {
 vi.mock("../../src/db.js", () => import("./_dbStub.js"));
 vi.mock("../../src/services/eventLogService.js", (orig) =>
   import("./_eventLogStub.js").then((s) => s.withEventLogStubs(orig)));
-vi.mock("../../src/utils/version.js", () => ({
+// The release-anchor rule (resolveReleasePatch and friends) stays real: it runs
+// its git calls through the stubbed exec runner below.
+vi.mock("../../src/utils/version.js", async (orig) => ({
+  ...(await orig<typeof import("../../src/utils/version.js")>()),
   getAppVersion: () => "0.99.500",
   getRunningCommit: () => null,
 }));
@@ -205,20 +208,40 @@ describe("checkForUpdates — remote, train and ref selection", () => {
     expect(calls).toContain("git rev-list -n 1 v1.2.0");
   });
 
-  it("an available update carries the version computed from the target's package.json and commit count", async () => {
+  it("an available update carries the target's version: patch = commits since its last package.json version bump when no release tag exists", async () => {
     _setRunningCommitForTests("1111111");
+    const bump = "dddddddddddddddddddddddddddddddddddddddd";
     shell([
       { match: "git rev-list -n 1 HEAD", out: "1111111aaaa" },
       { match: "git rev-list -n 1 origin/HEAD", out: "2222222bbbb" },
       { match: "git rev-list --count 1111111..origin/HEAD", out: "3\n" },
       { match: "git log --oneline", out: "2222222 c\n2222221 b\n2222220 a\n" },
       { match: "git show origin/HEAD:package.json", out: JSON.stringify({ version: "0.42.0" }) },
-      { match: "git rev-list --count origin/HEAD", out: "1234\n" },
+      { match: "refs/tags/v0.42.0", fail: true },
+      { match: "git log -1 --format=%H", out: bump + "\n" },
+      { match: `git rev-list --count ${bump}..origin/HEAD`, out: "7\n" },
     ]);
     const s = await checkForUpdates();
-    expect(s).toMatchObject({ state: "available", latestVersion: "0.42.1234", commitsBehind: 3, currentCommit: "1111111", latestCommit: "2222222" });
+    expect(s).toMatchObject({ state: "available", latestVersion: "0.42.7", commitsBehind: 3, currentCommit: "1111111", latestCommit: "2222222" });
     expect(s.changes).toHaveLength(3);
     expect(s.note).toBeUndefined();
+    expect(calls).toContain('git log -1 --format=%H "-G^[[:space:]]*.version.:" origin/HEAD -- package.json');
+  });
+
+  it("counts the target's patch from the v<major>.<minor>.0 tag when that tag is an ancestor of the target", async () => {
+    _setRunningCommitForTests("1111111");
+    shell([
+      { match: "git rev-list -n 1 HEAD", out: "1111111aaaa" },
+      { match: "git rev-list -n 1 origin/HEAD", out: "2222222bbbb" },
+      { match: "git rev-list --count 1111111..origin/HEAD", out: "1\n" },
+      { match: "git show origin/HEAD:package.json", out: JSON.stringify({ version: "1.1.0" }) },
+      { match: "git rev-parse -q --verify refs/tags/v1.1.0^{commit}", out: "e".repeat(40) + "\n" },
+      { match: "git merge-base --is-ancestor v1.1.0 origin/HEAD", out: "" },
+      { match: "git rev-list --count v1.1.0..origin/HEAD", out: "4\n" },
+    ]);
+    const s = await checkForUpdates();
+    expect(s.latestVersion).toBe("1.1.4");
+    expect(calls.some((c) => c.startsWith("git log -1 --format=%H"))).toBe(false);
   });
 
   it("a failed fetch reports failed with the reason, and the status reads it back", async () => {

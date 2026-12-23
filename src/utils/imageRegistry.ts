@@ -6,7 +6,9 @@
  * checkForUpdates): a container has no .git tree to fetch, so "is there a
  * newer Polaris?" is answered by comparing this image's baked-in
  * POLARIS_BUILD_COMMIT_COUNT with the same variable in the config of the
- * published tag. Anonymous pulls only — the published image is public, and
+ * published tag. The version shown for that image is its own
+ * POLARIS_BUILD_VERSION (the patch restarts at every release, so it never
+ * orders builds). Anonymous pulls only — the published image is public, and
  * the registry's bearer-token challenge (ghcr.io, Docker Hub) is answered
  * with an anonymous token.
  */
@@ -20,6 +22,8 @@ export interface ImageRef {
 export interface ImageBuildInfo {
   /** POLARIS_BUILD_COMMIT_COUNT from the image's Env, or null when absent / unparseable. */
   commitCount: number | null;
+  /** POLARIS_BUILD_VERSION from the image's Env ("1.0.3"), or null when absent / not X.Y.Z — images built before 1.0 carry none. */
+  version: string | null;
   /** org.opencontainers.image.revision — the full commit SHA the image was built from. */
   revision: string | null;
   /** org.opencontainers.image.source — the repository URL. */
@@ -139,9 +143,12 @@ export async function fetchImageBuildInfo(ref: string, fetchImpl: FetchFn = fetc
   const labels: Record<string, string> = config?.config?.Labels ?? {};
   const countLine = env.find((e) => typeof e === "string" && e.startsWith("POLARIS_BUILD_COMMIT_COUNT="));
   const count = countLine ? Number.parseInt(countLine.split("=")[1], 10) : NaN;
+  const versionLine = env.find((e) => typeof e === "string" && e.startsWith("POLARIS_BUILD_VERSION="));
+  const version = versionLine ? versionLine.slice("POLARIS_BUILD_VERSION=".length).trim() : "";
 
   return {
     commitCount: Number.isFinite(count) && count > 0 ? count : null,
+    version: /^\d+\.\d+\.\d+$/.test(version) ? version : null,
     revision: labels["org.opencontainers.image.revision"] || null,
     source: labels["org.opencontainers.image.source"] || null,
     created: labels["org.opencontainers.image.created"] || config?.created || null,

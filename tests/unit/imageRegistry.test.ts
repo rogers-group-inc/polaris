@@ -118,6 +118,15 @@ describe("fetchImageBuildInfo", () => {
     expect((await fetchImageBuildInfo("ghcr.io/o/p:latest", fakeRegistry(["POLARIS_BUILD_COMMIT_COUNT=0"]).fn)).commitCount).toBeNull();
   });
 
+  it("reads the image's own version from POLARIS_BUILD_VERSION, null when absent or not X.Y.Z", async () => {
+    const read = async (env: string[]) => (await fetchImageBuildInfo("ghcr.io/o/p:latest", fakeRegistry(env).fn)).version;
+    expect(await read(["POLARIS_BUILD_VERSION=1.0.3", "POLARIS_BUILD_COMMIT_COUNT=6700"])).toBe("1.0.3");
+    expect(await read(["POLARIS_BUILD_COMMIT_COUNT=6700"])).toBeNull(); // an image built before 1.0
+    expect(await read(["POLARIS_BUILD_VERSION="])).toBeNull(); // a local build without the arg
+    expect(await read(["POLARIS_BUILD_VERSION=1.0"])).toBeNull();
+    expect(await read(["POLARIS_BUILD_VERSION=1.0.3; rm -rf /"])).toBeNull();
+  });
+
   it("throws when the registry refuses", async () => {
     const fn = (async () => new Response("", { status: 404 })) as typeof fetch;
     await expect(fetchImageBuildInfo("ghcr.io/o/p:latest", fn)).rejects.toThrow(/404/);

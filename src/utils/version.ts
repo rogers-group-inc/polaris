@@ -1,26 +1,43 @@
 /**
  * src/utils/version.ts — App version derivation.
  *
- * Version format: `<major>.<minor>.<patch>` where major+minor come from
- * package.json's `version` field and patch is the git commit count, so
- * the version always identifies the exact commit running.
+ * Version format: `<major>.<minor>.<patch>`. Major and minor come from
+ * package.json's `version` field. The patch counts the commits since the
+ * current major.minor was released, so it restarts at every release
+ * (1.0.0, 1.0.1, … then 1.1.0, 1.1.1, …). The release anchor is, in order:
  *
- * Resolution order for the patch:
- *   1. POLARIS_BUILD_COMMIT_COUNT env var — set by the Dockerfile from a
- *      build arg, since the runtime container has no .git directory to
- *      inspect at boot.
- *   2. `git rev-list --count HEAD` — the RHEL prod / dev fallback where
- *      the running tree is a real git checkout.
- *   3. "0" — last-resort fallback when neither is available.
+ *   1. the tag `v<major>.<minor>.0`, when it exists and is an ancestor of
+ *      the commit being versioned — the tagged commit itself reads X.Y.0;
+ *   2. otherwise the commit that last changed the `"version"` line of
+ *      package.json (a fork without tags, a clone that did not fetch tags,
+ *      or the window between merging a minor bump and tagging it);
+ *   3. otherwise the patch is 0.
+ *
+ * The patch is NOT an ordering key: it restarts at every release. Anything
+ * that must order two builds (the container image update check) compares
+ * POLARIS_BUILD_COMMIT_COUNT, the total commit count, instead.
+ *
+ * Resolution order for the running process:
+ *   1. POLARIS_BUILD_VERSION env var — the full version, baked into the
+ *      Docker image at build time (the runtime has no .git to ask).
+ *   2. The anchor rule above against HEAD — RHEL prod / dev, where the
+ *      running tree is a real git checkout.
+ *   3. `<major>.<minor>.0`.
+ *
+ * The rule is also computed in shell by .github/workflows/docker-publish.yml
+ * (step "Compute build version"); change both together.
  *
  * Computed once at module load and cached, since the answer never changes
  * for the life of the process.
  */
 
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const FALLBACK_VERSION = "1.0.0";
+const VERSION_FORMAT = /^\d+\.\d+\.\d+$/;
 
 function readPackageMajorMinor(): { majorMinor: string; raw: string } {
   try {
@@ -29,28 +46,93 @@ function readPackageMajorMinor(): { majorMinor: string; raw: string } {
       const p = join(here, rel);
       if (!existsSync(p)) continue;
       const pkg = JSON.parse(readFileSync(p, "utf-8"));
-      const raw: string = pkg.version || "0.9.0";
-      const [major, minor] = raw.split(".");
-      return { majorMinor: `${major}.${minor}`, raw };
+      const raw: string = pkg.version || FALLBACK_VERSION;
+      return { majorMinor: majorMinorOf(raw), raw };
     }
   } catch {}
-  return { majorMinor: "0.9", raw: "0.9.0" };
+  return { majorMinor: majorMinorOf(FALLBACK_VERSION), raw: FALLBACK_VERSION };
 }
 
-function resolvePatch(): string {
-  const baked = process.env.POLARIS_BUILD_COMMIT_COUNT;
-  if (baked && /^\d+$/.test(baked.trim())) return baked.trim();
-  try {
-    return execSync("git rev-list --count HEAD", { encoding: "utf-8" }).trim();
-  } catch {
-    return "0";
+/** "1.2.0" → "1.2". Pure. */
+export function majorMinorOf(version: string): string {
+  const [major, minor] = String(version).trim().replace(/^v/i, "").split(".");
+  return `${parseInt(major, 10) || 0}.${parseInt(minor, 10) || 0}`;
+}
+
+// ─── The release-anchor rule ──────────────────────────────────────────────
+//
+// Written once as a sequence of git calls (a generator yields each call's
+// argv and receives its stdout, or null when git exited non-zero), then
+// driven two ways: synchronously at module load, asynchronously by the
+// in-app updater, which must not block the event loop. Tests drive it with
+// a fake runner.
+
+/** Matches the top-level `"version":` line of package.json (git BRE). */
+export const VERSION_LINE_PATTERN = "^[[:space:]]*.version.:";
+
+export type GitRunSync = (args: string[]) => string | null;
+export type GitRunAsync = (args: string[]) => Promise<string | null>;
+
+function* releasePatchSteps(ref: string, majorMinor: string): Generator<string[], string, string | null> {
+  const tag = `v${majorMinor}.0`;
+  let anchor: string | null = null;
+  const tagSha = yield ["rev-parse", "-q", "--verify", `refs/tags/${tag}^{commit}`];
+  if (tagSha && tagSha.trim()) {
+    const isAncestor = yield ["merge-base", "--is-ancestor", tag, ref];
+    if (isAncestor !== null) anchor = tag;
   }
+  if (!anchor) {
+    const bump = yield ["log", "-1", "--format=%H", `-G${VERSION_LINE_PATTERN}`, ref, "--", "package.json"];
+    const sha = bump?.trim() ?? "";
+    if (/^[0-9a-f]{40}$/.test(sha)) anchor = sha;
+  }
+  if (!anchor) return "0";
+  const count = yield ["rev-list", "--count", `${anchor}..${ref}`];
+  const n = count?.trim() ?? "";
+  return /^\d+$/.test(n) ? n : "0";
 }
 
-const APP_VERSION = (() => {
+/** The patch for `ref` under the anchor rule, driven by a synchronous git runner. */
+export function resolveReleasePatchSync(ref: string, majorMinor: string, run: GitRunSync): string {
+  const steps = releasePatchSteps(ref, majorMinor);
+  let next = steps.next();
+  while (!next.done) next = steps.next(run(next.value));
+  return next.value;
+}
+
+/** The patch for `ref` under the anchor rule, driven by an asynchronous git runner. */
+export async function resolveReleasePatch(ref: string, majorMinor: string, run: GitRunAsync): Promise<string> {
+  const steps = releasePatchSteps(ref, majorMinor);
+  let next = steps.next();
+  while (!next.done) next = steps.next(await run(next.value));
+  return next.value;
+}
+
+/** Joins git argv into one shell command for an exec()-style runner. Every
+ *  argument outside a plain-word set is double-quoted (sh and cmd.exe both
+ *  honour that); none of the rule's arguments contains a double quote. Pure. */
+export function gitArgsToCommand(args: string[]): string {
+  return ["git", ...args].map((a) => (/^[A-Za-z0-9._\/@^:={}%-]+$/.test(a) ? a : `"${a}"`)).join(" ");
+}
+
+const gitSync: GitRunSync = (args) => {
+  try {
+    return execFileSync("git", args, { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return null;
+  }
+};
+
+/** The full version this process reports, from the baked image value or the
+ *  checkout. Exported for tests; production reads getAppVersion(). */
+export function resolveAppVersion(env: NodeJS.ProcessEnv = process.env, run: GitRunSync = gitSync): string {
+  const baked = env.POLARIS_BUILD_VERSION?.trim();
+  if (baked && VERSION_FORMAT.test(baked)) return baked;
   const { majorMinor } = readPackageMajorMinor();
-  return `${majorMinor}.${resolvePatch()}`;
-})();
+  return `${majorMinor}.${resolveReleasePatchSync("HEAD", majorMinor, run)}`;
+}
+
+const APP_VERSION = resolveAppVersion();
 
 export function getAppVersion(): string {
   return APP_VERSION;

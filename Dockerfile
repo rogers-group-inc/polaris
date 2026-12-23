@@ -35,16 +35,22 @@ RUN npm prune --omit=dev
 # ─── Runtime ──────────────────────────────────────────────────────────────────
 FROM node:24-trixie-slim AS runtime
 
-# Commit count from the build host. Baked into the runtime image as the
-# patch number for the sidebar version display, since the runtime has no
-# .git directory for `git rev-list --count HEAD` to inspect. Defaults to
-# "0" so a local `docker build` without --build-arg still produces a
-# usable image (version will read as <minor>.0).
+# Two build facts from the build host, baked in because the runtime has no
+# .git directory to ask (both computed by .github/workflows/docker-publish.yml):
+#   POLARIS_BUILD_VERSION       the version shown (1.0.3): patch = commits since
+#                               the v<major>.<minor>.0 tag, so it restarts at
+#                               every release (src/utils/version.ts owns the rule)
+#   POLARIS_BUILD_COMMIT_COUNT  the total commit count: the ORDERING key the
+#                               image update check compares, never displayed
+# A local `docker build` without --build-arg still works: the version reads
+# <major>.<minor>.0 and the update check says it cannot compare.
+ARG POLARIS_BUILD_VERSION=
 ARG POLARIS_BUILD_COMMIT_COUNT=0
 
 ENV NODE_ENV=production \
     PORT=3000 \
     POLARIS_STATE_DIR=/app/state \
+    POLARIS_BUILD_VERSION=${POLARIS_BUILD_VERSION} \
     POLARIS_BUILD_COMMIT_COUNT=${POLARIS_BUILD_COMMIT_COUNT}
 
 # fping batches the ICMP packet-loss sweep: ONE process per 500 targets rather

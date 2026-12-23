@@ -22,7 +22,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { logger } from "../utils/logger.js";
 import { prisma } from "../db.js";
-import { getAppVersion, getRunningCommit } from "../utils/version.js";
+import { getAppVersion, getRunningCommit, gitArgsToCommand, majorMinorOf, resolveReleasePatch } from "../utils/version.js";
 import { deriveNginxServerName, derivePolarisPort } from "../utils/publicUrl.js";
 import { renderNginxConfig } from "./nginxRenderer.js";
 import { getProxyConfig, saveProxyConfig } from "./proxyConfigService.js";
@@ -626,10 +626,18 @@ async function computeTargetInfo(ref: string): Promise<{
   let version = "unknown";
   try {
     const { stdout: pkg } = await execAsync(`git show ${ref}:package.json`, { cwd: APP_DIR });
-    const pkgVersion = JSON.parse(pkg).version || "0.9.0";
-    const [rMajor, rMinor] = pkgVersion.split(".");
-    const { stdout: count } = await execAsync(`git rev-list --count ${ref}`, { cwd: APP_DIR });
-    version = computeVersion(`${rMajor}.${rMinor}`, count.trim());
+    const majorMinor = majorMinorOf(JSON.parse(pkg).version || "1.0.0");
+    // The target's patch counts from ITS release anchor (the v<major>.<minor>.0
+    // tag, else its last package.json version bump), so a release-train target
+    // that IS a tag reads exactly X.Y.0. src/utils/version.ts owns the rule.
+    const patch = await resolveReleasePatch(ref, majorMinor, async (args) => {
+      try {
+        return (await execAsync(gitArgsToCommand(args), { cwd: APP_DIR })).stdout;
+      } catch {
+        return null;
+      }
+    });
+    version = computeVersion(majorMinor, patch);
   } catch {}
 
   return { currentCommit, checkoutCommit, latestCommit, commitsBehind, changes, version };
@@ -704,7 +712,9 @@ export function updateCheckIntervalMs(): number {
 
 /**
  * Container install: compare this image's baked-in commit count with the
- * published tag's. Reports "available" / "up-to-date" with updateMethod
+ * published tag's. The count orders builds; the version shown is the
+ * published image's own POLARIS_BUILD_VERSION (the patch restarts at every
+ * release, so it can never order two builds). Reports "available" / "up-to-date" with updateMethod
  * "image"; a registry failure or an image built without a commit count
  * reports "disabled" with a note, never "failed" (which the card reads as a
  * failed update).
@@ -733,7 +743,9 @@ export async function checkImageForUpdates(fetchImpl?: typeof fetch): Promise<Up
     image,
     checkedAt: base.checkedAt,
     currentVersion: readCurrentVersion(),
-    latestVersion: computeVersion(readPackageMinor(), info.commitCount),
+    // The published image names its own version. An image built before 1.0
+    // carries only the commit count, so read it the pre-1.0 way.
+    latestVersion: info.version ?? computeVersion(readPackageMinor(), info.commitCount),
     latestCommit: info.revision ? info.revision.slice(0, 7) : undefined,
     commitsBehind: Math.max(0, behind),
     method: _updateEnvironment.method,
@@ -747,24 +759,21 @@ function readPackageMinor(): string {
     for (const rel of ["../../package.json", "../package.json"]) {
       const p = join(__dirname, rel);
       if (existsSync(p)) {
-        const v = JSON.parse(readFileSync(p, "utf-8")).version || "0.9.0";
-        const [major, minor] = v.split(".");
-        return `${major}.${minor}`;
+        return majorMinorOf(JSON.parse(readFileSync(p, "utf-8")).version || "1.0.0");
       }
     }
   } catch {}
-  return "0.9";
+  return "1.0";
 }
 
-function computeVersion(majorMinor: string, commitCount: string | number): string {
-  return `${majorMinor}.${commitCount}`;
+function computeVersion(majorMinor: string, patch: string | number): string {
+  return `${majorMinor}.${patch}`;
 }
 
 // Running-process version is derived once at startup by src/utils/version.ts;
 // re-exporting under the original local name keeps the rest of this file
-// unchanged and keeps the "latest version" computation below (which still
-// uses readPackageMinor + computeVersion against an upstream commit count)
-// independent of the cached running-process value.
+// unchanged. The "latest version" computations (computeTargetInfo, the image
+// check) read the TARGET, never this cached running-process value.
 const readCurrentVersion = getAppVersion;
 
 function saveStatus() {

@@ -256,12 +256,16 @@ POLARIS_UPDATE_REPO=
 # compares this one against (default ghcr.io/rogers-group-inc/polaris:latest).
 # updateService.ts → checkImageForUpdates reads the tag's config blob
 # anonymously (utils/imageRegistry.ts) and compares its
-# POLARIS_BUILD_COMMIT_COUNT with this image's; it never pulls or restarts.
+# POLARIS_BUILD_COMMIT_COUNT with this image's (the ordering key); the version
+# it shows is that image's POLARIS_BUILD_VERSION. It never pulls or restarts.
 POLARIS_UPDATE_IMAGE=
 
-# Build-time only (Dockerfile ARG → ENV); never operator-set. The version patch
-# on a container install (utils/version.ts) and the image update check's
-# comparand. Unset on host installs, which count commits.
+# Build-time only (Dockerfile ARG → ENV, computed by docker-publish.yml); never
+# operator-set. POLARIS_BUILD_VERSION is the full version a container install
+# shows (utils/version.ts); POLARIS_BUILD_COMMIT_COUNT is the total commit count,
+# the image update check's ordering key, never displayed. Unset on host installs,
+# which read the checkout.
+POLARIS_BUILD_VERSION=
 POLARIS_BUILD_COMMIT_COUNT=
 
 # PEM bundle of extra CAs Node should trust, for networks that re-sign HTTPS
