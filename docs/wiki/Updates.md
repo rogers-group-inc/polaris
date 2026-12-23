@@ -125,12 +125,21 @@ check the log.
 ## Versions
 
 ```
-<major>.<minor>.<git commit count>
+<major>.<minor>.<patch>
 ```
 
-The major and minor live in `package.json`; the **patch is the commit count**,
-computed at runtime. The full string appears in the sidebar and in backup
-filenames.
+A release is tagged `v<major>.<minor>.0` and reads exactly that. The **patch
+counts the commits since the release**, so it starts again at every release:
+1.0.0, 1.0.1, 1.0.2 … then 1.1.0 when the next feature release ships. The major
+and minor live in `package.json`. The full string appears in the sidebar and in
+backup filenames.
+
+Because the patch restarts, compare the major and minor first: 1.1.0 is newer
+than 1.0.57. The update check never compares version strings — a host install
+compares commits, and a container install compares each image's total commit
+count — so the restart cannot confuse it. Versions before 1.0 used the total
+commit count as the patch (0.9.6000 and so on); 1.0.0 is the first release under
+this scheme.
 
 ---
 

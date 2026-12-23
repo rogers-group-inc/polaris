@@ -248,8 +248,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history needed so `git rev-list --count HEAD` returns the
-          # real commit count for the sidebar version display.
+          # Full history and tags, so the version step below can find the
+          # release anchor and count commits.
           fetch-depth: 0
           # This job holds packages:write and id-token:write. It never pushes
           # to the repository, so the checkout token must not be left behind
@@ -283,9 +283,27 @@ jobs:
               ;;
           esac
 
-      - name: Compute commit count
+      # Two facts baked into the image (see the Dockerfile's runtime stage):
+      #   count    total commits: the ordering key the image update check compares
+      #   version  what the sidebar shows. The patch counts commits since the
+      #            release anchor: tag v<major>.<minor>.0 when it is an ancestor
+      #            of HEAD, else the commit that last changed package.json's
+      #            "version" line, else 0. Same rule as resolveReleasePatch in
+      #            src/utils/version.ts; change both together.
+      - name: Compute build version
         id: commit-count
-        run: echo "count=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          mm=$(jq -r '.version' package.json | cut -d. -f1,2)
+          tag="v${mm}.0"
+          if git rev-parse -q --verify "refs/tags/${tag}^{commit}" >/dev/null && git merge-base --is-ancestor "$tag" HEAD; then
+            anchor="$tag"
+          else
+            anchor=$(git log -1 --format=%H '-G^[[:space:]]*.version.:' HEAD -- package.json)
+          fi
+          if [ -n "$anchor" ]; then patch=$(git rev-list --count "${anchor}..HEAD"); else patch=0; fi
+          echo "count=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=${mm}.${patch}" >> "$GITHUB_OUTPUT"
+          echo "Build version ${mm}.${patch} (anchor: ${anchor:-none}), commit count $(git rev-list --count HEAD)."
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -320,6 +338,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             POLARIS_BUILD_COMMIT_COUNT=${{ steps.commit-count.outputs.count }}
+            POLARIS_BUILD_VERSION=${{ steps.commit-count.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

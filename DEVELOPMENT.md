@@ -266,7 +266,8 @@ node scripts/capture-screenshots.mjs --base http://127.0.0.1:3000 \
 ```
 
 It uses the locally installed Chrome, so `playwright install` is not needed. Start the
-app with `-e POLARIS_BUILD_COMMIT_COUNT=$(git rev-list --count HEAD)` for a shooting run:
+app with `-e POLARIS_BUILD_VERSION=<the checkout's version>` for a shooting run (print it with
+`npx tsx -e "import('./src/utils/version.ts').then((m) => console.log(m.getAppVersion()))"`):
 a worktree's `.git` is meaningless inside the container, so otherwise the sidebar's version
 reads `x.y.0` in every image. **Screenshots
 come from seeded synthetic data only, never from a production install** — a real one's

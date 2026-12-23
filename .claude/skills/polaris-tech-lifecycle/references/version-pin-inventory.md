@@ -475,9 +475,9 @@ no number to compare).
 
 Do not "bump" these:
 
-- **The Polaris version.** `package.json` holds `<major>.<minor>` and the patch is the git
-  commit count, computed at runtime by `src/utils/version.ts`. Bump the minor only when cutting
-  a named release.
+- **The Polaris version.** `package.json` holds `<major>.<minor>` and the patch counts the
+  commits since the `v<major>.<minor>.0` tag, computed at runtime by `src/utils/version.ts`.
+  Bump the minor only when cutting a feature release, then tag it.
 - **`agent/VERSION`.** The agent's own version, decoupled from Polaris's, and the thing the
   fleet's upgrade check compares against.
 - **The encrypted-backup magic header.** A format marker, not a version to increment.

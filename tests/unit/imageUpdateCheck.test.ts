@@ -44,10 +44,22 @@ describe("checkImageForUpdates", () => {
     expect(s.state).toBe("available");
     expect(s.updateMethod).toBe("image");
     expect(s.commitsBehind).toBe(11);
-    expect(s.latestVersion).toMatch(/\.3962$/);
+    expect(s.latestVersion).toMatch(/\.3962$/); // an image built before 1.0 names no version: read the count
     expect(s.latestCommit).toBe("43f9a1c");
     expect(s.source).toBe("https://github.com/rogers-group-inc/polaris");
     expect(s.checkedAt).toBeTruthy();
+  });
+
+  it("shows the published image's own version, but still orders by commit count", async () => {
+    // The patch restarts at every release: 1.1.2 is newer than a running 1.0.40,
+    // and only the commit count can say so.
+    h.fetchImageBuildInfo.mockResolvedValue({ commitCount: 3962, version: "1.1.2", revision: null, source: null, created: null });
+    const s = await checkImageForUpdates();
+    expect(s.state).toBe("available");
+    expect(s.latestVersion).toBe("1.1.2");
+    expect(s.commitsBehind).toBe(11);
+    h.fetchImageBuildInfo.mockResolvedValue({ commitCount: 3940, version: "1.0.9", revision: null, source: null, created: null });
+    expect((await checkImageForUpdates()).state).toBe("up-to-date");
   });
 
   it("reports up-to-date when the published build is the same or older", async () => {

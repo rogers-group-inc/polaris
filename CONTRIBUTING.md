@@ -128,9 +128,10 @@ validate a backup or restore change — use the podman stack for that
   `(line N)` refs, every service has a touches entry, every referenced path exists,
   every reference file linked and under size), but they can't judge prose accuracy —
   that's on you.
-- **Version is automatic** — patch = git commit count (`src/utils/version.ts`).
-  Never edit the patch in `package.json`; bump the minor only when cutting a
-  named release.
+- **Version is automatic** — the patch counts the commits since the
+  `v<major>.<minor>.0` release tag (`src/utils/version.ts`), so it restarts at
+  every release. Never edit the patch in `package.json`; bump the minor only when
+  cutting a feature release, then tag the merge commit `v<major>.<minor>.0`.
 - **Before pushing**, re-read `README.md`, `docs/INSTALL.md` (fresh installs),
   `docs/UPGRADING.md` (what an existing host has to do), the `deploy/` scripts,
   and the Dockerfile for anything the change invalidated.
