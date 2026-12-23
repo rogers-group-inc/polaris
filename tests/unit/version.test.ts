@@ -48,7 +48,8 @@ describe("getAppVersion", () => {
     const tag = `v${majorMinorOf(pkg.version)}.0`;
     let anchor = "";
     try {
-      git(`git rev-parse -q --verify refs/tags/${tag}^{commit}`);
+      // Quoted: cmd.exe (Windows) eats an unquoted caret.
+      git(`git rev-parse -q --verify "refs/tags/${tag}^{commit}"`);
       git(`git merge-base --is-ancestor ${tag} HEAD`);
       anchor = tag;
     } catch {
@@ -152,7 +153,7 @@ describe("helpers", () => {
   it("gitArgsToCommand quotes only what a shell would act on", () => {
     expect(gitArgsToCommand(["rev-list", "--count", "v1.0.0..origin/HEAD"])).toBe("git rev-list --count v1.0.0..origin/HEAD");
     expect(gitArgsToCommand(["rev-parse", "-q", "--verify", "refs/tags/v1.0.0^{commit}"])).toBe(
-      "git rev-parse -q --verify refs/tags/v1.0.0^{commit}",
+      'git rev-parse -q --verify "refs/tags/v1.0.0^{commit}"',
     );
     expect(gitArgsToCommand([`-G${VERSION_LINE_PATTERN}`])).toBe(`git "-G${VERSION_LINE_PATTERN}"`);
   });

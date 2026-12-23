@@ -119,6 +119,29 @@ describe("createSettingStore.save", () => {
   });
 });
 
+describe("createSettingStore.createIfAbsent", () => {
+  it("inserts with skipDuplicates and primes the cache when it created the row", async () => {
+    stubbed(prisma.setting.createMany).mockResolvedValue({ count: 1 });
+    const { store } = makeStore();
+    expect(await store.createIfAbsent({ n: 4 })).toBe(true);
+    expect(prisma.setting.createMany).toHaveBeenCalledWith({ data: [{ key: "k1", value: { n: 4 } }], skipDuplicates: true });
+    expect(prisma.setting.upsert).not.toHaveBeenCalled();
+    expect(store.peek()).toEqual({ n: 4 });
+  });
+
+  it("writes nothing over an existing row and drops the cache, so the next get reads the winner", async () => {
+    stubbed(prisma.setting.findUnique).mockResolvedValue({ value: { n: 1 } });
+    const { store } = makeStore();
+    await store.get();
+    stubbed(prisma.setting.createMany).mockResolvedValue({ count: 0 });
+    stubbed(prisma.setting.findUnique).mockResolvedValue({ value: { n: 7 } });
+    expect(await store.createIfAbsent({ n: 4 })).toBe(false);
+    expect(prisma.setting.upsert).not.toHaveBeenCalled();
+    expect(store.peek()).toBeNull();
+    expect(await store.get()).toEqual({ n: 7 });
+  });
+});
+
 describe("createSettingStore.invalidate", () => {
   it("forces the next get to hit the DB", async () => {
     stubbed(prisma.setting.findUnique).mockResolvedValueOnce({ value: { n: 1 } }).mockResolvedValueOnce({ value: { n: 2 } });

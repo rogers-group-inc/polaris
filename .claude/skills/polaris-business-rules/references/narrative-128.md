@@ -152,7 +152,8 @@ What replaced them: `ipv6Config` holds `{ enabled, setBy, installHostAddresses }
 `initializeIpv6Setting` runs once per boot on the migrations role
 (`jobs/initIpv6Setting.ts`, listed with the other one-shot startup jobs in
 `src/app.ts`); it does nothing when a decision exists, so the row is its own
-marker, and otherwise writes the host detection with `setBy: "install"` and an
+marker, and otherwise writes the host detection (insert-if-absent, so a decision
+an operator saves while it runs is kept) with `setBy: "install"` and an
 `settings.ipv6.initialized` Event. An existing install makes that decision on the
 first start of the version carrying it. A monitor or discovery process that
 boots before web reads the same host detection until the row lands. From then on
