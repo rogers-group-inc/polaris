@@ -34,7 +34,17 @@ and the next check tries again.
 
 ## What the updater does
 
-**Check for Updates** fetches and reports what is available.
+**Check for Updates** fetches and reports what is available. A check usually
+takes seconds. It can take a few minutes when the fetch is large, for example
+the first check after the project's history was rewritten for 1.0, which
+downloads the whole repository again (about 600 MB). The card waits as long as
+the fetch runs. While it is checking, a **Cancel** button replaces
+**Dismiss**: it stops the fetch and leaves the card as it was.
+
+A git install still on 0.9 can't update itself to 1.0: its updater stops the
+fetch after 30 seconds, and the rewritten history is not a fast-forward. Move it
+once by hand, as described in *Updating a 0.9 git install to 1.0* in
+[`docs/UPGRADING.md`](https://github.com/rogers-group-inc/polaris/blob/main/docs/UPGRADING.md).
 
 **A firmware upgrade in progress.** An update restarts Polaris, and a
 [firmware upgrade](Assets#firmware) is run by Polaris itself, so restarting

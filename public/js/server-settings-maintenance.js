@@ -2434,12 +2434,55 @@ async function checkForUpdatesUI() {
   // re-rendered the plain check state (prod, 2026-09-10). Tolerate a missing
   // span anyway: a dead button is the worst outcome here.
   var statusEl = document.getElementById("update-check-status") || { innerHTML: "" };
+  var idleLabel = btn.textContent;
+  var gen = ++_updateCheckGen;
   btn.disabled = true;
-  btn.textContent = "Checking...";
-  statusEl.innerHTML = '<span style="color:var(--color-text-tertiary)">Fetching latest version...</span>';
+  btn.textContent = "Checking";
+  statusEl.innerHTML = '<span style="color:var(--color-text-tertiary)">Fetching latest version</span>';
+
+  // While the check runs, Cancel stands where Dismiss was (or beside the
+  // check button on cards without one). Cancel stops the git fetch on the
+  // server and puts this card back the way it was.
+  var dismiss = document.getElementById("btn-dismiss-update");
+  var cancel = document.createElement("button");
+  cancel.className = "btn btn-secondary";
+  cancel.id = "btn-cancel-update-check";
+  cancel.textContent = "Cancel";
+  if (dismiss) {
+    dismiss.style.display = "none";
+    dismiss.parentNode.insertBefore(cancel, dismiss);
+  } else {
+    btn.parentNode.insertBefore(cancel, btn.nextSibling);
+  }
+  function settle() {
+    cancel.remove();
+    if (dismiss) dismiss.style.display = "";
+    btn.textContent = idleLabel;
+    btn.disabled = false;
+  }
+  cancel.addEventListener("click", async function () {
+    _updateCheckGen++; // the pending answer is now stale
+    cancel.disabled = true;
+    try { await api.serverSettings.cancelUpdateCheck(); } catch (_) { /* the fetch dies with the page anyway */ }
+    settle();
+    statusEl.innerHTML = '<span style="color:var(--color-text-tertiary)">Check cancelled.</span>';
+  });
 
   try {
     var result = await api.serverSettings.checkForUpdates();
+    // A long fetch outlasts the request: the server answers "checking" and
+    // keeps going, so poll the status until it settles.
+    while (gen === _updateCheckGen && result && result.state === "checking") {
+      await new Promise(function (r) { setTimeout(r, 3000); });
+      if (gen !== _updateCheckGen) break;
+      result = await api.serverSettings.getUpdateStatus();
+    }
+    if (gen !== _updateCheckGen) return; // cancelled, or a newer check took over
+    settle();
+    if (result.cancelled) {
+      statusEl.innerHTML = '<span style="color:var(--color-text-tertiary)">Check cancelled.</span>';
+      return;
+    }
 
     if (result.updateMethod === "image") {
       renderImageUpdate(result);
@@ -2471,12 +2514,17 @@ async function checkForUpdatesUI() {
       statusEl.innerHTML = '<span style="color:var(--color-danger)">' + escapeHtml(result.error || "Check failed") + '</span>';
     }
   } catch (err) {
+    if (gen !== _updateCheckGen) return;
+    settle();
     statusEl.innerHTML = '<span style="color:var(--color-danger)">' + escapeHtml(err.message) + '</span>';
   }
 
   btn.textContent = "Check for Updates";
   btn.disabled = false;
 }
+
+// Bumped by each check and by Cancel; an answer from an older check is ignored.
+var _updateCheckGen = 0;
 
 function renderUpdateAvailable(result) {
   var area = document.getElementById("update-status-area");

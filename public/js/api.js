@@ -2001,6 +2001,7 @@ const api = {
     // their name before the restart.
     restart: (abortFirmwareRuns) => request("POST", "/server-settings/restart", abortFirmwareRuns ? { abortFirmwareRuns: true } : undefined),
     checkForUpdates: () => request("GET", "/server-settings/updates/check"),
+    cancelUpdateCheck: () => request("POST", "/server-settings/updates/check/cancel"),
     getUpdateStatus: () => request("GET", "/server-settings/updates/status"),
     // Auth-only, redacted { state, step } — the nav bar's update panel for
     // users who cannot read the full status above.

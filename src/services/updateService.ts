@@ -405,6 +405,9 @@ export interface UpdateStatus {
     | "failed"
     | "restarting"
     | "disabled";
+  /** Set only on the answer to a check that was cancelled: the status shown is
+   *  the one from before that check. Never stored. */
+  cancelled?: boolean;
   step?: string;
   steps?: {
     name: string;
@@ -912,11 +915,64 @@ export async function getRecentCommits(
 }
 
 /**
- * Check if a newer version is available on the remote.
+ * How long a `git fetch` (or `git pull`) against the update repository may run.
+ * Normally a fetch moves a few commits in seconds, but the first fetch after
+ * the repository's history is rewritten re-downloads all of it (about 600 MiB
+ * at 1.0, 100-150 s on real installs). The old 30 s limit failed every such
+ * check with a bare "Command failed: git fetch". The check runs in the
+ * background (see checkForUpdates) and can be cancelled, so a long limit costs
+ * nothing when the network is fine.
  */
-export async function checkForUpdates(): Promise<UpdateStatus> {
+const GIT_FETCH_TIMEOUT_MS = 15 * 60_000;
+
+/** The check in flight: one at a time, shared by the card and the scheduled job. */
+let _checkInFlight: {
+  promise: Promise<UpdateStatus>;
+  controller: AbortController;
+  /** The status before the check began, restored when it is cancelled. */
+  prior: UpdateStatus;
+} | null = null;
+
+/**
+ * Check if a newer version is available on the remote.
+ *
+ * A second call while a check runs joins it rather than starting another
+ * fetch. `cancelUpdateCheck()` aborts it: the fetch is killed and the status
+ * goes back to what it was before the check, marked `cancelled`.
+ */
+export function checkForUpdates(): Promise<UpdateStatus> {
+  if (_checkInFlight) return _checkInFlight.promise;
+  const controller = new AbortController();
+  const prior = getUpdateStatus();
+  const promise = runUpdateCheck(controller.signal)
+    // A cancelled check answers with what cancelUpdateCheck restored; it never
+    // writes _status itself, since a newer check may own it by now.
+    .then((result) => (controller.signal.aborted ? { ...prior, cancelled: true } : result))
+    .finally(() => {
+      if (_checkInFlight?.controller === controller) _checkInFlight = null;
+    });
+  _checkInFlight = { promise, controller, prior };
+  return promise;
+}
+
+/**
+ * Cancel the update check in flight, if any. Returns the restored status
+ * (marked `cancelled`), or the current status when nothing was running.
+ */
+export function cancelUpdateCheck(): UpdateStatus {
+  const flight = _checkInFlight;
+  if (!flight) return getUpdateStatus();
+  _checkInFlight = null;
+  flight.controller.abort();
+  _status = { ...flight.prior };
+  return { ...getUpdateStatus(), cancelled: true };
+}
+
+async function runUpdateCheck(signal: AbortSignal): Promise<UpdateStatus> {
   if (_updateEnvironment.imageMode) {
-    _status = await checkImageForUpdates();
+    const image = await checkImageForUpdates();
+    if (signal.aborted) return _status;
+    _status = image;
     return _status;
   }
   if (!_updateEnvironment.available) {
@@ -924,13 +980,17 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
     return _status;
   }
   const train = await getUpdateTrain();
+  // Past this point a cancelled check writes nothing: cancelUpdateCheck has
+  // already restored the earlier status, and a newer check may be running.
+  if (signal.aborted) return _status;
   _status = { state: "checking", currentVersion: readCurrentVersion(), train };
 
   try {
     // Make sure origin points at the configured update repo (POLARIS_UPDATE_REPO)
     // before fetching. Fetch branches AND tags so both trains have fresh refs.
     await ensureUpdateRemote();
-    await execAsync("git fetch --all --tags --prune", { cwd: APP_DIR, timeout: 30000 });
+    await execAsync("git fetch --all --tags --prune", { cwd: APP_DIR, timeout: GIT_FETCH_TIMEOUT_MS, signal });
+    if (signal.aborted) return _status;
 
     // Resolve the comparison target: the update branch tip (nightly) or the
     // latest release tag (release).
@@ -938,6 +998,7 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
     let releaseTag: string | undefined;
     if (train === "release") {
       const tag = await latestReleaseTag();
+      if (signal.aborted) return _status;
       if (!tag) {
         // Release train, but nothing tagged yet — report up-to-date with a note
         // rather than an error. Activates automatically once a release is cut.
@@ -959,6 +1020,7 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
     }
 
     const info = await computeTargetInfo(ref);
+    if (signal.aborted) return _status;
 
     if (info.currentCommit === info.latestCommit) {
       _status = {
@@ -1002,6 +1064,7 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
     };
     return _status;
   } catch (err: any) {
+    if (signal.aborted) return _status;
     _status = {
       state: "failed",
       error: "Failed to check for updates: " + (err.message || String(err)),
@@ -1213,7 +1276,7 @@ export async function applyUpdate(
         // nightly to release may be checking out an earlier tagged commit.
         await execAsync("git fetch --all --tags --prune", {
           cwd: APP_DIR,
-          timeout: 60000,
+          timeout: GIT_FETCH_TIMEOUT_MS,
         });
         const tag = await latestReleaseTag();
         if (!tag) {
@@ -1235,7 +1298,7 @@ export async function applyUpdate(
         }
         const { stdout } = await execAsync("git pull --ff-only", {
           cwd: APP_DIR,
-          timeout: 60000,
+          timeout: GIT_FETCH_TIMEOUT_MS,
         });
         setStep(1, "done", discardedNote + (stdout.trim().split("\n").pop() || "Updated"));
       }

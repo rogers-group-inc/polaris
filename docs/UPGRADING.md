@@ -22,10 +22,46 @@ underneath the app rather than the app itself.
 | turn on IPv6 for an existing Docker / podman install | *Turning on IPv6 in an existing container install* |
 | turn on automatic certificate renewal (ACME or a watched folder) | *Automatic certificate renewal on an existing install* |
 | update an install last updated before June 2026 | *Updating an install older than June 2026* |
+| update a git install from 0.9 to 1.0 ("Failed to check for updates: Command failed: git fetch") | *Updating a 0.9 git install to 1.0* |
 
 Each one stops the service, so each one wants a maintenance window. None of them
 is on a schedule — do them when the Platform Lifecycle card (Server Settings →
 Maintenance) says the component is past, or approaching, its end of life.
+
+---
+
+## Updating a 0.9 git install to 1.0
+
+The project's history was rewritten before the 1.0 release, so every commit id
+changed. A git-based install (RHEL / Ubuntu) on any 0.9 version cannot follow
+it in place:
+
+- **Check for Updates fails** with "Failed to check for updates: Command
+  failed: git fetch --all --tags --prune". The first fetch after the rewrite
+  downloads the whole repository again (about 600 MB), and the 0.9 updater
+  stops a fetch after 30 seconds. From 1.0 on the updater allows 15 minutes and
+  the check can be cancelled.
+- **Apply Update would refuse** even after a fetch: the 0.9 updater pulls with
+  `git pull --ff-only`, and the rewritten branch is not a fast-forward of the
+  old one.
+
+Move the checkout once by hand, then let the updater do the rest. Untracked
+files (`.env`, `data/`, uploads) are not touched.
+
+```bash
+cd /opt/polaris
+sudo -u polaris git fetch --all --tags --prune   # a few minutes
+sudo -u polaris git reset --hard origin/main
+```
+
+Then open Server Settings → Maintenance and click **Check for Updates**. The
+card notes that the checkout is ahead of the running build; **Apply Update**
+installs, builds, migrates and restarts as usual (its pull step reports the
+code is already current).
+
+Container installs are not affected: they pull images, not git history.
+
+An install that predates June 2026 also needs the next section first.
 
 ---
 
@@ -41,7 +77,7 @@ scrubs and similar) were removed on 2026-11-09. An install whose code predates
 Such an install updates in two steps:
 
 1. **Update to the last release that still carries those jobs** — commit
-   `47dcfb643` (version `0.9.5447`) — and let every role start once, so the
+   `1270b0e00` (version `0.9.5447`) — and let every role start once, so the
    jobs run.
    - git-based installs (RHEL / Ubuntu). The updaters always move to the
      branch tip, so this step is by hand. Take a backup first.
@@ -50,7 +86,7 @@ Such an install updates in two steps:
      sudo systemctl stop polaris.target
      cd /opt/polaris
      sudo -u polaris git fetch origin
-     sudo -u polaris git checkout 47dcfb643
+     sudo -u polaris git checkout 1270b0e00
      sudo -u polaris npm ci --include=dev
      sudo -u polaris npm run build
      sudo -u polaris npx prisma migrate deploy
