@@ -19,7 +19,7 @@
  * @vitest-environment happy-dom
  */
 
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { serverSettingsSource } from "./_serverSettingsSource.js";
 
 const SETTINGS_JS = serverSettingsSource();
@@ -52,15 +52,24 @@ const FAILED_STATUS = {
 type Harness = {
   renderFailed: (status: unknown) => void;
   check: () => Promise<void>;
-  calls: { checkForUpdates: number };
+  calls: { checkForUpdates: number; cancel: number; status: number };
 };
 
-/** Build both functions against a fake `api` whose check resolves as given. */
-function harness(checkResult: unknown): Harness {
-  const calls = { checkForUpdates: 0 };
+/** Build both functions against a fake `api` whose check resolves as given
+ *  (a function is called for each answer, so a test can hold it pending). */
+function harness(
+  checkResult: unknown | (() => Promise<unknown>),
+  statusResults: unknown[] = [],
+): Harness {
+  const calls = { checkForUpdates: 0, cancel: 0, status: 0 };
   const api = {
     serverSettings: {
-      checkForUpdates: async () => { calls.checkForUpdates++; return checkResult; },
+      checkForUpdates: async () => {
+        calls.checkForUpdates++;
+        return typeof checkResult === "function" ? (checkResult as () => Promise<unknown>)() : checkResult;
+      },
+      getUpdateStatus: async () => statusResults[calls.status++] ?? statusResults[statusResults.length - 1],
+      cancelUpdateCheck: async () => { calls.cancel++; return { ...FAILED_STATUS, cancelled: true }; },
       dismissUpdate: async () => {},
     },
   };
@@ -74,6 +83,7 @@ function harness(checkResult: unknown): Harness {
       "function renderUpdateAvailable() {}",
       "function applyUpdateUI() {}",
       "var _dbLoaded = true;",
+      "var _updateCheckGen = 0;",
       extractFn(SETTINGS_JS, "renderUpdateFailed"),
       extractFn(SETTINGS_JS, "checkForUpdatesUI"),
       "return { renderFailed: renderUpdateFailed, check: checkForUpdatesUI };",
@@ -110,6 +120,62 @@ describe("Update Failed card — Check Again", () => {
     expect(document.getElementById("update-check-status")!.textContent).toContain("Up to date (v0.9.1)");
     expect(btn.disabled).toBe(false);
     expect(btn.textContent).toBe("Check for Updates");
+  });
+
+  it("while the check runs, Cancel stands where Dismiss was; the answer puts Dismiss back", async () => {
+    let answer!: (v: unknown) => void;
+    const h = harness(() => new Promise((r) => { answer = r; }));
+    h.renderFailed(FAILED_STATUS);
+    const dismiss = document.getElementById("btn-dismiss-update") as HTMLButtonElement;
+
+    const running = h.check();
+    const cancel = document.getElementById("btn-cancel-update-check") as HTMLButtonElement;
+    expect(cancel).not.toBeNull();
+    expect(cancel.textContent).toBe("Cancel");
+    expect(dismiss.style.display).toBe("none");
+    expect(cancel.nextElementSibling).toBe(dismiss); // same slot in the row
+
+    answer({ state: "up-to-date", currentVersion: "1.0.3" });
+    await running;
+    expect(document.getElementById("btn-cancel-update-check")).toBeNull();
+    expect(dismiss.style.display).toBe("");
+  });
+
+  it("Cancel stops the check on the server and restores the card", async () => {
+    const h = harness(() => new Promise(() => {})); // never answers
+    h.renderFailed(FAILED_STATUS);
+    const btn = document.getElementById("btn-check-updates") as HTMLButtonElement;
+    void h.check();
+    expect(btn.disabled).toBe(true);
+
+    (document.getElementById("btn-cancel-update-check") as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(h.calls.cancel).toBe(1);
+    expect(document.getElementById("btn-cancel-update-check")).toBeNull();
+    expect((document.getElementById("btn-dismiss-update") as HTMLElement).style.display).toBe("");
+    expect(btn.disabled).toBe(false);
+    expect(btn.textContent).toBe("Check Again");
+    expect(document.getElementById("update-check-status")!.textContent).toBe("Check cancelled.");
+  });
+
+  it("a check still running when the request returns is polled until it settles", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness({ state: "checking" }, [{ state: "checking" }, { state: "up-to-date", currentVersion: "1.0.3" }]);
+      h.renderFailed(FAILED_STATUS);
+      const running = h.check();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(h.calls.status).toBe(1);
+      expect(document.getElementById("btn-cancel-update-check")).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(3000);
+      await running;
+      expect(h.calls.status).toBe(2);
+      expect(document.getElementById("update-check-status")!.textContent).toContain("Up to date (v1.0.3)");
+      expect(document.getElementById("btn-cancel-update-check")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the handler still sends the check when a card forgot the span", async () => {

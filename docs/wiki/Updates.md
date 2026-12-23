@@ -34,7 +34,12 @@ and the next check tries again.
 
 ## What the updater does
 
-**Check for Updates** fetches and reports what is available.
+**Check for Updates** fetches and reports what is available. A check usually
+takes seconds. It can take a few minutes when the fetch is large, for example
+the first check after the project's history was rewritten for 1.0, which
+downloads the whole repository again (about 600 MB). The card waits as long as
+the fetch runs. While it is checking, a **Cancel** button replaces
+**Dismiss**: it stops the fetch and leaves the card as it was.
 
 **A firmware upgrade in progress.** An update restarts Polaris, and a
 [firmware upgrade](Assets#firmware) is run by Polaris itself, so restarting

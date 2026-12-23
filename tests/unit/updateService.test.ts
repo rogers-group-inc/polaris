@@ -69,6 +69,7 @@ import {
   _setExecRunnerForTests,
   _setRunningCommitForTests,
   checkForUpdates,
+  cancelUpdateCheck,
   clearUpdateStatus,
   getRecentCommits,
   getUpdateRepoInfo,
@@ -250,6 +251,82 @@ describe("checkForUpdates — remote, train and ref selection", () => {
     expect(s.state).toBe("failed");
     expect(s.error).toMatch(/^Failed to check for updates: fail: git fetch/);
     expect(getUpdateStatus().state).toBe("failed");
+  });
+});
+
+describe("checkForUpdates — long fetch, joining and cancel", () => {
+  /** A runner whose `git fetch` hangs until its AbortSignal fires (like exec). */
+  function hangingFetch(): { fetchOpts: Record<string, unknown>[] } {
+    const fetchOpts: Record<string, unknown>[] = [];
+    calls = [];
+    _setExecRunnerForTests((cmd: string, opts?: Record<string, unknown>) => {
+      calls.push(cmd);
+      if (!cmd.startsWith("git fetch")) return Promise.resolve({ stdout: "", stderr: "" });
+      fetchOpts.push(opts ?? {});
+      const signal = opts?.signal as AbortSignal | undefined;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(Object.assign(new Error("The operation was aborted"), { name: "AbortError" })));
+      });
+    });
+    return { fetchOpts };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it("the fetch gets minutes, not 30 s, and an AbortSignal", async () => {
+    const { fetchOpts } = hangingFetch();
+    const check = checkForUpdates();
+    await tick();
+    expect(fetchOpts).toHaveLength(1);
+    expect(fetchOpts[0].timeout).toBeGreaterThanOrEqual(10 * 60_000);
+    expect(fetchOpts[0].signal).toBeInstanceOf(AbortSignal);
+    expect(getUpdateStatus().state).toBe("checking");
+    cancelUpdateCheck();
+    await check;
+  });
+
+  it("a second check while one runs joins it: one fetch", async () => {
+    const { fetchOpts } = hangingFetch();
+    const a = checkForUpdates();
+    const b = checkForUpdates();
+    expect(b).toBe(a);
+    await tick();
+    expect(fetchOpts).toHaveLength(1);
+    cancelUpdateCheck();
+    await a;
+  });
+
+  it("cancel kills the fetch and restores the status from before the check", async () => {
+    hangingFetch();
+    const before = getUpdateStatus().state;
+    const check = checkForUpdates();
+    await tick();
+    const answer = cancelUpdateCheck();
+    expect(answer.cancelled).toBe(true);
+    expect(answer.state).toBe(before);
+    const settled = await check;
+    expect(settled.cancelled).toBe(true);
+    expect(settled.state).toBe(before);
+    // Not "failed": the abort is not reported as a failed check.
+    expect(getUpdateStatus().state).toBe(before);
+    expect(getUpdateStatus().cancelled).toBeUndefined();
+  });
+
+  it("a cancelled check's late end never overwrites a newer check", async () => {
+    hangingFetch();
+    const first = checkForUpdates();
+    await tick();
+    cancelUpdateCheck();
+    const second = checkForUpdates();
+    expect(second).not.toBe(first);
+    await first;
+    await tick();
+    expect(getUpdateStatus().state).toBe("checking");
+    cancelUpdateCheck();
+    await second;
+  });
+
+  it("cancel with nothing running just reports the status", () => {
+    expect(cancelUpdateCheck().cancelled).toBeUndefined();
   });
 });
 

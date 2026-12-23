@@ -68,6 +68,7 @@ import {
 import { setEnvVar } from "../../utils/envFile.js";
 import {
   checkForUpdates,
+  cancelUpdateCheck,
   applyUpdate,
   getUpdateStatus,
   clearUpdateStatus,
@@ -1495,13 +1496,31 @@ router.post("/restart", requirePermission("serverSettingsData", "write"), async 
 // Initialize update status on module load (detects post-restart state)
 initUpdateStatus();
 
+// A check that outlasts CHECK_ANSWER_WAIT_MS keeps running in the background
+// and the answer is the "checking" status: the card then polls /updates/status.
+// The first fetch after a history rewrite takes minutes, longer than many
+// proxies and load balancers hold a request open.
+const CHECK_ANSWER_WAIT_MS = 20_000;
+
 router.get("/updates/check", async (_req, res, next) => {
   try {
-    const status = await checkForUpdates();
-    res.json(status);
+    const check = checkForUpdates();
+    check.catch(() => {}); // awaited below; this covers only the case where the wait wins the race
+    let timer: NodeJS.Timeout | undefined;
+    const waited = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), CHECK_ANSWER_WAIT_MS);
+    });
+    const status = await Promise.race([check, waited]).finally(() => clearTimeout(timer));
+    res.json(status ?? getUpdateStatus());
   } catch (err) {
     next(err);
   }
+});
+
+// Same gate as the check it stops (the router's serverSettingsSystem read): a
+// user who can start a check can cancel it.
+router.post("/updates/check/cancel", (_req, res) => {
+  res.json(cancelUpdateCheck());
 });
 
 router.get("/updates/status", (_req, res) => {
