@@ -93,11 +93,13 @@ Such an install updates in two steps:
      sudo systemctl start polaris.target
      journalctl -u polaris-web -n 100 --no-pager   # wait for startup to finish
      ```
-   - Docker / podman: set `POLARIS_IMAGE=ghcr.io/rogers-group-inc/polaris:sha-47dcfb6`
+   - Docker / podman: set `POLARIS_IMAGE=ghcr.io/rogers-group-inc/polaris:sha-1270b0e`
      in `.env`, then `docker compose up -d` (or `podman compose up -d`), and
      wait for the web container to finish starting.
-2. **Then update normally.** A git checkout goes back to its branch first
-   (`sudo -u polaris git checkout main`), then the in-app updater. A container
+2. **Then update normally.** A git checkout goes back to its branch first,
+   reset to the published one (`sudo -u polaris git checkout -B main origin/main`;
+   the branch was rewritten for 1.0, so the install's old local `main` would
+   not fast-forward), then the in-app updater. A container
    install removes the `POLARIS_IMAGE` line (back to `:latest`) and pulls.
 
 The intermediate commit needs the same runtime floor as today (Node 22.12+,
