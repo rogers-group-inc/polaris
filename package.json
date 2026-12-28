@@ -75,7 +75,7 @@
     "qrcode": "^1.5.4",
     "re2js": "^2.11.0",
     "read-excel-file": "^9.3.29",
-    "ssh2": "^1.17.0",
+    "ssh2": "^2.0.0",
     "undici": "^8.14.1",
     "web-push": "^4.0.0",
     "write-excel-file": "^4.1.18",
